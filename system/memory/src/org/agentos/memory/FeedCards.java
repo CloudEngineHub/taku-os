@@ -11,9 +11,10 @@ import java.time.*;
 import java.util.*;
 
 /**
- * Proactive reminders as Taku Home feed cards: `taku.feed-card/1` with a built-in `taku-nsh-1` project as body, published through
- * `content://org.agentos.agent.home-feed` (system/agent-app/modules/taku-home/CONTRACT.md). Cards are built from what the
- * reminder already says; nothing is rewritten by another model. Ids are unique per reminder because a card the user removed
+ * Proactive reminders as Taku Home feed cards: `taku.feed-card/1`, published through `content://org.agentos.agent.home-feed`
+ * (system/agent-app/modules/taku-home/CONTRACT.md). Cards are built from what the reminder already says; nothing is rewritten
+ * by another model. Home shows the summary and actions at once, and has Taku Assistant design the body from a description of
+ * what it is for, which holds none of the reminder's words. Ids are unique per reminder because a card the user removed
  * stays removed under its id.
  */
 final class FeedCards {
@@ -31,12 +32,11 @@ final class FeedCards {
   * inside the 0.1 between kinds.
   */
  static double rank(double kind,long now){return kind+now*1e-14;}
- /** The built-in NSH projects (system/nsh-genui/assets/builtin-templates) that draw memory's cards. Each kind of card names its own. */
- enum Template{
-  EVENING("taku.memory.evening","taku-memory-evening-v1"),MESSAGE("taku.memory.message","taku-memory-message-v2");
-  final String projectId,artifactKey;
-  Template(String projectId,String artifactKey){this.projectId=projectId;this.artifactKey=artifactKey;}
- }
+ /** What each kind of body is for (`ui.brief`). Fixed text: Home designs one body for all cards that share it. */
+ static final String EVENING_BODY="A bedtime brief of what tomorrow needs. heading is its title and title its theme. items lists the things to remember, "
+  +"the most pressing first: show three at a time and let the user page through the rest.";
+ static final String MESSAGE_BODY="A reminder about a message that just arrived. say is what the user should know about it and matters most; sender and message "
+  +"quote what came in, and look like a quote. kind is NOTICE, REQUEST or CONFLICT: set a CONFLICT apart with the destructive tone.";
 
  static boolean available(Context c){try{return c.getPackageManager().resolveContentProvider(AUTHORITY,0)!=null;}catch(RuntimeException e){return false;}}
 
@@ -44,11 +44,10 @@ final class FeedCards {
  static JSONObject evening(Context c,String id,String title,List<String> items,long now)throws Exception{
   List<String> shown=briefItems(items);
   String heading=c.getString(R.string.nudge_evening_title);
-  JSONObject state=new JSONObject();if(shown.size()>3)state.put("ui",new JSONObject().put("page",0));
   JSONObject actions=eveningActions(c,shown);
   String summary=briefSummary(c,title,shown);
   JSONObject content=new JSONObject().put("heading",heading).put("title",title==null?"":title.trim()).put("items",new JSONArray(shown));
-  return card(c,Template.EVENING,id,rank(RANK_BRIEF,now),now,expiresTomorrow(now),summary,new JSONObject().put("label",cut(heading,24)).put("detail",cut(shown.get(0),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","moon")),state,actions,content);
+  return card(c,EVENING_BODY,id,rank(RANK_BRIEF,now),now,expiresTomorrow(now),summary,new JSONObject().put("label",cut(heading,24)).put("detail",cut(shown.get(0),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","moon")),actions,content);
  }
 
  /** A new message touched something remembered: the message, what Taku remembers about it, and a reply or hand-off. */
@@ -64,8 +63,7 @@ final class FeedCards {
   String who=who(c,sender);
   JSONObject actions=messageActions(c,who,message,say,kind,pkg);
   JSONObject content=new JSONObject().put("sender",who).put("message",message==null?"":message.trim()).put("say",say.trim()).put("kind",kind.name());
-  return card(c,Template.MESSAGE,id,rank(kind==MessageKind.CONFLICT?RANK_CLASH:RANK_MESSAGE,now),now,now+24L*3600000L,say.trim(),new JSONObject().put("label",cut(who,24)).put("detail",cut(say.trim(),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","chat")),
-   new JSONObject(),actions,content);
+  return card(c,MESSAGE_BODY,id,rank(kind==MessageKind.CONFLICT?RANK_CLASH:RANK_MESSAGE,now),now,now+24L*3600000L,say.trim(),new JSONObject().put("label",cut(who,24)).put("detail",cut(say.trim(),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","chat")),actions,content);
  }
 
  static List<String> briefItems(List<String> items){
@@ -138,18 +136,15 @@ final class FeedCards {
  }
 
  /**
-  * One card: {@code content} is what {@code template} draws; {@code state} is the card's own data, which Home reads back from
-  * {@code ui.project.params.state} (FeedCard.state); {@code actions} are also given to the template, which shows them in this order.
+  * One card: {@code body} says what its body is for and {@code content} is the data it draws, besides the summary and actions
+  * Home gives every body. {@code content.state} is the publisher's own data, which Home reads back (FeedCard.state).
   */
- static JSONObject card(Context c,Template template,String id,double rank,long now,long expires,String summary,JSONObject pin,JSONObject state,JSONObject actions,JSONObject content)throws Exception{
-  JSONObject params=new JSONObject(content.toString()).put("summary",cut(summary,200)).put("state",state).put("actions",actions);
-  JSONObject project=new JSONObject().put("presentationRef","feed:"+id).put("projectId",template.projectId).put("projectRevision",1)
-   .put("artifactKey",template.artifactKey).put("params",params);
+ static JSONObject card(Context c,String body,String id,double rank,long now,long expires,String summary,JSONObject pin,JSONObject actions,JSONObject content)throws Exception{
   return new JSONObject().put("schema",SCHEMA).put("id",id)
    .put("source",new JSONObject().put("id","agent").put("app",c.getString(R.string.app_name)).put("package",c.getPackageName()).put("icon",ICON))
    .put("layout",new JSONObject().put("span","full").put("surface","card")).put("rank",rank).put("createdAt",now).put("expiresAt",expires).put("pinned",false)
    .put("summary",cut(summary,200)).put("pin",pin)
-   .put("ui",new JSONObject().put("catalog",CATALOG).put("project",project))
+   .put("ui",new JSONObject().put("catalog",CATALOG).put("brief",body).put("params",content))
    .put("actions",actions);
  }
  static JSONObject action(String label,JSONObject intent)throws Exception{return new JSONObject().put("label",cut(label,32)).put("intent",intent);}

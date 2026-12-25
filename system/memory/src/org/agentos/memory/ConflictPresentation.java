@@ -10,6 +10,9 @@ import static org.agentos.memory.FeedCards.*;
 
 /** Home gets times and an opaque route. The private quote is read only in the detail view. */
 final class ConflictPresentation {
+    private static final String INVITATION_BODY="An invitation that clashes with plans the user already has. heading names the clash and detail says "
+            +"how long it lasts, set apart with the destructive tone; message is the invited time and say the plan it runs into: show the two as the sides of one clash.";
+
     // A notification can arrive with no localized Activity attached.
     private static Context localized(Context c){
         var locales=c.getSystemService(android.app.LocaleManager.class).getApplicationLocales();
@@ -75,9 +78,9 @@ final class ConflictPresentation {
                 .put("icon",new JSONObject().put("kind","image").put("src",ICON));
         var state=new JSONObject().put("groupRevision",revision).put("decisionCount",group.items().size())
                 .put("decisions",new org.json.JSONArray().put(item.ref()));
-        var content=new JSONObject().put("heading",title).put("detail",duration).put("kind",MessageKind.CONFLICT.name())
-                .put("message",c.getString(R.string.conflict_invite,incoming)).put("say",existing);
-        return FeedCards.card(c,Template.MESSAGE,group.cardId(),rank(RANK_CLASH,now),now,group.expiresAt(),
-                title+" · "+incoming+" ("+zoneLabel+") · "+duration,pin,state,actions,content);
+        var content=new JSONObject().put("heading",title).put("detail",duration)
+                .put("message",c.getString(R.string.conflict_invite,incoming)).put("say",existing).put("state",state);
+        return FeedCards.card(c,INVITATION_BODY,group.cardId(),rank(RANK_CLASH,now),now,group.expiresAt(),
+                title+" · "+incoming+" ("+zoneLabel+") · "+duration,pin,actions,content);
     }
 }

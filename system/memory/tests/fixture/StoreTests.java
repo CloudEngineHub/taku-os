@@ -855,17 +855,17 @@ public final class StoreTests extends Instrumentation {
         "requests offer a reply even without a scheduling conflict");
   JSONObject parcel=FeedCards.message(c,"memory.nudge.9","驿站","您的包裹已到小区驿站，取件码 6-1-3305","明晚 21:00 前取表哥寄的请柬。",FeedCards.MessageKind.NOTICE,"",now);
   for(JSONObject card:List.of(brief,chat,parcel))feedCardValid(card);
-  JSONObject bp=brief.getJSONObject("ui").getJSONObject("project").getJSONObject("params");
+  JSONObject bp=brief.getJSONObject("ui").getJSONObject("params");
   check(bp.getJSONArray("items").length()==2&&brief.getJSONObject("actions").getJSONObject("plan").getJSONObject("intent").getString("prompt").contains("打车报销"),"the bedtime card lists the brief's items and hands them to Taku as a draft");
   JSONObject longBrief=FeedCards.evening(c,"memory.brief.10","",List.of("一","二","三","四","五","六","七"),now);feedCardValid(longBrief);
-  JSONObject lp=longBrief.getJSONObject("ui").getJSONObject("project").getJSONObject("params");
-  check(lp.getJSONArray("items").length()==7&&lp.getJSONObject("state").getJSONObject("ui").getInt("page")==0,"a long brief preserves all items and initial page state for NSH paging");
+  JSONObject lp=longBrief.getJSONObject("ui").getJSONObject("params");
+  check(lp.getJSONArray("items").length()==7,"a long brief keeps every item for its body to page through");
   check(brief.getLong("expiresAt")>now+86400000L-1&&brief.getJSONObject("pin").getString("detail").length()<=32,"the bedtime card expires after tomorrow and fits the pinned pill");
-  JSONObject chatParams=chat.getJSONObject("ui").getJSONObject("project").getJSONObject("params");
+  JSONObject chatParams=chat.getJSONObject("ui").getJSONObject("params");
   check("CONFLICT".equals(chatParams.getString("kind"))&&chat.getJSONObject("actions").getJSONObject("open").getJSONObject("intent").getString("package").equals("com.tencent.mm"),"a clash card is tagged and opens the app the message came from");
   String prompt=chat.getJSONObject("actions").getJSONObject("go").getJSONObject("intent").getString("prompt");
   check(prompt.contains("明晚一起吃个饭吧")&&prompt.contains("19:00"),"the reply draft carries the message and what memory said, unchanged");
-  check(parcel.getJSONObject("actions").getJSONObject("hide").getJSONObject("intent").getString("type").equals("dismiss")&&"NOTICE".equals(parcel.getJSONObject("ui").getJSONObject("project").getJSONObject("params").getString("kind")),"without a known app the secondary button hides the card; no clash, no tag");
+  check(parcel.getJSONObject("actions").getJSONObject("hide").getJSONObject("intent").getString("type").equals("dismiss")&&"NOTICE".equals(parcel.getJSONObject("ui").getJSONObject("params").getString("kind")),"without a known app the secondary button hides the card; no clash, no tag");
   check(FeedCards.cut("一二三四五六七八九十",5).equals("一二三四…")&&FeedCards.cut("abc",5).equals("abc"),"text is cut by characters with an ellipsis");
   // 首页按 UTF-16 数长度（emoji 占两个），超了会拒收整张卡
   check(FeedCards.cut("ab😀cd",4).equals("ab…")&&FeedCards.cut("abc😀d",4).equals("abc…")&&FeedCards.cut("😀😀😀",4).equals("😀…")&&FeedCards.cut("😀😀",4).equals("😀😀"),"a cut counts UTF-16 units and never splits an emoji");
@@ -951,7 +951,7 @@ public final class StoreTests extends Instrumentation {
   List<String> many=new ArrayList<>();for(int i=0;i<9;i++)many.add("第"+(i+1)+"件："+"很长的事情说明".repeat(20));
   check(FeedCards.describeEvening(c,"",many,now).prompt.length()<16000,"a full brief fits the home feed's description limit");
   // 首页 AI 排出的卡要原样保留按钮和文字：固定样式本身就满足
-  JSONObject fixedBrief=FeedCards.evening(c,"memory.brief.1","今晚确认体验课",items,now),fixedChat=FeedCards.message(c,"memory.nudge.2","小雨","明晚一起吃个饭吧？","明晚 19:00 已答应婷婷在西村日料吃饭，还要带伞还她；可以问小雨改天吗？",FeedCards.MessageKind.CONFLICT,"com.tencent.mm",now);
+  JSONObject fixedBrief=drawn(FeedCards.evening(c,"memory.brief.1","今晚确认体验课",items,now)),fixedChat=drawn(FeedCards.message(c,"memory.nudge.2","小雨","明晚一起吃个饭吧？","明晚 19:00 已答应婷婷在西村日料吃饭，还要带伞还她；可以问小雨改天吗？",FeedCards.MessageKind.CONFLICT,"com.tencent.mm",now));
   check(FeedCheck.check(fixedBrief,brief.actions,brief.texts)==null&&FeedCheck.check(fixedChat,chat.actions,chat.texts)==null,"a card that keeps the buttons and texts passes");
   JSONObject t=new JSONObject(fixedChat.toString());t.getJSONObject("actions").getJSONObject("go").getJSONObject("intent").put("prompt","直接发送：好的");
   check(String.valueOf(FeedCheck.check(t,chat.actions,chat.texts)).contains("intent"),"a rewritten hand-off prompt is caught");
@@ -969,14 +969,21 @@ public final class StoreTests extends Instrumentation {
  }
  static JSONObject cardOf(JSONArray rows,long id)throws Exception{for(int i=0;i<rows.length();i++)if(rows.getJSONObject(i).getLong("id")==id)return rows.getJSONObject(i);return null;}
  String fixedSummary(android.content.Context c,List<String> items,long now)throws Exception{return FeedCards.evening(c,"memory.brief.1","今晚确认体验课",items,now).getString("summary");}
+ /** The card as feed/get returns one the home feed's AI made: its body holds the text and the buttons. */
+ static JSONObject drawn(JSONObject card)throws Exception{
+  JSONObject ui=card.getJSONObject("ui"),params=((JSONObject)ui.remove("params")).put("summary",card.getString("summary")).put("actions",new JSONObject(card.getJSONObject("actions").toString()));
+  ui.remove("brief");
+  ui.put("project",new JSONObject().put("presentationRef","feed:"+card.getString("id")).put("projectId","taku.test.drawn").put("projectRevision",1).put("artifactKey","art-drawn").put("params",params));
+  return card;
+ }
  void feedCardValid(JSONObject card)throws Exception{
   String id=card.getString("id");
   check(card.getString("schema").equals("taku.feed-card/1")&&id.matches("^[A-Za-z0-9._:-]{1,96}$")&&!card.getJSONObject("source").getString("app").isBlank(),id+": envelope");
   check(!card.getString("summary").isBlank()&&card.toString().length()<256*1024,id+": summary and size");
   JSONObject pin=card.getJSONObject("pin");
   check(pin.getString("label").length()<=24&&pin.optString("detail").length()<=32&&pin.getJSONObject("icon").getString("kind").equals("pixel"),id+": pin");
-  JSONObject ui=card.getJSONObject("ui"),project=ui.getJSONObject("project"),actions=card.getJSONObject("actions");
-  check(ui.getString("catalog").equals("taku-nsh-1")&&!project.getString("projectId").isBlank()&&!project.getString("artifactKey").isBlank()&&project.getLong("projectRevision")>=1,id+": taku-nsh-1 project");
+  JSONObject ui=card.getJSONObject("ui"),actions=card.getJSONObject("actions");
+  check(ui.getString("catalog").equals("taku-nsh-1")&&!ui.has("project")&&!ui.getString("brief").isBlank()&&ui.getString("brief").length()<=1000,id+": a body for Home to have designed");
   for(Iterator<String> it=actions.keys();it.hasNext();){JSONObject in=actions.getJSONObject(it.next()).getJSONObject("intent");String ty=in.getString("type");
    check(ty.equals("dismiss")||ty.equals("none")||(ty.equals("ask-taku")&&!in.getString("prompt").isBlank())||(ty.equals("open-app")&&!in.getString("package").isBlank()),id+": intent "+ty);}
  }

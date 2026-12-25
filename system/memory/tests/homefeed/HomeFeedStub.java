@@ -46,7 +46,7 @@ public final class HomeFeedStub extends ContentProvider {
      id=card.optString("id");
      if(!"taku.feed-card/1".equals(card.optString("schema")))throw new Fail("INVALID_CARD","schema");
      if(!ID.matcher(id).matches())throw new Fail("INVALID_CARD","id");
-     JSONObject ui=card.optJSONObject("ui");if(ui==null||!"taku-nsh-1".equals(ui.optString("catalog"))||ui.optJSONObject("project")==null)throw new Fail("INVALID_CARD","ui");
+     JSONObject ui=card.optJSONObject("ui");if(ui==null||!"taku-nsh-1".equals(ui.optString("catalog"))||ui.optJSONObject("project")==null&&ui.optString("brief").isBlank())throw new Fail("INVALID_CARD","ui");
      if(card.optString("summary").isBlank())throw new Fail("INVALID_CARD","summary");
      card.getJSONObject("source").put("id","agent");   // the home feed forces Agent-published cards to source "agent"
      boolean replaced=cards.has(id);cards.put(id,card);removed.remove(id);   // 同一 id 再发布会从 removed 里拿掉，卡片重新出现
