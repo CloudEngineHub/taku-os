@@ -38,19 +38,19 @@ async function mount(t, props) {
 test('a card that is being compiled again shows its summary until it is there', async t => {
   const view = await mount(t);
   assert.equal(view.text(), '', 'nothing flashes over a card that mounts at once');
-  await view.status('recompiling');
+  await view.status('waiting');
   assert.match(view.text(), /Three days in Kyoto/);
-  assert.equal(runtime.natives, 1, 'the native view goes on asking for the new bundle');
+  assert.equal(runtime.natives, 1, 'the native view goes on and mounts it again');
   await view.status('mounted');
   assert.equal(view.text(), '');
   // The render host is updated while the card is on screen.
-  await view.status('recompiling');
+  await view.status('waiting');
   assert.match(view.text(), /Three days in Kyoto/);
 });
 
 test('a card that cannot be compiled leaves its summary, and its next revision is tried', async t => {
   const view = await mount(t);
-  await view.status('recompiling');
+  await view.status('waiting');
   await view.status('failed', 'ARTIFACT_NOT_FOUND');
   assert.equal(view.text(), 'Three days in Kyoto');
   assert.equal(runtime.natives, 0);

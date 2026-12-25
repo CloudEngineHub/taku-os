@@ -11,7 +11,9 @@
 | `../agent-app/contract/genui/.../GenUiToolchain.kt` | The NSH and `taku-ui` versions, in every artifact's manifest and key |
 | `src/org/agentos/nshgenui/CompiledArtifacts.kt` | The compiled bundles, which of them are current, and the versions on every compiler answer |
 | `src/org/agentos/nshgenui/CompilerProvider.kt` | Isolated killable `:compiler` worker process with strict file/byte/output/timeout quotas and atomic artifact commits |
-| `src/org/agentos/nshgenui/RenderHostSession.kt` | `NshView` lifecycle wrapper enforcing `setGrantedCapabilities`, `setLimits`, per-target `setStorageDirectory`, `setParams`, TakuOS theme overrides, `taku.*` host channels, and real first-frame reporting |
+| `src/org/agentos/nshgenui/RenderHostSession.kt` | `NshView` lifecycle wrapper enforcing `setGrantedCapabilities`, `setLimits`, per-target `setStorageDirectory`, `setParams`, TakuOS theme overrides, and `taku.*` host channels |
+| `src/org/agentos/nshgenui/FirstFrameEvidence.kt`, `FirstFrameWatch.kt` | Whether a project has drawn: a visible content node with room of its own, and pixels (`PixelCopy`) that differ from the ground. A script that ran, an empty frame or a bare background is not it |
+| `src/org/agentos/nshgenui/HostRestart.kt` | `host/restart`: ends this process for a trusted caller whose mount got no answer, only while the main thread does not answer either, and at most once in ten minutes |
 | `src/org/agentos/nshgenui/InlineRenderService.kt` | Cross-process inline embedding via `SurfaceControlViewHost` + `SurfacePackage` |
 | `src/org/agentos/nshgenui/activation/` | Root of an inline card's window: recognises completed taps, accessibility clicks and confirm keys, and gives each out once as the proof a `taku.action` request carries. Tested by `modules/taku-shared` of the agent app |
 | `../agent-app/contract/genui/` | Messages, mount identity, what a card is shown on (`CardGround`) and activation proof shared with the host view (`NshGenUiHostView`); both sides must come from the same revision |

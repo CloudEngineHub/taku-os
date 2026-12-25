@@ -20,11 +20,25 @@ object InlineRenderContract {
   const val MSG_MOUNT_ERROR = 9
   /** The mounted card stands on another [CardGround.argb]; another [CardGround.dark] needs a new mount. */
   const val MSG_GROUND = 10
-  /** The mounted project has drawn: its script ran and the user sees it. */
+  /** The mounted project has drawn content of its own, by the measure [CAPABILITY_VERSION] stands for. */
   const val MSG_FIRST_FRAME = 11
+
+  /**
+   * What the render host's answers mean. The host and the apps that embed it are updated apart, so it
+   * says its version in [MSG_MOUNT_REPLY] and [MSG_FIRST_FRAME]; hosts from before this say none.
+   *
+   * 2: a first frame has visible content nodes and pixels that differ from the ground. Before that it
+   * was any frame, also an empty one, and must not count as a project that works.
+   */
+  const val CAPABILITY_VERSION = 2
+  const val KEY_CAPABILITY_VERSION = "capabilityVersion"
 
   /** Why a mount failed: the card was compiled by an earlier version and is being compiled again. */
   const val ARTIFACT_OUTDATED = "ARTIFACT_OUTDATED"
+  /** The render host does not have the bundle at all. */
+  const val ARTIFACT_NOT_FOUND = "ARTIFACT_NOT_FOUND"
+  /** The project itself could not be mounted. */
+  const val MOUNT_FAILED = "MOUNT_FAILED"
 }
 
 /**

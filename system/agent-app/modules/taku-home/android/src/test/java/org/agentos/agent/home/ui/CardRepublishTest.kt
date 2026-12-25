@@ -28,7 +28,9 @@ import org.agentos.agent.home.feed.FeedException
 import org.agentos.agent.home.feed.FeedOrigin
 import org.agentos.agent.home.feed.FeedRepository
 import org.agentos.agent.home.feed.HomeFeedProvider
+import org.agentos.agent.home.feed.SeenCard
 import org.agentos.agent.shared.nsh.NshCardActions
+import org.agentos.agent.shared.nsh.FeedCardActions
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.genui.InlineRenderContract
 import org.json.JSONObject
@@ -156,10 +158,25 @@ class CardRepublishTest {
 
   @Test fun aDismissalAcceptedOnTheEarlierPublicationDoesNotRemoveTheNewOne() {
     publish(2, "Call Grace", action = "call")
-    val code = runCatching { repo.remove("note", FeedOrigin.CARD, seenRevision = 1L) }
+    val code = runCatching { repo.remove("note", FeedOrigin.CARD, SeenCard(revision = 1L)) }
       .exceptionOrNull().let { (it as FeedException).code }
     assertEquals("CARD_CHANGED", code)
     assertFalse(repo.isRemoved("note"))
+  }
+
+  /** The buttons Home draws below a designed body, on a publisher that numbers nothing. */
+  @Test fun aNativeButtonActsOnlyOnThePublicationItWasDrawnFor() {
+    fun publish(text: String) = repo.publishCard(JSONObject("""
+      {"schema":"taku.feed-card/1","id":"brief","source":{"id":"agent","app":"Notes"},"summary":"$text","pin":{"label":"Note","icon":{"kind":"pixel","glyph":"chat"}},
+       "actions":{"done":{"label":"Done","intent":{"type":"dismiss"}}},"ui":{"catalog":"taku-nsh-1","brief":"A note."}}
+    """), FeedOrigin.AGENT).getString("publication")
+    val first = publish("Pay Ada")
+    val second = publish("Call Grace")
+    val refused = FeedCardActions(activity.get(), "brief", first).run("done", "{}")
+    assertEquals("CARD_CHANGED", refused.code)
+    assertFalse(repo.isRemoved("brief"))
+    assertTrue(FeedCardActions(activity.get(), "brief", second).run("done", "{}").ok)
+    assertTrue(repo.isRemoved("brief"))
   }
 
   @Test fun aCallThatNamesNoPublicationActsOnTheCurrentOne() {

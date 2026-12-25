@@ -900,6 +900,7 @@ class TakuAgentModule : Module() {
       Prop("artifactKey") { view: NshGenUiSurfaceView, value: String -> view.artifactKey = value }
       Prop("projectId") { view: NshGenUiSurfaceView, value: String -> view.projectId = value }
       Prop("projectRevision") { view: NshGenUiSurfaceView, value: Double -> view.projectRevision = value }
+      Prop("buildId") { view: NshGenUiSurfaceView, value: String -> view.buildId = value }
       Prop("surfaceKind") { view: NshGenUiSurfaceView, value: String -> view.surfaceKind = value }
       Prop("paramsJson") { view: NshGenUiSurfaceView, value: String -> view.paramsJson = value }
       Prop("grantsJson") { view: NshGenUiSurfaceView, value: String -> view.grantsJson = value }

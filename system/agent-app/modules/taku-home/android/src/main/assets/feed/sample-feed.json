@@ -343,7 +343,7 @@
       "pinned": false,
       "layout": {
         "span": "full",
-        "surface": "control"
+        "surface": "card"
       },
       "actions": {
         "lock": {
@@ -382,7 +382,7 @@
       "expiresAt": null,
       "pinned": false,
       "layout": {
-        "span": "half",
+        "span": "full",
         "surface": "card"
       },
       "actions": {
@@ -424,7 +424,7 @@
       "expiresAt": null,
       "pinned": false,
       "layout": {
-        "span": "half",
+        "span": "full",
         "surface": "card"
       },
       "actions": {

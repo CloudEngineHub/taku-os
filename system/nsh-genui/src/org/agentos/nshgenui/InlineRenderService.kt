@@ -18,7 +18,11 @@ import android.view.ViewGroup
 import android.window.InputTransferToken
 import com.longbridge.nsh.NshHostReply
 import org.agentos.genui.CardGround
+import org.agentos.genui.InlineRenderContract.ARTIFACT_NOT_FOUND
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
+import org.agentos.genui.InlineRenderContract.CAPABILITY_VERSION
+import org.agentos.genui.InlineRenderContract.KEY_CAPABILITY_VERSION
+import org.agentos.genui.InlineRenderContract.MOUNT_FAILED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
 import org.agentos.genui.InlineRenderContract.MSG_GROUND
@@ -111,7 +115,7 @@ class InlineRenderService : Service() {
         }
         val artifactDir = CompiledArtifacts.directory(filesDir, artifactKey)
         if (artifactDir == null) {
-            val code = if (CompiledArtifacts.outdated(filesDir, artifactKey)) ARTIFACT_OUTDATED else "ARTIFACT_NOT_FOUND"
+            val code = if (CompiledArtifacts.outdated(filesDir, artifactKey)) ARTIFACT_OUTDATED else ARTIFACT_NOT_FOUND
             replyError(replyTo, MSG_MOUNT_REPLY, mount, code, "No current artifact: $artifactKey")
             return
         }
@@ -145,6 +149,8 @@ class InlineRenderService : Service() {
             projectId = projectId,
             projectRevision = projectRevision,
             surface = surface,
+            buildId = data.getString("buildId").orEmpty(),
+            ground = ground.argb,
             onActionRequest = { actionObj, reply ->
                 if (replyTo == null) {
                     reply.reject("HOST_ACTION_BRIDGE_UNAVAILABLE")
@@ -181,11 +187,12 @@ class InlineRenderService : Service() {
                 },
             )
         }
-        session.onFirstFrame = { sendReply(replyTo, MSG_FIRST_FRAME, mount, Bundle().apply { putBoolean("ok", true) }) }
+        session.onFirstFrame = {
+            sendReply(replyTo, MSG_FIRST_FRAME, mount, Bundle().apply { putBoolean("ok", true); putInt(KEY_CAPABILITY_VERSION, CAPABILITY_VERSION) })
+        }
         session.onRuntimeError = { errMsg ->
             replyError(replyTo, MSG_MOUNT_ERROR, mount, "RUNTIME_ERROR", errMsg)
         }
-        session.view.setBackgroundColor(ground.argb)
         root.addView(session.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         scvh.setView(root, width, height)
         RenderSessionRegistry.register(session)
@@ -197,12 +204,13 @@ class InlineRenderService : Service() {
         if (!mounted || surfacePkg == null) {
             embedded.remove(presentationRef)
             end(entry)
-            replyError(replyTo, MSG_MOUNT_REPLY, mount, "MOUNT_FAILED", session.lastError ?: "SurfacePackage unavailable")
+            replyError(replyTo, MSG_MOUNT_REPLY, mount, MOUNT_FAILED, session.lastError ?: "SurfacePackage unavailable")
             return
         }
 
         val replyBundle = Bundle().apply {
             putBoolean("ok", true)
+            putInt(KEY_CAPABILITY_VERSION, CAPABILITY_VERSION)
             putParcelable("surfacePackage", surfacePkg)
         }
         sendReply(replyTo, MSG_MOUNT_REPLY, mount, replyBundle)
@@ -226,7 +234,7 @@ class InlineRenderService : Service() {
 
     private fun handleGround(mount: MountIdentity, data: Bundle, replyTo: Messenger?) {
         val entry = mountedOrReply(MSG_GROUND, mount, replyTo) ?: return
-        entry.session.view.setBackgroundColor(CardGround.from(data).argb)
+        entry.session.ground = CardGround.from(data).argb
         sendReply(replyTo, MSG_GROUND, mount, Bundle().apply { putBoolean("ok", true) })
     }
 
@@ -281,6 +289,7 @@ class InlineRenderService : Service() {
     }
 
     private fun sendReply(replyTo: Messenger?, what: Int, mount: MountIdentity, bundle: Bundle) {
+        if (what == MSG_MOUNT_REPLY) HostRestart.answered(mount.key)
         if (replyTo == null) return
         mount.writeTo(bundle)
         runCatching {

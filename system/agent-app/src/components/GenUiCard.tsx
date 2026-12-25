@@ -57,6 +57,7 @@ function LiveCard({threadId, presentation, language, active = true, preload = fa
             projectId: view.projectId,
             projectRevision: view.projectRevision,
             artifactKey: view.artifactKey,
+            buildId: view.buildId,
             fallbackText: view.fallbackText,
           });
         }

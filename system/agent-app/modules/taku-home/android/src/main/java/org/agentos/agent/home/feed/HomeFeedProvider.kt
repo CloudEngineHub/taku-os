@@ -71,7 +71,7 @@ class HomeFeedProvider : ContentProvider() {
           val values = if (!p.has("values")) JSONObject() else p.optJSONObject("values")
             ?: throw FeedException("INVALID_ARGUMENT", "values must be an object")
           FeedActions.dispatch(ctx, id(p), p.optString("actionId").ifBlank { throw FeedException("INVALID_ARGUMENT", "actionId is required") },
-            values, FeedOrigin.ofCaller(callerUid, Process.myUid()), if (p.has("revision")) p.getLong("revision") else null)
+            values, FeedOrigin.ofCaller(callerUid, Process.myUid()), SeenCard(if (p.has("publication")) p.getString("publication") else null, if (p.has("revision")) p.getLong("revision") else null))
         }
         "feed/ask-taku" -> runBlocking { FeedActions.askAbout(ctx, id(p), ORIGIN) }
         "feed/reset" -> repo.reset(ORIGIN)

@@ -56,6 +56,27 @@ class FeedContractTest {
     rejects("INVALID_CARD") { getJSONObject("ui").put("brief", "A note.").getJSONObject("project").put("artifactKey", "") }
   }
 
+  @Test fun aCardMayWantNoBody() {
+    val plain = FeedCard.parse(minimal().apply { put("ui", JSONObject("""{"catalog":"taku-nsh-1","body":"summary","params":{"state":{"n":1}}}""")) })
+    assertEquals(1, plain.state.getInt("n"))
+    assertNull(plain.project)
+    rejects("INVALID_CARD") { put("ui", JSONObject("""{"catalog":"taku-nsh-1","body":"other"}""")) }
+    rejects("INVALID_CARD") { put("ui", JSONObject("""{"catalog":"taku-nsh-1","body":"summary","brief":"A note."}""")) }
+    rejects("INVALID_CARD") { getJSONObject("ui").put("body", "summary") }
+  }
+
+  /** Home draws the buttons of these below the body, which only a full card has room for. */
+  @Test fun aDesignedCardWithButtonsIsAFullCard() {
+    for (layout in listOf("""{"span":"half","surface":"card"}""", """{"span":"full","surface":"control"}""")) {
+      val card = minimal().apply {
+        put("ui", JSONObject("""{"catalog":"taku-nsh-1","brief":"A note."}""")).put("layout", JSONObject(layout))
+      }
+      rejects("INVALID_CARD") { for (key in card.keys()) put(key, card.get(key)) }
+      assertEquals("one stored before stays readable", 1, FeedCard.parse(card, allowLegacyRead = true).actions.size)
+      assertTrue(FeedCard.parse(card.put("actions", JSONObject())).actions.isEmpty())
+    }
+  }
+
   private val reply = """{"type":"reply-email","app":"gmail","threadId":"thread1","to":"test@example.com","subject":"Example","text":"Yes"}"""
 
   @Test fun onlyAutomaticRemindersCardsOfferAReply() {

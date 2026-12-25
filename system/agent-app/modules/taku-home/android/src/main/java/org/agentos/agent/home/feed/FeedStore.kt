@@ -109,7 +109,9 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
       val legacyInvites = mutableListOf<String>()
       db.rawQuery("SELECT id, json FROM published_cards ORDER BY ordinal", null).use { cursor ->
         while (cursor.moveToNext()) {
-          val card = FeedCard.parse(JSONObject(cursor.getString(1)), forcedSource = "agent", allowLegacyRead = true)
+          val stored = FeedCard.parse(JSONObject(cursor.getString(1)), forcedSource = "agent", allowLegacyRead = true)
+          // Published before publications were named: no later one can have this name.
+          val card = (if (stored.publication == null) stored.withPublication(FeedCursor(epoch, 0).toString()) else stored).withFittingBody()
           require(card.id == cursor.getString(0)) { "stored card identity mismatch" }
           if (card.id.startsWith(MemoryFeed.PREFIX) &&
               card.json.optJSONObject("source")?.optString("package") == MemoryFeed.PACKAGE) {
@@ -132,25 +134,29 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
     it.getLong(0)
   }
 
+  /** A card that is put is stored as the publication the returned cursor names. */
   fun commit(event: FeedEvent, preferences: FeedPreferences? = null, cards: FeedCardWrite? = null): FeedCursor {
     try {
       val db = writableDatabase
-      val sequence: Long
+      val cursor: FeedCursor
       db.beginTransaction()
       try {
+        if (preferences != null) putMeta(db, "preferences", preferences.json().toString())
+        cursor = FeedCursor(epoch, append(db, event, epoch))
         when (cards) {
-          is FeedCardWrite.Put -> putCard(db, cards.card)
+          is FeedCardWrite.Put -> cards.card.withPublication(cursor.toString()).let { card ->
+            putCard(db, card)
+            putAdoption(db, card)
+          }
           is FeedCardWrite.Retract -> db.delete("published_cards", "id = ?", arrayOf(cards.id))
           FeedCardWrite.Reset -> db.delete("published_cards", null, null)
           null -> Unit
         }
-        if (preferences != null) putMeta(db, "preferences", preferences.json().toString())
-        sequence = append(db, event, epoch)
         db.setTransactionSuccessful()
       } finally {
         db.endTransaction()
       }
-      return FeedCursor(epoch, sequence)
+      return cursor
     } catch (e: FeedException) {
       throw e
     } catch (_: Exception) {
@@ -158,27 +164,67 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
     }
   }
 
-  fun applyDefaults(preferences: FeedPreferences) {
+  fun applyDefaults(preferences: FeedPreferences) = write("Could not commit default Feed pins") { putMeta(it, "preferences", preferences.json().toString()) }
+
+  /**
+   * Another body for a card, which is neither a publication nor anyone's action. With the body goes the
+   * note that Taku Assistant has to be told, so that a restart in between does not lose it. [durable] is
+   * false for a live invitation, whose card is not stored.
+   */
+  fun replaceBody(card: FeedCard, durable: Boolean) = write("Could not store the body of ${card.id}") { db ->
+    if (durable) db.update("published_cards", ContentValues().apply { put("json", card.json.toString()) }, "id = ?", arrayOf(card.id))
+    putAdoption(db, card)
+  }
+
+  /** The designed bodies Taku Assistant has not confirmed yet, by card: the project, with the publication it was put on. */
+  fun adoptions(): Map<String, JSONObject> = readableDatabase.let { db ->
+    val stored = JSONObject(meta(db, ADOPTIONS) ?: "{}")
+    stored.keys().asSequence().associateWith(stored::getJSONObject)
+  }
+
+  /** The adoption of [buildId] has been answered, unless the card has another by now. */
+  fun forgetAdoption(cardId: String, buildId: String, publication: String?) = write("Could not record an answered adoption") { db ->
+    val stored = JSONObject(meta(db, ADOPTIONS) ?: "{}")
+    val pending = stored.optJSONObject(cardId)
+    if (pending != null && pending.optString("buildId") == buildId && pending.optString("publication") == publication.orEmpty()) {
+      stored.remove(cardId)
+      putMeta(db, ADOPTIONS, stored.toString())
+    }
+  }
+
+  private fun putAdoption(db: SQLiteDatabase, card: FeedCard) {
+    val stored = JSONObject(meta(db, ADOPTIONS) ?: "{}")
+    val body = card.body.takeIf { FeedDesign.of(card) != null }
+    if (body == null && !stored.has(card.id)) return
+    if (body == null) stored.remove(card.id) else stored.put(card.id, JSONObject(body.toString()).put("publication", card.publication))
+    putMeta(db, ADOPTIONS, stored.toString())
+  }
+
+  /**
+   * A name for the next publication of a live invitation, which Memory supplies and nothing stores. It is
+   * counted on across restarts, like the events that name the stored cards' publications.
+   */
+  fun nextInvitationPublication(): String {
+    var next = 0L
+    write("Could not name an invitation") { db ->
+      next = (meta(db, INVITATION_SEQUENCE)?.toLong() ?: 0L) + 1
+      putMeta(db, INVITATION_SEQUENCE, next.toString())
+    }
+    return "$epoch:i$next"
+  }
+
+  private fun write(failure: String, change: (SQLiteDatabase) -> Unit) {
     try {
       val db = writableDatabase
       db.beginTransaction()
       try {
-        putMeta(db, "preferences", preferences.json().toString())
+        change(db)
         db.setTransactionSuccessful()
       } finally {
         db.endTransaction()
       }
     } catch (_: Exception) {
-      throw FeedException("STATE_WRITE_FAILED", "Could not commit default Feed pins")
-    }
-  }
-
-  /** Another body for a published card, which is neither a publication nor anyone's action. */
-  fun replaceBody(card: FeedCard) {
-    try {
-      writableDatabase.update("published_cards", ContentValues().apply { put("json", card.json.toString()) }, "id = ?", arrayOf(card.id))
-    } catch (_: Exception) {
-      throw FeedException("STATE_WRITE_FAILED", "Could not store the body of ${card.id}")
+      throw FeedException("STATE_WRITE_FAILED", failure)
     }
   }
 
@@ -332,5 +378,10 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
     db.insertWithOnConflict("feed_meta", null, values, SQLiteDatabase.CONFLICT_REPLACE).also {
       if (it == -1L) throw SQLiteException("Could not write Feed metadata")
     }
+  }
+
+  private companion object {
+    const val ADOPTIONS = "adoptions"
+    const val INVITATION_SEQUENCE = "invitation_sequence"
   }
 }

@@ -1,6 +1,7 @@
 package org.agentos.agent.home.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,10 +24,9 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until it has drawn, so the space
- * is never blank. After a failure [standIn] takes the place of the frame and sizes itself; [onEnded]
- * is told, with the earlier version the frame shows instead when there is one. A new
- * revision of the project, or a new publication of its card, gets a fresh attempt. [behind] is what is
- * drawn behind the body where its surface covers it, see [CardGround].
+ * is never blank, and [footer] below both. After a failure [standIn] takes the place of the frame and
+ * sizes itself. Another build of the project, or a new publication of its card, gets a fresh attempt.
+ * [behind] is what is drawn behind the body where its surface covers it, see [CardGround].
  *
  * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
  * ends the render session whenever it is parked or dropped.
@@ -34,39 +34,37 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 @Composable
 internal fun NshProjectBody(
   project: NshProject, surface: NshSurface, behind: Color, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
-  modifier: Modifier = Modifier, onEnded: (code: String, stable: NshProject?) -> Unit = { _, _ -> }, standIn: @Composable (NshBodyState) -> Unit,
+  modifier: Modifier = Modifier, footer: @Composable () -> Unit = {}, standIn: @Composable (NshBodyState) -> Unit,
 ) {
   val attempt = project.copy(paramsJson = "")
   var state by remember(attempt) { mutableStateOf(NshBodyState.LOADING) }
   val reportHeight by rememberUpdatedState(onContentHeight)
-  val ended by rememberUpdatedState(onEnded)
   val listener = remember(attempt) {
     object : NshGenUiHostView.Listener {
       override fun onMounted(presentationRef: String, mountId: String) { state = NshBodyState.SHOWN }
-      override fun onFailed(presentationRef: String, code: String, message: String?) {
-        state = NshBodyState.FAILED
-        ended(code, null)
-      }
-      override fun onRolledBack(code: String, project: NshProject) = ended(code, project)
-      override fun onRecompiling(presentationRef: String) { state = NshBodyState.LOADING }
+      override fun onFailed(presentationRef: String, code: String, message: String?) { state = NshBodyState.FAILED }
+      override fun onWaiting(presentationRef: String) { state = NshBodyState.LOADING }
       override fun onContentHeight(presentationRef: String, heightDp: Int) = reportHeight(heightDp)
     }
   }
   if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
   val ground = CardGround(TakuTheme.colors.isDark, behind.toArgb())
-  Box(modifier) {
-    AndroidView(
-      factory = ::NshGenUiHostView,
-      update = { host ->
-        host.listener = listener
-        host.actions = actions
-        host.show(project, surface, ground)
-      },
-      onReset = NshGenUiHostView::clear,
-      onRelease = NshGenUiHostView::clear,
-      modifier = Modifier.fillMaxSize(),
-    )
-    if (state == NshBodyState.LOADING) standIn(NshBodyState.LOADING)
+  Column(modifier) {
+    Box(Modifier.weight(1f)) {
+      AndroidView(
+        factory = ::NshGenUiHostView,
+        update = { host ->
+          host.listener = listener
+          host.actions = actions
+          host.show(project, surface, ground)
+        },
+        onReset = NshGenUiHostView::clear,
+        onRelease = NshGenUiHostView::clear,
+        modifier = Modifier.fillMaxSize(),
+      )
+      if (state == NshBodyState.LOADING) standIn(NshBodyState.LOADING)
+    }
+    footer()
   }
 }
 

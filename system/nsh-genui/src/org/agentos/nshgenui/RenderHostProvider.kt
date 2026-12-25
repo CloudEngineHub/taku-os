@@ -9,13 +9,15 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import org.agentos.genui.GenUiToolchain
+import org.agentos.genui.InlineRenderContract
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Main-process render host control and inspection provider (`content://org.agentos.nshgenui.host`).
  * Exposes live mounted view state, data pushing, operation dispatch, dedicated screen launch,
- * and runtime capability verification to Taku Assistant and device acceptance tests.
+ * and runtime capability verification to Taku Assistant and device acceptance tests, and a restart of
+ * this process ([HostRestart]) to the apps whose mounts it no longer answers.
  */
 class RenderHostProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -38,6 +40,8 @@ class RenderHostProvider : ContentProvider() {
                 "view/dispatch" -> handleDispatch(payload)
                 "view/open" -> handleOpen(ctx, payload)
                 "view/close" -> handleClose(payload)
+                "host/instance" -> ok(JSONObject().put("instanceId", HostRestart.instanceId))
+                "host/restart" -> handleRestart(ctx, payload)
                 "artifact/get" -> handleArtifactGet(ctx, payload)
                 else -> err("UNKNOWN_METHOD", "Unknown host method: $method")
             }
@@ -73,6 +77,7 @@ class RenderHostProvider : ContentProvider() {
             .put("takuUi", compilerResult.optJSONArray("takuUi") ?: JSONArray())
             .put("surfaces", JSONArray(listOf("chat", "panels", "feed", "dedicated")))
             .put("inlineEmbedding", "SurfaceControlViewHost")
+            .put(InlineRenderContract.KEY_CAPABILITY_VERSION, InlineRenderContract.CAPABILITY_VERSION)
             .put("networkPermissionsStripped", true)
         return ok(result)
     }
@@ -127,6 +132,7 @@ class RenderHostProvider : ContentProvider() {
             putExtra(RenderActivity.EXTRA_PRESENTATION_REF, ref)
             putExtra(RenderActivity.EXTRA_PROJECT_ID, payload.optString("projectId", "taku.genui"))
             putExtra(RenderActivity.EXTRA_PROJECT_REVISION, payload.optLong("projectRevision", 1L))
+            putExtra(RenderActivity.EXTRA_BUILD_ID, payload.optString("buildId"))
             putExtra(RenderActivity.EXTRA_SURFACE, payload.optString("surface", "dedicated"))
             payload.optJSONObject("params")?.let { putExtra(RenderActivity.EXTRA_PARAMS_JSON, it.toString()) }
             payload.optJSONObject("grantedCapabilities")?.let { putExtra(RenderActivity.EXTRA_GRANTS_JSON, it.toString()) }
@@ -143,6 +149,14 @@ class RenderHostProvider : ContentProvider() {
         if (ref.isEmpty()) return err("INVALID_ARGUMENT", "presentationRef is required")
         val closed = RenderSessionRegistry.close(ref)
         return ok(JSONObject().put("closed", closed).put("presentationRef", ref))
+    }
+
+    private fun handleRestart(ctx: Context, payload: JSONObject): String {
+        val instanceId = payload.optString("instanceId")
+        val mountId = payload.optString("mountId")
+        if (instanceId.isEmpty() || mountId.isEmpty()) return err("INVALID_ARGUMENT", "instanceId and mountId are required")
+        val refusal = HostRestart.request(ctx, instanceId, mountId) ?: return ok(JSONObject().put("restarting", true))
+        return err(refusal, "The render host is not restarted")
     }
 
     private fun handleArtifactGet(ctx: Context, payload: JSONObject): String {

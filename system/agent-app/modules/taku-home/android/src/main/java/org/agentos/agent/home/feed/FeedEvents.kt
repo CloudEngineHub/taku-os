@@ -146,11 +146,20 @@ internal class FeedSelectionValues private constructor(private val encoded: Stri
   }
 }
 
+/** The publication of a card somebody acted on, by Home's name for it or its publisher's number; [ANY] when they name neither. */
+data class SeenCard(val publication: String? = null, val revision: Long? = null) {
+  fun isStill(card: FeedCard?) = (publication == null || card?.publication == publication) && (revision == null || card?.revision == revision)
+
+  companion object {
+    val ANY = SeenCard()
+  }
+}
+
 internal sealed interface FeedActionRequest {
   val cardId: String
-  /** [seenRevision]: the publication of the card the action was chosen on; null when the caller names none. */
+  /** [seen]: the publication of the card the action was chosen on. */
   data class Declared(
-    override val cardId: String, val actionId: String, val values: FeedSelectionValues, val seenRevision: Long? = null,
+    override val cardId: String, val actionId: String, val values: FeedSelectionValues, val seen: SeenCard = SeenCard.ANY,
   ) : FeedActionRequest
   data class AskAbout(override val cardId: String) : FeedActionRequest
 }

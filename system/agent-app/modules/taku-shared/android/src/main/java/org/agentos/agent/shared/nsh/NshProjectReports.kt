@@ -10,44 +10,42 @@ import org.json.JSONObject
  * presentation shows, about the [NshProject] it was asked to draw. Call off the main thread.
  */
 internal class NshProjectReports(private val resolver: ContentResolver) {
-  /**
-   * The bundle is outdated; Taku Assistant decides whether there is anything to compile. False when it
-   * did not take the request, as when its gateway is busy: it may be asked again.
-   */
-  fun outdated(project: NshProject): Boolean = ask("genui/projects/recompile", project) != null
-
-  /** The project has drawn, so it is what the next version of its presentation falls back to. */
-  fun mounted(project: NshProject) {
-    ask("genui/views/settle", project) { put("presentationRef", project.presentationRef).put("outcome", "mounted") }
+  /** Taku Assistant's word on a report. No [Reply] at all means it did not take the report, which has to be made again. */
+  sealed interface Reply {
+    class Taken(val result: JSONObject) : Reply
+    /** It will never take this report. */
+    class Rejected(val code: String) : Reply
   }
 
-  /** The project ended before it drew. The version its presentation goes back to, or null when it has none. */
-  fun failed(project: NshProject, code: String, message: String?): NshProject? =
-    ask("genui/views/settle", project) {
-      put("presentationRef", project.presentationRef).put("outcome", "failed").put("code", code).put("message", message.orEmpty().take(MAX_MESSAGE))
-    }?.optJSONObject("project")?.let(NshProject::parse)?.takeIf { it.artifactKey != project.artifactKey }
+  /**
+   * The bundle is outdated, or [missing] from the render host; Taku Assistant decides whether there is
+   * anything to compile. False when it did not take the request, as when its gateway is busy.
+   */
+  fun outdated(project: NshProject, missing: Boolean): Boolean {
+    val input = JSONObject().put("projectId", project.projectId).put("projectRevision", project.projectRevision).put("artifactKey", project.artifactKey)
+    if (missing) input.put("missing", true)
+    return ask("genui/projects/recompile", input) is Reply.Taken
+  }
 
-  private fun ask(method: String, project: NshProject, details: JSONObject.() -> Unit = {}): JSONObject? {
-    val input = JSONObject()
-      .put("projectId", project.projectId)
-      .put("projectRevision", project.projectRevision)
-      .put("artifactKey", project.artifactKey)
-      .apply(details)
+  fun settle(receipt: JSONObject): Reply? = ask("genui/views/settle", receipt)
+
+  private fun ask(method: String, input: JSONObject): Reply? {
+    val project = input.optString("projectId")
     return try {
-      val answer = resolver.call(AGENT_GATEWAY, method, input.toString(), null)?.getString("result")
-      val envelope = JSONObject(answer ?: "{}")
-      if (envelope.optBoolean("ok", false)) return envelope.optJSONObject("result") ?: JSONObject()
-      Log.w(TAG, "$method of ${project.projectId} was not taken: ${envelope.optString("code", "GATEWAY_UNAVAILABLE")}")
-      null
+      val envelope = JSONObject(resolver.call(AGENT_GATEWAY, method, input.toString(), null)?.getString("result") ?: "{}")
+      if (envelope.optBoolean("ok", false)) return Reply.Taken(envelope.optJSONObject("result") ?: JSONObject())
+      val code = envelope.optString("code", "GATEWAY_UNAVAILABLE")
+      Log.w(TAG, "$method of $project was not taken: $code")
+      if (code in FINAL) Reply.Rejected(code) else null
     } catch (failure: Exception) {
-      Log.w(TAG, "$method of ${project.projectId} was not taken", failure)
+      Log.w(TAG, "$method of $project was not taken", failure)
       null
     }
   }
 
   private companion object {
     const val TAG = "NshProjectReports"
-    const val MAX_MESSAGE = 1_000
+    val FINAL = setOf("INVALID_ARGUMENT", "PERMISSION_DENIED")
     val AGENT_GATEWAY: Uri = Uri.parse("content://org.agentos.assistant.agent-gateway")
   }
 }

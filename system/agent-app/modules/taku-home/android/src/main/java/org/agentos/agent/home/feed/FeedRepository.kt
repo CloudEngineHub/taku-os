@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.agentos.agent.home.assistant.AgentGateway
+import org.agentos.agent.shared.nsh.NshProject
+import org.agentos.agent.shared.nsh.NshReceipts
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -55,8 +57,8 @@ data class LeaveRequest(val cardId: String, val origin: FeedOrigin)
 class FeedRepository internal constructor(
   context: Context,
   private val sources: List<FeedSource>,
-  readInvitations: (suspend () -> JSONObject)? = null,
   composeBody: (JSONObject) -> JSONObject = { AgentGateway(context.applicationContext.contentResolver).call("genui/cards/compose", it) },
+  readInvitations: (suspend () -> JSONObject)? = null,
 ) {
   private val lock = Object()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -90,10 +92,14 @@ class FeedRepository internal constructor(
 
   private val memory = MemoryFeed(context, ::replaceInvitations, readInvitations)
 
-  private class Body(val design: FeedDesign, val project: JSONObject)
-  /** Memory sends invitations again at every refresh and Home stores none; their bodies last as long as this process. */
-  private val invitationBodies = HashMap<String, Body>()
-  private val composer = FeedComposer(scope, ::withoutBody, composeBody, ::attachBody)
+  /**
+   * Memory sends invitations again at every refresh and Home stores none. What was sent before under an ID,
+   * and as which publication, lasts as long as this process, and so does the body it was given.
+   */
+  private class Invitation(val content: String, val shown: FeedCard)
+  private val invitations = HashMap<String, Invitation>()
+  private val receipts = NshReceipts.get(context)
+  private val composer = FeedComposer(scope, ::withoutBody, { memory.permitsDesign(it) }, composeBody, ::attachBody)
 
   init {
     try {
@@ -116,11 +122,14 @@ class FeedRepository internal constructor(
     publish()
     memory.start()
     composer.start()
+    receipts.observe(::onReceipt)
+    resumeAdoptions()
   }
 
   fun onHomeResume() {
     memory.invalidate()
     composer.retryNow()
+    receipts.flush()
   }
 
   // ---- Bodies the Agent designs -------------------------------------------------------
@@ -131,50 +140,88 @@ class FeedRepository internal constructor(
       .sortedByDescending { it.rank }
   }
 
-  /** [project] was designed for [asked]; the card may have left or been published for another design since. */
-  private fun attachBody(asked: FeedCard, project: JSONObject) {
+  /**
+   * Taku Assistant compiled a body for [asked]. It goes on the card only if that is still the very same
+   * publication; the card may have left or been published again since, and what replaced it asks for itself.
+   */
+  private fun attachBody(asked: FeedCard, answer: JSONObject) {
+    val project = answer.getJSONObject("project").put("accountGeneration", answer.getLong("accountGeneration"))
     synchronized(lock) {
       val card = published[asked.id] ?: loaded[asked.id] ?: return
-      val design = FeedDesign.of(card)
-      if (design == null || design != FeedDesign.of(asked) || card.body != null) return
-      replaceBody(card, project, design)
+      if (card.publication != asked.publication || answer.optString("publication") != card.publication || card.body != null) return
+      if (FeedDesign.of(card)?.fits(project) != true) return
+      replaceBody(card, project)?.let(::adopt)
     }
     publish()
   }
 
-  /**
-   * The body [refusedKey] of [cardId] cannot be shown. The card names [stable], the version before it,
-   * from now on; a body the Agent designed is dropped otherwise, for the next design.
-   */
-  fun refuseBody(cardId: String, refusedKey: String, stable: JSONObject?) {
-    scope.launch {
-      synchronized(lock) {
-        val card = published[cardId] ?: loaded[cardId] ?: return@launch
-        val design = FeedDesign.of(card)
-        if (card.artifactKey != refusedKey || (stable == null && design == null)) return@launch
-        replaceBody(card, stable, design)
-      }
-      if (stable == null) composer.refused(cardId)
-      publish()
-    }
-  }
-
   // Under lock.
-  private fun replaceBody(card: FeedCard, project: JSONObject?, design: FeedDesign?) {
+  private fun replaceBody(card: FeedCard, project: JSONObject?): FeedCard? {
     val next = card.withBody(project)
-    if (card.id in published) {
-      store.replaceBody(next)
-      published[card.id] = next
-    } else {
+    val durable = card.id in published
+    store.replaceBody(next, durable)
+    if (durable) published[card.id] = next else {
       loaded[card.id] = next
-      if (project != null && design != null) invitationBodies[card.id] = Body(design, project) else invitationBodies.remove(card.id)
+      invitations[card.id]?.let { invitations[card.id] = Invitation(it.content, next) }
     }
     revision++
+    return next.takeIf { it.body != null }
   }
 
-  /** A card published again without a body keeps the one that was designed for the same purpose and data. */
-  private fun FeedCard.keepingBody(design: FeedDesign?, project: JSONObject?): FeedCard =
-    if (body == null && project != null && design != null && design == FeedDesign.of(this)) withBody(project) else this
+  /** Tells Taku Assistant that [card] shows its designed body. The store has noted that this is still to be answered. */
+  private fun adopt(card: FeedCard) {
+    val body = card.body ?: return
+    if (FeedDesign.of(card) != null) adopt(JSONObject(body.toString()).put("publication", card.publication))
+  }
+
+  private fun adopt(body: JSONObject) {
+    NshProject.parse(body)?.let { receipts.send(NshReceipts.Event.ADOPTED, it, accountGeneration = body.optLong("accountGeneration")) }
+  }
+
+  /** Bodies that were put on their cards by an earlier process, which may have ended before it could say so. */
+  private fun resumeAdoptions() {
+    for ((cardId, body) in store.adoptions()) {
+      val card = synchronized(lock) { published[cardId] }
+      val publication = body.optString("publication")
+      if (card != null && card.publication == publication && card.body?.optString("buildId") == body.optString("buildId")) adopt(body)
+      else store.forgetAdoption(cardId, body.optString("buildId"), publication)
+    }
+  }
+
+  /** On the receipts' thread, and again if this process ends right after. */
+  private fun onReceipt(event: NshReceipts.Event, project: NshProject, answer: NshReceipts.Answer) {
+    val cardId = project.presentationRef.takeIf { it.startsWith(REF_PREFIX) }?.removePrefix(REF_PREFIX) ?: return
+    when (event) {
+      NshReceipts.Event.ADOPTED -> {
+        store.forgetAdoption(cardId, project.buildId, project.publication)
+        // Another account signed in, or the build is gone: the card is asked for again.
+        if (!answer.applied) takeBack(cardId, project, null)
+      }
+      NshReceipts.Event.REFUSED -> takeBack(cardId, project, answer.stable)
+      NshReceipts.Event.DRAWN -> Unit
+    }
+  }
+
+  /**
+   * [ended] is not shown on [cardId] any more: [stable] takes its place where it was made for the same
+   * design, and otherwise the summary does until the next design. A body its publisher brought itself stays
+   * named by the card; the ledger of mounts keeps it from being mounted again.
+   */
+  private fun takeBack(cardId: String, ended: NshProject, stable: NshProject?) {
+    synchronized(lock) {
+      val card = published[cardId] ?: loaded[cardId] ?: return
+      val body = card.body ?: return
+      if (card.publication.orEmpty() != ended.publication || body.optString("buildId") != ended.buildId) return
+      val design = FeedDesign.of(card) ?: return
+      val earlier = stable?.takeIf { it.design == design.fingerprint }?.let {
+        JSONObject().put("presentationRef", it.presentationRef).put("projectId", it.projectId).put("projectRevision", it.projectRevision)
+          .put("artifactKey", it.artifactKey).put("buildId", it.buildId).put("design", it.design).put("accountGeneration", body.optLong("accountGeneration"))
+      }
+      replaceBody(card, earlier)
+    }
+    composer.takenBack(cardId)
+    publish()
+  }
 
   private fun replaceInvitations(request: Long, cards: List<FeedCard>, retained: Set<String>?, pending: Boolean) {
     synchronized(lock) {
@@ -185,8 +232,8 @@ class FeedRepository internal constructor(
       if (retained != null) knownInvitations.retainAll(retained)
       knownInvitations.addAll(cards.map { it.id })
       previous.forEach { loaded.remove(it) }
-      if (retained != null) invitationBodies.keys.retainAll(retained)
-      cards.forEach { card -> loaded[card.id] = invitationBodies[card.id].let { card.keepingBody(it?.design, it?.project) } }
+      if (retained != null) invitations.keys.retainAll(retained)
+      cards.forEach { card -> loaded[card.id] = invitation(card) }
       val ids = cards.map { it.id }
       for (id in previous) if (id !in ids) {
         leaving.remove(id)
@@ -199,6 +246,20 @@ class FeedRepository internal constructor(
       if (!pending) lock.notifyAll()
     }
     composer.wake()
+  }
+
+  // Under lock. The same content is the same publication; anything else is another one, with a name of its own.
+  private fun invitation(card: FeedCard): FeedCard {
+    val content = card.json.toString()
+    val earlier = invitations[card.id]
+    if (earlier?.content == content) return earlier.shown
+    val shown = card.withPublication(store.nextInvitationPublication()).withFittingBody(earlier?.shown?.body)
+    invitations[card.id] = Invitation(content, shown)
+    if (shown.body != null) {
+      store.replaceBody(shown, durable = false)
+      adopt(shown)
+    }
+    return shown
   }
 
   // Called under lock. A later refresh owns cleanup. An intervening pin or
@@ -274,11 +335,11 @@ class FeedRepository internal constructor(
       .put("eventCursor", FeedCursor(store.epoch, eventHead).toString())
   }
 
-  /** Every card the Feed holds, removed ones included, and the compiled bundles they name: none of these may be deleted. */
+  /** Every card the Feed holds, removed ones included, and the projects they name: none of these may be deleted. */
   fun projects(): JSONObject = synchronized(lock) {
     val held = published.values + loaded.values
     JSONObject().put("cardIds", JSONArray(held.map { it.id }.distinct()))
-      .put("artifactKeys", JSONArray(held.mapNotNull { it.artifactKey }.distinct()))
+      .put("projects", JSONArray(held.mapNotNull { it.body }.map { body -> JSONObject(body, arrayOf("projectId", "projectRevision", "artifactKey", "buildId")) }))
   }
 
   private fun summary(card: FeedCard) = JSONObject()
@@ -363,14 +424,14 @@ class FeedRepository internal constructor(
 
   /**
    * Removes a card. If the shell is showing it, the card leaves with the dust animation first.
-   * [seenRevision]: remove only this publication of it.
+   * [seen]: remove only this publication of it.
    */
-  fun remove(id: String, origin: FeedOrigin, seenRevision: Long? = null): JSONObject {
+  fun remove(id: String, origin: FeedOrigin, seen: SeenCard = SeenCard.ANY): JSONObject {
     val wasVisible: Boolean
     synchronized(lock) {
       if (id in preferences.removed) return JSONObject().put("id", id).put("removed", true).put("changed", false)
       if (published[id] == null && loaded[id] == null && id !in knownInvitations) notFound(id)
-      requireSeen(published[id] ?: loaded[id], seenRevision)
+      requireSeen(published[id] ?: loaded[id], seen)
       wasVisible = computeState().cards.any { it.id == id }
       val next = preferences.removing(id)
       commit(FeedEvent.mutation(origin, FeedOperation.REMOVE, id).revisionOf(published[id] ?: loaded[id]), next)
@@ -466,21 +527,23 @@ class FeedRepository internal constructor(
     val card: FeedCard
     val replaced: Boolean
     synchronized(lock) {
-      card = published[parsed.id].let { parsed.keepingBody(it?.let(FeedDesign::of), it?.body) }
-      if (loaded.containsKey(card.id)) throw FeedException("ID_CONFLICT", "${card.id} belongs to source ${loaded[card.id]?.sourceId}")
-      replaced = card.id in published
-      val next = preferences.publishing(card, published[card.id], unlessRemovedSince)
-      commit(FeedEvent.mutation(origin, FeedOperation.PUBLISH, card.id), next, FeedCardWrite.Put(card))
+      val next = parsed.withFittingBody(published[parsed.id]?.body)
+      if (loaded.containsKey(next.id)) throw FeedException("ID_CONFLICT", "${next.id} belongs to source ${loaded[next.id]?.sourceId}")
+      replaced = next.id in published
+      val placement = preferences.publishing(next, published[next.id], unlessRemovedSince)
+      card = next.withPublication(commit(FeedEvent.mutation(origin, FeedOperation.PUBLISH, next.id), placement, FeedCardWrite.Put(next)).toString())
       published[card.id] = card
+      adopt(card)
       leaving.remove(card.id)
       revision++
     }
     publish()
-    return JSONObject().put("id", card.id).put("replaced", replaced)
+    return JSONObject().put("id", card.id).put("replaced", replaced).put("publication", card.publication)
   }
 
   fun publishGeneratedCard(cardJson: JSONObject, id: String, origin: FeedOrigin): JSONObject {
     val candidate = FeedCard.parse(cardJson, forcedSource = "agent")
+    val publication: String
     synchronized(lock) {
       if (loading || !preferences.defaultsApplied || error != null) throw FeedException("FEED_UNAVAILABLE", "Feed sources are not ready")
       if (id in loaded || id in published || id in preferences.removed) throw FeedException("ID_CONFLICT", "Generated card identity is already in use")
@@ -491,12 +554,12 @@ class FeedRepository internal constructor(
       if (!rank.isFinite()) throw FeedException("RANK_EXHAUSTED", "No finite insertion rank is available")
       candidate.json.put("id", id).put("rank", rank).put("createdAt", now).put("pinned", false)
       val card = candidate.copy(id = id, rank = rank, createdAt = now, pinnedByDefault = false)
-      commit(FeedEvent.mutation(origin, FeedOperation.GENERATE, id), cards = FeedCardWrite.Put(card))
-      published[id] = card
+      publication = commit(FeedEvent.mutation(origin, FeedOperation.GENERATE, id), cards = FeedCardWrite.Put(card)).toString()
+      published[id] = card.withPublication(publication)
       revision++
     }
     publish()
-    return JSONObject().put("id", id).put("replaced", false)
+    return JSONObject().put("id", id).put("replaced", false).put("publication", publication)
   }
 
   fun retract(id: String, origin: FeedOrigin): JSONObject {
@@ -568,7 +631,7 @@ class FeedRepository internal constructor(
     val values: FeedSelectionValues
     when (request) {
       is FeedActionRequest.Declared -> {
-        requireSeen(card, request.seenRevision)
+        requireSeen(card, request.seen)
         action = card.actions[request.actionId]
           ?: throw FeedException("UNKNOWN_ACTION", "card ${card.id} has no action ${request.actionId}; known: ${card.actions.keys}")
         values = request.values
@@ -588,8 +651,8 @@ class FeedRepository internal constructor(
   }
 
   /** What the user chose on one publication of a card must not happen to the one that replaced it. */
-  private fun requireSeen(card: FeedCard?, seenRevision: Long?) {
-    if (seenRevision != null && card?.revision != seenRevision) throw FeedException("CARD_CHANGED", "The card was published again")
+  private fun requireSeen(card: FeedCard?, seen: SeenCard) {
+    if (!seen.isStill(card)) throw FeedException("CARD_CHANGED", "The card was published again")
   }
 
   private fun requireDiningShare(card: FeedCard): Intent.ShareText {
@@ -732,6 +795,7 @@ class FeedRepository internal constructor(
 
   companion object {
     private const val TAG = "TakuHomeFeed"
+    private const val REF_PREFIX = "feed:"
     /** Bound chained pages with no visible cards. */
     const val MAX_EMPTY_PAGES = 8
     private const val LEAVE_TIMEOUT_MS = 2_000L

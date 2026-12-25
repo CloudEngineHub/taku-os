@@ -25,7 +25,11 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.InputTransferToken
 import org.agentos.genui.CardGround
+import org.agentos.genui.InlineRenderContract.ARTIFACT_NOT_FOUND
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
+import org.agentos.genui.InlineRenderContract.CAPABILITY_VERSION
+import org.agentos.genui.InlineRenderContract.KEY_CAPABILITY_VERSION
+import org.agentos.genui.InlineRenderContract.MOUNT_FAILED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
 import org.agentos.genui.InlineRenderContract.MSG_GROUND
@@ -53,16 +57,17 @@ import kotlin.math.ceil
  * [SurfaceView]. [show] is idempotent, so a recycled view may call it on every update; [clear] ends
  * the session and leaves the view ready for another project.
  *
- * A project that ends before its first frame never replaces one that worked: the view reports it to
- * Taku Assistant and shows the version it is given back, if there is one.
+ * A project that ends before its first frame never replaces one that worked: [NshMountLedger] decides
+ * when the project itself is to blame, [NshReceipts] tells Taku Assistant, and the view shows the version
+ * it is given back, if there is one.
  */
 class NshGenUiHostView(context: Context) : FrameLayout(context) {
   interface Listener {
     /** The project has drawn. Until then, and after [onFailed], the space is the owner's to fill. */
     fun onMounted(presentationRef: String, mountId: String)
     fun onFailed(presentationRef: String, code: String, message: String?)
-    /** Nothing is shown for now: after an update the project is being compiled again, and is mounted then. */
-    fun onRecompiling(presentationRef: String)
+    /** Nothing is shown for now, and the project is mounted later: it is compiled again, or ended after it had drawn. */
+    fun onWaiting(presentationRef: String)
     /** The project ended with [code] before it drew, and the view shows [project], the last version that did, in its place. */
     fun onRolledBack(code: String, project: NshProject) = Unit
     /** The project's natural height at the current width. */
@@ -112,12 +117,17 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private var mountCount = 0L
   private var attempts = Attempts()
   private val reports = NshProjectReports(context.applicationContext.contentResolver)
+  private val receipts = NshReceipts.get(context)
+  private val ledger = NshMountLedger.get(context)
+  private val renderHost = NshRenderHost(context.applicationContext.contentResolver)
+  /** The process bound now, once it has said so. */
+  @Volatile private var hostInstance: String? = null
   private var retryRunnable: Runnable? = null
   private var rollback: Rollback? = null
-  /** How often the render host went away under the shown project before it drew. */
-  private var hostLosses = 0
-  /** The shown project never drew; only another one is mounted from here on. */
+  /** The shown project will not be mounted again; only another one is. */
   private var refused = false
+  /** The render host does not answer and is being asked to restart; a mount sent now would be lost with it. */
+  private var restarting = false
   private val firstFrameDeadline = Runnable(::onFirstFrameDeadline)
 
   private val surfaceView = SurfaceView(context).apply {
@@ -136,6 +146,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private val connection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
       serviceMessenger = Messenger(service)
+      restarting = false
+      hostInstance = null
+      worker.execute { hostInstance = renderHost.instance() }
       attempts = Attempts()
       maybeMount(force = true)
     }
@@ -189,7 +202,6 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (previous == null || previous.mountKey != next.mountKey) {
       endSession()
       attempts = Attempts()
-      hostLosses = 0
       refused = false
       shown = next
       placeSurface(onTop = next.surface == NshSurface.PANELS)
@@ -227,6 +239,12 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (visibility == View.VISIBLE && isAttachedToWindow && mount == null) maybeMount(force = true)
   }
 
+  /** A view that was hidden gave its mount up; see [onFirstFrameDeadline]. */
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    if (isVisible && isAttachedToWindow && mount == null) maybeMount(force = true)
+  }
+
   override fun onDetachedFromWindow() {
     endSession()
     unbind()
@@ -249,11 +267,11 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
         val heightPx = data.getInt("heightPx", 0)
         if (heightPx > 0) listener?.onContentHeight(ref, ceil(heightPx / resources.displayMetrics.density.coerceAtLeast(1f)).toInt())
       }
-      MSG_FIRST_FRAME -> onFirstFrame(current)
+      MSG_FIRST_FRAME -> if (data.capability >= CAPABILITY_VERSION) onFirstFrame(current)
       MSG_MOUNT_ERROR -> {
         val code = data.getString("code", "RUNTIME_ERROR")
         val message = data.getString("message", "NSH runtime error")
-        if (current.drawn) listener?.onFailed(ref, code, message) else refuse(code, message)
+        settleFailure(current, ledger::refused, code, message)
       }
       MSG_MOUNT_REPLY -> onMountReply(current, data)
     }
@@ -261,24 +279,34 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   private fun onMountReply(current: Mount, data: Bundle) {
     val ref = current.identity.presentationRef
+    val project = shown?.project ?: return
     if (!data.getBoolean("ok", false)) {
-      mount = null
       val code = data.getString("code", MOUNT_FAILED)
-      if (code == ARTIFACT_OUTDATED) {
-        requestRecompilation()
+      val message = data.getString("message", "Unable to mount NSH view")
+      if (code == MOUNT_FAILED) return settleFailure(current, ledger::refused, code, message)
+      letGo(current)
+      if (code == ARTIFACT_OUTDATED || code == ARTIFACT_NOT_FOUND) {
+        requestRecompilation(missing = code == ARTIFACT_NOT_FOUND)
         // The card is only late: it is mounted once it is compiled again.
         if (scheduleMountRetry(delayMs = RECOMPILE_CHECK_MS)) {
-          listener?.onRecompiling(ref)
+          listener?.onWaiting(ref)
           return
         }
       }
-      val message = data.getString("message", "Unable to mount NSH view")
-      if (code == MOUNT_FAILED) refuse(code, message) else listener?.onFailed(ref, code, message)
+      listener?.onFailed(ref, code, message)
+      return
+    }
+    if (data.capability < CAPABILITY_VERSION) {
+      // Its first frame proves nothing, so nothing could be said for or against the project.
+      data.surfacePackage()?.release()
+      endSession()
+      refused = true
+      listener?.onFailed(ref, "RENDER_HOST_OUTDATED", null)
       return
     }
     val pkg = data.surfacePackage()
     if (pkg == null) {
-      mount = null
+      letGo(current)
       scheduleMountRetry(delayMs = 150L)
       listener?.onFailed(ref, "NO_SURFACE_PACKAGE", null)
       return
@@ -287,56 +315,92 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (Build.VERSION.SDK_INT >= 35) current.inputToken = pkg.inputTransferToken
     surfaceView.setChildSurfacePackage(pkg)
     current.attached = true
-    mainHandler.removeCallbacks(firstFrameDeadline)
-    mainHandler.postDelayed(firstFrameDeadline, FIRST_FRAME_MS)
+    ledger.attached(project, current.identity.key)
   }
 
   private fun onFirstFrame(current: Mount) {
     if (current.drawn) return
     current.drawn = true
-    hostLosses = 0
     mainHandler.removeCallbacks(firstFrameDeadline)
     shown?.project?.let { project ->
-      remember(project)
-      worker.execute { reports.mounted(project) }
+      ledger.drawn(project, current.identity.key)
+      receipts.send(NshReceipts.Event.DRAWN, project)
     }
     listener?.onMounted(current.identity.presentationRef, current.identity.key)
   }
 
+  /** Counted from when the mount was asked for, so a render host that never answers is noticed too. */
   private fun onFirstFrameDeadline() {
-    val current = mount?.takeIf { it.attached && !it.drawn } ?: return
-    // A view nobody sees need not draw, which says nothing about the project. A hidden window has no surface.
-    if (isShown) refuse("FIRST_FRAME_TIMEOUT", "${current.identity.presentationRef} did not draw in $FIRST_FRAME_MS ms")
-    else mainHandler.postDelayed(firstFrameDeadline, FIRST_FRAME_MS)
+    val current = mount?.takeIf { !it.drawn } ?: return
+    // A view nobody sees need not draw, which says nothing about the project. Others may be waiting for it to end.
+    if (!isShown) return endSession()
+    val unanswered = !current.attached
+    settleFailure(current, ledger::failed, "FIRST_FRAME_TIMEOUT", "${current.identity.presentationRef} did not draw in $FIRST_FRAME_MS ms")
+    if (unanswered) restartHost(current)
+  }
+
+  private fun restartHost(unanswered: Mount) {
+    val instance = hostInstance ?: return
+    restarting = true
+    cancelMountRetry()
+    worker.execute {
+      val ends = renderHost.restart(instance, unanswered.identity.key)
+      mainHandler.post {
+        // The connection's end brings the next mount, unless the host stays after all.
+        if (ends) ledger.hostRestarting()
+        mainHandler.postDelayed({
+          if (restarting) {
+            restarting = false
+            if (mount == null) scheduleMountRetry(REMOUNT_MS)
+          }
+        }, if (ends) RESTART_MS else 0L)
+      }
+    }
+  }
+
+  /** [current] ended with [code]; [judge] accounts for it and says what becomes of the project. */
+  private fun settleFailure(current: Mount, judge: (NshProject, String) -> NshMountLedger.Verdict, code: String, message: String) {
+    val project = shown?.project ?: return
+    val verdict = if (current.drawn) ledger.rested(project) else judge(project, current.identity.key)
+    endSession()
+    when (verdict) {
+      NshMountLedger.Verdict.REFUSED -> refuse(code, message)
+      NshMountLedger.Verdict.REST -> {
+        listener?.onWaiting(project.presentationRef)
+        scheduleMountRetry(REMOUNT_MS)
+      }
+      NshMountLedger.Verdict.AGAIN, NshMountLedger.Verdict.KNOWN -> scheduleMountRetry(REMOUNT_MS)
+    }
   }
 
   /** The shown project ended before it drew: the version before it takes its place, or its owner is told. */
   private fun refuse(code: String, message: String) {
     val ended = shown ?: return
-    endSession()
     refused = true
-    worker.execute {
-      val stable = reports.failed(ended.project, code, message)
+    receipts.send(NshReceipts.Event.REFUSED, ended.project, code, message) { answer ->
       mainHandler.post {
         val current = shown?.takeIf { it.mountKey == ended.mountKey } ?: return@post
-        if (stable == null) {
+        val stable = answer?.stable
+        if (stable != null) {
+          rollback = Rollback(ended.project, stable)
+          display(current.copy(project = stable))
+          listener?.onRolledBack(code, stable)
+        } else {
           listener?.onFailed(ended.project.presentationRef, code, message)
-          return@post
         }
-        rollback = Rollback(ended.project, stable)
-        display(current.copy(project = stable))
-        listener?.onRolledBack(code, stable)
       }
     }
   }
 
   /** Once for these [attempts], unless Taku Assistant did not take it: then the next answer asks again. */
-  private fun requestRecompilation() {
+  private fun requestRecompilation(missing: Boolean) {
     val project = shown?.project ?: return
     val requested = attempts.recompilationRequested
     if (!requested.compareAndSet(false, true)) return
-    worker.execute { if (!reports.outdated(project)) requested.set(false) }
+    worker.execute { if (!reports.outdated(project, missing)) requested.set(false) }
   }
+
+  private val Bundle.capability get() = getInt(KEY_CAPABILITY_VERSION, 1)
 
   private val Bundle.actionRequestId get() = getString("actionRequestId").orEmpty()
 
@@ -412,16 +476,13 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (bound) runCatching { context.applicationContext.unbindService(connection) }
     bound = false
     serviceMessenger = null
+    restarting = false
   }
 
   private fun onConnectionLost(retryDelayMs: Long) {
-    val project = shown?.project
-    val undrawn = mount?.takeIf { it.attached && !it.drawn } != null && project != null && !hasDrawn(project)
     unbind()
-    mount = null
-    // One loss may be another card's doing, or an update of the render host; the same end twice is this project's.
-    if (undrawn && ++hostLosses >= MAX_HOST_LOSSES) refuse("RENDER_HOST_CRASHED", "The render host ended $hostLosses times before the project drew")
-    else scheduleMountRetry(retryDelayMs)
+    val current = mount ?: return Unit.also { scheduleMountRetry(retryDelayMs) }
+    settleFailure(current, ledger::failed, "RENDER_HOST_CRASHED", "The render host ended before ${current.identity.presentationRef} drew")
   }
 
   private fun cancelMountRetry() {
@@ -445,7 +506,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   private fun maybeMount(force: Boolean) {
     val target = shown ?: return
-    if (!surfaceReady || refused) return
+    if (!surfaceReady || refused || restarting) return
+    if (ledger.refused(target.project)) return refuse("PROJECT_REFUSED", "This build did not draw before")
     if (serviceMessenger == null) {
       ensureBound()
       if (bound) scheduleMountRetry(delayMs = 80L)
@@ -460,10 +522,18 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       scheduleMountRetry(delayMs = 60L)
       return
     }
-    if (!force && mount != null) return
+    if (mount != null) {
+      if (!force) return
+      endSession()
+    }
+    val rest = ledger.rest(target.project)
+    if (rest > 0 || !ledger.admits(target.project)) return awaitTurn(rest.coerceAtLeast(TURN_CHECK_MS))
     cancelMountRetry()
     val identity = MountIdentity(target.project.presentationRef, instanceId, ++mountCount)
-    mount = Mount(identity)
+    val next = Mount(identity)
+    mount = next
+    ledger.sent(target.project, identity.key)
+    mainHandler.postDelayed(firstFrameDeadline, FIRST_FRAME_MS)
     val sent = send(MSG_MOUNT) {
       identity.writeTo(this)
       target.ground.writeTo(this)
@@ -475,11 +545,27 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       putInt("height", height)
       putString("projectId", target.project.projectId)
       putLong("projectRevision", target.project.projectRevision)
+      putString("buildId", target.project.buildId)
       putString("surface", target.surface.wire)
       putString("paramsJson", target.project.paramsJson)
       putString("grantsJson", target.grantsJson)
     }
-    if (!sent) onConnectionLost(retryDelayMs = 150L)
+    if (sent) return
+    // The render host was gone before it was asked, which is not this project's doing.
+    letGo(next)
+    unbind()
+    scheduleMountRetry(delayMs = 150L)
+  }
+
+  /** The project may not be mounted yet, for its own rest or another card's turn. This is no failed attempt. */
+  private fun awaitTurn(delayMs: Long) {
+    cancelMountRetry()
+    val task = Runnable {
+      retryRunnable = null
+      maybeMount(force = true)
+    }
+    retryRunnable = task
+    mainHandler.postDelayed(task, delayMs)
   }
 
   private fun sendRelayout(width: Int, height: Int) = sendToSession(MSG_RELAYOUT) {
@@ -495,8 +581,14 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** Tells the render host to drop this view's session; the service and the project stay. */
   private fun endSession() {
     cancelMountRetry()
-    mainHandler.removeCallbacks(firstFrameDeadline)
     sendToSession(MSG_RELEASE) {}
+    mount?.let(::letGo)
+  }
+
+  /** [current] is over without a word on the project. */
+  private fun letGo(current: Mount) {
+    mainHandler.removeCallbacks(firstFrameDeadline)
+    shown?.let { ledger.released(it.project, current.identity.key) }
     mount = null
   }
 
@@ -527,20 +619,11 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val worker = Executors.newCachedThreadPool()
     const val TAG = "NshGenUiHostView"
     const val HOST_PACKAGE = "org.agentos.nshgenui"
-    const val MOUNT_FAILED = "MOUNT_FAILED"
     const val MAX_MOUNT_RETRIES = 15
-    const val MAX_HOST_LOSSES = 2
     const val FIRST_FRAME_MS = 8_000L
     const val RECOMPILE_CHECK_MS = 2_000L
-    private const val MAX_REMEMBERED = 256
-
-    /** What has drawn in this process: the render host ending under it later is not its doing. */
-    private val drawn = object : LinkedHashMap<String, Unit>() {
-      override fun removeEldestEntry(eldest: Map.Entry<String, Unit>) = size > MAX_REMEMBERED
-    }
-
-    private val NshProject.drawnKey get() = "$presentationRef $projectId@$projectRevision $artifactKey"
-    fun hasDrawn(project: NshProject) = synchronized(drawn) { project.drawnKey in drawn }
-    fun remember(project: NshProject) = synchronized(drawn) { drawn[project.drawnKey] = Unit }
+    const val REMOUNT_MS = 200L
+    const val TURN_CHECK_MS = 500L
+    const val RESTART_MS = 5_000L
   }
 }

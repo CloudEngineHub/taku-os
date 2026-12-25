@@ -96,11 +96,14 @@ data class FeedCard(
 ) {
   fun expired(now: Long) = expiresAt != null && expiresAt <= now
 
-  /** The publication this is, for publishers that number them (automatic reminders). */
-  val revision: Long? get() = (json.opt("revision") as? Number)?.toLong()
+  /**
+   * Which publication this is. Home names every one of a card, whoever publishes it, and never uses a name
+   * twice; two of them are the same or not, and say nothing about their order.
+   */
+  val publication: String? get() = json.optString("publication").ifEmpty { null }
 
-  /** The compiled bundle the body is drawn from, if it has one. */
-  val artifactKey: String? get() = json.getJSONObject("ui").optJSONObject("project")?.optString("artifactKey")?.ifBlank { null }
+  /** The publisher's own number for this publication, where it has one (automatic reminders). */
+  val revision: Long? get() = (json.opt("revision") as? Number)?.toLong()
 
   /**
    * The publisher's own data on the card, which the body also receives: `ui.project.params.state`, or
@@ -121,6 +124,7 @@ data class FeedCard(
     private val ID = Regex("^[A-Za-z0-9._:-]{1,96}$")
     private val DINING_RESERVATION = Regex("dining\\.reservation\\.(?:[0-9a-f]{24}|[0-9a-f]{40})")
     private val SOURCES = setOf("sample", "agent", "recommendation", "system")
+    private const val SUMMARY_BODY = "summary"
     private const val MAX_BYTES = 256 * 1024
     private const val MAX_BRIEF = 1_000
     private val GENERATION_NUMBERS = arrayOf("rank", "createdAt", "expiresAt")
@@ -162,9 +166,14 @@ data class FeedCard(
           if (brief.isNullOrBlank() || brief.length > MAX_BRIEF) fail("INVALID_CARD", "ui.brief must be 1 to $MAX_BRIEF characters")
           if (ui.has("params") && ui.opt("params") !is JSONObject) fail("INVALID_CARD", "ui.params must be an object")
         }
+        if (ui.has("body") && (ui.opt("body") != SUMMARY_BODY || ui.has("brief") || ui.has("project"))) {
+          fail("INVALID_CARD", "ui.body can only be \"$SUMMARY_BODY\", in place of ui.brief and ui.project")
+        }
         val project = ui.optJSONObject("project")
         if (project == null) {
-          if (!ui.has("brief") || ui.has("project")) fail("INVALID_CARD", "ui.project, or a ui.brief to design one from, is required for $NSH_CATALOG")
+          if (ui.has("project") || !ui.has("brief") && !ui.has("body")) {
+            fail("INVALID_CARD", "ui.project, a ui.brief to design one from, or ui.body=\"$SUMMARY_BODY\" is required for $NSH_CATALOG")
+          }
         } else {
           if (project.optString("projectId").isBlank()) fail("INVALID_CARD", "ui.project.projectId is required")
           if (project.optLong("projectRevision", 0L) <= 0L) fail("INVALID_CARD", "ui.project.projectRevision must be >= 1")
@@ -186,6 +195,10 @@ data class FeedCard(
       // Only automatic reminders cards, which the system assistant publishes, may offer a reply.
       val connector = sourceId == "agent" && id.startsWith("rec.connector.")
       val actions = parseActions(actionJson, nativeDining, connector)
+      // Home draws these buttons itself, and only a full card has room for them. Ones stored before stay readable.
+      if (!allowLegacyRead && (ui.has("brief") || ui.has("body")) && actions.isNotEmpty() && (span != CardSpan.FULL || surface != CardSurface.CARD)) {
+        fail("INVALID_CARD", "a card with ui.brief or ui.body and actions must have layout.span=full and layout.surface=card")
+      }
       val pin = parsePin(raw.optJSONObject("pin") ?: fail("INVALID_CARD", "pin is required"), actions)
       val expires = if (raw.isNull("expiresAt") || !raw.has("expiresAt")) null else raw.getLong("expiresAt")
       return FeedCard(

@@ -88,6 +88,37 @@ class FeedCardBodyTest {
     assertTrue("$height", height!! > 40f)
   }
 
+  private fun designed(revision: Int = 1) = withActions("""{"catalog":"taku-nsh-1","brief":"A message.","params":{"say":"Hello"},
+    "project":{"projectId":"card-1","projectRevision":$revision,"artifactKey":"key","buildId":"bld-1"}}""")
+
+  /** The body cannot be trusted to have the buttons, so they are Home's, whatever becomes of it. */
+  @Test fun aDesignedBodyHasTheCardsButtonsBelowItInEveryState() {
+    show(designed())
+    val host = host()!!
+    assertEquals("while it loads", listOf("A note.", "Open the app", "Draft a reply"), texts().distinct())
+    assertNull("its script cannot act", host.actions)
+    val buttons = height!! - 280f
+    assertTrue("room for the buttons: $height", buttons > 20f)
+    host.listener!!.onMounted("feed:note", "mount")
+    host.listener!!.onContentHeight("feed:note", 200)
+    settle()
+    assertEquals("a body without any button", listOf("Open the app", "Draft a reply"), texts().distinct())
+    assertEquals(200f + buttons, height!!, 1f)
+    host.listener!!.onWaiting("feed:note")
+    settle()
+    assertEquals("while it rests", listOf("A note.", "Open the app", "Draft a reply"), texts().distinct())
+    host.listener!!.onFailed("feed:note", "RUNTIME_ERROR", "boom")
+    settle()
+    assertNull(host())
+    assertEquals("and without it", listOf("A note.", "Open the app", "Draft a reply"), texts().distinct())
+  }
+
+  @Test fun aCardThatWantsNoBodyIsItsSummaryAndActions() {
+    show(withActions("""{"catalog":"taku-nsh-1","body":"summary","params":{"state":{}}}"""))
+    assertNull(host())
+    assertEquals(listOf("A note.", "Open the app", "Draft a reply"), texts().distinct())
+  }
+
   /** What an earlier release drew with a template the render host no longer has. */
   @Test fun aCardOfARemovedTemplateSettlesOnItsSummaryAndActions() {
     show(withActions("""{"catalog":"taku-nsh-1","project":{"projectId":"taku.memory.message","projectRevision":1,"artifactKey":"taku-memory-message-v2","params":{}}}"""))

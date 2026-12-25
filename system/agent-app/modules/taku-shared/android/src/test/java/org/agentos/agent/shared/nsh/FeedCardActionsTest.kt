@@ -52,10 +52,10 @@ class FeedCardActionsTest {
   }
 
   @Test fun anActionNamesThePublicationItWasChosenOn() {
-    FeedCardActions(context, "note", 7L).run("open", "{}")
+    FeedCardActions(context, "note", "e:7").run("open", "{}")
     FeedCardActions(context, "note").run("open", "{}")
-    assertEquals(7L, feed.calls[0].second.getLong("revision"))
-    assertFalse("a card without a revision names none", feed.calls[1].second.has("revision"))
+    assertEquals("e:7", feed.calls[0].second.getString("publication"))
+    assertFalse("a caller that knows none names none", feed.calls[1].second.has("publication"))
   }
 
   @Test fun homesRefusalReachesTheCard() {

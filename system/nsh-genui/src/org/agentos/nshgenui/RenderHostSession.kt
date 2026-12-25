@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -34,13 +33,22 @@ internal class RenderHostSession(
     val projectId: String,
     val projectRevision: Long,
     val surface: String,
+    /** Which build of the project this is, where the caller says; Taku Assistant settles nothing without it. */
+    val buildId: String = "",
+    /** The color behind the card, which the project has not drawn. */
+    ground: Int = 0,
     val mountId: String = "mnt-${System.nanoTime()}",
     private val onActionRequest: ((JSONObject, NshHostReply) -> Unit)? = null,
 ) {
     val view: NshView = NshView(context)
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
-    private val firstFrameRendered = AtomicBoolean(false)
+    @Volatile private var firstFrameRendered = false
+    var ground: Int = ground
+        set(value) {
+            field = value
+            view.setBackgroundColor(value)
+        }
     @Volatile var firstFrameMs: Long = -1L
         private set
     @Volatile var mountOutcome: String = "mounting"
@@ -57,8 +65,13 @@ internal class RenderHostSession(
     @Volatile var onRuntimeError: ((String) -> Unit)? = null
     @Volatile var onFirstFrame: (() -> Unit)? = null
     private var lastReportedHeightPx = 0
+    private val firstFrame = FirstFrameWatch(view, main, { this.ground }, ::onDrawn)
     private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private val measureRunnable = Runnable { reportContentHeightIfChanged() }
+
+    init {
+        view.setBackgroundColor(ground)
+    }
 
     private val draftFile: File = run {
         val dir = File(context.filesDir, "genui-drafts")
@@ -174,29 +187,10 @@ internal class RenderHostSession(
             }
         }
 
-        // 6. Observe actual first drawn interactive frame.
-        view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                if (destroyed.get()) {
-                    view.viewTreeObserver.removeOnPreDrawListener(this)
-                    return true
-                }
-                if (view.width > 0 && view.height > 0 && firstFrameRendered.compareAndSet(false, true)) {
-                    view.viewTreeObserver.removeOnPreDrawListener(this)
-                    Choreographer.getInstance().postFrameCallback {
-                        if (!destroyed.get() && lastError == null) {
-                            firstFrameMs = SystemClock.elapsedRealtime() - loadStartElapsedMs
-                            mountOutcome = "mounted"
-                            onFirstFrame?.invoke()
-                            scheduleContentHeightReport()
-                        }
-                    }
-                }
-                return true
-            }
-        })
+        // 6. Watch for the first frame that has something of the project in it.
+        firstFrame.start()
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
-            if (!destroyed.get() && firstFrameRendered.get()) {
+            if (!destroyed.get() && firstFrameRendered) {
                 scheduleContentHeightReport()
             }
         }
@@ -210,6 +204,15 @@ internal class RenderHostSession(
             if (lastError == null) lastError = "NshView.loadBundleFile returned false"
         }
         return ok
+    }
+
+    private fun onDrawn() {
+        if (destroyed.get() || lastError != null) return
+        firstFrameRendered = true
+        firstFrameMs = SystemClock.elapsedRealtime() - loadStartElapsedMs
+        mountOutcome = "mounted"
+        onFirstFrame?.invoke()
+        scheduleContentHeightReport()
     }
 
     fun pushData(dataRevision: Long, data: JSONObject): Boolean {
@@ -265,9 +268,10 @@ internal class RenderHostSession(
         .put("projectId", projectId)
         .put("projectRevision", projectRevision)
         .put("artifactKey", artifactKey)
+        .put("buildId", buildId)
         .put("surface", surface)
         .put("mountOutcome", mountOutcome)
-        .put("visible", !destroyed.get() && view.isShown && firstFrameRendered.get())
+        .put("visible", !destroyed.get() && view.isShown && firstFrameRendered)
         .put("firstFrameMs", firstFrameMs)
         .put("stateRevision", stateRevision)
         .put("state", readableState.get())
@@ -358,6 +362,7 @@ internal class RenderHostSession(
     fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
         main.removeCallbacks(measureRunnable)
+        firstFrame.stop()
         layoutListener?.let { listener ->
             if (view.viewTreeObserver.isAlive) {
                 view.viewTreeObserver.removeOnGlobalLayoutListener(listener)

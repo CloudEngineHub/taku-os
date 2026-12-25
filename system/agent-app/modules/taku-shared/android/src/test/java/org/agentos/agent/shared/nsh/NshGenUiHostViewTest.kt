@@ -65,12 +65,31 @@ class RecordedGateway : ContentProvider() {
   val settled get() = calls.filter { it.method == "genui/views/settle" }
   /** The version a refused project is replaced with. */
   @Volatile var stable: String? = null
+  /** What a receipt is answered with; null for a gateway that does not answer. */
+  @Volatile var state: String? = "applied"
   @Volatile var answer: String? = """{"ok":true,"result":{"recompiling":true}}"""
   override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
     calls += Asked(method, JSONObject(arg!!), Looper.myLooper() == Looper.getMainLooper())
-    return Bundle().apply { putString("result", if (method.endsWith("settle")) """{"ok":true,"result":{"project":$stable}}""" else answer) }
+    return Bundle().apply { putString("result", if (method.endsWith("settle")) state?.let { """{"ok":true,"result":{"state":"$it","project":$stable}}""" } else answer) }
   }
   fun clear() = calls.clear()
+  override fun onCreate() = true
+  override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? = null
+  override fun getType(uri: Uri): String? = null
+  override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+  override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+  override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+}
+
+/** The render host's control provider. */
+class RecordedRenderHost : ContentProvider() {
+  val restarts = CopyOnWriteArrayList<JSONObject>()
+  @Volatile var restarting = false
+  override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+    if (method == "host/restart") restarts += JSONObject(arg!!)
+    val result = if (method == "host/instance") """{"instanceId":"host-1"}""" else """{"restarting":$restarting}"""
+    return Bundle().apply { putString("result", """{"ok":true,"result":$result}""") }
+  }
   override fun onCreate() = true
   override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? = null
   override fun getType(uri: Uri): String? = null
@@ -90,13 +109,14 @@ class NshGenUiHostViewTest {
     override fun handleMessage(msg: Message) { sent += Sent(msg.what, Bundle(msg.data), msg.replyTo) }
   })
   private val gateway = Robolectric.setupContentProvider(RecordedGateway::class.java, "org.agentos.assistant.agent-gateway")
+  private val renderHost = Robolectric.setupContentProvider(RecordedRenderHost::class.java, "org.agentos.nshgenui.host")
   private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-  private val host = NshGenUiHostView(activity)
+  private val host = run { NshReceipts.reset(); NshMountLedger.reset(); NshGenUiHostView(activity) }
   private val ran = mutableListOf<String>()
   private val events = mutableListOf<String>()
 
   private val ground = CardGround(dark = false, argb = 0xE6FFFFFF.toInt())
-  private val card = NshProject("feed:a", "key-1", "taku.sample", 1L, """{"n":1}""")
+  private val card = NshProject("feed:a", "key-1", "taku.sample", 1L, """{"n":1}""", buildId = "bld-1")
   private val mounts get() = sent.filter { it.what == MOUNT }
   private val releases get() = sent.filter { it.what == RELEASE }
 
@@ -123,13 +143,18 @@ class NshGenUiHostViewTest {
   /** The render service has mounted what the host asked for last. */
   private fun embed(surface: SurfacePackage = surfacePackage(), mount: Sent = mounts.last()) = reply(MOUNT_REPLY, mount) {
     putBoolean("ok", true)
+    putInt(InlineRenderContract.KEY_CAPABILITY_VERSION, InlineRenderContract.CAPABILITY_VERSION)
     putParcelable("surfacePackage", surface)
+  }
+
+  private fun firstFrame(mount: Sent = mounts.last()) = reply(InlineRenderContract.MSG_FIRST_FRAME, mount) {
+    putInt(InlineRenderContract.KEY_CAPABILITY_VERSION, InlineRenderContract.CAPABILITY_VERSION)
   }
 
   /** The mounted project has drawn as well. */
   private fun attach(surface: SurfacePackage = surfacePackage(), mount: Sent = mounts.last()) {
     embed(surface, mount)
-    reply(InlineRenderContract.MSG_FIRST_FRAME, mount)
+    firstFrame(mount)
   }
 
   private fun listen() {
@@ -138,7 +163,7 @@ class NshGenUiHostViewTest {
       override fun onMounted(presentationRef: String, mountId: String) { events += "mounted $presentationRef" }
       override fun onFailed(presentationRef: String, code: String, message: String?) { events += "failed $presentationRef $code" }
       override fun onRolledBack(code: String, project: NshProject) { events += "rolled back ${project.artifactKey}" }
-      override fun onRecompiling(presentationRef: String) { events += "recompiling $presentationRef" }
+      override fun onWaiting(presentationRef: String) { events += "waiting $presentationRef" }
       override fun onContentHeight(presentationRef: String, heightDp: Int) { events += "height $presentationRef $heightDp" }
     }
   }
@@ -165,8 +190,9 @@ class NshGenUiHostViewTest {
   }
 
   private fun activation(number: Long = 1) = UserActivation(number, SystemClock.uptimeMillis())
+  private val next = card.copy(presentationRef = "feed:b", artifactKey = "key-2", buildId = "bld-2")
   private fun showNext() {
-    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-2"), NshSurface.FEED, ground)
+    host.show(next, NshSurface.FEED, ground)
     settle()
   }
 
@@ -234,9 +260,7 @@ class NshGenUiHostViewTest {
     touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     val connection = shadowOf(activity.application).boundServiceConnections.single()
     connection.onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
-    settle()
-    settle()
-    settle()
+    pass(2)
     attach()
     assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
     assertTrue(ran.isEmpty())
@@ -297,7 +321,7 @@ class NshGenUiHostViewTest {
   @Test fun heightAndErrorsNeedNoTouch() {
     reply(CONTENT_SIZE) { putInt("heightPx", 240) }
     reply(MOUNT_ERROR) { putString("code", "RUNTIME_ERROR") }
-    assertEquals(listOf("height feed:a 240", "failed feed:a RUNTIME_ERROR"), events)
+    assertEquals(listOf("height feed:a 240", "waiting feed:a"), events)
   }
 
   @Test fun newDataIsPushedWithoutMountingAgain() {
@@ -309,12 +333,12 @@ class NshGenUiHostViewTest {
   }
 
   @Test fun aNewPublicationOfTheSameProjectMountsAgainWithItsData() {
-    host.show(card.copy(publication = 1L), NshSurface.FEED, ground)
+    host.show(card.copy(publication = "e:1"), NshSurface.FEED, ground)
     settle()
     attach()
     val first = mounts.last()
     events.clear()
-    host.show(card.copy(paramsJson = """{"n":2}""", publication = 2L), NshSurface.FEED, ground)
+    host.show(card.copy(paramsJson = """{"n":2}""", publication = "e:2"), NshSurface.FEED, ground)
     settle()
     assertEquals("""{"n":2}""", mounts.last().data.getString("paramsJson"))
     assertTrue(sent.none { it.what == PUSH_DATA })
@@ -387,15 +411,14 @@ class NshGenUiHostViewTest {
   private fun outdated() = reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
   private fun untilItAsksAgain() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
 
-  @Test fun aCardThatWillNotBeCompiledFailsAtTheNextAnswer() {
+  @Test fun aBundleTheRenderHostLostIsCompiledAgain() {
     showNext()
-    outdated()
+    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_NOT_FOUND) }
+    awaitAsked(1)
+    assertTrue(gateway.asked.single().input.getBoolean("missing"))
     untilItAsksAgain()
-    val before = mounts.size
-    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", "ARTIFACT_NOT_FOUND") }
-    repeat(5) { untilItAsksAgain() }
-    assertEquals(listOf("recompiling feed:b", "failed feed:b ARTIFACT_NOT_FOUND"), events)
-    assertEquals(before, mounts.size)
+    attach()
+    assertEquals(listOf("waiting feed:b", "mounted feed:b"), events)
   }
 
   @Test fun theNextCardDoesNotInheritSpentRetries() {
@@ -409,7 +432,7 @@ class NshGenUiHostViewTest {
     outdated()
     untilItAsksAgain()
     assertEquals(before + 1, mounts.size)
-    assertEquals(listOf("recompiling feed:c"), events)
+    assertEquals(listOf("waiting feed:c"), events)
   }
 
   @Test fun aCardThatIsBeingCompiledAgainIsLateAndNotFailed() {
@@ -417,11 +440,11 @@ class NshGenUiHostViewTest {
     val before = mounts.size
     outdated()
     assertEquals(before, mounts.size)
-    assertEquals(listOf("recompiling feed:b"), events)
+    assertEquals(listOf("waiting feed:b"), events)
     untilItAsksAgain()
     assertEquals(before + 1, mounts.size)
     attach()
-    assertEquals(listOf("recompiling feed:b", "mounted feed:b"), events)
+    assertEquals(listOf("waiting feed:b", "mounted feed:b"), events)
 
     host.show(card.copy(projectRevision = 3L), NshSurface.FEED, ground)
     settle()
@@ -446,19 +469,20 @@ class NshGenUiHostViewTest {
   }
 
   private fun boom() = reply(MOUNT_ERROR) { putString("code", "RUNTIME_ERROR"); putString("message", "boom") }
-  private val stable = """{"presentationRef":"feed:b","projectId":"taku.sample","projectRevision":1,"artifactKey":"key-1","params":{"n":0}}"""
+  private val stable = """{"presentationRef":"feed:b","projectId":"taku.sample","projectRevision":1,"artifactKey":"key-1","buildId":"bld-1","params":{"n":0}}"""
 
   @Test fun aCardIsShownOnlyOnceItHasDrawn() {
     showNext()
     embed()
     assertTrue("mounted is not drawn", events.isEmpty())
-    reply(InlineRenderContract.MSG_FIRST_FRAME)
-    reply(InlineRenderContract.MSG_FIRST_FRAME)
+    firstFrame()
+    firstFrame()
     assertEquals(listOf("mounted feed:b"), events)
     val deadline = System.currentTimeMillis() + 5_000
     while (gateway.settled.none { it.input.getString("presentationRef") == "feed:b" } && System.currentTimeMillis() < deadline) Thread.sleep(5)
     val report = gateway.settled.last()
-    assertEquals("mounted", report.input.getString("outcome"))
+    assertEquals("drawn", report.input.getString("outcome"))
+    assertEquals("bld-2", report.input.getString("buildId"))
     assertEquals("key-2", report.input.getString("artifactKey"))
     assertFalse(report.onMainThread)
   }
@@ -478,7 +502,7 @@ class NshGenUiHostViewTest {
     val before = mounts.size
     showNext()
     assertEquals(before, mounts.size)
-    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-3"), NshSurface.FEED, ground)
+    host.show(next.copy(artifactKey = "key-3", buildId = "bld-3"), NshSurface.FEED, ground)
     settle()
     assertEquals("the next version is tried", "key-3", mounts.last().data.getString("artifactKey"))
   }
@@ -488,39 +512,116 @@ class NshGenUiHostViewTest {
     reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", "MOUNT_FAILED") }
     awaitEvents("failed feed:b MOUNT_FAILED")
     val report = gateway.settled.last().input
-    assertEquals("failed", report.getString("outcome"))
+    assertEquals("refused", report.getString("outcome"))
     assertEquals("MOUNT_FAILED", report.getString("code"))
   }
 
-  @Test fun aCardThatDoesNotDrawInTimeIsRefused() {
+  private fun pass(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+  private fun hostDies() {
+    shadowOf(activity.application).boundServiceConnections.last().onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
+    repeat(4) { settle() }
+  }
+
+  @Test fun aCardThatDoesNotDrawInTimeTwiceIsRefused() {
     showNext()
     embed()
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(7))
-    assertTrue(events.isEmpty())
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+    pass(7)
+    assertEquals(MOUNT, sent.last { it.what == MOUNT || it.what == RELEASE }.what)
+    pass(2)
+    assertTrue("the first time may be bad luck", events.isEmpty())
+    embed()
+    pass(9)
     awaitEvents("failed feed:b FIRST_FRAME_TIMEOUT")
-    showNext()
+    assertTrue("the render host did answer", renderHost.restarts.isEmpty())
     host.show(card, NshSurface.FEED, ground)
     settle()
     attach()
     events.clear()
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
+    pass(20)
     assertTrue("a card that has drawn has no deadline", events.isEmpty())
   }
 
-  @Test fun aCardThatTakesTheRenderHostDownTwiceIsRefused() {
+  @Test fun aRenderHostThatNeverAnswersIsRestartedOnceAndBlamesNobodyTwice() {
+    renderHost.restarting = true
     showNext()
-    val connection = shadowOf(activity.application).boundServiceConnections.single()
+    pass(9)
+    val deadline = System.currentTimeMillis() + 5_000
+    while (renderHost.restarts.isEmpty() && System.currentTimeMillis() < deadline) { Thread.sleep(5); settle() }
+    val asked = renderHost.restarts.single()
+    assertEquals("host-1", asked.getString("instanceId"))
+    assertEquals(MountIdentity.from(mounts.last().data)!!.key, asked.getString("mountId"))
+    val before = mounts.size
+    pass(1)
+    assertEquals("nothing is sent to a host that is about to end", before, mounts.size)
+    hostDies()
+    assertEquals("the end that was asked for is no second failure", before + 1, mounts.size)
+    attach()
+    assertEquals(listOf("mounted feed:b"), events)
+  }
+
+  @Test fun aCardThatTakesTheRenderHostDownTwiceIsRefusedForGood() {
+    showNext()
     embed()
-    connection.onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
-    repeat(3) { settle() }
+    hostDies()
     assertTrue("once may be another card's doing", events.isEmpty())
-    embed()
-    connection.onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
+    // Also before the render host has answered at all.
+    hostDies()
     awaitEvents("failed feed:b RENDER_HOST_CRASHED")
     val before = mounts.size
     repeat(5) { settle() }
+    host.clear()
+    NshMountLedger.reset()
+    val later = NshGenUiHostView(activity)
     assertEquals("it is not mounted again", before, mounts.size)
+    assertTrue(NshMountLedger.get(activity).refused(next))
+    assertFalse("another build is", NshMountLedger.get(activity).refused(next.copy(buildId = "bld-3")))
+    assertFalse("and another publication", NshMountLedger.get(activity).refused(next.copy(publication = "e:9")))
+    later.clear()
+  }
+
+  @Test fun aCardThatHadDrawnRestsAndIsNeverRefused() {
+    var waits = 0
+    for (rest in listOf(1L, 10L, 60L)) {
+      val before = mounts.size
+      hostDies()
+      assertEquals("waiting feed:a", events.last())
+      waits++
+      if (rest > 1) {
+        pass(rest - 3)
+        assertEquals("not in a loop", before, mounts.size)
+      }
+      pass(6)
+      assertEquals(before + 1, mounts.size)
+      attach()
+    }
+    assertEquals(waits, events.count { it == "waiting feed:a" })
+    assertTrue(gateway.settled.none { it.input.getString("outcome") == "refused" })
+  }
+
+  @Test fun anEarlierRenderHostsEmptyFrameProvesNothing() {
+    showNext()
+    reply(MOUNT_REPLY) { putBoolean("ok", true); putParcelable("surfacePackage", surfacePackage()) }
+    reply(InlineRenderContract.MSG_FIRST_FRAME)
+    assertEquals(listOf("failed feed:b RENDER_HOST_OUTDATED"), events)
+    Thread.sleep(50)
+    assertTrue(gateway.settled.none { it.input.getString("presentationRef") == "feed:b" })
+    assertFalse(NshMountLedger.get(activity).refused(next))
+  }
+
+  @Test fun aRefusalOutlivesASilentGateway() {
+    gateway.state = null
+    gateway.stable = stable
+    showNext()
+    embed()
+    boom()
+    awaitEvents("failed feed:b RUNTIME_ERROR")
+    gateway.state = "applied"
+    val told = CopyOnWriteArrayList<String>()
+    NshReceipts.reset()
+    NshReceipts.get(activity).observe { event, project, answer -> told += "$event ${project.buildId} ${answer.stable?.buildId}" }
+    val deadline = System.currentTimeMillis() + 5_000
+    while (told.none { it.startsWith("REFUSED") } && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    assertEquals("REFUSED bld-2 bld-1", told.single { it.startsWith("REFUSED") })
   }
 
   private fun untilItGivesUp() {
@@ -557,7 +658,7 @@ class NshGenUiHostViewTest {
       awaitAsked(2)
       untilItAsksAgain()
       attach()
-      assertEquals(listOf("recompiling $ref", "mounted $ref"), events)
+      assertEquals(listOf("waiting $ref", "mounted $ref"), events)
       awaitAsked(2)
     }
   }
@@ -587,12 +688,6 @@ class NshGenUiHostViewTest {
     untilItAsksAgain()
     outdated()
     awaitAsked(2)
-  }
-
-  @Test fun onlyAnOutdatedCardAsksForItsProject() {
-    showNext()
-    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", "ARTIFACT_NOT_FOUND") }
-    awaitAsked(0)
   }
 
   @Test fun aNewRevisionMountsAgainAndShowingTheSameDoesNothing() {

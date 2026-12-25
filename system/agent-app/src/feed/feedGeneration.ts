@@ -20,6 +20,7 @@ export type CompileNshFeedProject = (args: {
   projectId: string;
   projectRevision: number;
   artifactKey: string;
+  buildId: string;
 }>;
 
 export type VerifyNshFeedProject = (args: {
@@ -57,6 +58,7 @@ export type BuildAnswer = {
   projectId?: string;
   projectRevision?: number;
   artifactKey?: string;
+  buildId?: string;
   presentationRef?: string;
   diagnostics?: {code?: string; message?: string} | null;
 };
@@ -72,12 +74,12 @@ const BUSY_WAIT_MS = 1500;
 export async function compiledProject(
   submit: () => Promise<BuildAnswer | null | undefined>,
   wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
-): Promise<{presentationRef?: string; projectId: string; projectRevision: number; artifactKey: string}> {
+): Promise<{presentationRef?: string; projectId: string; projectRevision: number; artifactKey: string; buildId: string}> {
   for (let attempt = 1; ; attempt++) {
     const build = await submit();
-    if (build?.state === 'compiled' && build.projectId && build.artifactKey && build.projectRevision) {
-      const {presentationRef, projectId, projectRevision, artifactKey} = build;
-      return {presentationRef, projectId, projectRevision, artifactKey};
+    if (build?.state === 'compiled' && build.projectId && build.artifactKey && build.projectRevision && build.buildId) {
+      const {presentationRef, projectId, projectRevision, artifactKey, buildId} = build;
+      return {presentationRef, projectId, projectRevision, artifactKey, buildId};
     }
     const code = build?.diagnostics?.code;
     if (code === 'COMPILER_BUSY' && attempt < BUILD_ATTEMPTS) {
@@ -265,6 +267,7 @@ export async function prepareFeedGeneration(
             projectId: compiled.projectId,
             projectRevision: compiled.projectRevision,
             artifactKey: compiled.artifactKey,
+            buildId: compiled.buildId,
             ...(params ? {params} : {}),
           },
         },

@@ -375,7 +375,7 @@ the file contains the inner FeedCard object, without a request wrapper. For exam
 ```
 
 `projectId`, `projectRevision` and `artifactKey` come from a compiled `genui/builds/submit` with
-`skipAutoPublish:true`. With `"brief"` and `"params"` in place of `"project"`, Home has the body designed.
+`skipAutoPublish:true`; add its `buildId`. A card with `ui.brief` or `ui.body` instead of a project goes through `feed/publish`.
 
 Success prints `{"ok":true,"result":{"id":"agent-generated:...","replaced":false}}`;
 description success also includes the configured model or routing-group ID. Each call creates a fresh card,

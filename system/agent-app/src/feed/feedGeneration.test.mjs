@@ -15,6 +15,7 @@ function nshContent() {
         projectId: 'proj-checklist',
         projectRevision: 1,
         artifactKey: 'art-checklist-001',
+        buildId: 'bld-checklist-001',
         params: {title: 'Before leaving'},
       },
     },
@@ -59,6 +60,7 @@ test('NSH feed generation compiles TSX source on-device and builds host-owned ta
           projectId: 'proj-checklist',
           projectRevision: 1,
           artifactKey: 'art-checklist-001',
+          buildId: 'bld-checklist-001',
         };
       },
     },
@@ -117,14 +119,14 @@ test('parsed taku-nsh-1 card passes through without invoking model', async () =>
   assert.equal(prepared.card, card);
 });
 
-const built = {state: 'compiled', presentationRef: 'feed:a', projectId: 'proj-a', projectRevision: 1, artifactKey: 'art-a'};
+const built = {state: 'compiled', presentationRef: 'feed:a', projectId: 'proj-a', projectRevision: 1, artifactKey: 'art-a', buildId: 'bld-a'};
 const refused = (code) => ({state: 'failed', diagnostics: {code, message: code}});
 
 test('a busy compiler is asked again for the same build', async () => {
   const answers = [refused('COMPILER_BUSY'), refused('COMPILER_BUSY'), built];
   const waits = [];
   const project = await compiledProject(async () => answers.shift(), async (ms) => { waits.push(ms); });
-  assert.deepEqual(project, {presentationRef: 'feed:a', projectId: 'proj-a', projectRevision: 1, artifactKey: 'art-a'});
+  assert.deepEqual(project, {presentationRef: 'feed:a', projectId: 'proj-a', projectRevision: 1, artifactKey: 'art-a', buildId: 'bld-a'});
   assert.deepEqual(waits, [1500, 3000]);
 });
 
@@ -135,6 +137,7 @@ test('a build that gives no project fails with the reason the compiler gave', as
     [refused('OUTPUT_TOO_LARGE'), 'OUTPUT_TOO_LARGE', 1],
     [refused('not a code'), 'COMPILE_FAILED', 1],
     [{...built, artifactKey: ''}, 'COMPILE_FAILED', 1],
+    [{...built, buildId: ''}, 'COMPILE_FAILED', 1],
     [null, 'COMPILE_FAILED', 1],
   ]) {
     let asked = 0;

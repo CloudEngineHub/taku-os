@@ -461,7 +461,7 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   }
 
   fun pinAction(card: FeedCard, actionId: String) {
-    scope.launch { guard { FeedActions.dispatch(context, card.id, actionId, org.json.JSONObject(), FeedOrigin.GUI, card.revision) } }
+    scope.launch { guard { FeedActions.dispatch(context, card.id, actionId, org.json.JSONObject(), FeedOrigin.GUI, org.agentos.agent.home.feed.SeenCard(card.publication)) } }
   }
 
   // ---- AI entry ----------------------------------------------------------------------

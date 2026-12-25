@@ -85,6 +85,7 @@ class RenderActivity : Activity() {
             projectId = projectId,
             projectRevision = projectRevision,
             surface = surface,
+            buildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty(),
         )
         root.addView(
             session.view,
@@ -117,6 +118,7 @@ class RenderActivity : Activity() {
         const val EXTRA_PRESENTATION_REF = "presentationRef"
         const val EXTRA_PROJECT_ID = "projectId"
         const val EXTRA_PROJECT_REVISION = "projectRevision"
+        const val EXTRA_BUILD_ID = "buildId"
         const val EXTRA_SURFACE = "surface"
         const val EXTRA_PARAMS_JSON = "paramsJson"
         const val EXTRA_GRANTS_JSON = "grantsJson"

@@ -11,6 +11,11 @@ class NshProjectTest {
   @Test fun readsACompleteProject() =
     assertEquals(NshProject("panel:p", "k", "taku.x", 3L, """{"a":1}"""), NshProject.parse(raw()))
 
+  @Test fun namesItsBuildAndPublicationWhereThereAreAny() {
+    val project = NshProject.parse(raw().put("buildId", "bld-1").put("publication", "e:4"))!!
+    assertEquals("bld-1" to "e:4", project.buildId to project.publication)
+  }
+
   @Test fun aProjectMissingAnyPartIsNotShown() {
     assertNull(NshProject.parse(null))
     for (part in listOf("presentationRef", "artifactKey", "projectId", "projectRevision")) {

@@ -60,12 +60,14 @@ pins/removals and preserves published cards and their management state.
                                          // {"kind":"weather","glyph":"sun","value":"23°"} or sleep
                                          // {"kind":"sleep","value":"8h21m","series":[0..1 per column],"intensity":[0..1]}
   "ui": {
-    "catalog": "taku-nsh-1",             // with either "brief" or "project"
+    "catalog": "taku-nsh-1",             // with "brief", "project" or "body"
+    "body": "summary",                   // no body: the card is its summary and buttons
     "brief": "A message the user should answer. …", // 1–1000 chars: what the body is for, quoting none of the card
     "params": { /* the facts the body draws; "state" is the publisher's own data */ },
     "project": {                         // a compiled NSH project, see the genui reference of taku-open-access
       "presentationRef": "feed:<card id>", // filled in when left out
       "projectId": "proj-…", "projectRevision": 1, "artifactKey": "…",
+      "buildId": "bld-…",                // the build it came from; without it no result of showing it is kept
       "params": { /* the facts the body draws; "state" is the publisher's own data */ }
     }
   },
@@ -122,27 +124,41 @@ these card-body rules do not add network-image rendering to native pin pills.
   surface's inner width (356dp full, 158dp half; control: 372dp).
 * The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`
   body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.
-* The card's `summary` stands in until the project has drawn, and replaces it when the project cannot be shown. A card
-  that has or had a `brief` shows its actions as native buttons below the summary, so it works without a body.
+* The card's `summary` stands in until the project has drawn, and replaces it when the project cannot be shown.
+* **`ui.body: "summary"`** wants no body: the card is its summary and actions, and no model is ever asked. It goes with
+  neither `ui.brief` nor `ui.project`.
+* Home draws the actions of a card with `ui.brief` or `ui.body` itself, as buttons below the body: while it loads, when
+  it has drawn and when it could not. Such a body has no `taku.action`. A new card of this kind that has actions must
+  be `layout: {"span": "full", "surface": "card"}`; stored ones of another size stay readable.
 * **`ui.brief`** has the body designed on the phone. Publishing answers at once and the card is on the Feed with its
-  summary and actions; `FeedComposer` then asks Taku Assistant (`genui/cards/compose`) for a body and attaches it as
-  `ui.project`, without `params`. Only the brief, the names and types of `ui.params` (not `state`), and the ID and
-  intent type of each action leave Home; no value does. The body gets `ui.params`, `summary` and
-  `actions: {<id>: {label}}` as `host.params` when it runs, and can change nothing in the card.
-* A card without its body is the record that one is still to be made. No network, no model or a busy compiler is tried
-  again after 5 s, 30 s, 2 min, 10 min, then every 30 min, and when the user returns to Home. After three designs that
-  could not be used, the card keeps its summary and buttons until Home restarts or the publisher changes the design.
-* Publishing the same ID again keeps the body when the brief, the shape of the data and the actions are the same.
-* A body that fails before it draws gives way to the last one that drew (`genui/views/settle`), or to the summary.
+  summary and actions; `FeedComposer` then asks Taku Assistant (`genui/cards/compose`) for a body. Only the brief and
+  the names and types of `ui.params` (not `state`) leave Home; no value does. The body gets `ui.params` and `summary` as
+  `host.params` when it runs, and can change nothing in the card.
+* Home puts the body on the card (`FeedRepository.attachBody`) only if the card still has exactly the `publication` it
+  asked for, records that adoption in the same write, and then tells Taku Assistant (`genui/views/settle`, `adopted`).
+  An adoption that was not told, because the process ended or nobody answered, is told after the next start.
+* A card without its body is the record that one is still to be made. Taku Assistant counts what is spent (see
+  [agent-gateway.md](../../../assistant/agent-gateway.md)) and answers when to ask again. A design that is spent keeps its
+  summary and buttons; another `brief` or another shape of the data is another design.
+* Publishing the same ID again keeps the body when the brief and the shape of the data are the same.
+* Memory's cards (`source.package: "org.agentos.memory"`) are designed only while `ui.designGeneration` is the current
+  generation of Memory's `feedDescribe` switch. Home reads it before it asks for a design and before it attaches one.
+* A project that does not draw is mounted again on its own, one card of the screen at a time, before anything is held
+  against it. Only a second failure of that kind, or an error of the project itself, refuses it. A refused body gives way
+  to the last one of the **same design** that drew, or to the summary. A project that drew and stops later only leaves its
+  place to the summary for a while; the card keeps it. A refused project of a card without a `brief` is not mounted again
+  until the card is published with another build.
 * A card saved with a built-in template that no longer exists keeps its summary and buttons.
 * `host.call("taku.action", {actionId, values?})` runs one of the card's declared actions through `feed/action` of the
   Home provider, which records it as the user's. The host runs it only within 5 seconds of the user activating the
   mounted card, one action per activation: a completed tap (a swipe, a second finger or a cancelled gesture is none), an
   accessibility click or a confirm key. Mounting again forgets earlier activations. Any other call is rejected with the
   message `USER_GESTURE_REQUIRED`; every refusal's message is its code alone.
-* Publishing a card again with another `card.revision` mounts its body again, also when the project stays the same. An
-  action chosen on the earlier publication is refused with `CARD_CHANGED`. Without a `revision`, new `params` for the
-  same project only reach the mounted body as `taku.data`.
+* Home gives every publication a name, `card.publication`, in the transaction that stores it; `feed/publish` and
+  `feed/generate` answer with it, and what a publisher puts there is ignored. An action chosen on an earlier publication,
+  in the body or on Home's own buttons, is refused with `CARD_CHANGED`.
+* Publishing a card again with another `card.revision` mounts its body again, also when the project stays the same.
+  Without a `revision`, new `params` for the same project only reach the mounted body as `taku.data`.
 * A stored card of the retired `taku-feed-1` format shows its `summary` until it expires. `feed/publish` refuses that
   format with `LEGACY_FORMAT_RETIRED`, for every publisher.
 
@@ -240,7 +256,8 @@ navigation projection or `feed/list`, and cannot be unpinned or removed.
 returns `Bundle[{result=<json>}]` with `ok`. Methods: `feed/list`, `feed/get`, `feed/remove`,
 `feed/restore`, `feed/pin`, `feed/unpin`, `feed/reorder-pins`, `feed/action`, `feed/ask-taku`,
 `feed/publish`, `feed/retract`, `feed/load-more`, `feed/reset`, `feed/generate`, `feed/projects`.
-`feed/projects` returns the `cardIds` and `artifactKeys` Home still holds, which Taku Assistant's daily cleanup keeps.
+`feed/projects` returns the `cardIds` Home still holds and the `projects` on them
+(`{projectId, projectRevision, artifactKey, buildId}`), which Taku Assistant's daily cleanup keeps.
 See `README.md` for parameters and errors.
 
 Dismissals have no count-based eviction limit: removing later cards cannot reveal

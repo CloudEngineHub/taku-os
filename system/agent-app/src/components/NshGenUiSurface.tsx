@@ -9,6 +9,7 @@ type NativeSurfaceProps = {
   artifactKey: string;
   projectId: string;
   projectRevision: number;
+  buildId: string;
   surfaceKind: string;
   paramsJson: string;
   grantsJson: string;
@@ -41,11 +42,11 @@ export function NshGenUiSurface({
   compileState?: 'queued' | 'compiling' | 'compiled' | 'failed' | 'cancelled' | 'superseded';
 }) {
   const appearance = useChatAppearance();
-  const [mount, setMount] = useState<{key: string; status: 'recompiling' | 'mounted' | 'failed'; error?: string} | null>(null);
+  const [mount, setMount] = useState<{key: string; status: 'waiting' | 'mounted' | 'failed'; error?: string} | null>(null);
   const [measured, setMeasured] = useState<{key: string; height: number} | null>(null);
   const paramsJson = useMemo(() => JSON.stringify(project?.params ?? {}), [project?.params]);
 
-  const projectKey = `${project?.presentationRef ?? ''}|${project?.artifactKey ?? ''}|${project?.projectRevision ?? 0}`;
+  const projectKey = `${project?.presentationRef ?? ''}|${project?.artifactKey ?? ''}|${project?.buildId ?? project?.projectRevision ?? 0}`;
   const maxHeight = surface === 'panels' ? 640 : surface === 'chat' ? 560 : 480;
   // Another card or revision in this view gets its own attempt.
   const mountStatus = mount?.key === projectKey ? mount.status : 'mounting';
@@ -79,6 +80,7 @@ export function NshGenUiSurface({
           artifactKey={project.artifactKey}
           projectId={project.projectId}
           projectRevision={project.projectRevision}
+          buildId={project.buildId ?? ''}
           surfaceKind={surface}
           paramsJson={paramsJson}
           grantsJson="{}"
@@ -86,7 +88,7 @@ export function NshGenUiSurface({
           style={[styles.nativeSurface, {height: resolvedHeight}]}
           onMountStatus={(e) => {
             const {status, message, code} = e.nativeEvent;
-            if (status === 'mounted' || status === 'recompiling') setMount({key: projectKey, status});
+            if (status === 'mounted' || status === 'waiting') setMount({key: projectKey, status});
             else if (status === 'failed') setMount({key: projectKey, status, error: message || code || 'Mount failed'});
           }}
           onContentSize={(e) => {
@@ -101,8 +103,8 @@ export function NshGenUiSurface({
             }
           }}
         />
-        {/* The native view stays mounted under it: it is the one that asks for the new bundle. */}
-        {mountStatus === 'recompiling' && <View style={StyleSheet.absoluteFill}>{compiling}</View>}
+        {/* The native view stays mounted under it: it is the one that mounts the project again. */}
+        {mountStatus === 'waiting' && <View style={StyleSheet.absoluteFill}>{compiling}</View>}
       </> : (
         <View style={styles.fallbackCard}>
           <Text style={styles.fallbackText}>

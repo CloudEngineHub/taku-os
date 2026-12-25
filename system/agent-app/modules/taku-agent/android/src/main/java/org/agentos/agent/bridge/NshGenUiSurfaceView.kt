@@ -20,6 +20,7 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   var artifactKey = ""
   var projectId = ""
   var projectRevision = 1.0
+  var buildId = ""
   var surfaceKind = ""
   var paramsJson = ""
   var grantsJson = ""
@@ -57,6 +58,7 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         projectId = projectId.ifBlank { "taku.genui" },
         projectRevision = projectRevision.toLong().coerceAtLeast(1L),
         paramsJson = paramsJson.ifBlank { "{}" },
+        buildId = buildId,
       ),
       surface,
       surface.groundInChat(chatDark),
@@ -75,8 +77,8 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       put("presentationRef", presentationRef)
     })
 
-  override fun onRecompiling(presentationRef: String) =
-    onMountStatus(mapOf("status" to "recompiling", "presentationRef" to presentationRef))
+  override fun onWaiting(presentationRef: String) =
+    onMountStatus(mapOf("status" to "waiting", "presentationRef" to presentationRef))
 
   override fun onContentHeight(presentationRef: String, heightDp: Int) =
     onContentSize(mapOf("height" to heightDp, "presentationRef" to presentationRef))
