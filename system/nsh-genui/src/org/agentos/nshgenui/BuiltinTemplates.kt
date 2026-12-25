@@ -50,7 +50,7 @@ internal object BuiltinTemplates {
      * Returns the committed artifact directory for [artifactKey], auto-compiling it through the
      * isolated `:compiler` worker if it is a known built-in template not yet compiled with this
      * toolchain. A submitted project's source is with Taku Assistant, which compiles it again after an
-     * update (`GenUiCoordinator.recompileOutdated`).
+     * update (`GenUiCoordinator.recompileInBackground`).
      */
     fun ensureArtifactDir(ctx: Context, artifactKey: String): File? {
         if (artifactKey.isBlank()) return null

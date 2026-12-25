@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Log
 import org.agentos.genui.GenUiToolchain
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -15,13 +16,15 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.TreeMap
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Authoritative Taku GenUI compilation coordinator, project-reuse catalog, and presentation binding store.
  * Both GUI surfaces (Chat, Panels, Home Feed) and Agent Open Access commands (`content://org.agentos.assistant.open-access`)
  * share this exact state, authorization, revision checks, and idempotency records.
  */
-internal class GenUiCoordinator private constructor(private val context: Context) {
+internal class GenUiCoordinator internal constructor(private val context: Context, later: (Long, Runnable) -> Unit) {
     private val lock = Any()
     private val rootDir = File(context.filesDir, "nsh-genui").apply { mkdirs() }
     private val projectsFile = File(rootDir, "projects.json")
@@ -34,6 +37,7 @@ internal class GenUiCoordinator private constructor(private val context: Context
     private var bindings: JSONObject = loadJson(bindingsFile).also(::dropReminderCards)
     private var receipts: JSONObject = loadJson(receiptsFile)
     private val activeTurns = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val recompilation = RetriedWork(later, ::recompileOutdated)
 
     @Throws(Exception::class)
     fun call(method: String, input: JSONObject, ownerKey: String): JSONObject = when (method) {
@@ -207,7 +211,6 @@ internal class GenUiCoordinator private constructor(private val context: Context
             projectInput.has("projectId") &&
             projectInput.has("projectRevision")
 
-        val resolvedSource: JSONObject
         val projectId: String
         val projectRevision: Long
         val entry: String
@@ -219,6 +222,7 @@ internal class GenUiCoordinator private constructor(private val context: Context
         val requiredCaps: JSONObject
         val reusable: Boolean
         val sourceIndependent: Boolean
+        val artifactKey: String
         var verifiedDerivedFrom: JSONObject? = null
 
         synchronized(lock) {
@@ -249,7 +253,9 @@ internal class GenUiCoordinator private constructor(private val context: Context
                 reusable = stored.optBoolean("reusable", false)
                 sourceIndependent = stored.optBoolean("sourceIndependentOfConversation", true)
                 verifiedDerivedFrom = stored.optJSONObject("derivedFrom")
-                resolvedSource = JSONObject(stored.toString())
+                // The key this revision's cards and panels name, whichever version it was computed with: a
+                // second key would compile the same source twice and be missed by the next update.
+                artifactKey = stored.getString("artifactKey")
             } else {
                 if (derivedFrom != null) {
                     val dPid = derivedFrom.optString("projectId").trim()
@@ -275,12 +281,11 @@ internal class GenUiCoordinator private constructor(private val context: Context
                 requiredCaps = projectInput.optJSONObject("requiredCapabilities") ?: JSONObject()
                 reusable = projectInput.optBoolean("reusable", false)
                 sourceIndependent = projectInput.optBoolean("sourceIndependentOfConversation", true)
-                resolvedSource = JSONObject()
+                // Deterministic over owner, source & asset digests, settings, deps, compiler, ABI, runtime, host.
+                artifactKey = computeArtifactKey(ownerKey, entry, files, assets, minify)
             }
         }
 
-        // Compute deterministic artifact key over owner, source & asset digests, settings, deps, compiler, ABI, runtime, host.
-        val artifactKey = computeArtifactKey(ownerKey, entry, files, assets, minify)
         val requestedBuildId = input.optString("buildId").trim()
         val buildId = synchronized(lock) {
             if (requestedBuildId.matches(Regex("^bld-[A-Za-z0-9_-]{8,32}$")) && !builds.has(requestedBuildId)) {
@@ -336,10 +341,11 @@ internal class GenUiCoordinator private constructor(private val context: Context
             .put("minify", minify)
             .put("grantedCapabilities", requiredCaps)
 
-        val compileEnvelope = callRenderHostEnvelope(COMPILER_AUTHORITY, "bundle", compileReq)
+        val outcome = compile(compileReq)
         val finishedAt = System.currentTimeMillis()
 
         return synchronized(lock) {
+            if (isReuseRef) recordOutcome(projectKey(projectId, projectRevision), outcome)
             val record = builds.optJSONObject(buildId) ?: JSONObject().put("buildId", buildId)
             val currentState = record.optString("state")
             if (currentState == "cancelled" || currentState == "superseded") {
@@ -347,8 +353,8 @@ internal class GenUiCoordinator private constructor(private val context: Context
                 return@synchronized JSONObject(record.toString())
             }
 
-            if (compileEnvelope.optBoolean("ok", false)) {
-                val res = compileEnvelope.getJSONObject("result")
+            if (outcome is Compilation.Done) {
+                val res = outcome.manifest
                 val reused = res.optBoolean("reused", false)
                 record
                     .put("state", "compiled")
@@ -407,13 +413,11 @@ internal class GenUiCoordinator private constructor(private val context: Context
                     bindings.put(presentationRef, nextBinding)
                     saveJson(bindingsFile, bindings)
                 }
-            } else {
-                val diagCode = compileEnvelope.optString("code", "COMPILE_FAILED")
-                val diagMsg = compileEnvelope.optString("message", "Compilation failed")
+            } else if (outcome is Compilation.Failed) {
                 record
-                    .put("state", if (diagCode == "CANCELLED") "cancelled" else "failed")
+                    .put("state", if (outcome.code == "CANCELLED") "cancelled" else "failed")
                     .put("reused", false)
-                    .put("diagnostics", JSONObject().put("code", diagCode).put("message", diagMsg))
+                    .put("diagnostics", outcome.diagnostics())
                     .put("updatedAt", finishedAt)
                 // Retain last usable NSH project revision or fallbackText in binding untouched!
             }
@@ -485,38 +489,107 @@ internal class GenUiCoordinator private constructor(private val context: Context
         }
     }
 
+    /** What became of one compilation. */
+    private sealed interface Compilation {
+        class Done(val manifest: JSONObject) : Compilation
+
+        class Failed(val code: String, val message: String) : Compilation {
+            fun diagnostics(): JSONObject = JSONObject().put("code", code).put("message", message)
+        }
+    }
+
     /**
-     * Compiles the projects made with an earlier NSH or taku-ui again, from their stored source and under
-     * the artifact key their cards and panels name. The render host shows none of them until then.
+     * Has the render host compile [request]; every compilation goes through here. Taku Assistant and the
+     * render host are updated apart, and an earlier compiler answers with the bundle it already has. So
+     * an answer counts only when it is of this version and, for a bundle, under the key that was asked for.
      */
-    fun recompileOutdated() {
-        val outdated = synchronized(lock) {
-            projects.keys().asSequence().map(projects::getJSONObject).filterNot(GenUiToolchain::compiled)
-                .map { JSONObject(it.toString()) }.toList()
-        }
-        for (project in outdated) {
-            val key = projectKey(project.getString("projectId"), project.getLong("projectRevision"))
-            val compiled = callRenderHostEnvelope(
-                COMPILER_AUTHORITY,
-                "bundle",
-                JSONObject()
-                    .put("projectId", project.getString("projectId"))
-                    .put("projectRevision", project.getLong("projectRevision"))
-                    .put("artifactKey", project.getString("artifactKey"))
-                    .put("entry", project.optString("entry", "App.tsx"))
-                    .put("files", project.optJSONObject("files") ?: JSONObject())
-                    .put("assets", project.optJSONObject("assets") ?: JSONObject())
-                    .put("grantedCapabilities", project.optJSONObject("requiredCapabilities") ?: JSONObject()),
+    private fun compile(request: JSONObject): Compilation {
+        val reply = callRenderHostEnvelope(COMPILER_AUTHORITY, "bundle", request)
+        val manifest = reply.optJSONObject("result")?.takeIf { reply.optBoolean("ok", false) }
+        val code = reply.optString("code", "COMPILE_FAILED")
+        return when {
+            manifest != null && GenUiToolchain.compiled(manifest) &&
+                manifest.optString("artifactKey") == request.getString("artifactKey") -> Compilation.Done(manifest)
+            manifest == null && (GenUiToolchain.compiled(reply) || GenUiToolchain.mayPass(code)) ->
+                Compilation.Failed(code, reply.optString("message", "Compilation failed"))
+            else -> Compilation.Failed(
+                GenUiToolchain.COMPILER_OUTDATED,
+                "The on-device compiler is not of Taku Assistant's version; submit again once both are updated",
             )
-            if (!compiled.optBoolean("ok", false)) {
-                Log.w(TAG, "$key is not compiled for this version: ${compiled.optString("code")}")
-                continue
-            }
-            synchronized(lock) {
-                projects.optJSONObject(key)?.let(GenUiToolchain::stamp)
-                saveJson(projectsFile, projects)
+        }
+    }
+
+    /**
+     * Keeps with the stored project [key] what [outcome] says about it, under [lock]: that it is of this
+     * version, or why this version cannot compile it. After a failure that may pass it stays outdated.
+     */
+    private fun recordOutcome(key: String, outcome: Compilation) {
+        val project = projects.optJSONObject(key)?.takeUnless(GenUiToolchain::compiled) ?: return
+        when (outcome) {
+            is Compilation.Done -> GenUiToolchain.stamp(project).remove(REFUSAL)
+            is Compilation.Failed -> {
+                if (GenUiToolchain.mayPass(outcome.code)) return
+                project.put(REFUSAL, GenUiToolchain.stamp(outcome.diagnostics()))
             }
         }
+        saveJson(projectsFile, projects)
+    }
+
+    /** Whether [project] is of another version and this one has not refused its source. */
+    private fun awaitsCompilation(project: JSONObject): Boolean =
+        !GenUiToolchain.compiled(project) && project.optJSONObject(REFUSAL)?.let(GenUiToolchain::compiled) != true
+
+    /**
+     * Compiles the projects made with an earlier NSH or taku-ui again in the background, and retries
+     * those a busy, stopped or not yet updated compiler left out. Starts over when that is under way.
+     */
+    fun recompileInBackground() = recompilation.restart()
+
+    /** Gives the stored project [key] another round if it still waits; retries under way go on as they are. */
+    private fun recompileWaiting(key: String) {
+        val waiting = synchronized(lock) { projects.optJSONObject(key)?.let(::awaitsCompilation) == true }
+        if (waiting) recompilation.start()
+    }
+
+    /**
+     * Compiles each project that awaits it, from its stored source and under the artifact key its cards
+     * and panels name. The render host shows none of them until then. True when some still wait.
+     */
+    private fun recompileOutdated(): Boolean {
+        val outdated = synchronized(lock) {
+            projects.keys().asSequence().mapNotNull { key ->
+                projects.optJSONObject(key)?.takeIf(::awaitsCompilation)?.let { key to JSONObject(it.toString()) }
+            }.toList()
+        }
+        var waiting = false
+        for ((key, project) in outdated) {
+            val outcome = try {
+                compile(
+                    JSONObject()
+                        .put("projectId", project.getString("projectId"))
+                        .put("projectRevision", project.getLong("projectRevision"))
+                        .put("artifactKey", project.getString("artifactKey"))
+                        .put("entry", project.optString("entry", "App.tsx"))
+                        .put("files", project.optJSONObject("files") ?: JSONObject())
+                        .put("assets", project.optJSONObject("assets") ?: JSONObject())
+                        .put("grantedCapabilities", project.optJSONObject("requiredCapabilities") ?: JSONObject()),
+                )
+            } catch (damaged: JSONException) {
+                Compilation.Failed("INVALID_PROJECT", "The stored project is incomplete: ${damaged.message}")
+            }
+            if (outcome is Compilation.Failed) {
+                Log.w(TAG, "$key is not compiled for this version: ${outcome.code}")
+                waiting = waiting || GenUiToolchain.mayPass(outcome.code)
+            }
+            // A write that fails must not keep the other projects from being compiled. The next start asks
+            // for this one again and is given the bundle that is there.
+            try {
+                synchronized(lock) { recordOutcome(key, outcome) }
+            } catch (failure: IOException) {
+                Log.w(TAG, "$key was not recorded", failure)
+            }
+        }
+        return waiting
     }
 
     private fun publishFeedCard(
@@ -684,6 +757,8 @@ internal class GenUiCoordinator private constructor(private val context: Context
             if (b != null && b.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
             b?.let { JSONObject(it.toString()) }
         }
+        // Someone is about to look at this card: a project whose retries are spent gets another round.
+        if (binding != null) recompileWaiting(projectKey(binding.getString("projectId"), binding.getLong("projectRevision")))
         val liveEnv = callRenderHostEnvelope(HOST_AUTHORITY, "view/get", JSONObject().put("presentationRef", ref))
         val live = liveEnv.optJSONObject("result") ?: JSONObject()
         val mountOutcome = live.optString("mountOutcome", "unmounted")
@@ -981,6 +1056,8 @@ internal class GenUiCoordinator private constructor(private val context: Context
         const val TARGET_ABI = "arm64-v8a"
         const val HOST_INTERFACE = "taku.genui/1"
         private const val REMINDER_CARDS = "feed:rec.connector."
+        /** In a stored project: why the versions stamped on it cannot compile its source. */
+        private const val REFUSAL = "refusal"
 
         @Volatile
         private var instance: GenUiCoordinator? = null
@@ -988,7 +1065,15 @@ internal class GenUiCoordinator private constructor(private val context: Context
         @JvmStatic
         fun get(context: Context): GenUiCoordinator =
             instance ?: synchronized(this) {
-                instance ?: GenUiCoordinator(context.applicationContext).also { instance = it }
+                instance ?: GenUiCoordinator(context.applicationContext, ::onRecompileThread).also { instance = it }
             }
+
+        private val recompileThread by lazy {
+            Executors.newSingleThreadScheduledExecutor { Thread(it, "taku-genui-recompile").apply { isDaemon = true } }
+        }
+
+        private fun onRecompileThread(delayMs: Long, work: Runnable) {
+            recompileThread.schedule(work, delayMs, TimeUnit.MILLISECONDS)
+        }
     }
 }

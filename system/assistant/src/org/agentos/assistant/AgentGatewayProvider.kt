@@ -1,8 +1,11 @@
 package org.agentos.assistant
 
+import android.content.BroadcastReceiver
 import android.content.ContentProvider
-import android.content.Intent
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.Cursor
@@ -13,6 +16,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.PatternMatcher
 import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
@@ -91,10 +95,28 @@ class AgentGatewayProvider : ContentProvider() {
         // run on their own thread: a stalled stream must not hold Jev or an Agent's reactions/set.
         MessageReactions.listener = { thread, turn, item, emoji -> reactionPushes.execute { pushReaction(thread, turn, item, emoji) } }
         LiveCallStore.listener = { thread, call -> reactionPushes.execute { pushLiveCall(thread, call) } }
-        // An update of the image may bring another NSH or taku-ui, and this process starts after it.
-        Thread({ GenUiCoordinator.get(context!!).recompileOutdated() }, "taku-genui-recompile").start()
+        // An update may bring another NSH or taku-ui: with the image, after which this process starts, or
+        // with the render host alone, while it runs.
+        recompileCards()
+        val renderHostReplaced = IntentFilter(Intent.ACTION_PACKAGE_REPLACED).apply {
+            addDataScheme("package")
+            addDataSchemeSpecificPart(GenUiCoordinator.RENDER_HOST_PACKAGE, PatternMatcher.PATTERN_LITERAL)
+        }
+        // Package broadcasts come from the system, which reaches non-exported receivers.
+        context!!.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = recompileCards()
+        }, renderHostReplaced, Context.RECEIVER_NOT_EXPORTED)
         return true
     }
+
+    /** Off the main thread, since the coordinator reads its stores first. Cards must not take this process down. */
+    private fun recompileCards() = Thread({
+        try {
+            GenUiCoordinator.get(context!!).recompileInBackground()
+        } catch (failure: Throwable) {
+            android.util.Log.w("AgentGateway", "cards are not compiled again", failure)
+        }
+    }, "taku-genui-recompile-start").start()
 
     /**
      * `session/reaction` on every open stream of [thread]: out of band, it repeats the stream's

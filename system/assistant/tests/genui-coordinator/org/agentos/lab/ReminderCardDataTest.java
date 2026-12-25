@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.agentos.assistant.GenUiCoordinator;
+import org.agentos.genui.GenUiToolchain;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -38,6 +39,7 @@ public final class ReminderCardDataTest {
             if (authority.equals("org.agentos.nshgenui.compiler")) {
                 check(!argument.contains(PRIVATE), "the compiler is given the source only: " + argument);
                 compiled++;
+                return ok(GenUiToolchain.INSTANCE.stamp(new JSONObject().put("artifactKey", request.getString("artifactKey"))));
             } else if (method.equals("feed/publish")) {
                 cards.put(request.getJSONObject("card").getString("id"), request.getJSONObject("card"));
             } else if (method.equals("feed/retract")) {

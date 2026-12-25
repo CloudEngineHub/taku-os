@@ -28,6 +28,17 @@ internal object CompiledArtifacts {
     fun outdated(filesDir: File, artifactKey: String): Boolean =
         File(root(filesDir), "$artifactKey/bundle.js").isFile && manifest(filesDir, artifactKey) == null
 
+    /**
+     * [reply] as the compiler gives it out: with the versions that decided it, so a caller of another
+     * version can tell. When these versions cannot compile the source, no bundle is coming back under
+     * [artifactKey], and an earlier one must not keep the views that show it waiting.
+     */
+    fun answered(filesDir: File, artifactKey: String, reply: JSONObject): JSONObject {
+        val refused = !reply.optBoolean("ok", false) && !GenUiToolchain.mayPass(reply.optString("code"))
+        if (refused && outdated(filesDir, artifactKey)) File(root(filesDir), artifactKey).deleteRecursively()
+        return GenUiToolchain.stamp(reply)
+    }
+
     /** The directory of [artifactKey] when it is compiled and current. */
     fun directory(filesDir: File, artifactKey: String): File? =
         manifest(filesDir, artifactKey)?.let { File(root(filesDir), artifactKey) }

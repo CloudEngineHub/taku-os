@@ -38,6 +38,26 @@ public final class CompiledArtifactsTest {
         check(CompiledArtifacts.INSTANCE.directory(files, "taku-memory-evening-v1") != null, "the template's own key has the new bundle");
     }
 
+    private static JSONObject failure(String code) { return new JSONObject().put("ok", false).put("code", code); }
+
+    /** A view waits for an outdated bundle to be replaced, so one that never will be has to go. */
+    private static void aRefusedSourceKeepsNobodyWaiting(File files) throws IOException {
+        commit(files, "art-refused", GenUiToolchain.NSH_VERSION, "0.9.0");
+        for (String code : new String[] {"COMPILER_BUSY", "COMPILER_TIMEOUT", "CANCELLED", "STORAGE_UNAVAILABLE", "INTERNAL_ERROR"}) {
+            JSONObject answer = CompiledArtifacts.INSTANCE.answered(files, "art-refused", failure(code));
+            check(CompiledArtifacts.INSTANCE.outdated(files, "art-refused"), code + " may pass, so the card is only late");
+            check(answer.getString("code").equals(code) && GenUiToolchain.INSTANCE.compiled(answer), "the answer says who gave it: " + answer);
+        }
+        commit(files, "art-kept", GenUiToolchain.NSH_VERSION, GenUiToolchain.TAKU_UI_VERSION);
+        for (String code : new String[] {"COMPILE_FAILED", "INVALID_PROJECT", "OUTPUT_TOO_LARGE", "COMPILER_PANIC"}) {
+            commit(files, "art-refused", GenUiToolchain.NSH_VERSION, "0.9.0");
+            CompiledArtifacts.INSTANCE.answered(files, "art-refused", failure(code));
+            check(!CompiledArtifacts.INSTANCE.outdated(files, "art-refused"), code + " is final: the card shows its summary at once");
+            CompiledArtifacts.INSTANCE.answered(files, "art-kept", failure(code));
+            check(CompiledArtifacts.INSTANCE.directory(files, "art-kept") != null, "a current bundle is never taken away");
+        }
+    }
+
     private static void projectsGetTheLibraryAndItsTheme() {
         JSONObject plain = CompilerQuotas.INSTANCE.buildControlledNshConfig(null, "proj-1", "App.tsx", "./.taku-deps/taku-ui");
         check(plain.getString("theme").equals("./.taku-deps/taku-ui/tokens.json"), "classes are checked against Taku's theme: " + plain);
@@ -50,6 +70,7 @@ public final class CompiledArtifactsTest {
         Path files = Files.createTempDirectory("taku-genui-artifacts");
         try {
             onlyCurrentBundlesCount(files.toFile());
+            aRefusedSourceKeepsNobodyWaiting(files.toFile());
             projectsGetTheLibraryAndItsTheme();
         } finally {
             try (Stream<Path> all = Files.walk(files)) {

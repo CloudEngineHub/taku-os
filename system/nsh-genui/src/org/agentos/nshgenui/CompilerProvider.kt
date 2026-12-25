@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -167,13 +168,22 @@ class CompilerProvider : ContentProvider() {
     }
 
     private fun handleBundle(ctx: Context, payload: JSONObject): String {
-        val buildId = payload.optString("buildId").ifBlank { UUID.randomUUID().toString() }
-        val projectId = payload.optString("projectId").ifBlank { "taku.genui.$buildId" }
         val artifactKey = payload.optString("artifactKey").trim()
             .ifBlank { throw CompilerQuotaException("INVALID_ARGUMENT", "artifactKey is required") }
         if (!ARTIFACT_KEY_RE.matches(artifactKey)) {
             throw CompilerQuotaException("INVALID_ARGUMENT", "Invalid artifactKey")
         }
+        val reply = try {
+            bundle(ctx, payload, artifactKey)
+        } catch (q: CompilerQuotaException) {
+            err(q.code, q.message)
+        }
+        return CompiledArtifacts.answered(ctx.filesDir, artifactKey, JSONObject(reply)).toString()
+    }
+
+    private fun bundle(ctx: Context, payload: JSONObject, artifactKey: String): String {
+        val buildId = payload.optString("buildId").ifBlank { UUID.randomUUID().toString() }
+        val projectId = payload.optString("projectId").ifBlank { "taku.genui.$buildId" }
         val minify = payload.optBoolean("minify", false)
         val requestedCaps = payload.optJSONObject("grantedCapabilities")
 
@@ -211,6 +221,9 @@ class CompilerProvider : ContentProvider() {
                 err("COMPILER_TIMEOUT", "Compilation exceeded ${CompilerQuotas.COMPILE_TIMEOUT_MS}ms")
             } catch (_: InterruptedException) {
                 err("CANCELLED", "Compilation was interrupted")
+            } catch (failed: ExecutionException) {
+                // The task's own failure, whose code says whether the source is at fault.
+                throw failed.cause as? Exception ?: failed
             } finally {
                 activeJobs.remove(buildId)
             }

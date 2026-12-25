@@ -46,9 +46,11 @@ class VersionTest(unittest.TestCase):
 
     def test_every_cache_check_uses_the_toolchain(self):
         self.assertIn('takeIf(GenUiToolchain::compiled)', read(KOTLIN / 'CompiledArtifacts.kt'))
-        self.assertIn('GenUiToolchain.stamp(JSONObject())', read(KOTLIN / 'CompilerProvider.kt'))
+        compiler = read(KOTLIN / 'CompilerProvider.kt')
+        self.assertIn('GenUiToolchain.stamp(JSONObject())', compiler)
+        self.assertIn('CompiledArtifacts.answered(', compiler)
         coordinator = read(COORDINATOR)
-        for use in ('.put("takuUi", GenUiToolchain.TAKU_UI_VERSION)', '.put("nsh", GenUiToolchain.NSH_VERSION)', 'filterNot(GenUiToolchain::compiled)'):
+        for use in ('.put("takuUi", GenUiToolchain.TAKU_UI_VERSION)', '.put("nsh", GenUiToolchain.NSH_VERSION)', '!GenUiToolchain.compiled(project)', 'GenUiToolchain.compiled(manifest)'):
             self.assertIn(use, coordinator)
         for path in KOTLIN.glob('**/*.kt'):
             if path.name != 'CompiledArtifacts.kt':
