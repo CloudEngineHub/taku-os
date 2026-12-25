@@ -313,12 +313,13 @@ export interface TakuDialogProps {
   title: string;
   /** Only a consequence the title does not say. */
   body?: string;
-  /** The result, as a verb: "Delete". Without it the dialog only closes. */
+  /** The result, as a verb: "Delete". */
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
   /** The confirmed action is running. */
   loading?: boolean;
+  /** Without it the dialog only closes. */
   onConfirm?: () => void;
   onClose?: () => void;
   children?: JSX.Element;
@@ -349,10 +350,10 @@ export function TakuDialog(props: TakuDialogProps): JSX.Element {
             <TakuButton label={props.cancelLabel ?? "Cancel"} variant="secondary" onPress={() => props.onClose?.()} />
           </View>
         </If>
-        <If when={props.confirmLabel}>
+        <If when={props.onConfirm}>
           <View class="flex-1">
             <TakuButton
-              label={props.confirmLabel ?? ""}
+              label={props.confirmLabel ?? "Confirm"}
               variant={props.destructive ? "destructive" : "primary"}
               loading={props.loading}
               onPress={() => props.onConfirm?.()}

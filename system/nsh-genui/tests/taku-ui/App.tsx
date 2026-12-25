@@ -12,6 +12,7 @@ function App() {
   const on = signal(false);
   const name = signal("");
   const asking = signal(false);
+  const saving = signal(false);
   return (
     <TakuSurface>
       <TakuCard title="Outer" class="self-stretch">
@@ -30,10 +31,12 @@ function App() {
         <TakuSlider value={20} accessibilityLabel="Share" />
         <TakuProgress value={40} accessibilityLabel="Charge" />
         <TakuButton label="Delete plan" variant="destructive" onPress={() => asking.set(true)} />
+        <TakuButton label="Save plan" onPress={() => saving.set(true)} />
         <View testID="ground" style={{ height: token("size-divider"), backgroundColor: token("card") }} />
       </TakuCard>
       <TakuDialog open={asking()} title="Delete this plan?" confirmLabel="Delete" destructive
         onConfirm={() => { did("deleted"); asking.set(false); }} onClose={() => { did("kept"); asking.set(false); }} />
+      <TakuDialog open={saving()} title="Save this plan?" onConfirm={() => { did("saved"); saving.set(false); }} />
       <Text>{`did ${log().join(", ")}`}</Text>
       <Text>{`on ${String(host.params.surface)}`}</Text>
     </TakuSurface>

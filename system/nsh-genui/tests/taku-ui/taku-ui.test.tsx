@@ -61,4 +61,11 @@ describe("taku-ui", () => {
     await app.back();
     expect(app.texts()).toContain("did deleted, kept");
   });
+
+  test("a dialog that names no result can still be confirmed", async () => {
+    const app = await show("chat");
+    await app.press("label:Save plan");
+    await app.press("label:Confirm");
+    expect(app.texts()).toContain("did saved");
+  });
 });
