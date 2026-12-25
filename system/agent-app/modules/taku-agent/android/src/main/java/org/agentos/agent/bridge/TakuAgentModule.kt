@@ -26,26 +26,27 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.agentos.agent.shared.panels.MatterEventReader
+import org.agentos.agent.shared.panels.PanelConversation
+import org.agentos.agent.shared.panels.PanelTarget
+import org.agentos.agent.shared.panels.PanelTargetException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
 
 /** A Panel navigation failure carrying the native code, so the chat can show the real reason. */
-private class PanelTargetException(code: String) : CodedException(code, code, null)
+private class PanelNavigationException(code: String) : CodedException(code, code, null)
 
-/** The Panel a conversation was opened for; navigation context only, never content or authority. */
-internal data class PanelTarget(val panelId: String, val sourceVersion: Long, val originThreadId: String, val launchId: String) {
-  fun toJson(): String = JSONObject()
-    .put("panelId", panelId)
-    .put("sourceVersion", sourceVersion)
-    .put("originThreadId", originThreadId)
-    .put("launchId", launchId)
-    .toString()
+private fun PanelTarget.toJson(): String = JSONObject()
+  .put("panelId", panelId)
+  .put("sourceVersion", sourceVersion)
+  .put("originThreadId", originThreadId)
+  .put("launchId", launchId)
+  .toString()
 
-  fun toEvent(): Map<String, Any> =
-    mapOf("panelId" to panelId, "sourceVersion" to sourceVersion.toDouble(), "originThreadId" to originThreadId, "launchId" to launchId)
-}
+private fun PanelTarget.toEvent(): Map<String, Any> =
+  mapOf("panelId" to panelId, "sourceVersion" to sourceVersion.toDouble(), "originThreadId" to originThreadId, "launchId" to launchId)
 
 /** No execution or credentials live in this client; the system gateway owns all decisions. */
 class TakuAgentModule : Module() {
@@ -57,18 +58,11 @@ class TakuAgentModule : Module() {
     val SECRET_ACTIONS = setOf("accounts/saveKey", "accounts/agyCode", "manageAssistant", "takuAccountLogin",
       "runtime/account/save", "runtime/account/auth", "runtime/configure")
 
-    /**
-     * Standard Android extras the exported conversation Activity accepts. A Panel target is
-     * navigation context; `panels/continue` revalidates the thread and version at the actual send.
-     */
-    const val EXTRA_THREAD_ID = "threadId"
-    const val EXTRA_PANEL_ID = "panelId"
-    const val EXTRA_SOURCE_VERSION = "sourceVersion"
-    const val EXTRA_ORIGIN_THREAD_ID = "originThreadId"
+    /** The thread extra under the name the generated MainActivity reads it by (plugins/withTakuAgent.js). */
+    const val EXTRA_THREAD_ID = PanelConversation.EXTRA_THREAD_ID
 
     /** How long an awaited launch route may wait for `panels/get` before JS uses its default. */
     private const val ROUTE_TIMEOUT_MS = 3_000L
-    private const val OPEN_ACCESS = "content://org.agentos.assistant.open-access"
     private const val CONVERSATION = "org.agentos.agent.MainActivity"
     private const val HOME_ASSISTANT = "content://org.agentos.agent.home-assistant"
     private const val HANDOFF_RETRY_MS = 1_000L
@@ -448,43 +442,14 @@ class TakuAgentModule : Module() {
     previous.activity = null
   }
 
-  /**
-   * Reads one Panel through the public Interface and accepts it as a continuation target only when
-   * the native record says the original thread can be continued. No task is created here.
-   */
-  private fun resolveTarget(panelId: String, launchId: String): PanelTarget {
-    val context = appContext.reactContext ?: throw PanelTargetException("AGENT_UI_UNAVAILABLE")
-    val response = context.contentResolver.call(
-      Uri.parse(OPEN_ACCESS), "panels/get", JSONObject().put("panelId", panelId).toString(), null,
-    ) ?: throw PanelTargetException("PANEL_NOT_FOUND")
-    val envelope = try {
-      JSONObject(response.getString("result") ?: "")
-    } catch (e: Exception) {
-      throw PanelTargetException("PANEL_NOT_FOUND")
-    }
-    if (!envelope.optBoolean("ok")) throw PanelTargetException(envelope.optString("code").ifBlank { "PANEL_NOT_FOUND" })
-    val detail = envelope.optJSONObject("result") ?: throw PanelTargetException("PANEL_NOT_FOUND")
-    val panel = detail.optJSONObject("panel") ?: throw PanelTargetException("PANEL_NOT_FOUND")
-    val canContinue = detail.optJSONObject("capabilities")?.optBoolean("canContinue") == true
-    if (!canContinue) {
-      val code = detail.optJSONObject("sourceState")?.optString("code")?.takeIf { it.isNotBlank() }
-      throw PanelTargetException(code ?: "SOURCE_THREAD_NOT_FOUND")
-    }
-    val originThreadId = panel.optString("originThreadId")
-    if (originThreadId.isBlank()) throw PanelTargetException("SOURCE_THREAD_NOT_FOUND")
-    val sourceVersion = panel.optLong("sourceVersion", -1L)
-    if (sourceVersion < 0) throw PanelTargetException("PANEL_NOT_FOUND")
-    return PanelTarget(panel.optString("panelId", panelId), sourceVersion, originThreadId, launchId)
-  }
-
   /** The route a conversation intent names, or null when it names no thread. */
   private fun routePath(intent: Intent?): LaunchRoute.Path? {
     val threadId = intent?.getStringExtra(EXTRA_THREAD_ID)?.takeIf { it.isNotBlank() } ?: return null
     return LaunchRoute.Path(
       threadId = threadId,
-      panelId = intent.getStringExtra(EXTRA_PANEL_ID)?.takeIf { it.isNotBlank() },
-      originThreadId = intent.getStringExtra(EXTRA_ORIGIN_THREAD_ID)?.takeIf { it.isNotBlank() },
-      launchId = intent.getStringExtra(PanelLaunchIntents.EXTRA_LAUNCH_ID)?.takeIf { it.isNotBlank() },
+      panelId = intent.getStringExtra(PanelConversation.EXTRA_PANEL_ID)?.takeIf { it.isNotBlank() },
+      originThreadId = intent.getStringExtra(PanelConversation.EXTRA_ORIGIN_THREAD_ID)?.takeIf { it.isNotBlank() },
+      launchId = intent.getStringExtra(PanelConversation.EXTRA_LAUNCH_ID)?.takeIf { it.isNotBlank() },
     )
   }
 
@@ -501,7 +466,8 @@ class TakuAgentModule : Module() {
     val panelId = path.panelId ?: return LaunchAnswer.NoPanel
     val launchId = path.launchId ?: return LaunchAnswer.Rejected("PANEL_TARGET_INVALID")
     val target = try {
-      resolveTarget(panelId, launchId)
+      val context = appContext.reactContext ?: throw PanelTargetException("AGENT_UI_UNAVAILABLE")
+      PanelConversation.resolve(context.contentResolver, panelId, launchId)
     } catch (error: PanelTargetException) {
       Log.w(TAG, "panel target rejected: ${error.code}")
       return LaunchAnswer.Rejected(error.code)
@@ -789,7 +755,7 @@ class TakuAgentModule : Module() {
       panelLaunch.consume(launchId)
       mainHandler.post {
         conversationActivity()?.let { activity ->
-          if (activity.intent?.getStringExtra(PanelLaunchIntents.EXTRA_LAUNCH_ID) == launchId) {
+          if (activity.intent?.getStringExtra(PanelConversation.EXTRA_LAUNCH_ID) == launchId) {
             activity.intent = Intent(activity.intent).also(PanelLaunchIntents::clearPanel)
           }
         }
@@ -851,34 +817,27 @@ class TakuAgentModule : Module() {
       when (answer) {
         LaunchAnswer.NoPanel -> ""
         is LaunchAnswer.Accepted -> answer.target.toJson()
-        is LaunchAnswer.Rejected -> throw PanelTargetException(answer.code)
+        is LaunchAnswer.Rejected -> throw PanelNavigationException(answer.code)
         // The wait follows a superseded route, so an answer here is already the current one.
-        LaunchAnswer.Superseded -> throw PanelTargetException(PanelLaunch.SOURCE_UNAVAILABLE)
+        LaunchAnswer.Superseded -> throw PanelNavigationException(PanelLaunch.SOURCE_UNAVAILABLE)
       }
     }
 
     /** Whether the conversation activity is started; a stopped chat is behind the desktop. */
     Function("conversationVisible") { conversationVisibility?.visible ?: true }
 
-    /**
-     * Opens the Panel's original conversation with the standard Android extras, so the same route
-     * works from the GUI and from `am start`. No task is sent and no content is transferred.
-     */
+    /** Opens the Panel's original conversation; see [PanelConversation]. */
     AsyncFunction("openPanelConversation") { panelId: String ->
       val context = appContext.reactContext ?: throw IOException("Agent UI is not ready")
-      val target = resolveTarget(panelId, UUID.randomUUID().toString())
+      val target = try {
+        PanelConversation.resolve(context.contentResolver, panelId, UUID.randomUUID().toString())
+      } catch (refused: PanelTargetException) {
+        throw PanelNavigationException(refused.code)
+      }
       val path = LaunchRoute.Path(target.originThreadId, target.panelId, target.originThreadId, target.launchId)
       panelLaunch.seed(path, LaunchAnswer.Accepted(target))
       latestThreadId = target.originThreadId
-      context.startActivity(
-        Intent().setClassName(context.packageName, CONVERSATION)
-          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-          .putExtra(EXTRA_THREAD_ID, target.originThreadId)
-          .putExtra(EXTRA_PANEL_ID, target.panelId)
-          .putExtra(EXTRA_SOURCE_VERSION, target.sourceVersion.toString())
-          .putExtra(EXTRA_ORIGIN_THREAD_ID, target.originThreadId)
-          .putExtra(PanelLaunchIntents.EXTRA_LAUNCH_ID, target.launchId),
-      )
+      context.startActivity(PanelConversation.intent(context.packageName, target))
     }
 
     // Editable composer text from Home; never sent without the user pressing Send.

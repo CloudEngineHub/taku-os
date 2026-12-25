@@ -1,4 +1,4 @@
-package org.agentos.agent.bridge
+package org.agentos.agent.shared.panels
 
 import android.content.ContentResolver
 import android.net.Uri
@@ -10,7 +10,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
 /** One surface lease's matter reader; removing this lease never cancels a task, rule or another reader. */
-internal class MatterEventReader(
+class MatterEventReader(
   private val resolver: ContentResolver,
   private val authority: String,
   private val handler: Handler,
