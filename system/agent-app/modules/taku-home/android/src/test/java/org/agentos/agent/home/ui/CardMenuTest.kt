@@ -1,0 +1,102 @@
+package org.agentos.agent.home.ui
+
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.home.feed.FeedOrigin
+import org.agentos.agent.home.feed.FeedRepository
+import org.agentos.agent.shared.nsh.NshGenUiHostView
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+/** The menu of a tapped pin over the real Feed repository. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+class CardMenuTest {
+  private val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+  private val scope = MainScope()
+  private val repo = FeedRepository(activity.get(), emptyList()) { JSONObject("""{"cards":[]}""") }
+  private val controller = HomeController(activity.get(), repo, ReactCardPool(activity.get()), scope)
+
+  private fun publish(revision: Int, summary: String) = repo.publishCard(JSONObject("""
+    {"schema":"taku.feed-card/1","id":"note","source":{"id":"agent","app":"Notes"},"summary":"$summary","pinned":true,
+     "pin":{"label":"Note","icon":{"kind":"pixel","glyph":"chat"}},
+     "ui":{"catalog":"taku-nsh-1","project":{"projectId":"taku.test","projectRevision":$revision,"artifactKey":"key-$revision"}}}
+  """), FeedOrigin.GUI)
+
+  private fun settle() {
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+    // Compose lays out while drawing when its own size stays, and Robolectric does not draw.
+    views().filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
+  }
+  private fun views(view: View = activity.get().window.decorView): List<View> =
+    listOf(view) + ((view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { views(group.getChildAt(it)) } } ?: emptyList())
+  private fun host() = views().filterIsInstance<NshGenUiHostView>().singleOrNull()
+  private fun shows(text: String) = views().filterIsInstance<RootForTest>()
+    .flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
+    .any { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
+
+  @Before fun openPin() {
+    publish(1, "Rain today.")
+    controller.openMenu("note", fromPin = true)
+    activity.get().setContent { TakuTheme { controller.menu?.let { CardMenu(it, controller, 1f, 800f, 0f) } } }
+    settle()
+  }
+
+  @After fun close() {
+    activity.pause().stop().destroy()
+    scope.cancel()
+    settle()
+  }
+
+  @Test fun thePreviewFollowsTheCardWhenItIsPublishedAgain() {
+    assertTrue(shows("Rain today."))
+    repo.setHeight("note", 120f)
+    settle()
+    val density = activity.get().resources.displayMetrics.density
+    assertEquals(120f, host()!!.height / density, 1f)
+
+    publish(2, "Dry now.")
+    settle()
+    assertTrue(shows("Dry now.") && !shows("Rain today."))
+    repo.setHeight("note", 200f)
+    settle()
+    assertEquals(200f, host()!!.height / density, 1f)
+    assertNotNull(controller.menu)
+  }
+
+  @Test fun thePreviewClosesWhenItsCardIsWithdrawn() {
+    repo.retract("note", FeedOrigin.GUI)
+    settle()
+    assertNull(controller.menu)
+    assertNull(host())
+  }
+
+  @Test fun thePreviewClosesWhenItsCardIsNoLongerPinned() {
+    repo.unpin("note", FeedOrigin.GUI)
+    settle()
+    assertNotNull("the card itself is still in the Feed", repo.card("note"))
+    assertNull(controller.menu)
+  }
+}

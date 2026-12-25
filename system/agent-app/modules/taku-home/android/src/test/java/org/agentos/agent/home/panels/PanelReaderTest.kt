@@ -1,12 +1,19 @@
 package org.agentos.agent.home.panels
 
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import org.agentos.agent.home.R
+import org.agentos.agent.home.assistant.GatewayException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 private const val VIEW = """{"presentationRef":"%s","projectId":"taku.test","projectRevision":3,"artifactKey":"key","fallbackText":"Words."}"""
 
@@ -38,6 +45,8 @@ class PanelReaderTest {
   private fun record(matterId: String = "m1") = JSONObject("""{
     "panel":{"panelId":"p1","matterId":"$matterId","title":"Weather"},"sourceState":{"state":"current"},"capabilities":{"canContinue":true}}""")
   private fun view(ref: String) = ref to VIEW.format(ref)
+  private fun update(revision: Long, text: String) = PanelMatter.parse(
+    matterSnapshot(revision, """{"kind":"card","request":{"key":"card-1","title":"Rain","summary":"$text"}}"""), "m1")!!
   private fun ready() = reader.read("p1") as PanelContent.Ready
   private fun matter() = (ready().body as PanelBody.Matter).matter
 
@@ -114,11 +123,73 @@ class PanelReaderTest {
     views = mapOf(view("panel:card-1"))
     snapshot = { matterSnapshot(revision = 5) }
     val shown = matter()
-    val later = """{"kind":"card","request":{"key":"card-1","title":"Rain","summary":"Dry now."}}"""
-    assertSame(shown, shown.updated(matterSnapshot(revision = 4, presentation = later)))
-    val next = shown.updated(matterSnapshot(revision = 6, presentation = later))
+    assertEquals(shown, shown.merged(update(4, "Dry now.")))
+    val next = shown.merged(update(6, "Dry now."))!!
     assertEquals("Dry now.", next.text)
     assertEquals(shown.project, next.project)
+  }
+
+  @Test fun aSlowReadOfThePanelDoesNotPutAnOlderSnapshotBack() = runBlocking {
+    val page = PanelPageState()
+    snapshot = { matterSnapshot(revision = 5) }
+    page.reread { reader.read("p1") }
+    page.reread {
+      val slow = reader.read("p1") as PanelContent.Ready
+      page.update(update(6, "Dry now."))
+      slow.copy(detail = slow.detail.copy(title = "Renamed", canContinue = false))
+    }
+    val shown = page.content as PanelContent.Ready
+    assertEquals(6, shown.matter!!.revision)
+    assertEquals("Dry now.", shown.matter!!.text)
+    assertEquals("the directory's record is still the new one", "Renamed", shown.detail.title)
+    assertTrue(!shown.detail.canContinue)
+  }
+
+  @Test fun aReadBringsTheProjectCompiledSinceEvenWithAnOlderSnapshot() = runBlocking {
+    val page = PanelPageState()
+    page.reread { reader.read("p1") }
+    page.update(update(6, "Dry now."))
+    assertNull(page.content.matter!!.project)
+    views = mapOf(view("panel:card-1"))
+    page.reread { reader.read("p1") }
+    assertEquals(6, page.content.matter!!.revision)
+    assertEquals("panel:card-1", page.content.matter!!.project?.presentationRef)
+  }
+
+  @Test fun anotherMatterStartsAgainFromItsOwnRevision() = runBlocking {
+    val page = PanelPageState()
+    snapshot = { matterSnapshot(revision = 9) }
+    page.reread { reader.read("p1") }
+    panel = { record("m2") }
+    snapshot = { matterSnapshot(revision = 1).put("matterId", "m2") }
+    page.reread { reader.read("p1") }
+    assertEquals("m2" to 1L, page.content.matter!!.let { it.matterId to it.revision })
+    page.update(update(10, "Of the matter before."))
+    assertEquals(1, page.content.matter!!.revision)
+  }
+
+  @Test fun aBrokenResultStreamIsAFailureAndNotACrash() {
+    snapshot = { throw IOException("EPIPE") }
+    assertEquals(PanelContent.Failed("GATEWAY_UNAVAILABLE"), reader.read("p1"))
+    snapshot = { JSONObject("{\"cut") }
+    assertEquals(PanelContent.Failed("INVALID_RESPONSE"), reader.read("p1"))
+    snapshot = { throw GatewayException("RESULT_EXPIRED", "gone") }
+    assertEquals(PanelContent.Failed("RESULT_EXPIRED"), reader.read("p1"))
+  }
+
+  @Test fun updatesAreParsedOffTheThreadThatShowsThemAndHeartbeatsHideNone() = runBlocking {
+    val collector = Thread.currentThread()
+    var parsedOn: Thread? = null
+    fun line(revision: Long) = JSONObject().put("snapshot", matterSnapshot(revision)).toString()
+    val batches = flow {
+      parsedOn = Thread.currentThread()
+      emit(line(1) + "\n" + line(2))
+      emit("""{"method":"matter/heartbeat"}""")
+      emit("")
+    }
+    val shown = matterUpdates(batches, "m1").onEach { assertSame(collector, Thread.currentThread()) }.toList()
+    assertEquals(2, shown.last().revision)
+    assertNotSame(collector, parsedOn)
   }
 
   @Test fun aSourceIsOnlyMentionedWhenItIsNotCurrent() {

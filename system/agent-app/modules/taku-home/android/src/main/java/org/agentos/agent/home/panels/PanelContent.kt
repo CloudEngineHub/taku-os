@@ -1,6 +1,9 @@
 package org.agentos.agent.home.panels
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.agentos.agent.home.R
 import org.agentos.agent.shared.nsh.NshProject
 import org.json.JSONArray
@@ -13,6 +16,34 @@ internal sealed interface PanelContent {
   data object Missing : PanelContent
   data class Failed(val code: String) : PanelContent
   data class Ready(val detail: PanelDetail, val body: PanelBody) : PanelContent
+
+  val matter: PanelMatter? get() = ((this as? Ready)?.body as? PanelBody.Matter)?.matter
+}
+
+/**
+ * What one Panel page shows. Reads of the whole panel and live updates of its matter arrive in any
+ * order; both change the page only through here, so neither puts an older snapshot back.
+ */
+internal class PanelPageState {
+  var content by mutableStateOf<PanelContent>(PanelContent.Loading)
+    private set
+
+  /** Shows what [read] finds. The matter may move on through [update] while it runs. */
+  suspend fun reread(read: suspend () -> PanelContent) {
+    val found = read()
+    val matter = found.matter?.let { content.matter?.merged(it) }
+    content = if (matter != null) (found as PanelContent.Ready).copy(body = PanelBody.Matter(matter)) else found
+  }
+
+  /** Shows [update], unless the page has moved on to something else. */
+  fun update(update: PanelMatter) {
+    val matter = content.matter?.merged(update) ?: return
+    content = (content as PanelContent.Ready).copy(body = PanelBody.Matter(matter))
+  }
+
+  fun startOver() {
+    content = PanelContent.Loading
+  }
 }
 
 internal sealed interface PanelBody {
@@ -69,16 +100,25 @@ internal data class PanelMatter(
   val title: String,
   val text: String,
   val phase: Phase,
-  val project: NshProject?,
+  /** The project the snapshot itself carries. */
+  val ownProject: NshProject?,
+  /** The project compiled for the matter's card, which only a read of the whole panel looks up. */
+  val publishedProject: NshProject? = null,
   val sources: List<PanelSource>,
 ) {
+  val project: NshProject? get() = ownProject ?: publishedProject
+
   enum class Phase { SETTLED, UPDATING, INTERRUPTED, FAILED }
 
-  /** [snapshot] in place of this one, unless it is older. A project found outside the snapshots stays. */
-  fun updated(snapshot: JSONObject): PanelMatter {
-    val next = parse(snapshot, matterId) ?: return this
-    if (next.revision < revision) return this
-    return if (next.project == null) next.copy(project = project) else next
+  /**
+   * This matter and [arrived] as one, or null when that is another matter. Reads of the panel and
+   * live updates overtake each other, so the newer snapshot stays whichever of them brought it, and
+   * a project looked up outside the snapshots stays until a later lookup finds one.
+   */
+  fun merged(arrived: PanelMatter): PanelMatter? {
+    if (arrived.matterId != matterId) return null
+    val newest = if (arrived.revision < revision) this else arrived
+    return newest.copy(publishedProject = arrived.publishedProject ?: publishedProject)
   }
 
   companion object {
@@ -102,7 +142,7 @@ internal data class PanelMatter(
           "failed" -> Phase.FAILED
           else -> Phase.SETTLED
         },
-        project = inlineProject(presentation) ?: inlineProject(request),
+        ownProject = inlineProject(presentation) ?: inlineProject(request),
         sources = snapshot.optJSONObject("meta")?.optJSONObject("sources")?.let { all ->
           all.keys().asSequence().mapNotNull { all.optJSONObject(it) }.map(PanelSource::parse).toList()
         }.orEmpty(),

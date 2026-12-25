@@ -21,7 +21,7 @@ Design source: Figma “Taku Mobile OS”, frames 0, 0-0 … 0-5 and 4-1.
 | Card model, sources, repository, intents | `feed/*.kt` |
 | Agent access | `feed/HomeFeedProvider.kt` |
 | New-card generation and headless runtime | `feed/FeedGeneration.kt` |
-| Card bodies (`taku-nsh-1` projects) | `ui/FeedCardBody.kt`, `ui/NshProjectBody.kt` |
+| Card bodies (`taku-nsh-1` projects) | `ui/FeedCardBody.kt`, `ui/FeedCardProject.kt`, `ui/NshProjectBody.kt` |
 | NSH host view shared with Chat, touch check for card actions | `../taku-shared/` |
 | Panel pages: reads, live matter, drawing | `panels/PanelPageUi.kt`, `panels/PanelReader.kt`, `panels/PanelContent.kt` |
 | JS bridge | `TakuHomeModule.kt` |

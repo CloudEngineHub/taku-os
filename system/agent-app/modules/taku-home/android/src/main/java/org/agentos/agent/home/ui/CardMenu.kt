@@ -61,7 +61,10 @@ import kotlin.math.roundToInt
 @Composable
 fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, screenHeight: Float, topInset: Float) {
   val density = LocalDensity.current
-  val card = controller.repo.card(target.cardId)
+  // The menu shows and acts on the card as the Feed has it now: it follows a new publication and
+  // closes once the card has left the row or list it was opened from.
+  val feed by controller.repo.state.collectAsStateWithLifecycle()
+  val card = (if (target.fromPin) feed.pins else feed.cards).firstOrNull { it.id == target.cardId }
   BackHandler { controller.closeMenu() }
   if (card == null) { LaunchedEffect(Unit) { controller.closeMenu() }; return }
   val appear = rememberAppear(target)
@@ -85,7 +88,7 @@ fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, scree
       Box(Modifier.offset { IntOffset(0, top.roundToInt()) }.padding(horizontal = TakuSpacing.gutter).fillMaxWidth()
         .graphicsLayer { alpha = appear; scaleX = 0.96f + 0.04f * appear; scaleY = scaleX }) {
         Column(verticalArrangement = Arrangement.spacedBy(TakuSpacing.sm)) {
-          PinnedCardPreview(card, controller)
+          PinnedCardPreview(card, feed.heights[card.id]) { controller.repo.setHeight(card.id, it) }
           Row(horizontalArrangement = Arrangement.spacedBy(TakuSpacing.sm), modifier = Modifier.fillMaxWidth()) {
             TakuButton(primary.label, primary.onClick, Modifier.staggeredAppear(appear, 0), primary.style)
             Spacer(Modifier.weight(1f))
@@ -98,9 +101,7 @@ fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, scree
 }
 
 @Composable
-private fun PinnedCardPreview(card: FeedCard, controller: HomeController) {
-  val feed by controller.repo.state.collectAsStateWithLifecycle()
-  val height = feed.heights[card.id]
+private fun PinnedCardPreview(card: FeedCard, height: Float?, onHeight: (Float) -> Unit) {
   val control = card.surface == CardSurface.CONTROL
   val pad = if (control) TakuSpacing.xs else TakuSpacing.md
   Box(
@@ -112,6 +113,6 @@ private fun PinnedCardPreview(card: FeedCard, controller: HomeController) {
       .clickable(remember { MutableInteractionSource() }, indication = null) { }
       .padding(pad),
   ) {
-    CardBody(card, height, { controller.repo.setHeight(card.id, it) })
+    CardBody(card, height, onHeight)
   }
 }

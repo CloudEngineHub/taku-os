@@ -62,7 +62,6 @@ import org.agentos.agent.shared.nsh.NshProject
 import org.agentos.agent.shared.nsh.NshSurface
 import org.agentos.agent.shared.panels.PanelConversation
 import org.agentos.agent.shared.panels.PanelTargetException
-import org.json.JSONObject
 import java.util.UUID
 
 /**
@@ -79,7 +78,7 @@ fun PanelPage(
     if (!mounted) return@Box
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var content by remember(panelId) { mutableStateOf<PanelContent>(PanelContent.Loading) }
+    val page = remember(panelId) { PanelPageState() }
     var attempt by remember(panelId) { mutableIntStateOf(0) }
     LaunchedEffect(panelId, attempt) {
       val directory = PanelDirectory.get(context)
@@ -89,27 +88,22 @@ fun PanelPage(
       // flow holds only the latest change, so changes during a read lead to one more read.
       lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
         directory.state.map { it.read }.distinctUntilChanged().collect {
-          content = withContext(Dispatchers.IO) { reader.read(panelId) }
+          page.reread { withContext(Dispatchers.IO) { reader.read(panelId) } }
         }
       }
     }
-    val followed = (((content as? PanelContent.Ready)?.body as? PanelBody.Matter)?.matter?.matterId).takeIf { selected }
+    val followed = page.content.matter?.matterId.takeIf { selected }
     LaunchedEffect(followed) {
       if (followed == null) return@LaunchedEffect
       lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-        followMatter(context, followed) { snapshot -> content = content.withSnapshot(snapshot) }
+        followMatter(context, followed, page::update)
       }
     }
-    PanelContentView(content, title, top, bottom) {
-      content = PanelContent.Loading
+    PanelContentView(page.content, title, top, bottom) {
+      page.startOver()
       attempt++
     }
   }
-}
-
-private fun PanelContent.withSnapshot(snapshot: JSONObject): PanelContent {
-  val body = (this as? PanelContent.Ready)?.body as? PanelBody.Matter ?: return this
-  return copy(body = PanelBody.Matter(body.matter.updated(snapshot)))
 }
 
 /** [title] is the directory's, shown until the panel itself is read. */

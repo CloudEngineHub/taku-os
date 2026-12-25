@@ -1,6 +1,5 @@
 package org.agentos.agent.home.feed
 
-import org.agentos.agent.shared.nsh.NshProject
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -108,16 +107,6 @@ data class FeedCard(
     get() {
       val ui = json.getJSONObject("ui")
       return ui.optJSONObject("project")?.optJSONObject("params")?.optJSONObject("state") ?: ui.optJSONObject("state") ?: JSONObject()
-    }
-
-  /** The NSH project that draws the body; null on a card stored before bodies were NSH projects. */
-  val project: NshProject?
-    get() {
-      val ui = json.getJSONObject("ui")
-      if (ui.optString("catalog") != NSH_CATALOG) return null
-      val raw = ui.optJSONObject("project") ?: return null
-      val project = NshProject.parse(raw) ?: return null
-      return if (raw.has("params")) project else project.copy(paramsJson = (ui.optJSONObject("state") ?: JSONObject()).toString())
     }
 
   companion object {

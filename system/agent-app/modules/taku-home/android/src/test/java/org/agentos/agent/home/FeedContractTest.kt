@@ -12,6 +12,7 @@ import org.agentos.agent.home.feed.Intent
 import org.agentos.agent.home.feed.PinIcon
 import org.agentos.agent.home.feed.SampleFeedSource
 import org.agentos.agent.home.design.PixelGlyphs
+import org.agentos.agent.home.ui.project
 import org.agentos.agent.home.ui.splitDisplayValue
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
