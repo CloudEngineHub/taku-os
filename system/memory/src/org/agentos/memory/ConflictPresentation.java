@@ -59,7 +59,7 @@ final class ConflictPresentation {
         return action(label,new JSONObject().put("type","open-app").put("package",c.getPackageName()).put("uri",uri));
     }
 
-    static JSONObject card(Context c,ConflictCards.Group group,String revision) throws Exception {
+    static JSONObject card(Context c,Design design,ConflictCards.Group group,String revision) throws Exception {
         c=localized(c);
         var item=group.first();
         var match=item.match();
@@ -80,7 +80,7 @@ final class ConflictPresentation {
                 .put("decisions",new org.json.JSONArray().put(item.ref()));
         var content=new JSONObject().put("heading",title).put("detail",duration)
                 .put("message",c.getString(R.string.conflict_invite,incoming)).put("say",existing).put("state",state);
-        return FeedCards.card(c,INVITATION_BODY,group.cardId(),rank(RANK_CLASH,now),now,group.expiresAt(),
+        return FeedCards.card(c,design,INVITATION_BODY,group.cardId(),rank(RANK_CLASH,now),now,group.expiresAt(),
                 title+" · "+incoming+" ("+zoneLabel+") · "+duration,pin,actions,content);
     }
 }

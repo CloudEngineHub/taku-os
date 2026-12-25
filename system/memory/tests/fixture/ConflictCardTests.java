@@ -228,7 +228,7 @@ final class ConflictCardTests {
         var payload=new JSONArray();
         for(int i=0;i<32;i++){
             var group=new ConflictCards.Group("memory.invite.group-"+i,members);
-            var card=ConflictPresentation.card(store.context,group,java.util.UUID.randomUUID().toString());
+            var card=ConflictPresentation.card(store.context,new FeedCards.Design(true,1),group,java.util.UUID.randomUUID().toString());
             var state=card.getJSONObject("ui").getJSONObject("params").getJSONObject("state");
             test.check(state.getInt("decisionCount")==4000 && state.getJSONArray("decisions").length()==1
                     && card.toString().length()<=8192,"bounded group with 4000 overlapping schedules");
