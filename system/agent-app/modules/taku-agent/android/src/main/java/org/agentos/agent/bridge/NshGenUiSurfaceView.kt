@@ -1,15 +1,15 @@
 package org.agentos.agent.bridge
 
 import android.content.Context
-import android.graphics.Color
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import org.agentos.agent.shared.nsh.ChatWindowGround
 import org.agentos.agent.shared.nsh.FeedCardActions
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.agent.shared.nsh.NshProject
 import org.agentos.agent.shared.nsh.NshSurface
-import org.agentos.genui.CardGround
+import org.agentos.agent.shared.nsh.groundInChat
 
 /** Chat's React Native handle on [NshGenUiHostView]: props in, mount and height events out. */
 class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(context, appContext), NshGenUiHostView.Listener {
@@ -23,20 +23,33 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   var surfaceKind = ""
   var paramsJson = ""
   var grantsJson = ""
-  var dark = false
-  var behind = Color.TRANSPARENT
+  /** Chat's own appearance setting. */
+  var chatDark = false
 
   private val host = NshGenUiHostView(context)
+  private val onWindowPainted: () -> Unit = ::update
 
   init {
     addView(host, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
   }
 
-  /** Applies the props React just set, together. */
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    ChatWindowGround.follow(onWindowPainted)
+    update()
+  }
+
+  override fun onDetachedFromWindow() {
+    ChatWindowGround.unfollow(onWindowPainted)
+    super.onDetachedFromWindow()
+  }
+
+  /** Applies the props React just set, together, over the window's present color. */
   fun update() {
     if (presentationRef.isEmpty() || artifactKey.isEmpty()) return host.clear()
     host.listener = this
     host.actions = FeedCardActions.forPresentation(context, presentationRef)
+    val surface = NshSurface.of(surfaceKind)
     host.show(
       NshProject(
         presentationRef = presentationRef,
@@ -45,8 +58,8 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         projectRevision = projectRevision.toLong().coerceAtLeast(1L),
         paramsJson = paramsJson.ifBlank { "{}" },
       ),
-      NshSurface.of(surfaceKind),
-      CardGround(dark, behind),
+      surface,
+      surface.groundInChat(chatDark),
       grantsJson,
     )
   }

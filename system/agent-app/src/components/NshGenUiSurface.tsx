@@ -1,7 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {requireNativeView} from 'expo';
-import {chatColors, useChatAppearance} from '../chat/chatTheme';
+import {useChatAppearance} from '../chat/chatTheme';
 import type {NshProjectRef} from '../model/nshGenUi';
 
 type NativeSurfaceProps = {
@@ -12,9 +12,8 @@ type NativeSurfaceProps = {
   surfaceKind: string;
   paramsJson: string;
   grantsJson: string;
-  dark: boolean;
-  /** #AARRGGBB of what the app draws where the card's surface shows through its window. */
-  behind: string;
+  /** Chat's own appearance; what the card stands on is decided natively, by `surfaceKind`. */
+  chatDark: boolean;
   style?: object;
   onMountStatus?: (event: {nativeEvent: {status?: string; code?: string; message?: string}}) => void;
   onContentSize?: (event: {nativeEvent: {height?: number; presentationRef?: string}}) => void;
@@ -83,8 +82,7 @@ export function NshGenUiSurface({
           surfaceKind={surface}
           paramsJson={paramsJson}
           grantsJson="{}"
-          dark={appearance === 'dark'}
-          behind={surface === 'chat' ? chatColors.backdropTintArgb : '#00000000'}
+          chatDark={appearance === 'dark'}
           style={[styles.nativeSurface, {height: resolvedHeight}]}
           onMountStatus={(e) => {
             const st = e.nativeEvent.status;

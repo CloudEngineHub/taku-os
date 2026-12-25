@@ -27,6 +27,7 @@ import android.window.InputTransferToken
 import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
+import org.agentos.genui.InlineRenderContract.MSG_GROUND
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT
@@ -59,8 +60,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   private data class Shown(val project: NshProject, val surface: NshSurface, val ground: CardGround, val grantsJson: String) {
-    /** Everything but the data, which a mounted project takes without mounting again. */
-    val mountKey get() = Triple(project.copy(paramsJson = ""), surface, ground)
+    /** Everything but the data and the color behind, which a mounted project takes without mounting again. */
+    val mountKey get() = Triple(project.copy(paramsJson = ""), surface, ground.dark)
   }
 
   /**
@@ -143,19 +144,24 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     })
   }
 
-  /** Shows [project]. New data alone is pushed to the mounted project; any other change mounts again. */
+  /**
+   * Shows [project]. New data, or another color of [ground], is sent to the mounted project; any other
+   * change mounts again.
+   */
   fun show(project: NshProject, surface: NshSurface, ground: CardGround, grantsJson: String = "{}") {
     val previous = shown
     val next = Shown(project, surface, ground, grantsJson.ifBlank { "{}" })
     if (next == previous) return
-    if (previous != null && previous.mountKey != next.mountKey) endSession()
-    shown = next
-    placeSurface(onTop = surface == NshSurface.PANELS)
     if (previous == null || previous.mountKey != next.mountKey) {
+      endSession()
+      shown = next
+      placeSurface(onTop = surface == NshSurface.PANELS)
       maybeMount(force = false)
-    } else if (previous.project.paramsJson != project.paramsJson) {
-      sendData(project.paramsJson)
+      return
     }
+    shown = next
+    if (previous.ground != ground) sendToSession(MSG_GROUND, ground::writeTo)
+    if (previous.project.paramsJson != project.paramsJson) sendData(project.paramsJson)
   }
 
   /** Ends the render session, drops its surface and forgets the project and its callbacks. */

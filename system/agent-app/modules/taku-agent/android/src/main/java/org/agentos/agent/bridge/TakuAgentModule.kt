@@ -8,7 +8,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +25,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.agentos.agent.shared.nsh.ChatWindowGround
 import org.agentos.agent.shared.panels.MatterEventReader
 import org.agentos.agent.shared.panels.PanelConversation
 import org.agentos.agent.shared.panels.PanelTarget
@@ -292,7 +292,7 @@ class TakuAgentModule : Module() {
       unfollowBlur(previous)
     }
     previous.activity = null
-    window.setBackgroundDrawableResource(R.color.taku_conversation_background)
+    ChatWindowGround.paint(window, window.context.getColor(R.color.taku_conversation_background))
   }
 
   /**
@@ -337,7 +337,7 @@ class TakuAgentModule : Module() {
 
   private fun attachBackdrop(next: Backdrop, activity: android.app.Activity) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-      activity.window.setBackgroundDrawable(ColorDrawable(next.spec.fallback))
+      ChatWindowGround.paint(activity.window, next.spec.windowColor(blurs = false))
       next.activity = activity
       backdrop = next
     } else {
@@ -408,7 +408,7 @@ class TakuAgentModule : Module() {
     val window = activity.window
     val listener = Consumer<Boolean> { enabled ->
       if (backdrop !== next || next.activity !== activity) return@Consumer
-      window.setBackgroundDrawable(ColorDrawable(if (enabled) next.spec.tint else next.spec.fallback))
+      ChatWindowGround.paint(window, next.spec.windowColor(blurs = enabled))
       android.util.Log.d("TakuBackdrop", "blur=$enabled radius=${if (enabled) radius else 0} window=${activity.javaClass.simpleName}")
     }
     activity.windowManager.addCrossWindowBlurEnabledListener(listener)
@@ -903,8 +903,7 @@ class TakuAgentModule : Module() {
       Prop("surfaceKind") { view: NshGenUiSurfaceView, value: String -> view.surfaceKind = value }
       Prop("paramsJson") { view: NshGenUiSurfaceView, value: String -> view.paramsJson = value }
       Prop("grantsJson") { view: NshGenUiSurfaceView, value: String -> view.grantsJson = value }
-      Prop("dark") { view: NshGenUiSurfaceView, value: Boolean -> view.dark = value }
-      Prop("behind") { view: NshGenUiSurfaceView, value: String -> view.behind = android.graphics.Color.parseColor(value) }
+      Prop("chatDark") { view: NshGenUiSurfaceView, value: Boolean -> view.chatDark = value }
       OnViewDidUpdateProps { view: NshGenUiSurfaceView -> view.update() }
     }
 

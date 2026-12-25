@@ -18,6 +18,8 @@ object InlineRenderContract {
   const val MSG_HOST_ACTION = 7
   const val MSG_HOST_ACTION_REPLY = 8
   const val MSG_MOUNT_ERROR = 9
+  /** The mounted card stands on another [CardGround.argb]; another [CardGround.dark] needs a new mount. */
+  const val MSG_GROUND = 10
 
   /** Why a mount failed: the card was compiled by an earlier version and is being compiled again. */
   const val ARTIFACT_OUTDATED = "ARTIFACT_OUTDATED"

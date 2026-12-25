@@ -2,6 +2,8 @@ package org.agentos.agent.shared.nsh
 
 import android.app.Activity
 import android.content.ComponentName
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
@@ -300,13 +302,61 @@ class NshGenUiHostViewTest {
     assertEquals(night, CardGround.from(mounts.last().data))
   }
 
+  @Test fun aChatCardFollowsTheWindowsColorWhileItStaysMounted() {
+    val tint = 0xE0000000.toInt()
+    val opaque = 0xFF121212.toInt()
+    fun show() = host.show(card, NshSurface.CHAT, NshSurface.CHAT.groundInChat(chatDark = true))
+    val follow: () -> Unit = { show(); settle() }
+    ChatWindowGround.paint(activity.window, tint)
+    show()
+    settle()
+    val shown = surfacePackage()
+    attach(shown)
+    assertEquals(CardGround(dark = true, argb = tint), CardGround.from(mounts.last().data))
+    val mount = mounts.last()
+    val before = mounts.size
+    val released = releases.size
+
+    ChatWindowGround.follow(follow)
+    // The system stops blurring (battery saver), then blurs again.
+    for (color in listOf(opaque, tint)) {
+      ChatWindowGround.paint(activity.window, color)
+      assertEquals(color, (activity.window.decorView.background as ColorDrawable).color)
+      val sentGround = sent.last { it.what == GROUND }.data
+      assertEquals(CardGround(dark = true, argb = color), CardGround.from(sentGround))
+      assertEquals(MountIdentity.from(mount.data), MountIdentity.from(sentGround))
+    }
+    assertEquals("the card is not mounted again", before, mounts.size)
+    assertEquals(released, releases.size)
+    assertFalse(shown.released)
+    assertEquals(shown, shownSurface)
+
+    ChatWindowGround.unfollow(follow)
+    val messages = sent.size
+    ChatWindowGround.paint(activity.window, opaque)
+    settle()
+    assertEquals(messages, sent.size)
+  }
+
+  @Test fun aPreviewOfHomeInChatLooksAsHomeDoes() {
+    ChatWindowGround.paint(activity.window, 0xFF121212.toInt())
+    for (surface in listOf(NshSurface.PANELS, NshSurface.FEED)) for (chatDark in listOf(true, false)) {
+      assertEquals(CardGround(HomeAppearance.DARK, Color.TRANSPARENT), surface.groundInChat(chatDark))
+    }
+    assertEquals(CardGround(dark = true, argb = 0xFF121212.toInt()), NshSurface.CHAT.groundInChat(chatDark = true))
+    assertFalse(NshSurface.CHAT.groundInChat(chatDark = false).dark)
+  }
+
+  private fun outdated() = reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
+  private fun untilItAsksAgain() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
   @Test fun aCardThatIsBeingCompiledAgainIsLateAndNotFailed() {
     showNext()
     val before = mounts.size
-    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
+    outdated()
     assertEquals(before, mounts.size)
     assertTrue(events.isEmpty())
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+    untilItAsksAgain()
     assertEquals(before + 1, mounts.size)
     attach()
     assertEquals(listOf("mounted feed:b"), events)
@@ -314,13 +364,8 @@ class NshGenUiHostViewTest {
     host.show(card.copy(projectRevision = 3L), NshSurface.FEED, ground)
     settle()
     events.clear()
-    repeat(20) {
-      if (events.isEmpty()) {
-        reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
-      }
-    }
-    assertEquals(listOf("failed feed:a ARTIFACT_OUTDATED"), events)
+    repeat(20) { if (events.none { it.startsWith("failed") }) { outdated(); untilItAsksAgain() } }
+    assertEquals("failed feed:a ARTIFACT_OUTDATED", events.last())
   }
 
   @Test fun aNewRevisionMountsAgainAndShowingTheSameDoesNothing() {
@@ -359,6 +404,7 @@ class NshGenUiHostViewTest {
     const val MOUNT = InlineRenderContract.MSG_MOUNT
     const val MOUNT_REPLY = InlineRenderContract.MSG_MOUNT_REPLY
     const val PUSH_DATA = InlineRenderContract.MSG_PUSH_DATA
+    const val GROUND = InlineRenderContract.MSG_GROUND
     const val RELEASE = InlineRenderContract.MSG_RELEASE
     const val CONTENT_SIZE = InlineRenderContract.MSG_CONTENT_SIZE
     const val HOST_ACTION = InlineRenderContract.MSG_HOST_ACTION

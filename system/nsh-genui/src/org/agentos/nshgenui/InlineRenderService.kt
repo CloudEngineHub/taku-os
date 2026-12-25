@@ -20,6 +20,7 @@ import com.longbridge.nsh.NshHostReply
 import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
+import org.agentos.genui.InlineRenderContract.MSG_GROUND
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT
@@ -68,6 +69,7 @@ class InlineRenderService : Service() {
                 MSG_MOUNT -> handleMount(mount, data, msg.replyTo)
                 MSG_RELAYOUT -> handleRelayout(mount, data, msg.replyTo)
                 MSG_PUSH_DATA -> handlePushData(mount, data, msg.replyTo)
+                MSG_GROUND -> handleGround(mount, data, msg.replyTo)
                 MSG_RELEASE -> handleRelease(mount, msg.replyTo)
                 else -> replyError(msg.replyTo, msg.what, mount, "UNKNOWN_MESSAGE", "Unknown message ${msg.what}")
             }
@@ -218,6 +220,12 @@ class InlineRenderService : Service() {
         val entry = mountedOrReply(MSG_PUSH_DATA, mount, replyTo) ?: return
         val delivered = entry.session.pushData(dataRevision, payload)
         sendReply(replyTo, MSG_PUSH_DATA, mount, Bundle().apply { putBoolean("ok", delivered) })
+    }
+
+    private fun handleGround(mount: MountIdentity, data: Bundle, replyTo: Messenger?) {
+        val entry = mountedOrReply(MSG_GROUND, mount, replyTo) ?: return
+        entry.session.view.setBackgroundColor(CardGround.from(data).argb)
+        sendReply(replyTo, MSG_GROUND, mount, Bundle().apply { putBoolean("ok", true) })
     }
 
     /** What [mount] shows, or null after answering that it has ended or was replaced. */

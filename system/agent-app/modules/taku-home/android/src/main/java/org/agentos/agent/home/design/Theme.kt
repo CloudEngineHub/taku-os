@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import org.agentos.agent.shared.nsh.HomeAppearance
 
 /** Figma Heading and Body (Regular/Medium) text styles; colour defaults to [TakuColors.textPrimary]. */
 @Immutable
@@ -60,11 +61,11 @@ fun voiceTranscriptStyle(text: String): TextStyle {
 }
 
 /**
- * Provides colours and type. Home is light-only in the design; pass `dark = true` (e.g.
+ * Provides colours and type. Home is light-only in the design; [HomeAppearance] turns dark (or follows
  * `isSystemInDarkTheme()`) once the dark palette in [TakuColors.dark] is designed.
  */
 @Composable
-fun TakuTheme(dark: Boolean = false, content: @Composable () -> Unit) {
+fun TakuTheme(dark: Boolean = HomeAppearance.DARK, content: @Composable () -> Unit) {
   val colors = if (dark) TakuColors.dark else TakuColors.light
   val type = rememberTypography(colors.textPrimary)
   CompositionLocalProvider(LocalTakuColors provides colors, LocalTakuTypography provides type, content = content)

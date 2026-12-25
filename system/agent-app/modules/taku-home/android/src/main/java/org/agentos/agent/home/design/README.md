@@ -16,9 +16,10 @@ Figma variables.
 
 ## Theme
 
-`TakuTheme(dark = false) { … }` provides `TakuColors.light` (the Figma frames) or
+`TakuTheme { … }` provides `TakuColors.light` (the Figma frames) or
 `TakuColors.dark`. Home is light-only in the design; the dark palette is a first pass for the
-same roles, so switching later is a change to `TakuColors.dark` and the `dark` argument.
+same roles, so switching later is a change to `TakuColors.dark` and to
+`HomeAppearance`, which Chat's previews of Home cards read too.
 
 | Role group | Roles |
 |---|---|
