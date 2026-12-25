@@ -82,7 +82,8 @@ final class ConnectorFeed {
     /**
      * What a write of the Feed agent must still be bound to: called under this class's lock, first
      * with null (the account only) before that account's cards are even opened ({@link #open}), then
-     * with the item's app before anything changes. Throws {@link Rejected} when the signed-in
+     * with the item's app before anything changes, and for a card once more after the Home Feed's
+     * events are read ({@link #readActions(JSONObject, long, Iterable, Guard)}). Throws {@link Rejected} when the signed-in
      * account or that app's reminders are no longer what the turn was woken for ({@link FeedAgent}).
      */
     interface Guard {
@@ -237,7 +238,7 @@ final class ConnectorFeed {
         String key = itemKey(args.optString("item")), app = appOf(key);
         JSONObject root = open(account, guard);
         guard.check(app);
-        readActions(root, now);
+        readActions(root, now, List.of(app), guard);
         JSONObject existing = root.getJSONObject("items").optJSONObject(key);
         String stateValue = cut(args.optString("state", existing == null ? "" : existing.optString("state")), 200);
         if (existing != null && contains(existing.optJSONArray("removedStates"), stateValue))
@@ -287,7 +288,7 @@ final class ConnectorFeed {
             keys.add(key);
             sources.add(appOf(key));
         }
-        readActions(root, now);
+        readActions(root, now, sources, guard);
         JSONObject declared = args.optJSONObject("actions");
         if (declared != null && declared.toString().contains("\"reply-email\""))
             throw new Rejected("INVALID_CARD", "the digest offers no reply; reply-email belongs on an item's own card");
@@ -1043,6 +1044,16 @@ final class ConnectorFeed {
             }
         }
         return "CATCHING_UP";
+    }
+
+    /**
+     * {@link #readActions(JSONObject, long)} for a card of {@code apps} about to be published. The read
+     * crosses processes and can take many seconds, long enough to sign out, switch accounts or switch
+     * an app off, so what the guard allowed before it is asked again before anything is made of it.
+     */
+    private void readActions(JSONObject root, long now, Iterable<String> apps, Guard guard) {
+        readActions(root, now);
+        for (String app : apps) guard.check(app);
     }
 
     private void applyActions(JSONObject root, JSONArray events, long now) {

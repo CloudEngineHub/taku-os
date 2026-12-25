@@ -276,10 +276,13 @@ public final class ConnectorFeedTest {
         final java.util.Map<String, Long> removed = new java.util.HashMap<>();
         long cursor = 5;
         boolean unavailable, eventsUnavailable;
+        /** Runs while the event stream is being read, which on the device takes up to seconds. */
+        Runnable reading = () -> {};
 
         @Override public JSONObject call(String method, JSONObject argument) throws Exception {
             if (unavailable) throw new java.io.IOException("Home Feed is unavailable");
             if (method.equals("feed/connector-actions")) {
+                reading.run();
                 if (eventsUnavailable) throw new java.io.IOException("Home Feed events are unavailable");
                 String after = argument.getString("after");
                 queries.add(after);
@@ -1701,6 +1704,45 @@ public final class ConnectorFeedTest {
         }
     }
 
+    /** After the build the user's actions are read from the Feed, which takes time too: the account and the app's switch are checked once more after it. */
+    private static void changedWhileReading(File directory, boolean digest) throws Exception {
+        String kind = digest ? "digest" : "item";
+        JSONObject switched = readWhile(new File(directory, "switched"), digest, rig -> rig.user[0] = "sub:user-2", rig -> {
+            rig.agent.ensure(rig.on);
+            rig.cards.track("sub:user-2", new JSONObject().put("item", "gmail:second").put("disposition", "track").put("title", "Second account"), app -> {});
+            JSONArray items = rig.cards.items("sub:user-2", 10);
+            check(items.length() == 1 && items.getJSONObject(0).getString("item").equals("gmail:second") && rig.cards.cards("sub:user-2").length() == 0
+                    && rig.feed.cards.isEmpty(), "the new account holds only what it tracks itself: " + items);
+        });
+        check(switched.getString("code").equals("STALE_TURN"), kind + ": another account signed in during the read: " + switched);
+        JSONObject signedOut = readWhile(new File(directory, "signed-out"), digest, rig -> rig.user[0] = null, rig -> {});
+        check(signedOut.getString("code").equals("STALE_TURN"), kind + ": signed out during the read: " + signedOut);
+        JSONObject switchedOff = readWhile(new File(directory, "switched-off"), digest, rig -> rig.off.add("gmail"), rig -> {});
+        check(switchedOff.getString("code").equals("SOURCE_CHANGED"), kind + ": the app was switched off during the read: " + switchedOff);
+    }
+
+    private interface Change {
+        void run(Rig rig) throws Exception;
+    }
+
+    /** {@link #compiledWhile}, with {@code change} during the first read of the Feed's events after the build: nothing is published or written. */
+    private static JSONObject readWhile(File directory, boolean digest, Change change, Change after) throws Exception {
+        java.nio.file.Path file = new File(directory, "connectors/feed.json").toPath();
+        byte[][] kept = {null};
+        return compiledWhile(directory, digest, "m1", (rig, cardId) -> rig.feed.reading = () -> {
+            rig.feed.reading = () -> {};
+            try {
+                kept[0] = Files.readAllBytes(file);
+                change.run(rig);
+            } catch (Exception failure) { throw new IllegalStateException(failure); }
+        }, (rig, cardId) -> {
+            check(kept[0] != null, "the Feed's events are read after the build");
+            check(rig.feed.calls.stream().filter(call -> call.startsWith("publish")).count() == 1, "nothing more is published after the read");
+            check(java.util.Arrays.equals(kept[0], Files.readAllBytes(file)), "nothing is written after the read");
+            after.run(rig);
+        });
+    }
+
     /** The account signed in, the user's own removals and the agent's retractions are read again after a build, for both kinds of card. */
     static void changedWhileCompiling(File directory) throws Exception {
         for (boolean digest : new boolean[] {false, true}) {
@@ -1728,6 +1770,7 @@ public final class ConnectorFeedTest {
             JSONObject signedOut = compiledWhile(new File(directory, kind + "-signed-out"), digest, "m1", (rig, cardId) -> rig.user[0] = null, (rig, cardId) ->
                     check(rig.feed.calls.stream().filter(call -> call.startsWith("publish")).count() == 1, "nothing more is published after sign-out"));
             check(signedOut.getString("code").equals("STALE_TURN"), kind + ": signed out: " + signedOut);
+            changedWhileReading(new File(directory, kind + "-reading"), digest);
 
             // The user removes the card, and nothing has read it from the Feed when the build ends.
             JSONObject removed = compiledWhile(new File(directory, kind + "-removed"), digest, "m1", (rig, cardId) -> rig.feed.user("remove", cardId, null, rig.clock.get()), gone);
