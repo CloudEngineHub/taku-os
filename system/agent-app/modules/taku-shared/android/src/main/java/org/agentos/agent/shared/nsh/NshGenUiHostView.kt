@@ -1,0 +1,393 @@
+package org.agentos.agent.shared.nsh
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.util.Log
+import android.view.Display
+import android.view.MotionEvent
+import android.view.SurfaceControlViewHost
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.window.InputTransferToken
+import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.math.ceil
+
+/**
+ * Shows one compiled NSH project inside this app's window. Chat (through its React Native wrapper),
+ * the Feed and Panels all use this view.
+ *
+ * It binds `org.agentos.nshgenui/.InlineRenderService`, which mounts the project in a non-privileged
+ * [SurfaceControlViewHost], and attaches the returned [SurfaceControlViewHost.SurfacePackage] to its
+ * [SurfaceView]. [show] is idempotent, so a recycled view may call it on every update; [clear] ends
+ * the session and leaves the view ready for another project.
+ */
+class NshGenUiHostView(context: Context) : FrameLayout(context) {
+  interface Listener {
+    fun onMounted(presentationRef: String, mountId: String)
+    fun onFailed(presentationRef: String, code: String, message: String?)
+    /** The project's natural height at the current width. */
+    fun onContentHeight(presentationRef: String, heightDp: Int)
+  }
+
+  private data class Shown(val project: NshProject, val surface: NshSurface, val grantsJson: String) {
+    /** Everything but the data, which a mounted project takes without mounting again. */
+    val mountKey get() = "${project.presentationRef}|${project.artifactKey}|${project.projectId}|${project.projectRevision}|${surface.wire}"
+  }
+
+  var listener: Listener? = null
+  /** What the shown card may ask Taku to do; null refuses every action. */
+  var actions: NshCardActions? = null
+
+  private val instanceId = UUID.randomUUID().toString()
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var shown: Shown? = null
+  private var surfaceOnTop = false
+  private var surfaceReady = false
+  private var serviceMessenger: Messenger? = null
+  private var bound = false
+  private var lastMountedKey = ""
+  private var childInputTransferToken: InputTransferToken? = null
+  private var mountRetries = 0
+  private var retryRunnable: Runnable? = null
+
+  private val surfaceView = SurfaceView(context).apply {
+    setZOrderOnTop(false)
+    holder.setFormat(PixelFormat.TRANSLUCENT)
+    setBackgroundColor(Color.TRANSPARENT)
+    isClickable = true
+    isFocusable = true
+    layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+  }
+
+  private val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
+    override fun handleMessage(msg: Message) = onReply(msg.what, msg.data)
+  })
+
+  private val connection = object : ServiceConnection {
+    override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+      serviceMessenger = Messenger(service)
+      mountRetries = 0
+      maybeMount(force = true)
+    }
+
+    override fun onServiceDisconnected(name: ComponentName?) = onConnectionLost(retryDelayMs = 180L)
+
+    override fun onBindingDied(name: ComponentName?) = onConnectionLost(retryDelayMs = 250L)
+  }
+
+  init {
+    addView(surfaceView)
+    surfaceView.setOnTouchListener { view, event ->
+      if (event.actionMasked != MotionEvent.ACTION_DOWN || !handGestureToCard()) return@setOnTouchListener false
+      view.parent?.requestDisallowInterceptTouchEvent(true)
+      true
+    }
+    surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+      override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceReady = true
+        maybeMount(force = true)
+      }
+
+      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        if (lastMountedKey.isNotEmpty()) sendRelayout(width, height) else maybeMount(force = false)
+      }
+
+      override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
+        endSession()
+      }
+    })
+  }
+
+  /** Shows [project]. New data alone is pushed to the mounted project; any other change mounts again. */
+  fun show(project: NshProject, surface: NshSurface, grantsJson: String = "{}") {
+    val previous = shown
+    val next = Shown(project, surface, grantsJson.ifBlank { "{}" })
+    if (next == previous) return
+    if (previous != null && previous.project.presentationRef != project.presentationRef) endSession()
+    shown = next
+    placeSurface(onTop = surface == NshSurface.PANELS)
+    if (previous == null || previous.mountKey != next.mountKey) {
+      lastMountedKey = ""
+      maybeMount(force = false)
+    } else if (previous.project.paramsJson != project.paramsJson && lastMountedKey.isNotEmpty()) {
+      sendData(project.paramsJson)
+    }
+  }
+
+  /** Ends the render session, drops its surface and forgets the project and its callbacks. */
+  fun clear() {
+    endSession()
+    unbind()
+    dropSurfacePackage()
+    shown = null
+    listener = null
+    actions = null
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (lastMountedKey.isEmpty()) maybeMount(force = true)
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (visibility == View.VISIBLE && isAttachedToWindow && lastMountedKey.isEmpty()) maybeMount(force = true)
+  }
+
+  override fun onDetachedFromWindow() {
+    endSession()
+    unbind()
+    dropSurfacePackage()
+    super.onDetachedFromWindow()
+  }
+
+  private fun onReply(what: Int, data: Bundle) {
+    val current = shown?.project
+    val replyInstance = data.getString("instanceId").orEmpty()
+    val replyRef = data.getString("presentationRef").orEmpty()
+    val stale = current == null || !surfaceReady ||
+      (replyInstance.isNotEmpty() && replyInstance != instanceId) ||
+      (replyRef.isNotEmpty() && replyRef != current.presentationRef)
+    if (what == MSG_HOST_ACTION) {
+      val requestId = data.getString("actionRequestId").orEmpty()
+      if (requestId.isEmpty()) return
+      if (stale) replyToAction(requestId, NshActionReply.refused("CARD_REPLACED", "The card is no longer shown"))
+      else runCardAction(requestId, data.getString("actionId").orEmpty(), data.getString("valuesJson").orEmpty().ifBlank { "{}" })
+      return
+    }
+    if (stale || current == null) {
+      data.surfacePackage()?.release()
+      return
+    }
+    val ref = current.presentationRef
+    when (what) {
+      MSG_CONTENT_SIZE -> {
+        val heightPx = data.getInt("heightPx", 0)
+        if (heightPx > 0) listener?.onContentHeight(ref, ceil(heightPx / resources.displayMetrics.density.coerceAtLeast(1f)).toInt())
+      }
+      MSG_MOUNT_ERROR ->
+        listener?.onFailed(ref, data.getString("code", "RUNTIME_ERROR"), data.getString("message", "NSH runtime error"))
+      MSG_MOUNT_REPLY -> onMountReply(ref, data)
+    }
+  }
+
+  private fun onMountReply(ref: String, data: Bundle) {
+    if (!data.getBoolean("ok", false)) {
+      lastMountedKey = ""
+      listener?.onFailed(ref, data.getString("code", "MOUNT_FAILED"), data.getString("message", "Unable to mount NSH view"))
+      return
+    }
+    val pkg = data.surfacePackage()
+    if (pkg == null) {
+      lastMountedKey = ""
+      scheduleMountRetry(delayMs = 150L)
+      listener?.onFailed(ref, "NO_SURFACE_PACKAGE", null)
+      return
+    }
+    mountRetries = 0
+    if (Build.VERSION.SDK_INT >= 35) childInputTransferToken = pkg.inputTransferToken
+    surfaceView.setChildSurfacePackage(pkg)
+    listener?.onMounted(ref, data.getString("mountId").orEmpty())
+  }
+
+  private fun Bundle.surfacePackage(): SurfaceControlViewHost.SurfacePackage? =
+    getParcelable("surfacePackage", SurfaceControlViewHost.SurfacePackage::class.java)
+
+  /** Runs an action the card's script asked for. */
+  private fun runCardAction(requestId: String, actionId: String, valuesJson: String) {
+    val handler = actions
+    if (handler == null || actionId.isEmpty()) {
+      replyToAction(requestId, NshActionReply.refused("ACTION_UNSUPPORTED", "No host action handler for ${shown?.project?.presentationRef}"))
+      return
+    }
+    actionExecutor.execute {
+      val reply = runCatching { handler.run(actionId, valuesJson) }
+        .getOrElse { NshActionReply.refused("ACTION_FAILED", it.message ?: "Action dispatch failed") }
+      mainHandler.post { replyToAction(requestId, reply) }
+    }
+  }
+
+  private fun replyToAction(requestId: String, reply: NshActionReply) = send(MSG_HOST_ACTION_REPLY) {
+    putString("actionRequestId", requestId)
+    putBoolean("ok", reply.ok)
+    putString("code", reply.code)
+    putString("message", reply.message)
+    putString("resultJson", reply.resultJson)
+  }
+
+  /** Gives the gesture that just started to the card's own window; false keeps it in this one. */
+  private fun handGestureToCard(): Boolean {
+    if (Build.VERSION.SDK_INT < 35) return false
+    val hostToken = surfaceView.rootSurfaceControl?.inputTransferToken ?: return false
+    val childToken = childInputTransferToken ?: return false
+    return runCatching {
+      context.getSystemService(WindowManager::class.java)?.transferTouchGesture(hostToken, childToken) == true
+    }.getOrDefault(false)
+  }
+
+  private fun placeSurface(onTop: Boolean) {
+    if (onTop == surfaceOnTop) return
+    surfaceOnTop = onTop
+    // The order is read when the surface view attaches.
+    removeView(surfaceView)
+    surfaceView.setZOrderOnTop(onTop)
+    surfaceView.holder.setFormat(PixelFormat.TRANSLUCENT)
+    addView(surfaceView)
+  }
+
+  private fun ensureBound() {
+    if (bound) return
+    val intent = Intent().setComponent(ComponentName(HOST_PACKAGE, "$HOST_PACKAGE.InlineRenderService"))
+    bound = runCatching {
+      context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+    }.onFailure { Log.w(TAG, "bindService to $HOST_PACKAGE failed: ${it.message}", it) }.getOrDefault(false)
+    if (bound) return
+    // A refused bind still registers the connection.
+    runCatching { context.applicationContext.unbindService(connection) }
+    Log.w(TAG, "InlineRenderService of $HOST_PACKAGE is unavailable")
+    shown?.let { listener?.onFailed(it.project.presentationRef, "BIND_FAILED", null) }
+  }
+
+  private fun unbind() {
+    if (bound) runCatching { context.applicationContext.unbindService(connection) }
+    bound = false
+    serviceMessenger = null
+  }
+
+  private fun onConnectionLost(retryDelayMs: Long) {
+    unbind()
+    lastMountedKey = ""
+    childInputTransferToken = null
+    scheduleMountRetry(retryDelayMs)
+  }
+
+  private fun cancelMountRetry() {
+    retryRunnable?.let { mainHandler.removeCallbacks(it) }
+    retryRunnable = null
+  }
+
+  private fun scheduleMountRetry(delayMs: Long) {
+    if (!isAttachedToWindow || !surfaceReady || shown == null || mountRetries >= MAX_MOUNT_RETRIES) return
+    cancelMountRetry()
+    mountRetries += 1
+    val task = Runnable {
+      retryRunnable = null
+      maybeMount(force = true)
+    }
+    retryRunnable = task
+    mainHandler.postDelayed(task, delayMs)
+  }
+
+  private fun maybeMount(force: Boolean) {
+    val target = shown ?: return
+    if (!surfaceReady) return
+    if (serviceMessenger == null) {
+      ensureBound()
+      if (bound) scheduleMountRetry(delayMs = 80L)
+      return
+    }
+    @Suppress("DEPRECATION")
+    val hostToken = surfaceView.hostToken
+    val hostInputTransferToken = if (Build.VERSION.SDK_INT >= 35) surfaceView.rootSurfaceControl?.inputTransferToken else null
+    val width = surfaceView.width
+    val height = surfaceView.height
+    if ((hostToken == null && hostInputTransferToken == null) || width <= 0 || height <= 0) {
+      scheduleMountRetry(delayMs = 60L)
+      return
+    }
+    if (!force && target.mountKey == lastMountedKey) return
+    cancelMountRetry()
+    lastMountedKey = target.mountKey
+    val sent = send(MSG_MOUNT) {
+      putString("presentationRef", target.project.presentationRef)
+      putString("instanceId", instanceId)
+      putString("artifactKey", target.project.artifactKey)
+      if (hostToken != null) putBinder("hostToken", hostToken)
+      if (hostInputTransferToken != null) putParcelable("hostInputTransferToken", hostInputTransferToken)
+      putInt("displayId", display?.displayId ?: Display.DEFAULT_DISPLAY)
+      putInt("width", width)
+      putInt("height", height)
+      putString("projectId", target.project.projectId)
+      putLong("projectRevision", target.project.projectRevision)
+      putString("surface", target.surface.wire)
+      putString("paramsJson", target.project.paramsJson)
+      putString("grantsJson", target.grantsJson)
+    }
+    if (!sent) onConnectionLost(retryDelayMs = 150L)
+  }
+
+  private fun sendRelayout(width: Int, height: Int) = sendToSession(MSG_RELAYOUT) {
+    putInt("width", width)
+    putInt("height", height)
+  }
+
+  private fun sendData(dataJson: String) = sendToSession(MSG_PUSH_DATA) {
+    putLong("dataRevision", System.currentTimeMillis())
+    putString("dataJson", dataJson)
+  }
+
+  /** Tells the render host to drop this view's session; the service and the project stay. */
+  private fun endSession() {
+    cancelMountRetry()
+    childInputTransferToken = null
+    lastMountedKey = ""
+    sendToSession(MSG_RELEASE) {}
+  }
+
+  private fun dropSurfacePackage() {
+    if (Build.VERSION.SDK_INT >= 36) surfaceView.clearChildSurfacePackage()
+  }
+
+  private fun sendToSession(what: Int, fill: Bundle.() -> Unit) {
+    val ref = shown?.project?.presentationRef ?: return
+    send(what) {
+      putString("presentationRef", ref)
+      putString("instanceId", instanceId)
+      fill()
+    }
+  }
+
+  /** False when the service has gone away. */
+  private fun send(what: Int, fill: Bundle.() -> Unit): Boolean {
+    val messenger = serviceMessenger ?: return false
+    val message = Message.obtain(null, what).apply {
+      // The session keeps the messenger it was mounted with; nothing else is answered.
+      if (what == MSG_MOUNT) replyTo = replyMessenger
+      data = Bundle().apply(fill)
+    }
+    return runCatching { messenger.send(message) }.onFailure { Log.w(TAG, "message $what was not sent: ${it.message}") }.isSuccess
+  }
+
+  private companion object {
+    val actionExecutor = Executors.newCachedThreadPool()
+    const val TAG = "NshGenUiHostView"
+    const val HOST_PACKAGE = "org.agentos.nshgenui"
+    const val MAX_MOUNT_RETRIES = 15
+    const val MSG_MOUNT = 1
+    const val MSG_MOUNT_REPLY = 2
+    const val MSG_RELAYOUT = 3
+    const val MSG_PUSH_DATA = 4
+    const val MSG_RELEASE = 5
+    const val MSG_CONTENT_SIZE = 6
+    const val MSG_HOST_ACTION = 7
+    const val MSG_HOST_ACTION_REPLY = 8
+    const val MSG_MOUNT_ERROR = 9
+  }
+}

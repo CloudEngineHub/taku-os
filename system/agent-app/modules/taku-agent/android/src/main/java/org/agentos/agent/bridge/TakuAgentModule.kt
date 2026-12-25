@@ -937,13 +937,14 @@ class TakuAgentModule : Module() {
 
     View(NshGenUiSurfaceView::class) {
       Events("onMountStatus", "onContentSize")
-      Prop("presentationRef") { view: NshGenUiSurfaceView, value: String -> view.setPresentationRef(value) }
-      Prop("artifactKey") { view: NshGenUiSurfaceView, value: String -> view.setArtifactKey(value) }
-      Prop("projectId") { view: NshGenUiSurfaceView, value: String -> view.setProjectId(value) }
-      Prop("projectRevision") { view: NshGenUiSurfaceView, value: Double -> view.setProjectRevision(value) }
-      Prop("surfaceKind") { view: NshGenUiSurfaceView, value: String -> view.setSurfaceKind(value) }
-      Prop("paramsJson") { view: NshGenUiSurfaceView, value: String -> view.setParamsJson(value) }
-      Prop("grantsJson") { view: NshGenUiSurfaceView, value: String -> view.setGrantsJson(value) }
+      Prop("presentationRef") { view: NshGenUiSurfaceView, value: String -> view.presentationRef = value }
+      Prop("artifactKey") { view: NshGenUiSurfaceView, value: String -> view.artifactKey = value }
+      Prop("projectId") { view: NshGenUiSurfaceView, value: String -> view.projectId = value }
+      Prop("projectRevision") { view: NshGenUiSurfaceView, value: Double -> view.projectRevision = value }
+      Prop("surfaceKind") { view: NshGenUiSurfaceView, value: String -> view.surfaceKind = value }
+      Prop("paramsJson") { view: NshGenUiSurfaceView, value: String -> view.paramsJson = value }
+      Prop("grantsJson") { view: NshGenUiSurfaceView, value: String -> view.grantsJson = value }
+      OnViewDidUpdateProps { view: NshGenUiSurfaceView -> view.update() }
     }
 
     /**
