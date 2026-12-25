@@ -273,7 +273,7 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
               key = { controller.pageKey(it) },
               modifier = Modifier.fillMaxSize().nestedScroll(gestureBoundary),
             ) { page ->
-              // Each page is clipped to its own bounds: feed cards (React surfaces, glows) must not
+              // Each page is clipped to its own bounds: feed cards (embedded surfaces, glows) must not
               // leave a sliver on the neighbouring page once the pager settles (#30 N4).
               Box(Modifier.fillMaxSize().clipToBounds()) {
                 val panelId = controller.panelAt(page)

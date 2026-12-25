@@ -27,7 +27,7 @@ const WALLPAPER = {uri: imageUri('asset:feed/home/wallpaper.jpg') ?? ''};
 
 /**
  * Where Home puts a Panel page's parts, in dp on a [width] × [height] screen: HomeScreen.kt's insets
- * (status bar or 52 dp, plus 13 dp; 150 dp over the navigation bar) and PanelRoot.tsx's 16 dp side
+ * (status bar or 52 dp, plus 13 dp; 150 dp over the navigation bar) and PanelPageUi.kt's 16 dp side
  * margins, Heading/xl title 12 dp below the inset and 28 dp from title to content.
  */
 export function homePanelLayout(width: number, height: number, insets: {top: number; bottom: number}) {
@@ -119,7 +119,7 @@ function PanelScene({panel, card, language, interactive}: {
   const home = homePanelLayout(screen.width, screen.height, useSafeAreaInsets());
   return <View style={{width: home.width, height: home.height}} pointerEvents={interactive ? 'box-none' : 'none'}>
     <Image source={WALLPAPER} resizeMode="cover" style={StyleSheet.absoluteFill}/>
-    {/* As on Home (PanelRoot.tsx): the whole page scrolls, title included, between the insets. */}
+    {/* As on Home (PanelPageUi.kt): the whole page scrolls, title included, between the insets. */}
     <ScrollView scrollEnabled={interactive} showsVerticalScrollIndicator={false} style={styles.homeBody}
       contentContainerStyle={[styles.homeScroll, {paddingTop: home.top, paddingBottom: home.bottom + 16, paddingHorizontal: home.side}]}>
       <Text numberOfLines={1} style={[chatType.headingXl(containsChinese(panel.title)), styles.homeTitle]}>{panel.title || 'Panel'}</Text>

@@ -614,7 +614,6 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
         val run = DustRun(DustDissolve(bitmap, rect, context.resources.displayMetrics.density))
         dusts += run
         repo.commitLeave(cardId)
-        pool.drop(cardId)
         run.progress.animateTo(1f, tween(DUST_MS, easing = LinearEasing))
         dusts -= run
       } catch (e: Exception) {

@@ -132,7 +132,7 @@ enum class ButtonStyle {
 
 enum class ButtonSize(val height: Dp) { Large(40.dp), Medium(32.dp) }
 
-/** Pill button for native chrome. Card bodies use the React Native equivalent. */
+/** Pill button for native chrome. */
 @Composable
 fun TakuButton(
   label: String,

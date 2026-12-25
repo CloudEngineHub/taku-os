@@ -11,29 +11,24 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.agentos.agent.home.feed.FeedGeneration
-import org.agentos.agent.home.feed.FeedRepository
 import org.agentos.agent.home.panels.PanelDirectory
-import org.agentos.agent.home.panels.PanelNavigation
 import org.json.JSONObject
 
 /**
- * JavaScript bridge for `TakuFeedCard` and `TakuPanel` surfaces (see CONTRACT.md "Native module
- * TakuHome"). Panel content is not bridged here: pages read the native matter through the
- * Assistant Interface. This module only projects the desktop's directory and navigation state so
- * a root knows which Panel it shows and when to reread the list.
+ * What the app's JavaScript uses of Taku Home (see CONTRACT.md "Native module TakuHome"): bundled
+ * card assets, Feed generation, AI setup, and when to reread the Panel directory. Home draws its own
+ * Feed cards and Panel pages; nothing of them is bridged here.
  */
 class TakuHomeModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-  private var watcher: Job? = null
   private var panelWatcher: Job? = null
-  private var navigationWatcher: Job? = null
 
   private val context: ReactContext
     get() = appContext.reactContext as? ReactContext ?: throw Exceptions.ReactContextLost()
 
   override fun definition() = ModuleDefinition {
     Name("TakuHome")
-    Events("onCardChanged", "onPanelsChanged", "onPanelNavigation")
+    Events("onPanelsChanged")
 
     View(VoiceEffectExpoView::class) {
       Prop("kind") { view: VoiceEffectExpoView, value: String -> view.effect.kind = value }
@@ -52,10 +47,6 @@ class TakuHomeModule : Module() {
       FeedGeneration.complete(attemptId, receiptJson, context)
     }
 
-    Function("getCard") { cardId: String ->
-      FeedRepository.get(context).card(cardId)?.json?.toString()
-    }
-
     Function("readAssetText") { path: String ->
       if (!path.startsWith("feed/") || path.contains("..") || !path.endsWith(".svg")) return@Function null
       try {
@@ -63,10 +54,6 @@ class TakuHomeModule : Module() {
       } catch (_: java.io.IOException) {
         null
       }
-    }
-
-    Function("reportCardHeight") { cardId: String, heightDp: Double ->
-      if (heightDp > 0 && heightDp < 4000) FeedRepository.get(context).setHeight(cardId, heightDp.toFloat())
     }
 
     /**
@@ -82,21 +69,6 @@ class TakuHomeModule : Module() {
       } catch (e: org.agentos.agent.home.onboarding.OnboardingException) {
         JSONObject().put("ok", false).put("code", e.code).put("message", e.message).toString()
       }
-    }
-
-    /** The desktop's actual navigation state; the same projection the native provider serves. */
-    Function("panelNavigation") { PanelNavigation.state.value.toJson().toString() }
-
-    OnStartObserving {
-      watcher?.cancel()
-      watcher = scope.launch {
-        FeedRepository.get(context).changes.collect { id -> sendEvent("onCardChanged", mapOf("cardId" to id)) }
-      }
-    }
-
-    OnStopObserving {
-      watcher?.cancel()
-      watcher = null
     }
 
     // A committed directory change is only an invalidation token; the list rereads its pages.
@@ -116,27 +88,6 @@ class TakuHomeModule : Module() {
       panelWatcher = null
     }
 
-    OnStartObserving("onPanelNavigation") {
-      navigationWatcher?.cancel()
-      navigationWatcher = scope.launch {
-        PanelNavigation.state.collect { snapshot ->
-          sendEvent(
-            "onPanelNavigation",
-            mapOf("available" to snapshot.available, "visible" to snapshot.visible, "selectedPanelId" to snapshot.selectedPanelId),
-          )
-        }
-      }
-    }
-
-    OnStopObserving("onPanelNavigation") {
-      navigationWatcher?.cancel()
-      navigationWatcher = null
-    }
-
-    OnDestroy {
-      watcher?.cancel()
-      panelWatcher?.cancel()
-      navigationWatcher?.cancel()
-    }
+    OnDestroy { panelWatcher?.cancel() }
   }
 }

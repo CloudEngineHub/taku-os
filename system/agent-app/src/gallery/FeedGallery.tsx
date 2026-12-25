@@ -1,10 +1,19 @@
 /** Web preview of the Taku Home feed cards, inside stand-ins for the native glass shell. */
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {ImageBackground, StyleSheet, Text, View} from 'react-native';
-import {FeedCardView, type FeedCard} from '../feed/FeedCardRoot';
+import {NshGenUiSurface} from '../components/NshGenUiSurface';
 import {setFeedAssetBase} from '../feed/assets';
+import {CardSurfaceContext, CardThemeContext} from '../feed/cardTheme';
 import {FeedStatus, FeedSurface, FeedText} from '../feed/feedVisual';
 import {shell} from '../feed/feedTokens';
+import {extractNshProjectRef, type NshProjectRef} from '../model/nshGenUi';
+
+type FeedCard = {
+  id: string;
+  summary: string;
+  layout?: {span?: 'full' | 'half'; surface?: 'card' | 'control' | 'media'};
+  ui: {catalog: string; project?: Partial<NshProjectRef>; state?: Record<string, unknown>};
+};
 
 /** Dev-only: public/feed-assets is generated from the bundled APK assets by prepare:feed-assets. */
 export const FEED_ASSETS = '/feed-assets';
@@ -22,12 +31,29 @@ function useSampleFeed(assetBase: string): {cards: FeedCard[]; error: string} {
   return state;
 }
 
+/** A card body as Home draws it (`CardBody` in modules/taku-home), or its summary when it has no project. */
+function FeedCardBody({card}: {card: FeedCard}) {
+  const project = useMemo(() => card.ui.catalog === 'taku-nsh-1' ? extractNshProjectRef({
+    presentationRef: `feed:${card.id}`, projectRevision: 1, params: card.ui.state, ...card.ui.project,
+    schema: 'taku.nsh-genui/1', fallbackText: card.summary,
+  }) : null, [card]);
+  const half = card.layout?.span === 'half';
+  return <View style={[styles.body, half && styles.half]}>
+    <CardThemeContext.Provider value="light">
+      <CardSurfaceContext.Provider value="feed">
+        {project ? <NshGenUiSurface project={project} surface="feed" height={half ? 180 : 280} fallbackText={card.summary}/>
+          : <View style={styles.summary}><FeedText text={card.summary} tone="secondary"/></View>}
+      </CardSurfaceContext.Provider>
+    </CardThemeContext.Provider>
+  </View>;
+}
+
 /** The surface the native Compose shell draws around each card body. */
-export function FeedFrame({card, onHeight}: {card: FeedCard; onHeight?: (height: number) => void}) {
+function FeedFrame({card, onHeight}: {card: FeedCard; onHeight?: (height: number) => void}) {
   const control = card.layout?.surface === 'control', half = card.layout?.span === 'half';
   return <View onLayout={e => onHeight?.(e.nativeEvent.layout.height)} style={{width: half ? shell.widths.half + 24 : 380}}>
     <FeedSurface kind={control ? 'control' : 'card'}>
-      <FeedCardView card={card}/>
+      <FeedCardBody card={card}/>
     </FeedSurface>
   </View>;
 }
@@ -64,6 +90,9 @@ export function FeedGallery({assetBase}: {assetBase: string}) {
 }
 
 const styles = StyleSheet.create({
+  body: {alignSelf: 'stretch'},
+  half: {aspectRatio: 1},
+  summary: {padding: 12},
   section: {marginTop: 34, gap: 12},
   wall: {alignSelf: 'flex-start', padding: 16, gap: 16, borderRadius: 24, overflow: 'hidden', backgroundColor: '#e3e3e3'},
   wallImage: {borderRadius: 24},

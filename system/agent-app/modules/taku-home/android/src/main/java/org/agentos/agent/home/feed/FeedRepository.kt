@@ -82,9 +82,6 @@ class FeedRepository internal constructor(
   val state: StateFlow<FeedState> = _state.asStateFlow()
   private val _leaves = MutableSharedFlow<LeaveRequest>(extraBufferCapacity = 16)
   val leaves: SharedFlow<LeaveRequest> = _leaves.asSharedFlow()
-  private val _changes = MutableSharedFlow<String>(extraBufferCapacity = 64)
-  /** Card ids whose JSON changed (for React Native `onCardChanged`). */
-  val changes: SharedFlow<String> = _changes.asSharedFlow()
 
   /** Set by the shell while a feed page is visible; committed removals then animate. */
   @Volatile var animator: ((String) -> Boolean)? = null
@@ -116,7 +113,7 @@ class FeedRepository internal constructor(
   fun onHomeResume() = memory.invalidate()
 
   private fun replaceInvitations(request: Long, cards: List<FeedCard>, retained: Set<String>?, pending: Boolean) {
-    val changed = synchronized(lock) {
+    synchronized(lock) {
       if (!memory.current(request)) return
       memoryLoading = pending
       memoryError = !pending && retained == null
@@ -135,9 +132,7 @@ class FeedRepository internal constructor(
       revision++
       _state.value = computeState()
       if (!pending) lock.notifyAll()
-      (previous + ids).distinct()
     }
-    changed.forEach { _changes.tryEmit(it) }
   }
 
   // Called under lock. A later refresh owns cleanup. An intervening pin or
@@ -186,8 +181,6 @@ class FeedRepository internal constructor(
   }
 
   fun isRemoved(id: String): Boolean = synchronized(lock) { id in preferences.removed }
-
-  fun height(id: String): Float? = synchronized(lock) { heights[id] }
 
   fun setHeight(id: String, dp: Float) {
     synchronized(lock) {
@@ -403,7 +396,6 @@ class FeedRepository internal constructor(
       leaving.remove(card.id)
       revision++
     }
-    _changes.tryEmit(card.id)
     publish()
     return JSONObject().put("id", card.id).put("replaced", replaced)
   }
@@ -424,7 +416,6 @@ class FeedRepository internal constructor(
       published[id] = card
       revision++
     }
-    _changes.tryEmit(id)
     publish()
     return JSONObject().put("id", id).put("replaced", false)
   }

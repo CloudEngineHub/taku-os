@@ -63,8 +63,8 @@ import android.view.View
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * The TakuOS home (HOME intent). Native Compose shell; feed card bodies are React Native
- * surfaces from the app's shared ReactHost. After unlock (or the Home button) home page 0
+ * The TakuOS home (HOME intent). Native Compose shell; only My projects is drawn by React Native
+ * surfaces, from the app's shared ReactHost. After unlock (or the Home button) home page 0
  * (widgets + apps) is shown; the feed is the page to its left, further home pages to its right.
  */
 class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
