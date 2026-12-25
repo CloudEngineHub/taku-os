@@ -40,6 +40,7 @@ import org.agentos.genui.MountIdentity
 import org.agentos.genui.UserActivation
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
 
 /**
@@ -78,6 +79,13 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val touches = NshTouchGate(ViewConfiguration.get(context).scaledTouchSlop)
   }
 
+  /** The mounts tried in a row until one succeeds or [MAX_MOUNT_RETRIES] are spent. */
+  private class Attempts {
+    var retries = 0
+    /** Taku Assistant has been told that the project is outdated; asking at every retry would only repeat it. */
+    val recompilationRequested = AtomicBoolean()
+  }
+
   var listener: Listener? = null
   /** What the shown card may ask Taku to do; null refuses every action. */
   var actions: NshCardActions? = null
@@ -91,7 +99,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private var bound = false
   private var mount: Mount? = null
   private var mountCount = 0L
-  private var mountRetries = 0
+  private var attempts = Attempts()
+  private val recompilation = NshRecompilation(context.applicationContext.contentResolver)
   private var retryRunnable: Runnable? = null
 
   private val surfaceView = SurfaceView(context).apply {
@@ -110,7 +119,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private val connection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
       serviceMessenger = Messenger(service)
-      mountRetries = 0
+      attempts = Attempts()
       maybeMount(force = true)
     }
 
@@ -131,6 +140,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
       override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceReady = true
+        attempts = Attempts()
         maybeMount(force = true)
       }
 
@@ -156,7 +166,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (next == previous) return
     if (previous == null || previous.mountKey != next.mountKey) {
       endSession()
-      mountRetries = 0
+      attempts = Attempts()
       shown = next
       placeSurface(onTop = surface == NshSurface.PANELS)
       maybeMount(force = false)
@@ -225,10 +235,13 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (!data.getBoolean("ok", false)) {
       mount = null
       val code = data.getString("code", "MOUNT_FAILED")
-      // After an update Taku Assistant compiles stored cards again; the card is only late.
-      if (code == ARTIFACT_OUTDATED && scheduleMountRetry(delayMs = RECOMPILE_CHECK_MS)) {
-        listener?.onRecompiling(ref)
-        return
+      if (code == ARTIFACT_OUTDATED) {
+        requestRecompilation()
+        // The card is only late: it is mounted once it is compiled again.
+        if (scheduleMountRetry(delayMs = RECOMPILE_CHECK_MS)) {
+          listener?.onRecompiling(ref)
+          return
+        }
       }
       listener?.onFailed(ref, code, data.getString("message", "Unable to mount NSH view"))
       return
@@ -240,11 +253,19 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       listener?.onFailed(ref, "NO_SURFACE_PACKAGE", null)
       return
     }
-    mountRetries = 0
+    attempts = Attempts()
     if (Build.VERSION.SDK_INT >= 35) current.inputToken = pkg.inputTransferToken
     surfaceView.setChildSurfacePackage(pkg)
     current.attached = true
     listener?.onMounted(ref, current.identity.key)
+  }
+
+  /** Once for these [attempts], unless Taku Assistant did not take it: then the next answer asks again. */
+  private fun requestRecompilation() {
+    val project = shown?.project ?: return
+    val requested = attempts.recompilationRequested
+    if (!requested.compareAndSet(false, true)) return
+    worker.execute { if (!recompilation.request(project)) requested.set(false) }
   }
 
   private val Bundle.actionRequestId get() = getString("actionRequestId").orEmpty()
@@ -269,7 +290,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       replyToAction(requestId, NshActionReply.refused("USER_GESTURE_REQUIRED", "A card action needs the user's touch on the card"))
       return
     }
-    actionExecutor.execute {
+    worker.execute {
       val reply = runCatching { handler.run(actionId, valuesJson) }
         .getOrElse { NshActionReply.refused("ACTION_FAILED", it.message ?: "Action dispatch failed") }
       mainHandler.post { replyToAction(requestId, reply) }
@@ -336,9 +357,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   /** False when the view shows nothing to retry, or has retried enough. */
   private fun scheduleMountRetry(delayMs: Long): Boolean {
-    if (!isAttachedToWindow || !surfaceReady || shown == null || mountRetries >= MAX_MOUNT_RETRIES) return false
+    if (!isAttachedToWindow || !surfaceReady || shown == null || attempts.retries >= MAX_MOUNT_RETRIES) return false
     cancelMountRetry()
-    mountRetries += 1
+    attempts.retries += 1
     val task = Runnable {
       retryRunnable = null
       maybeMount(force = true)
@@ -428,7 +449,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   private companion object {
-    val actionExecutor = Executors.newCachedThreadPool()
+    val worker = Executors.newCachedThreadPool()
     const val TAG = "NshGenUiHostView"
     const val HOST_PACKAGE = "org.agentos.nshgenui"
     const val MAX_MOUNT_RETRIES = 15

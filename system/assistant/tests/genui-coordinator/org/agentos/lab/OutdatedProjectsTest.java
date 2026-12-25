@@ -2,6 +2,7 @@ package org.agentos.lab;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -104,6 +105,11 @@ public final class OutdatedProjectsTest {
         }
 
         JSONObject view(String ref) throws Exception { return coordinator.call("genui/views/get", new JSONObject().put("presentationRef", ref), OWNER); }
+
+        /** What a surface asks after the render host told it that the bundle under {@code key} is outdated. */
+        boolean ask(String id, String key, String owner) throws Exception {
+            return coordinator.call("genui/projects/recompile", reference(id).put("artifactKey", key), owner).getBoolean("recompiling");
+        }
 
         @Override public void close() throws Exception {
             try (Stream<Path> files = Files.walk(root)) {
@@ -238,6 +244,47 @@ public final class OutdatedProjectsTest {
         }
     }
 
+    /** Home Feed draws a card from the card itself, and an automatic reminders card is never bound. */
+    private static void aSurfaceAsksForACardThatHasNoBinding() throws Exception {
+        for (String ref : List.of("feed:recipe", "feed:rec.connector.gmail.x")) try (Phone phone = new Phone(project("late", BEFORE), project("broken", BEFORE))) {
+            phone.host.failures.putAll(Map.of("late", "RENDER_HOST_UNAVAILABLE", "broken", "COMPILE_FAILED"));
+            phone.coordinator.recompileInBackground();
+            phone.background.next();
+            check(phone.ask("late", "art-late", OWNER) && phone.background.due.size() == 1, "a retry already to come is enough");
+            phone.background.all();
+            int spent = 1 + RetriedWork.WAITS_MS.length;
+            check(phone.background.waits.size() == spent, "the retries are spent: " + phone.background.waits);
+            phone.host.failures.clear();
+            phone.host.asked();
+
+            // Opening the card reads its binding, of which there is none, so only its surface can ask.
+            check(phone.view(ref).getString("artifactKey").isEmpty() && phone.background.due.isEmpty(), "not bound: " + ref);
+            check(!phone.ask("unknown", "art-unknown", OWNER) && !phone.ask("late", "art-other", OWNER) && !phone.ask("late", "art-late", "uid:other")
+                    && !phone.ask("broken", "art-broken", OWNER) && phone.background.due.isEmpty(), "unknown, of another key or owner, or refused by this version");
+            check(phone.ask("late", "art-late", OWNER) && phone.ask("late", "art-late", OWNER) && phone.background.due.size() == 1, "two surfaces, one round");
+            phone.background.all();
+            check(phone.current("late") && GenUiToolchain.TAKU_UI_VERSION.equals(phone.host.bundles.get("art-late")), "the card finds its bundle");
+            check(phone.host.asked().equals(Set.of("late")) && phone.background.waits.size() == spent + 1, "compiled at once, and only what waits");
+            check(!phone.ask("late", "art-late", OWNER) && phone.background.due.isEmpty(), "and left alone since");
+            check(!Files.exists(phone.stored.resolveSibling("bindings.json")), "asking binds nothing");
+        }
+        try (Phone phone = new Phone(project("late", BEFORE))) {
+            phone.host.failures.put("late", "COMPILER_BUSY");
+            check(phone.ask("late", "art-late", OWNER), "asked for");
+            phone.background.all();
+            check(phone.background.waits.size() == 1 + RetriedWork.WAITS_MS.length && phone.background.due.isEmpty(), "a round ends: " + phone.background.waits);
+            for (JSONObject incomplete : List.of(new JSONObject(), reference("late"), reference("late").put("artifactKey", "art-late").put("projectRevision", 0))) {
+                String code = "";
+                try {
+                    phone.coordinator.call("genui/projects/recompile", incomplete, OWNER);
+                } catch (IOException refused) {
+                    code = refused.getMessage();
+                }
+                check(code.equals("INVALID_ARGUMENT"), "refused: " + incomplete);
+            }
+        }
+    }
+
     private static void aFailureOfTheWorkStaysInside() {
         Background background = new Background();
         int[] runs = {0};
@@ -260,6 +307,7 @@ public final class OutdatedProjectsTest {
         anEarlierCompilerChangesNothing();
         aPassingFailureIsRetriedAndALastingOneIsNot();
         lookingAtACardGivesItAnotherRound();
+        aSurfaceAsksForACardThatHasNoBinding();
         aFailureOfTheWorkStaysInside();
         System.out.println("OutdatedProjectsTest passed");
     }

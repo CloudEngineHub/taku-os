@@ -45,6 +45,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         "genui/turns/active" -> turnsActive(input)
         "genui/projects/find" -> projectsFind(ownerKey, input)
         "genui/projects/get" -> projectsGet(ownerKey, input)
+        "genui/projects/recompile" -> projectsRecompile(ownerKey, input)
         "genui/builds/submit" -> buildsSubmit(ownerKey, input)
         "genui/builds/list" -> buildsList(ownerKey, input)
         "genui/builds/get" -> buildsGet(ownerKey, input)
@@ -140,6 +141,23 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
             .put("nshVersion", rev.optString("nshVersion"))
             .put("derivedFrom", rev.optJSONObject("derivedFrom") ?: JSONObject.NULL)
             .put("artifactKey", rev.optString("artifactKey"))
+    }
+
+    /**
+     * A surface was told that the bundle of this project is outdated. It names the project itself, since
+     * a Home Feed card may have no binding. One that is unknown here, not the caller's, or under another
+     * key is left alone, like one that needs nothing: the card shows its summary either way.
+     */
+    private fun projectsRecompile(ownerKey: String, input: JSONObject): JSONObject {
+        val projectId = input.optString("projectId").trim()
+        val projectRevision = input.optLong("projectRevision", -1L)
+        val artifactKey = input.optString("artifactKey").trim()
+        if (projectId.isEmpty() || projectRevision <= 0L || artifactKey.isEmpty()) throw IOException("INVALID_ARGUMENT")
+        val key = projectKey(projectId, projectRevision)
+        val known = synchronized(lock) {
+            projects.optJSONObject(key)?.let { it.optString("ownerKey") == ownerKey && it.optString("artifactKey") == artifactKey } == true
+        }
+        return JSONObject().put("recompiling", known && recompileWaiting(key))
     }
 
     private fun canonicalPresentationRef(rawRef: String): String {
@@ -545,10 +563,14 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
      */
     fun recompileInBackground() = recompilation.restart()
 
-    /** Gives the stored project [key] another round if it still waits; retries under way go on as they are. */
-    private fun recompileWaiting(key: String) {
+    /**
+     * Gives the stored project [key] another round if it still waits; retries under way go on as they are.
+     * False when there is nothing to wait for.
+     */
+    private fun recompileWaiting(key: String): Boolean {
         val waiting = synchronized(lock) { projects.optJSONObject(key)?.let(::awaitsCompilation) == true }
         if (waiting) recompilation.start()
+        return waiting
     }
 
     /**

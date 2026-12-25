@@ -2,8 +2,12 @@ package org.agentos.agent.shared.nsh
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
@@ -20,6 +24,7 @@ import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract
 import org.agentos.genui.MountIdentity
 import org.agentos.genui.UserActivation
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,6 +41,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowSurfaceView
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Robolectric windows have no input channel, so the surface has no token of its own to embed with. */
 @Implements(SurfaceView::class)
@@ -51,6 +57,23 @@ class RecordedSurfacePackage {
   @Implementation fun release() { released = true }
 }
 
+/** Taku Assistant's gateway, which compiles nothing here but keeps what it is asked. */
+class RecordedGateway : ContentProvider() {
+  class Asked(val method: String, val input: JSONObject, val onMainThread: Boolean)
+  val asked = CopyOnWriteArrayList<Asked>()
+  @Volatile var answer: String? = """{"ok":true,"result":{"recompiling":true}}"""
+  override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+    asked += Asked(method, JSONObject(arg!!), Looper.myLooper() == Looper.getMainLooper())
+    return Bundle().apply { putString("result", answer) }
+  }
+  override fun onCreate() = true
+  override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? = null
+  override fun getType(uri: Uri): String? = null
+  override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+  override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+  override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+}
+
 /** The host view against a stand-in render service that records what it is sent. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [TokenSurfaceView::class, RecordedSurfacePackage::class])
@@ -61,6 +84,7 @@ class NshGenUiHostViewTest {
   private val service = Messenger(object : Handler(Looper.getMainLooper()) {
     override fun handleMessage(msg: Message) { sent += Sent(msg.what, Bundle(msg.data), msg.replyTo) }
   })
+  private val gateway = Robolectric.setupContentProvider(RecordedGateway::class.java, "org.agentos.assistant.agent-gateway")
   private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
   private val host = NshGenUiHostView(activity)
   private val ran = mutableListOf<String>()
@@ -392,6 +416,86 @@ class NshGenUiHostViewTest {
     events.clear()
     repeat(20) { if (events.none { it.startsWith("failed") }) { outdated(); untilItAsksAgain() } }
     assertEquals("failed feed:a ARTIFACT_OUTDATED", events.last())
+  }
+
+  /** The view asks on a thread of its own. */
+  private fun awaitAsked(count: Int) {
+    val deadline = System.currentTimeMillis() + 5_000
+    while (gateway.asked.size < count && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    Thread.sleep(50)
+    assertEquals(count, gateway.asked.size)
+  }
+
+  private fun untilItGivesUp() {
+    events.clear()
+    repeat(20) { if (events.none { it.startsWith("failed") }) { outdated(); untilItAsksAgain() } }
+    assertEquals(16, events.size)
+    assertTrue(events.last().endsWith("ARTIFACT_OUTDATED"))
+  }
+
+  @Test fun anOutdatedCardAsksForItsProjectOnceInAllItsRetriesAndAgainWhenItIsReopened() {
+    // Neither card is bound; the second one's project is only named by the card.
+    for (ref in listOf("feed:recipe", "feed:rec.connector.gmail.x")) {
+      gateway.asked.clear()
+      host.show(card.copy(presentationRef = ref), NshSurface.FEED, ground)
+      settle()
+      untilItGivesUp()
+      awaitAsked(1)
+      val asked = gateway.asked.single()
+      assertEquals("genui/projects/recompile", asked.method)
+      assertEquals(setOf("projectId", "projectRevision", "artifactKey"), asked.input.keys().asSequence().toSet())
+      assertEquals("taku.sample", asked.input.getString("projectId"))
+      assertEquals(1L, asked.input.getLong("projectRevision"))
+      assertEquals("key-1", asked.input.getString("artifactKey"))
+      assertFalse(asked.onMainThread)
+
+      // Opened again: the compiler is back, and what this asks for is there at the next check.
+      host.clear()
+      settle()
+      listen()
+      events.clear()
+      host.show(card.copy(presentationRef = ref), NshSurface.FEED, ground)
+      settle()
+      outdated()
+      awaitAsked(2)
+      untilItAsksAgain()
+      attach()
+      assertEquals(listOf("recompiling $ref", "mounted $ref"), events)
+      awaitAsked(2)
+    }
+  }
+
+  @Test fun aCardWhoseSurfaceComesBackAsksAgain() {
+    showNext()
+    untilItGivesUp()
+    awaitAsked(1)
+    val surface = host.getChildAt(0) as SurfaceView
+    val callbacks = shadowOf(surface).fakeSurfaceHolder.callbacks
+    callbacks.forEach { it.surfaceDestroyed(surface.holder) }
+    callbacks.forEach { it.surfaceCreated(surface.holder) }
+    settle()
+    outdated()
+    awaitAsked(2)
+  }
+
+  @Test fun aRequestTheGatewayDidNotTakeIsMadeAgainAtTheNextAnswer() {
+    showNext()
+    gateway.answer = """{"ok":false,"code":"BUSY"}"""
+    outdated()
+    awaitAsked(1)
+    untilItAsksAgain()
+    gateway.answer = """{"ok":true,"result":{"recompiling":true}}"""
+    outdated()
+    awaitAsked(2)
+    untilItAsksAgain()
+    outdated()
+    awaitAsked(2)
+  }
+
+  @Test fun onlyAnOutdatedCardAsksForItsProject() {
+    showNext()
+    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", "ARTIFACT_NOT_FOUND") }
+    awaitAsked(0)
   }
 
   @Test fun aNewRevisionMountsAgainAndShowingTheSameDoesNothing() {
