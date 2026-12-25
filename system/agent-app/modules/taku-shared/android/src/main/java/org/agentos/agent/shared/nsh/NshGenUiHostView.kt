@@ -58,7 +58,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   private data class Shown(val project: NshProject, val surface: NshSurface, val grantsJson: String) {
     /** Everything but the data, which a mounted project takes without mounting again. */
-    val mountKey get() = "${project.presentationRef}|${project.artifactKey}|${project.projectId}|${project.projectRevision}|${surface.wire}"
+    val mountKey get() = project.copy(paramsJson = "") to surface
   }
 
   /**

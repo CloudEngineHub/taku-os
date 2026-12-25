@@ -195,7 +195,7 @@ content call --uri $U --method feed/reset --arg '{}'
 | `feed/pin` | `id`, optional `index` into the `pins` shown by `feed/list` (default 0 = first); no pin limit | `pinned`, `changed`, `index` |
 | `feed/unpin` | `id` | `pinned`, `changed` |
 | `feed/reorder-pins` | `ids` = permutation of the `pins` shown by `feed/list` (stored pins that do not resolve right now, e.g. a source page not loaded yet, keep their place) | `pins` |
-| `feed/action` | `id`, `actionId`, optional `values` (state path → JSON value) | `eventCursor`, `effect` (`ask-taku`, `open-app`, `open-url`, `dismiss`, `none`), and details |
+| `feed/action` | `id`, `actionId`, optional `values` (state path → JSON value), optional `revision` (the `card.revision` the action was chosen on; `CARD_CHANGED` if another one replaced it) | `eventCursor`, `effect` (`ask-taku`, `open-app`, `open-url`, `dismiss`, `none`), and details |
 | `feed/ask-taku` | `id` | `eventCursor`; opens the conversation with the card as an editable draft |
 | `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`), optional `unlessRemovedSince` (a `card.revision`) | `id`, `replaced` |
 | `feed/generate` | exactly one of `prompt` (description) or `card` (full parsed `taku.feed-card/1`) | fresh `id`, `replaced:false`, actual `model` for description success |

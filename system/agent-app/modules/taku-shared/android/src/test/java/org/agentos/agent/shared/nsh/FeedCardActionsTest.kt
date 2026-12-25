@@ -51,6 +51,13 @@ class FeedCardActionsTest {
     assertEquals("a", payload.getJSONObject("values").getString("choice"))
   }
 
+  @Test fun anActionNamesThePublicationItWasChosenOn() {
+    FeedCardActions(context, "note", 7L).run("open", "{}")
+    FeedCardActions(context, "note").run("open", "{}")
+    assertEquals(7L, feed.calls[0].second.getLong("revision"))
+    assertFalse("a card without a revision names none", feed.calls[1].second.has("revision"))
+  }
+
   @Test fun homesRefusalReachesTheCard() {
     feed.answer = """{"ok":false,"code":"UNKNOWN_ACTION","message":"no such action"}"""
     val reply = FeedCardActions(context, "note").run("open", "{}")

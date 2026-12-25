@@ -19,9 +19,10 @@ fun interface NshCardActions {
 /**
  * A Feed card's declared actions. They go through Home's provider even inside Home's own process:
  * the provider names the caller, so the Feed records the card as the origin and an action that
- * needs the user's confirmation still asks for it.
+ * needs the user's confirmation still asks for it. [revision] is the publication of the card the user
+ * sees, so the Feed refuses the action once another one has replaced it; null for a card without one.
  */
-class FeedCardActions(context: Context, private val cardId: String) : NshCardActions {
+class FeedCardActions(context: Context, private val cardId: String, private val revision: Long? = null) : NshCardActions {
   private val resolver = context.applicationContext.contentResolver
 
   override fun run(actionId: String, valuesJson: String): NshActionReply {
@@ -29,6 +30,7 @@ class FeedCardActions(context: Context, private val cardId: String) : NshCardAct
       .put("id", cardId)
       .put("actionId", actionId)
       .put("values", runCatching { JSONObject(valuesJson) }.getOrElse { JSONObject() })
+    revision?.let { payload.put("revision", it) }
     val raw = resolver.call(HOME_FEED, "feed/action", payload.toString(), null)?.getString("result")
       ?: return NshActionReply.refused("FEED_UNAVAILABLE", "Home Feed provider unavailable")
     val envelope = JSONObject(raw)

@@ -35,7 +35,7 @@ internal fun CardBody(card: FeedCard, height: Float?, onHeight: (Float) -> Unit,
   NshProjectBody(
     project = project,
     surface = NshSurface.FEED,
-    actions = remember(context, card.id) { FeedCardActions(context, card.id) },
+    actions = remember(context, card.id, card.revision) { FeedCardActions(context, card.id, card.revision) },
     onContentHeight = { measured -> NshBodyHeight.FEED.next(height, measured)?.let(onHeight) },
     modifier = modifier.fillMaxSize(),
   ) { state -> CardSummary(card, settled = state == NshBodyState.FAILED, onHeight) }

@@ -126,6 +126,9 @@ these card-body rules do not add network-image rendering to native pin pills.
   mounted card, one action per activation: a completed tap (a swipe, a second finger or a cancelled gesture is none), an
   accessibility click or a confirm key. Mounting again forgets earlier activations. Any other call is rejected with the
   message `USER_GESTURE_REQUIRED`; every refusal's message is its code alone.
+* Publishing a card again with another `card.revision` mounts its body again, also when the project stays the same. An
+  action chosen on the earlier publication is refused with `CARD_CHANGED`. Without a `revision`, new `params` for the
+  same project only reach the mounted body as `taku.data`.
 * A stored card of the retired `taku-feed-1` format shows its `summary` until it expires. `feed/publish` refuses that
   format with `LEGACY_FORMAT_RETIRED`, for every publisher.
 

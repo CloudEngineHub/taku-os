@@ -148,7 +148,10 @@ internal class FeedSelectionValues private constructor(private val encoded: Stri
 
 internal sealed interface FeedActionRequest {
   val cardId: String
-  data class Declared(override val cardId: String, val actionId: String, val values: FeedSelectionValues) : FeedActionRequest
+  /** [seenRevision]: the publication of the card the action was chosen on; null when the caller names none. */
+  data class Declared(
+    override val cardId: String, val actionId: String, val values: FeedSelectionValues, val seenRevision: Long? = null,
+  ) : FeedActionRequest
   data class AskAbout(override val cardId: String) : FeedActionRequest
 }
 

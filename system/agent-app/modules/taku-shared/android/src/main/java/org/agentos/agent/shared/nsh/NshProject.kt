@@ -10,6 +10,11 @@ data class NshProject(
   val projectRevision: Long,
   /** The project's own data, as JSON text so an unchanged update compares equal. */
   val paramsJson: String = "{}",
+  /**
+   * Which publication of the presentation this is, where its publisher numbers them. Publishing again
+   * can keep the compiled project and change only [paramsJson], which a card may read just once.
+   */
+  val publication: Long? = null,
 ) {
   companion object {
     /** Null unless [raw] names a compiled project completely. */

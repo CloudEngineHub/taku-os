@@ -13,6 +13,6 @@ internal val FeedCard.project: NshProject?
     val ui = json.getJSONObject("ui")
     if (ui.optString("catalog") != FeedCard.NSH_CATALOG) return null
     val raw = ui.optJSONObject("project") ?: return null
-    val project = NshProject.parse(raw) ?: return null
+    val project = NshProject.parse(raw)?.copy(publication = revision) ?: return null
     return if (raw.has("params")) project else project.copy(paramsJson = (ui.optJSONObject("state") ?: JSONObject()).toString())
   }

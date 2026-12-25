@@ -107,7 +107,7 @@ fun PinnedRow(pins: List<FeedCard>, controller: HomeController, backdrop: Backdr
         onTap = { if (controller.editingPins) controller.editingPins = false else controller.openMenu(card.id, fromPin = true) },
         onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.editingPins = true },
         onRemove = { controller.unpin(card.id) },
-        onTrailing = { action -> controller.pinAction(card.id, action) },
+        onTrailing = { action -> controller.pinAction(card, action) },
         modifier = Modifier.animateItem(fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow), placementSpec = spring(stiffness = Spring.StiffnessMediumLow)),
       )
     }

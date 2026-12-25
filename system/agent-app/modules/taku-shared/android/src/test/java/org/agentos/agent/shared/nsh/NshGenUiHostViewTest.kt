@@ -267,6 +267,27 @@ class NshGenUiHostViewTest {
     assertEquals("""{"n":2}""", sent.last { it.what == PUSH_DATA }.data.getString("dataJson"))
   }
 
+  @Test fun aNewPublicationOfTheSameProjectMountsAgainWithItsData() {
+    host.show(card.copy(publication = 1L), NshSurface.FEED)
+    settle()
+    attach()
+    val first = mounts.last()
+    events.clear()
+    host.show(card.copy(paramsJson = """{"n":2}""", publication = 2L), NshSurface.FEED)
+    settle()
+    assertEquals("""{"n":2}""", mounts.last().data.getString("paramsJson"))
+    assertTrue(sent.none { it.what == PUSH_DATA })
+    assertEquals(MountIdentity.from(first.data), MountIdentity.from(releases.last().data))
+
+    val late = surfacePackage()
+    attach(late, first)
+    assertTrue(late.released)
+    assertTrue(events.isEmpty())
+    assertEquals("CARD_REPLACED", scriptActs(first, activation()).getString("code"))
+    attach()
+    assertEquals(listOf("mounted feed:a"), events)
+  }
+
   @Test fun aNewRevisionMountsAgainAndShowingTheSameDoesNothing() {
     val before = mounts.size
     host.show(card.copy(), NshSurface.FEED)

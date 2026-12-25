@@ -288,12 +288,16 @@ class FeedRepository internal constructor(
     if (synchronized(lock) { loaded.isEmpty() && !loading }) loadMore()
   }
 
-  /** Removes a card. If the shell is showing it, the card leaves with the dust animation first. */
-  fun remove(id: String, origin: FeedOrigin): JSONObject {
+  /**
+   * Removes a card. If the shell is showing it, the card leaves with the dust animation first.
+   * [seenRevision]: remove only this publication of it.
+   */
+  fun remove(id: String, origin: FeedOrigin, seenRevision: Long? = null): JSONObject {
     val wasVisible: Boolean
     synchronized(lock) {
       if (id in preferences.removed) return JSONObject().put("id", id).put("removed", true).put("changed", false)
       if (published[id] == null && loaded[id] == null && id !in knownInvitations) notFound(id)
+      requireSeen(published[id] ?: loaded[id], seenRevision)
       wasVisible = computeState().cards.any { it.id == id }
       val next = preferences.removing(id)
       commit(FeedEvent.mutation(origin, FeedOperation.REMOVE, id).revisionOf(published[id] ?: loaded[id]), next)
@@ -489,6 +493,7 @@ class FeedRepository internal constructor(
     val values: FeedSelectionValues
     when (request) {
       is FeedActionRequest.Declared -> {
+        requireSeen(card, request.seenRevision)
         action = card.actions[request.actionId]
           ?: throw FeedException("UNKNOWN_ACTION", "card ${card.id} has no action ${request.actionId}; known: ${card.actions.keys}")
         values = request.values
@@ -505,6 +510,11 @@ class FeedRepository internal constructor(
     if (action.intent == Intent.ConfirmDiningShare) requireDiningShare(card)
     val cursor = commit(FeedEvent.accepted(origin, card.id, action, values, request is FeedActionRequest.AskAbout).revisionOf(card))
     AcceptedFeedAction(card, action, values, cursor)
+  }
+
+  /** What the user chose on one publication of a card must not happen to the one that replaced it. */
+  private fun requireSeen(card: FeedCard?, seenRevision: Long?) {
+    if (seenRevision != null && card?.revision != seenRevision) throw FeedException("CARD_CHANGED", "The card was published again")
   }
 
   private fun requireDiningShare(card: FeedCard): Intent.ShareText {

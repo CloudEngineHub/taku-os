@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.agentos.agent.home.R
 import org.agentos.agent.home.feed.FeedActions
+import org.agentos.agent.home.feed.FeedCard
 import org.agentos.agent.home.feed.FeedException
 import org.agentos.agent.home.feed.FeedOrigin
 import org.agentos.agent.home.feed.FeedRepository
@@ -459,8 +460,8 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
     scope.launch { guard { FeedActions.askAbout(context, cardId, FeedOrigin.GUI) } }
   }
 
-  fun pinAction(cardId: String, actionId: String) {
-    scope.launch { guard { FeedActions.dispatch(context, cardId, actionId, org.json.JSONObject(), FeedOrigin.GUI) } }
+  fun pinAction(card: FeedCard, actionId: String) {
+    scope.launch { guard { FeedActions.dispatch(context, card.id, actionId, org.json.JSONObject(), FeedOrigin.GUI, card.revision) } }
   }
 
   // ---- AI entry ----------------------------------------------------------------------

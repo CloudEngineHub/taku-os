@@ -20,7 +20,7 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until its first mount, so the space
  * is never blank. After a failure [standIn] takes the place of the frame and sizes itself. A new
- * revision of the project gets a fresh attempt.
+ * revision of the project, or a new publication of its card, gets a fresh attempt.
  *
  * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
  * ends the render session whenever it is parked or dropped.
