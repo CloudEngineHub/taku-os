@@ -219,7 +219,7 @@ Vela 的首页 PR #33 带来了《首页推荐接口》（`docs/feed-recommendat
 
 ## 0.13.0：主动提醒放到 Taku 首页卡片流（实验，默认关闭）
 
-Taku 首页（`system/agent-app/modules/taku-home`，Vela 的 `vela/TAKU-new-UI` 分支）有一个卡片流，别的模块可以推 JSON 卡片：信封 `taku.feed-card/1`，正文是 `taku-feed-1` 组件目录里的 json-render 结构，经 `content://org.agentos.agent.home-feed` 的 `feed/publish` 推送（见该模块的 CONTRACT.md）。
+Taku 首页（`system/agent-app/modules/taku-home`，Vela 的 `vela/TAKU-new-UI` 分支）有一个卡片流，别的模块可以推 JSON 卡片：信封 `taku.feed-card/1`，正文是编译好的 NSH 工程引用（`ui.catalog:"taku-nsh-1"`），经 `content://org.agentos.agent.home-feed` 的 `feed/publish` 推送（见该模块的 CONTRACT.md）。
 
 - **开关**：「设置 → 整理与助手 → 放到首页卡片流」，只在主动开口打开、且本机装了带卡片流的首页时出现；`configure` 的 `feedCards`。
 - **睡前提醒卡** `memory.brief.<id>`：标题和最多 9 条，每页 3 条可翻；"收起"和"让 Taku 安排"（交给 Taku 排明天，回复只起草不发送）。新的一晚收回昨晚那张，第二天 23:59 过期。

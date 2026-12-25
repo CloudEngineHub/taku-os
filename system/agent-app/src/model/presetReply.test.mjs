@@ -5,7 +5,6 @@ import {parseMainReply, parseUiView, rejectReason} from './genuiCompose.ts';
 import {cardState, parseUiRequest, selectedLabels, templateSpec} from './genui.ts';
 import {PRESETS, PRESET_NAMES, checkedChoices, defaultChoice, presetComponents} from './presets.ts';
 import {catalog} from './genuiCatalog.ts';
-import {feedComponents} from '../feed/feedCatalog.ts';
 import {cardThemeFor} from '../feed/cardTheme.ts';
 
 // Written by the broker's MainReplyHostTest from a real `preset` record; both sides check this file.
@@ -73,7 +72,6 @@ test('every preset is one component in both catalogs', () => {
     const component = PRESETS[name].component;
     assert.ok(presetComponents[component], component);
     assert.ok(catalog.data.components[component], `chat ${component}`);
-    assert.ok(feedComponents[component], `feed ${component}`);
   }
 });
 
@@ -116,15 +114,4 @@ test('a checklist module starts ticked as its data says, and keeps the user\'s t
   // Unticking everything is a choice of its own, not a return to the data's marks.
   assert.deepEqual(cardState(request, {collections: {'todo-choice': {selectedItemIds: []}}}).ui.collections['todo-choice'].selectedItemIds, []);
   assert.deepEqual(cardState(request, {collections: {'todo-choice': {selectedItemIds: ['yen', 'jr']}}}).ui.collections['todo-choice'].selectedItemIds, ['yen', 'jr']);
-});
-
-test('a Feed card may be one preset with its dispatch buttons', async () => {
-  const {validateFeedSpec} = await import('../feed/feedCatalog.ts');
-  const spec = {root: 'card', elements: {
-    card: {type: 'OrderItemPreset', props: {data: {brand: 'Starbucks', item: {name: 'Iced Latte', image: 'asset:feed/starbucks/iced-latte.webp'},
-      options: [{id: 'tall', label: 'Tall'}, {id: 'grande', label: 'Grande'}], total: '$5.5'}, selection: {$bindState: '/ui/size'}}, children: ['order']},
-    order: {type: 'Button', props: {label: 'Order now', variant: 'primary'}, children: [], on: {press: {action: 'dispatch', params: {actionId: 'orderNow', select: ['/ui/size']}}}}}};
-  assert.deepEqual(validateFeedSpec(spec, {ui: {size: ['tall']}}, new Set(['orderNow'])), []);
-  spec.elements.card.props.data.item.image = 'http://example.com/latte.jpg';
-  assert.ok(validateFeedSpec(spec, {}, new Set(['orderNow'])).length > 0);
 });

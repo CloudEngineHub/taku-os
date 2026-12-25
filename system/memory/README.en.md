@@ -219,7 +219,7 @@ See the [0.14.0 acceptance record](../../docs/reviews/taku-memory-0.14.0-2026-11
 
 ## New in 0.13.0: reminders on the Taku home feed (experimental, off by default)
 
-The Taku home (`system/agent-app/modules/taku-home`, Vela's `vela/TAKU-new-UI` branch) has a card feed that other modules can push JSON cards to: a `taku.feed-card/1` envelope whose body is json-render from the `taku-feed-1` catalog, published with `feed/publish` on `content://org.agentos.agent.home-feed` (see that module's CONTRACT.md).
+The Taku home (`system/agent-app/modules/taku-home`, Vela's `vela/TAKU-new-UI` branch) has a card feed that other modules can push JSON cards to: a `taku.feed-card/1` envelope whose body names a compiled NSH project (`ui.catalog:"taku-nsh-1"`), published with `feed/publish` on `content://org.agentos.agent.home-feed` (see that module's CONTRACT.md).
 
 - **Switch**: Settings → Organizing and assistant → Show on the home feed, shown only when Speak up first is on and a home with the feed is installed; `feedCards` in `configure`.
 - **Bedtime brief card** `memory.brief.<id>`: the title and up to 9 items, 3 to a page; Hide and Let Taku plan (hands the items to Taku to plan tomorrow; replies are drafted, never sent). A new night retracts the previous card; it expires at 23:59 the next day.

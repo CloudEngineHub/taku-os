@@ -1,9 +1,9 @@
-import {readableIconAsset, type Backdrop} from './feedContrast';
+import {readableIconAsset} from './feedContrast';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, type ReactNode} from 'react';
 import {ActivityIndicator, Image, Linking, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import Slider from '@react-native-community/slider';
 import Svg, {Path, SvgAst, parse} from 'react-native-svg';
-import {ICONS, type IconName} from './feedCatalog';
+import {ICONS, type IconName} from './feedIcons';
 import {accent, containsCjk, content, frosted, main, radii, shell, surface, textStyle, tones, type Fill, type TextVariant, type Tone} from './feedTokens';
 import {CardThemeContext, fillColor, palette, toneColor, useCardTheme, usePalette} from './cardTheme';
 import {imageUri, isSvg, useSvgAsset} from './assets';
@@ -106,8 +106,8 @@ export function FeedTags({items}: {items: string[]}) {
   const colors = usePalette();
   return <View style={styles.tags}>{items.map(item => <View key={item} style={[styles.chip, {backgroundColor: colors.subtle}]}><FeedText text={item} variant="body-sm" tone="tertiary"/></View>)}</View>;
 }
-export function FeedHeader({title, icon, wordmark, wordmarkWidth, trailing, trailingIcon, count, gap, backdrop = 'light'}: {
-  title?: string; icon?: string; wordmark?: string; wordmarkWidth?: number; trailing?: string; trailingIcon?: IconName; count?: string; gap?: 4 | 8; backdrop?: Backdrop;
+export function FeedHeader({title, icon, wordmark, wordmarkWidth, trailing, trailingIcon, count, gap}: {
+  title?: string; icon?: string; wordmark?: string; wordmarkWidth?: number; trailing?: string; trailingIcon?: IconName; count?: string; gap?: 4 | 8;
 }) {
   const theme = useCardTheme();
   return <View style={styles.header}>
@@ -118,7 +118,7 @@ export function FeedHeader({title, icon, wordmark, wordmarkWidth, trailing, trai
     </View>
     {count ? <FeedText text={count} variant="heading-lg" tone="secondary"/>
       : trailing ? <View style={[styles.rowCenter, styles.headerTrailing]}>
-        {trailingIcon ? <FeedImage src={readableIconAsset(iconRef(trailingIcon), backdrop)} width={16} height={16} tint={theme === 'dark' ? '#FFFFFF' : undefined}/> : null}<Text numberOfLines={1} style={[textStyle('body-md', containsCjk(trailing)), {color: toneColor('secondary', theme)}, styles.shrink]}>{trailing}</Text>
+        {trailingIcon ? <FeedImage src={readableIconAsset(iconRef(trailingIcon))} width={16} height={16} tint={theme === 'dark' ? '#FFFFFF' : undefined}/> : null}<Text numberOfLines={1} style={[textStyle('body-md', containsCjk(trailing)), {color: toneColor('secondary', theme)}, styles.shrink]}>{trailing}</Text>
       </View> : null}
   </View>;
 }

@@ -2,7 +2,7 @@ import {schema} from '@json-render/react-native/schema';
 import {defineCatalog} from '@json-render/core';
 import {z} from 'zod';
 import {TEXT_VARIANTS} from '../feed/feedTokens.ts';
-import {ICONS} from '../feed/feedCatalog.ts';
+import {ICONS} from '../feed/feedIcons.ts';
 import {validUiValue} from './genui.ts';
 import {presetComponents} from './presets.ts';
 

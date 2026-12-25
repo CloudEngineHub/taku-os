@@ -9,15 +9,12 @@ type TakuHomeModule = {
   getCard(cardId: string): string | null;
   readAssetText(path: string): string | null;
   reportCardHeight(cardId: string, heightDp: number): void;
-  dispatchAction(cardId: string, actionId: string, valuesJson: string): Promise<string>;
   addListener(event: 'onCardChanged', listener: (event: {cardId: string}) => void): Subscription;
 };
 
 const nativeModule = requireOptionalNativeModule<TakuHomeModule>('TakuHome');
 
 export const hasTakuHome = (): boolean => nativeModule != null;
-
-export type DispatchResult = {ok: true; result: Record<string, unknown>} | {ok: false; code: string; message: string};
 
 export function beginFeedGeneration(attemptId: string): boolean {
   return nativeModule?.beginFeedGeneration(attemptId) ?? false;
@@ -37,17 +34,6 @@ export function readAssetText(path: string): string | null {
 
 export function reportCardHeight(cardId: string, heightDp: number): void {
   nativeModule?.reportCardHeight(cardId, heightDp);
-}
-
-export async function dispatchAction(cardId: string, actionId: string, values: Record<string, unknown>): Promise<DispatchResult> {
-  if (!nativeModule) return {ok: false, code: 'NATIVE_UNAVAILABLE', message: 'Taku Home is only available on the device'};
-  try {
-    const parsed = JSON.parse(await nativeModule.dispatchAction(cardId, actionId, JSON.stringify(values)));
-    return parsed?.ok === true ? {ok: true, result: parsed.result ?? {}}
-      : {ok: false, code: String(parsed?.code ?? 'ACTION_FAILED'), message: String(parsed?.message ?? 'The action failed')};
-  } catch (error) {
-    return {ok: false, code: 'ACTION_FAILED', message: error instanceof Error ? error.message : String(error)};
-  }
 }
 
 export function onCardChanged(cardId: string, listener: () => void): Subscription {

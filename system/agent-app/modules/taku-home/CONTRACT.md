@@ -60,9 +60,12 @@ pins/removals and preserves published cards and their management state.
                                          // {"kind":"weather","glyph":"sun","value":"23°"} or sleep
                                          // {"kind":"sleep","value":"8h21m","series":[0..1 per column],"intensity":[0..1]}
   "ui": {
-    "catalog": "taku-feed-1",
-    "spec": { "root": "card", "elements": { /* json-render elements */ } },
-    "state": { /* initial json-render state, e.g. {"data": {...}, "ui": {...}} */ }
+    "catalog": "taku-nsh-1",
+    "project": {                         // a compiled NSH project, see the genui reference of taku-open-access
+      "presentationRef": "feed:<card id>", // filled in when left out
+      "projectId": "proj-…", "projectRevision": 1, "artifactKey": "…",
+      "params": { /* the facts the body draws; "state" is the publisher's own data */ }
+    }
   },
   "actions": {
     "reply": {"label": "Reply", "intent": {"type": "ask-taku", "prompt": "Draft a reply to Jack…"}},
@@ -115,8 +118,10 @@ these card-body rules do not add network-image rendering to native pin pills.
 * The root renders the card body on a **transparent** background; the native shell draws the glass
   surface and padding. Width is the surface's inner width (356dp full, 158dp half; control: 372dp).
 * The root wraps content in a `View` with `onLayout` and reports its height via `reportCardHeight`.
-* json-render action **`dispatch`** `{actionId: string, select?: string[]}` → `TakuHome.dispatchAction(cardId, actionId, valuesJson)`
-  where values is an object of `{statePath: value}` for each `select` path.
+* The body is drawn by the NSH render host. Its `host.call("taku.action", {actionId, values?})` runs one of the
+  card's declared actions through `feed/action` of the Home provider, which records it as the user's.
+* A stored card of the retired `taku-feed-1` format shows its `summary` until it expires. `feed/publish` refuses that
+  format with `LEGACY_FORMAT_RETIRED`, for every publisher.
 
 ## Native module `TakuHome`
 
@@ -125,7 +130,6 @@ these card-body rules do not add network-image rendering to native pin pills.
 | `getCard(cardId)` | sync → `string \| null` | FeedCard JSON. |
 | `readAssetText(path)` | sync → `string \| null` | UTF-8 text of an APK asset under `feed/` (SVG). |
 | `reportCardHeight(cardId, heightDp)` | sync | Native sizes the surface to this height. |
-| `dispatchAction(cardId, actionId, valuesJson)` | async → `string` | `{"ok":true,"result":{…}}` or `{"ok":false,"code","message"}`. |
 | `onCardChanged` | event `{cardId}` | Re-read with `getCard`. |
 | `beginFeedGeneration(attemptId)` | sync → `boolean` | Internal headless-task claim for the exact active ReactContext. |
 | `completeFeedGeneration(attemptId, receiptJson)` | sync → `boolean` | Internal one-shot preparation receipt; never publishes. |
@@ -506,14 +510,14 @@ nonblank description; `card` is a complete parsed FeedCard object. File paths an
 strings are not card objects. The host caller in `scripts/generate-feed-card.mjs`
 loads the real file and submits its object. Request-level extra keys are rejected.
 
-The description path calls the existing configured `generateUi` route with the
-`taku-feed-1` vocabulary. It parses the entire returned text as one JSON object with
-`summary`, `ui` and optional `actions`, then assembles the host-owned envelope.
+The description path calls the existing configured `generateUi` route for an NSH project. It parses
+the entire returned text as one JSON object with `summary`, `project` (`entry`, `files`, optional
+`purpose` and `params`) and optional `actions`, compiles the project on the device through
+`genui/builds/submit`, then assembles the host-owned envelope with `ui.catalog:"taku-nsh-1"`.
 Fences, prose, JSONL, partial JSON and malformed content fail. The gateway's nonblank
 model or routing-group ID is returned on success. The file path makes no model call and retains
-the original candidate. Both use the canonical `validateFeedSpec` before publication,
-including conditional branches, references, graph cycles and actual repeat scopes.
-Empty repeat templates check literals and expressions without inventing item values.
+the original candidate, whose `ui.project` must name a compiled project. A `taku-feed-1` body fails
+with `LEGACY_FORMAT_RETIRED`.
 
 Native publication assigns a fresh `agent-generated:<uuid>` ID, creation time, a finite
 rank above the loaded maximum, `source.id="agent"` and `pinned=false`. All other file
@@ -537,9 +541,7 @@ publication. Finishing a headless task does not cancel an upstream model request
 a closed attempt cannot later publish its response.
 
 Requests allow at most 96,000 UTF-8 bytes, descriptions 16,000 UTF-16 units, model text
-96,000 UTF-8 bytes, and bodies 96 elements. Expression nesting is bounded at 64 levels
-and expanded bodies at 2,048 elements. Validation permits at most 8,192 visits and
-deduplicates empty templates by element and scope. The JS claim has a 10-second startup deadline;
+96,000 UTF-8 bytes. The JS claim has a 10-second startup deadline;
 the precommit deadline is 60 seconds, including up to 5 seconds for source readiness.
 The caller waits up to 120 seconds. Once persistence starts, native waits for its actual
 result rather than reporting a timeout that could be followed by a late insertion.
@@ -554,31 +556,13 @@ off the main thread.
 
 ## React Native notes
 
-Implementation: `src/feed/` (`feedCatalog.ts` = `taku-feed-1`, `feedRegistry.tsx` renderers,
-`FeedCardRoot.tsx` = `TakuFeedCard`, `native.ts` = `TakuHome` wrapper). `validateFeedSpec(spec, state, actionIds)`
-is the full check (json-render structure + every element's prop schema + events + dispatched actionIds);
-`npm test` runs it over `sample-feed.json`, and the root renders the card `summary` instead of a rejected
-or crashing spec (never a blank card).
+Implementation: `src/feed/` (`FeedCardRoot.tsx` = `TakuFeedCard`, `native.ts` = `TakuHome` wrapper) and
+`src/components/NshGenUiSurface.tsx`, which embeds the NSH render host. A card without a usable project,
+and a stored card of the retired `taku-feed-1` format, shows its `summary` (never a blank card).
+`feedVisual.tsx`, `feedTokens.ts` and `feedIcons.ts` are the drawing parts that Chat and Panel cards share.
 
-* **Components**: Column, Row, Spacer, Text, Value, Icon, AppHeader, CornerTag, Inset, MessageQuote, Button,
-  IconButton, Tags, Segmented, ProductImage, Image, Avatar, Checklist, ProgressBar, ArcGauge, MapRoute,
-  OptionRow, MediaStack, SlideToAct, Pager, Dots. Descriptions and the generation prompt live in the catalog
-  (`feedCatalog.prompt()`). Colors and type are tokens only (`tone`, `variant`, `fill`).
-* **Events**: Button/IconButton/OptionRow/MediaStack `press`, SlideToAct `complete` (after a confirm haptic;
-  the thumb resets when `dispatchAction` settles), Segmented/Checklist/Pager `change`. Every binding must be
-  `{"action":"dispatch","params":{"actionId","select?"}}` under the element field `on`, for example
-  `"on":{"press":{"action":"dispatch","params":{"actionId":"open"}}}`. Elements may only use `type`, `props`,
-  `children`, `visible`, `on` and `repeat`; any other field (such as `events`, which json-render ignores) and a
-  Button or IconButton without `on.press` are rejected (`INVALID_SPEC` for `feed/generate`; the summary at render).
-  While a dispatch is pending the button shows a spinner;
-  a `{"ok":false}` result is shown under the body as text.
-* **Per-page actions**: a Pager cannot change an actionId, so a card with per-page actions renders one button row
-  per page with `"visible": {"$state":"/ui/page","eq":<i>}` (see `slack-uiux`), and also selects `/ui/page`.
-* **State paths** used by the sample: `/ui/page` (Pager + Dots), `/ui/size` (Segmented), `/ui/done` (Checklist).
-* **Sizes**: a `half` body renders square (`aspectRatio: 1`, so 158×158) and its root Column should use
-  `flex: 1`; `control` bodies are 56dp tall inside the 4dp padded 64dp track.
-* **Glass**: React Native cannot blur what is behind it. Sub-surfaces that are blurred in the design
-  (Uber option row, Instagram front post, slide thumb) use their flat translucent token (`surface/800`, `surface/900`).
+* **Sizes**: a `half` body renders square (`aspectRatio: 1`, so 158×158); `control` bodies are 56dp tall
+  inside the 4dp padded 64dp track.
 * **Pin glyphs** used by the sample: `sun`, `moon`, `car`, `lock`, `list` (`PixelGlyphs.kt` must define them).
 * **Ask Taku handoff**. The Feed creates a conversation and saves the prompt as its editable draft.
   The Feed opens `org.agentos.agent/.MainActivity` with the saved `threadId` after the commit.

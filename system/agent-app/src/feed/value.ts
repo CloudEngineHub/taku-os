@@ -15,10 +15,3 @@ export function splitValue(text: string): ValuePart[] {
   }
   return parts;
 }
-
-/** LevelTrack: a whole value at [y] on a vertical track of [height]; the top is [max], the bottom [min]. */
-export function levelAt(y: number, height: number, min: number, max: number): number {
-  if (height <= 0) return min;
-  const t = 1 - Math.min(1, Math.max(0, y / height));
-  return Math.round(min + t * (max - min));
-}

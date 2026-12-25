@@ -46,22 +46,25 @@ class FeedContractTest {
     assertEquals("ask-taku", card.json.getJSONObject("actions").getJSONObject("open").getJSONObject("intent").getString("type"))
   }
 
-  @Test fun connectorSpecKeepsInteractiveRepliesOnlyForAgentReminders() {
-    val input = minimal("rec.connector.example")
-    input.put("ui", JSONObject("""{"catalog":"taku-feed-1","spec":{"root":"card","elements":{"card":{"type":"Column"}}}}"""))
-    input.getJSONObject("actions").getJSONObject("open").put("intent", JSONObject("""
-      {"type":"reply-email","app":"gmail","threadId":"thread1","to":"test@example.com","subject":"Example","text":"Yes"}
-    """.trimIndent()))
-    assertTrue(FeedCard.parse(input).actions.getValue("open").intent is Intent.ReplyEmail)
-    rejects("LEGACY_FORMAT_RETIRED") {
-      put("id", input.getString("id"))
-      put("ui", input.getJSONObject("ui"))
-      getJSONObject("source").put("id", "sample")
+  private val reply = """{"type":"reply-email","app":"gmail","threadId":"thread1","to":"test@example.com","subject":"Example","text":"Yes"}"""
+
+  @Test fun onlyAutomaticRemindersCardsOfferAReply() {
+    fun JSONObject.offersReply() = apply { getJSONObject("actions").getJSONObject("open").put("intent", JSONObject(reply)) }
+    val card = FeedCard.parse(minimal("rec.connector.example").offersReply(), forcedSource = "agent")
+    assertTrue(card.actions.getValue("open").intent is Intent.ReplyEmail)
+    rejects("INVALID_CARD") { offersReply() }
+    rejects("INVALID_CARD") { offersReply().put("id", "rec.connector.example").getJSONObject("source").put("id", "sample") }
+  }
+
+  @Test fun retiredConnectorBodiesStayReadableButCannotBePublished() {
+    val stored = minimal("rec.connector.example").apply {
+      put("ui", JSONObject("""{"catalog":"taku-feed-1","spec":{"root":"card","elements":{"card":{"type":"Column"}}}}"""))
+      getJSONObject("actions").getJSONObject("open").put("intent", JSONObject(reply))
     }
-    rejects("INVALID_CARD") {
-      put("id", input.getString("id"))
-      put("ui", JSONObject("""{"catalog":"taku-feed-1","spec":{"root":"missing","elements":{}}}"""))
-    }
+    rejects("LEGACY_FORMAT_RETIRED") { for (key in stored.keys()) put(key, stored.get(key)) }
+    val card = FeedCard.parse(stored, allowLegacyRead = true)
+    assertEquals("A note.", card.summary)
+    assertTrue(card.actions.getValue("open").intent is Intent.ReplyEmail)
   }
 
   @Test fun rejectsInvalidCards() {

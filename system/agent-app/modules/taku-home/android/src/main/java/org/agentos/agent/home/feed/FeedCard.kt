@@ -109,6 +109,7 @@ data class FeedCard(
   companion object {
     const val SCHEMA = "taku.feed-card/1"
     const val NSH_CATALOG = "taku-nsh-1"
+    private const val RETIRED_CATALOG = "taku-feed-1"
     private val ID = Regex("^[A-Za-z0-9._:-]{1,96}$")
     private val DINING_RESERVATION = Regex("dining\\.reservation\\.(?:[0-9a-f]{24}|[0-9a-f]{40})")
     private val SOURCES = setOf("sample", "agent", "recommendation", "system")
@@ -140,19 +141,13 @@ data class FeedCard(
         else -> fail("INVALID_CARD", "layout.surface must be card, control or media")
       }
       val ui = raw.optJSONObject("ui") ?: fail("INVALID_CARD", "ui is required")
-      // The system Connector still publishes interactive reminders through the spec catalog.
-      val connector = sourceId == "agent" && id.startsWith("rec.connector.")
-      val catalog = ui.optString("catalog")
-      if (catalog == "taku-feed-1") {
-        if (connector) {
-          val spec = ui.optJSONObject("spec") ?: fail("INVALID_CARD", "ui.spec is required")
-          val elements = spec.optJSONObject("elements") ?: fail("INVALID_CARD", "ui.spec.elements is required")
-          if (!elements.has(spec.optString("root"))) fail("INVALID_CARD", "ui.spec.root must name an element")
-        } else if (!allowLegacyRead) {
-          fail("LEGACY_FORMAT_RETIRED", "Legacy taku-feed-1 publication is retired; publish ui.catalog=taku-nsh-1 with an NSH project reference")
+      if (ui.optString("catalog") == RETIRED_CATALOG) {
+        // Cards the Feed stored before NSH stay readable until they expire; nothing new comes in.
+        if (!allowLegacyRead) {
+          fail("LEGACY_FORMAT_RETIRED", "Legacy $RETIRED_CATALOG publication is retired; publish ui.catalog=$NSH_CATALOG with an NSH project reference")
         }
       } else {
-        if (catalog != NSH_CATALOG) fail("INVALID_CARD", "ui.catalog must be $NSH_CATALOG")
+        if (ui.optString("catalog") != NSH_CATALOG) fail("INVALID_CARD", "ui.catalog must be $NSH_CATALOG")
         val project = ui.optJSONObject("project") ?: fail("INVALID_CARD", "ui.project is required for $NSH_CATALOG")
         if (project.optString("projectId").isBlank()) fail("INVALID_CARD", "ui.project.projectId is required")
         if (project.optLong("projectRevision", 0L) <= 0L) fail("INVALID_CARD", "ui.project.projectRevision must be >= 1")
@@ -171,7 +166,8 @@ data class FeedCard(
         }
       }
       // Only automatic reminders cards, which the system assistant publishes, may offer a reply.
-      val actions = parseActions(actionJson, nativeDining, connector = connector)
+      val connector = sourceId == "agent" && id.startsWith("rec.connector.")
+      val actions = parseActions(actionJson, nativeDining, connector)
       val pin = parsePin(raw.optJSONObject("pin") ?: fail("INVALID_CARD", "pin is required"), actions)
       val expires = if (raw.isNull("expiresAt") || !raw.has("expiresAt")) null else raw.getLong("expiresAt")
       return FeedCard(

@@ -10,10 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.agentos.agent.home.feed.FeedActions
-import org.agentos.agent.home.feed.FeedException
 import org.agentos.agent.home.feed.FeedGeneration
-import org.agentos.agent.home.feed.FeedOrigin
 import org.agentos.agent.home.feed.FeedRepository
 import org.agentos.agent.home.panels.PanelDirectory
 import org.agentos.agent.home.panels.PanelNavigation
@@ -89,15 +86,6 @@ class TakuHomeModule : Module() {
 
     /** The desktop's actual navigation state; the same projection the native provider serves. */
     Function("panelNavigation") { PanelNavigation.state.value.toJson().toString() }
-
-    AsyncFunction("dispatchAction") Coroutine { cardId: String, actionId: String, valuesJson: String ->
-      try {
-        val values = if (valuesJson.isBlank()) JSONObject() else JSONObject(valuesJson)
-        JSONObject().put("ok", true).put("result", FeedActions.dispatch(context, cardId, actionId, values, FeedOrigin.GUI)).toString()
-      } catch (e: FeedException) {
-        JSONObject().put("ok", false).put("code", e.code).put("message", e.message).toString()
-      }
-    }
 
     OnStartObserving {
       watcher?.cancel()

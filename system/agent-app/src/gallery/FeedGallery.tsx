@@ -5,7 +5,6 @@ import {FeedCardView, type FeedCard} from '../feed/FeedCardRoot';
 import {setFeedAssetBase} from '../feed/assets';
 import {FeedStatus, FeedSurface, FeedText} from '../feed/feedVisual';
 import {shell} from '../feed/feedTokens';
-import type {DispatchResult} from '../feed/native';
 
 /** Dev-only: public/feed-assets is generated from the bundled APK assets by prepare:feed-assets. */
 export const FEED_ASSETS = '/feed-assets';
@@ -24,20 +23,13 @@ function useSampleFeed(assetBase: string): {cards: FeedCard[]; error: string} {
 }
 
 /** The surface the native Compose shell draws around each card body. */
-export function FeedFrame({card, onHeight, onDispatch}: {card: FeedCard; onHeight?: (height: number) => void; onDispatch: (card: FeedCard, actionId: string, values: Record<string, unknown>) => Promise<DispatchResult>}) {
+export function FeedFrame({card, onHeight}: {card: FeedCard; onHeight?: (height: number) => void}) {
   const control = card.layout?.surface === 'control', half = card.layout?.span === 'half';
   return <View onLayout={e => onHeight?.(e.nativeEvent.layout.height)} style={{width: half ? shell.widths.half + 24 : 380}}>
     <FeedSurface kind={control ? 'control' : 'card'}>
-      <FeedCardView card={card} onDispatch={(actionId, values) => onDispatch(card, actionId, values)}/>
+      <FeedCardView card={card}/>
     </FeedSurface>
   </View>;
-}
-
-async function localDispatch(card: FeedCard, actionId: string, values: Record<string, unknown>): Promise<DispatchResult> {
-  await new Promise(resolve => setTimeout(resolve, 450));
-  const action = card.actions?.[actionId];
-  console.info('[feed gallery] dispatch', card.id, actionId, values, action);
-  return action ? {ok: true, result: {effect: 'gallery', actionId}} : {ok: false, code: 'UNKNOWN_ACTION', message: `No action ${actionId}`};
 }
 
 /** `/components?feed=<cardId>`: one frame at the origin for headless screenshots. */
@@ -46,20 +38,13 @@ export function FeedShot({assetBase, cardId}: {assetBase: string; cardId: string
   const [height, setHeight] = useState(0);
   const card = cards.find(item => item.id === cardId);
   return <ImageBackground source={{uri: new URL(`${FEED_ASSETS}/home/wallpaper.jpg`, assetBase).href}} resizeMode="cover" style={styles.shot}>
-    {card ? <FeedFrame card={card} onHeight={setHeight} onDispatch={localDispatch}/> : <FeedText text={error || 'Loading…'}/>}
+    {card ? <FeedFrame card={card} onHeight={setHeight}/> : <FeedText text={error || 'Loading…'}/>}
     <Text testID="feed-shot-height" style={styles.hidden}>{`feed-height:${Math.round(height)}`}</Text>
   </ImageBackground>;
 }
 
 export function FeedGallery({assetBase}: {assetBase: string}) {
   const {cards, error} = useSampleFeed(assetBase);
-  const [last, setLast] = useState('');
-  const dispatch = async (card: FeedCard, actionId: string, values: Record<string, unknown>) => {
-    const result = await localDispatch(card, actionId, values);
-    const action = card.actions?.[actionId] as {intent?: Record<string, unknown>} | undefined;
-    setLast(`${card.id} → ${actionId} ${JSON.stringify(values)} ${JSON.stringify(action?.intent ?? {})}`);
-    return result;
-  };
   const rows: FeedCard[][] = [];
   for (const card of cards) {
     const previous = rows[rows.length - 1];
@@ -68,14 +53,13 @@ export function FeedGallery({assetBase}: {assetBase: string}) {
   }
   return <View style={styles.section}>
     <FeedText accessibilityRole="header" text="Home feed cards" variant="body-xl-medium"/>
-    <FeedText text="taku-feed-1 bodies from sample-feed.json, inside a flat stand-in for the native glass shell. Actions update this local fixture." tone="tertiary"/>
+    <FeedText text="taku-nsh-1 cards from sample-feed.json, inside a flat stand-in for the native glass shell. NSH bodies need the device's host; here each card shows its summary." tone="tertiary"/>
     {error ? <FeedStatus state="error" text={error}/> : null}
     <ImageBackground source={{uri: new URL(`${FEED_ASSETS}/home/wallpaper.jpg`, assetBase).href}} resizeMode="cover" style={styles.wall} imageStyle={styles.wallImage}>
       {rows.map(row => <View key={row[0].id} style={styles.row}>
-        {row.map(card => <FeedFrame key={card.id} card={card} onDispatch={dispatch}/>)}
+        {row.map(card => <FeedFrame key={card.id} card={card}/>)}
       </View>)}
     </ImageBackground>
-    {last ? <FeedText selectable text={`Local action: ${last}`} tone="tertiary"/> : null}
   </View>;
 }
 

@@ -21,7 +21,7 @@ Design source: Figma “Taku Mobile OS”, frames 0, 0-0 … 0-5 and 4-1.
 | Agent access | `feed/HomeFeedProvider.kt` |
 | New-card generation and headless runtime | `feed/FeedGeneration.kt` |
 | JS bridge for `TakuFeedCard` | `TakuHomeModule.kt` |
-| React Native card renderer (`taku-feed-1` catalog) | `../../src/feed/` |
+| React Native card root (`taku-nsh-1` projects) | `../../src/feed/` |
 | Dynamic native Panel pages and shared GenUI root | `panels/PanelPageUi.kt`, `../../src/panels/PanelRoot.tsx` |
 | Design system: tokens, theme, components | `design/` (see `design/README.md`) |
 | Card/bridge contract | `CONTRACT.md` |
@@ -360,18 +360,19 @@ the file contains the inner FeedCard object, without a request wrapper. For exam
   "summary": "Review the supplied draft.",
   "pin": {"label": "Review draft", "icon": {"kind": "pixel", "glyph": "list"}},
   "ui": {
-    "catalog": "taku-feed-1",
-    "state": {},
-    "spec": {
-      "root": "body",
-      "elements": {
-        "body": {"type": "Text", "props": {"text": "Review the supplied draft.", "variant": "body-xl-medium"}, "children": []}
-      }
+    "catalog": "taku-nsh-1",
+    "project": {
+      "presentationRef": "feed:review-template",
+      "projectId": "proj-abc", "projectRevision": 1, "artifactKey": "KEY_FROM_THE_BUILD",
+      "params": {"text": "Review the supplied draft."}
     }
   },
   "actions": {}
 }
 ```
+
+`projectId`, `projectRevision` and `artifactKey` come from a compiled `genui/builds/submit` with
+`skipAutoPublish:true`.
 
 Success prints `{"ok":true,"result":{"id":"agent-generated:...","replaced":false}}`;
 description success also includes the configured model or routing-group ID. Each call creates a fresh card,
@@ -380,7 +381,7 @@ rank, creation time, `source.id="agent"`, and `pinned=false`. File content, layo
 representation, initial state and declared actions are preserved. The new card starts
 above the currently loaded cards, without evicting or pinning an existing card.
 
-Descriptions use the existing configured `generateUi` route and the Feed catalog.
+Descriptions use the existing configured `generateUi` route and compile the returned NSH project.
 Files use the same body validator without calling the model. Both work without an
 open Feed page and publish only after validation and successful storage. Generation
 does not execute declared actions. The caller does not prepare providers or retry;
@@ -393,7 +394,7 @@ Taku AI's model-service management page, then bind a text-capable routing group 
 `agent-ui.text`. See the [Android Magpie guide](../../../../adapters/magpie-runtime/README.md).
 
 The compact request must fit 96,000 UTF-8 bytes. Descriptions allow at most 16,000
-UTF-16 units; bodies allow at most 96 elements. Invalid bodies return `INVALID_SPEC`,
+UTF-16 units. Invalid bodies return `INVALID_CARD`, the retired format `LEGACY_FORMAT_RETIRED`,
 malformed model text returns `INVALID_MODEL_OUTPUT`, and existing gateway codes such
 as `RUNTIME_UNAVAILABLE` are preserved. `MODEL_GATEWAY_NOT_READY` means the device's
 authenticated Magpie gateway has not provisioned a readable credential;
