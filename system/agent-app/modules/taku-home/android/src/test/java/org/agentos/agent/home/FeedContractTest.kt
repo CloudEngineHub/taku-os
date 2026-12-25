@@ -64,7 +64,19 @@ class FeedContractTest {
     rejects("LEGACY_FORMAT_RETIRED") { for (key in stored.keys()) put(key, stored.get(key)) }
     val card = FeedCard.parse(stored, allowLegacyRead = true)
     assertEquals("A note.", card.summary)
+    assertNull("its body is the summary", card.project)
     assertTrue(card.actions.getValue("open").intent is Intent.ReplyEmail)
+  }
+
+  @Test fun aCardsProjectCarriesItsParamsOrItsOlderState() {
+    val card = minimal()
+    val project = card.getJSONObject("ui").getJSONObject("project").apply { remove("presentationRef") }
+    card.getJSONObject("ui").put("state", JSONObject().put("n", 1))
+    assertEquals("""{"n":1}""", FeedCard.parse(card).project?.paramsJson)
+    project.put("params", JSONObject().put("n", 2))
+    val parsed = FeedCard.parse(card).project
+    assertEquals("""{"n":2}""", parsed?.paramsJson)
+    assertEquals("feed:agent-note", parsed?.presentationRef)
   }
 
   @Test fun rejectsInvalidCards() {

@@ -1,0 +1,73 @@
+package org.agentos.agent.home.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import org.agentos.agent.shared.nsh.NshCardActions
+import org.agentos.agent.shared.nsh.NshGenUiHostView
+import org.agentos.agent.shared.nsh.NshProject
+import org.agentos.agent.shared.nsh.NshSurface
+
+internal enum class NshBodyState { LOADING, SHOWN, FAILED }
+
+/**
+ * An NSH project filling [modifier], with [standIn] in its place until its first mount and after a
+ * failure, so the space is never blank. A new revision of the project gets a fresh attempt.
+ *
+ * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
+ * ends the render session whenever it is parked or dropped.
+ */
+@Composable
+internal fun NshProjectBody(
+  project: NshProject, surface: NshSurface, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
+  modifier: Modifier = Modifier, standIn: @Composable (NshBodyState) -> Unit,
+) {
+  val attempt = project.copy(paramsJson = "")
+  var state by remember(attempt) { mutableStateOf(NshBodyState.LOADING) }
+  val reportHeight by rememberUpdatedState(onContentHeight)
+  val listener = remember(attempt) {
+    object : NshGenUiHostView.Listener {
+      override fun onMounted(presentationRef: String, mountId: String) { state = NshBodyState.SHOWN }
+      override fun onFailed(presentationRef: String, code: String, message: String?) { state = NshBodyState.FAILED }
+      override fun onContentHeight(presentationRef: String, heightDp: Int) = reportHeight(heightDp)
+    }
+  }
+  Box(modifier) {
+    if (state != NshBodyState.FAILED) AndroidView(
+      factory = ::NshGenUiHostView,
+      update = { host ->
+        host.listener = listener
+        host.actions = actions
+        host.show(project, surface)
+      },
+      onReset = NshGenUiHostView::clear,
+      onRelease = NshGenUiHostView::clear,
+      modifier = Modifier.fillMaxSize(),
+    )
+    if (state != NshBodyState.SHOWN) standIn(state)
+  }
+}
+
+/** The height a surface gives its project: what the project measures, within the surface's limits. */
+internal class NshBodyHeight(val initialDp: Float, private val maxDp: Float) {
+  /** The height to change to, or null while [measuredDp] is what [currentDp] already shows. */
+  fun next(currentDp: Float?, measuredDp: Int): Float? {
+    val fitted = measuredDp.toFloat().coerceIn(MIN_DP, maxDp)
+    return fitted.takeIf { currentDp == null || kotlin.math.abs(currentDp - fitted) >= SETTLED_DP }
+  }
+
+  companion object {
+    private const val MIN_DP = 80f
+    /** Rounding between pixels and dp moves a measurement by less than this; it is not a new height. */
+    private const val SETTLED_DP = 2f
+    val FEED = NshBodyHeight(initialDp = 280f, maxDp = 480f)
+    val PANEL = NshBodyHeight(initialDp = 460f, maxDp = 640f)
+  }
+}

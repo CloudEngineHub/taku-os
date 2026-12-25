@@ -26,7 +26,7 @@ data class FeedState(
   val cards: List<FeedCard> = emptyList(),
   val pins: List<FeedCard> = emptyList(),
   val leaving: Set<String> = emptySet(),
-  /** Card body heights (dp) reported by React Native. */
+  /** Card body heights (dp), as the bodies last measured them. */
   val heights: Map<String, Float> = emptyMap(),
   val loading: Boolean = false,
   val endReached: Boolean = false,

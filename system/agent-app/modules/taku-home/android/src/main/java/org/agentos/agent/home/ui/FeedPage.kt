@@ -62,7 +62,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import org.agentos.agent.home.feed.CardSpan
@@ -230,7 +229,7 @@ fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?
     controller.register(card.id, layer)
     onDispose { controller.unregister(card.id, layer) }
   }
-  CardFrame(card, controller.pool, backdrop, cardSizing(card, reported, squareHalf = true), modifier, layer, leaving,
+  CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card, reported, squareHalf = true), modifier, layer, leaving,
     onPlaced = { controller.place(card.id, it) },
     onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.openMenu(card.id) })
 }
@@ -241,7 +240,7 @@ fun cardSizing(card: FeedCard, reported: Float?, squareHalf: Boolean): Modifier 
   return when {
     card.surface == CardSurface.CONTROL -> Modifier.fillMaxWidth().height(64.dp)
     card.span == CardSpan.HALF && squareHalf -> Modifier.fillMaxWidth().aspectRatio(1f)
-    else -> Modifier.fillMaxWidth().height(((reported ?: ESTIMATE) + 2 * padding.value).dp)
+    else -> Modifier.fillMaxWidth().height(((reported ?: card.initialBodyHeight()) + 2 * padding.value).dp)
   }
 }
 
@@ -254,15 +253,15 @@ fun cardPadding(surface: CardSurface): Dp = when (surface) {
 /**
  * The native card frame shared by the feed and the panel pages: glass surface (blurred
  * wallpaper + Surface/900, radius 24, padding 12; the fully-rounded Surface/600 control track;
- * or no glass for a media card whose body draws a photo) hosting the card's React Native body.
+ * or no glass for a media card whose body draws a photo) hosting the card's [CardBody].
  * Everything is recorded into [layer] (menus and dissolves redraw it).
  */
 @Composable
 fun CardFrame(
-  card: FeedCard, pool: ReactCardPool, backdrop: Backdrop?, sizing: Modifier, modifier: Modifier = Modifier,
+  card: FeedCard, bodyHeight: Float?, onBodyHeight: (Float) -> Unit, backdrop: Backdrop?, sizing: Modifier, modifier: Modifier = Modifier,
   layer: GraphicsLayer = rememberGraphicsLayer(), leaving: Boolean = false,
   onPlaced: (Rect) -> Unit = {}, onLongPress: (() -> Unit)? = null,
-  /** Observes a tap without consuming it; the React body still handles the tap. */
+  /** Observes a tap without consuming it; the body still handles the tap. */
   onTap: (() -> Unit)? = null,
 ) {
   var origin by remember { mutableStateOf(Offset.Zero) }
@@ -289,23 +288,6 @@ fun CardFrame(
       .semantics { contentDescription = "${card.app}: ${card.summary}" }
       .padding(cardPadding(card.surface)),
   ) {
-    CardBody(card, pool)
+    CardBody(card, bodyHeight, onBodyHeight)
   }
 }
-
-@Composable
-fun CardBody(card: FeedCard, pool: ReactCardPool, modifier: Modifier = Modifier) {
-  val type = TakuTheme.type
-  val probe = remember(card.id) { pool.host != null }
-  if (!probe) {
-    BasicText(card.summary, style = type.bodyMd, modifier = modifier.fillMaxWidth())
-    return
-  }
-  AndroidView(
-    factory = { pool.acquire(card.id) ?: android.widget.Space(it) },
-    onRelease = { pool.release(card.id) },
-    modifier = modifier.fillMaxSize(),
-  )
-}
-
-private const val ESTIMATE = 180f

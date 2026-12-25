@@ -23,9 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +49,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 
 /**
@@ -80,7 +80,7 @@ fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, scree
       Canvas(Modifier.fillMaxSize()) { translate(bounds.left, bounds.top) { drawLayer(layer) } }
       AnchoredMenu(bounds, actions, appear, leading = listOf(primary), bottomReserve = 120.dp)
     } else {
-      // Tapped pin: show the card itself (its React body) under the pinned row.
+      // Tapped pin: show the card itself under the pinned row.
       val top = topInset + with(density) { (40 + 16 + 64 + 16).dp.toPx() }
       Box(Modifier.offset { IntOffset(0, top.roundToInt()) }.padding(horizontal = TakuSpacing.gutter).fillMaxWidth()
         .graphicsLayer { alpha = appear; scaleX = 0.96f + 0.04f * appear; scaleY = scaleX }) {
@@ -99,20 +99,19 @@ fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, scree
 
 @Composable
 private fun PinnedCardPreview(card: FeedCard, controller: HomeController) {
-  val height = controller.repo.state.value.heights[card.id]
+  val feed by controller.repo.state.collectAsStateWithLifecycle()
+  val height = feed.heights[card.id]
   val control = card.surface == CardSurface.CONTROL
   val pad = if (control) TakuSpacing.xs else TakuSpacing.md
   Box(
     Modifier
       .fillMaxWidth()
-      .height(if (control) TakuSize.pill else ((height ?: 180f).dp + pad * 2))
+      .height(if (control) TakuSize.pill else ((height ?: card.initialBodyHeight()).dp + pad * 2))
       .clip(if (control) CircleShape else RoundedCornerShape(TakuRadius.card))
       .background(TakuTheme.colors.surfaceCard)
       .clickable(remember { MutableInteractionSource() }, indication = null) { }
       .padding(pad),
   ) {
-    if (controller.pool.host != null) {
-      AndroidView(factory = { controller.pool.acquire(card.id) ?: android.widget.Space(it) }, onRelease = { controller.pool.release(card.id) }, modifier = Modifier.fillMaxSize())
-    } else BasicText(card.summary, style = TakuTheme.type.bodyMd)
+    CardBody(card, height, { controller.repo.setHeight(card.id, it) })
   }
 }
