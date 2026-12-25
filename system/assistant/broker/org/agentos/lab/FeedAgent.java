@@ -392,10 +392,13 @@ final class FeedAgent implements Connectors.Reminders {
 
     /**
      * Whether a write of the turn now running in {@code thread} may still change {@code user}'s Feed
-     * for {@code app} (null: the account only): the turn's wake was bound to {@code user}, and {@code app}
-     * is still the source it was then, with its reminders switched on.
+     * for {@code app} (null: the account only): {@code user} is signed in at this moment (compiling a
+     * card takes long enough to sign out or switch), the turn's wake was bound to {@code user}, and
+     * {@code app} is still the source it was then, with its reminders switched on.
      */
     private void bound(String thread, String user, String app) {
+        if (!user.equals(account.get()))
+            throw new ConnectorFeed.Rejected("STALE_TURN", "the Taku account was signed out or switched; nothing was changed. End the turn");
         JSONObject binding, known;
         synchronized (this) {
             try {

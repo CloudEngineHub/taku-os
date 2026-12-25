@@ -29,7 +29,7 @@ internal class GenUiCoordinator private constructor(private val context: Context
 
     private var projects: JSONObject = loadJson(projectsFile)
     private var builds: JSONObject = loadJson(buildsFile)
-    private var bindings: JSONObject = loadJson(bindingsFile)
+    private var bindings: JSONObject = loadJson(bindingsFile).also(::dropReminderCards)
     private var receipts: JSONObject = loadJson(receiptsFile)
     private val activeTurns = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -144,7 +144,24 @@ internal class GenUiCoordinator private constructor(private val context: Context
                 return "panel:" + PanelRegistry.nshPanelUuid(rawPanelId)
             }
         }
+        if (trimmed.startsWith("feed:")) {
+            // The ID Home stores the card under, so what is checked here is the card that gets published.
+            val cardId = trimmed.removePrefix("feed:").trim().replace(Regex("[^A-Za-z0-9._:-]"), "-").take(96)
+            if (cardId.isNotEmpty()) return "feed:$cardId"
+        }
         return trimmed
+    }
+
+    /**
+     * Automatic reminders cards draw mail and calendar text for one Taku account, while a binding
+     * belongs to the Android user and outlives the card. Their data therefore lives only in the card
+     * itself, which its owner withdraws; earlier builds bound it here as well.
+     */
+    private fun dropReminderCards(stored: JSONObject) {
+        val reminders = stored.keys().asSequence().filter { it.startsWith(REMINDER_CARDS) }.toList()
+        if (reminders.isEmpty()) return
+        reminders.forEach(stored::remove)
+        saveJson(bindingsFile, stored)
     }
 
     private fun buildsSubmit(ownerKey: String, input: JSONObject): JSONObject {
@@ -369,25 +386,27 @@ internal class GenUiCoordinator private constructor(private val context: Context
                 }
 
                 // Update presentation binding while preserving last usable revision.
-                val prevBinding = bindings.optJSONObject(presentationRef)
-                val nextBinding = JSONObject()
-                    .put("presentationRef", presentationRef)
-                    .put("ownerKey", ownerKey)
-                    .put("projectId", projectId)
-                    .put("projectRevision", projectRevision)
-                    .put("artifactKey", artifactKey)
-                    .put("buildId", buildId)
-                    .put("reused", reused)
-                    .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
-                    .put("lastUsableProjectId", projectId)
-                    .put("lastUsableProjectRevision", projectRevision)
-                    .put("lastUsableArtifactKey", artifactKey)
-                    .put("dataRevision", prevBinding?.optLong("dataRevision", 0L) ?: 0L)
-                    .put("params", params ?: prevBinding?.optJSONObject("params") ?: JSONObject())
-                    .put("fallbackText", fallbackText.ifEmpty { prevBinding?.optString("fallbackText", "").orEmpty() })
-                    .put("updatedAt", finishedAt)
-                bindings.put(presentationRef, nextBinding)
-                saveJson(bindingsFile, bindings)
+                if (!presentationRef.startsWith(REMINDER_CARDS)) {
+                    val prevBinding = bindings.optJSONObject(presentationRef)
+                    val nextBinding = JSONObject()
+                        .put("presentationRef", presentationRef)
+                        .put("ownerKey", ownerKey)
+                        .put("projectId", projectId)
+                        .put("projectRevision", projectRevision)
+                        .put("artifactKey", artifactKey)
+                        .put("buildId", buildId)
+                        .put("reused", reused)
+                        .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
+                        .put("lastUsableProjectId", projectId)
+                        .put("lastUsableProjectRevision", projectRevision)
+                        .put("lastUsableArtifactKey", artifactKey)
+                        .put("dataRevision", prevBinding?.optLong("dataRevision", 0L) ?: 0L)
+                        .put("params", params ?: prevBinding?.optJSONObject("params") ?: JSONObject())
+                        .put("fallbackText", fallbackText.ifEmpty { prevBinding?.optString("fallbackText", "").orEmpty() })
+                        .put("updatedAt", finishedAt)
+                    bindings.put(presentationRef, nextBinding)
+                    saveJson(bindingsFile, bindings)
+                }
             } else {
                 val diagCode = compileEnvelope.optString("code", "COMPILE_FAILED")
                 val diagMsg = compileEnvelope.optString("message", "Compilation failed")
@@ -444,7 +463,7 @@ internal class GenUiCoordinator private constructor(private val context: Context
                         }
                     }
                 } else if (rawPresentationRef.startsWith("feed:") && !input.optBoolean("skipAutoPublish", false)) {
-                    val cardId = rawPresentationRef.removePrefix("feed:").trim()
+                    val cardId = presentationRef.removePrefix("feed:")
                     if (cardId.isNotEmpty()) {
                         runCatching {
                             publishFeedCard(
@@ -476,12 +495,11 @@ internal class GenUiCoordinator private constructor(private val context: Context
         artifactKey: String,
         params: JSONObject,
     ) {
-        val safeId = cardId.replace(Regex("[^A-Za-z0-9._:-]"), "-").take(96).ifBlank { "genui-card" }
         val now = System.currentTimeMillis()
         val pinLabel = title.trim().take(24).ifBlank { "GenUI" }
         val card = JSONObject()
             .put("schema", "taku.feed-card/1")
-            .put("id", safeId)
+            .put("id", cardId)
             .put("source", JSONObject().put("id", "agent").put("app", "Taku"))
             .put("layout", JSONObject().put("span", "full").put("surface", "card"))
             .put("rank", 1.5 + now * 1e-14)

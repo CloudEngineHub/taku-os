@@ -1,8 +1,10 @@
 #!/bin/bash
-# Host-only regression for the connector client (Connectors) against a fake Taku Workers gateway.
+# Host-only regression for the connector client (Connectors) against a fake Taku Workers gateway, and
+# for what the project coordinator (GenUiCoordinator) keeps of an automatic reminders card.
 set -euo pipefail
 cd "$(python3 -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0")/../.."
 source scripts/android-env.sh
+source scripts/compile-jvm.sh
 OUTPUT=out/connectors-host
 mkdir -p "$OUTPUT/classes"
 JSON_JAR="${TAKU_TEST_JSON_JAR:-$PWD/out/jev-magpie-host/json-20240303.jar}"
@@ -55,3 +57,17 @@ fi
   system/assistant/tests/org/agentos/lab/ConnectorFeedTest.java
 "$JDK/bin/java" --add-modules jdk.httpserver -cp "$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" org.agentos.lab.ConnectorsTest | tee "$OUTPUT/result.txt"
 "$JDK/bin/java" --add-modules jdk.httpserver -cp "$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" org.agentos.lab.ConnectorFeedTest | tee -a "$OUTPUT/result.txt"
+
+# The coordinator is linked against Android and run on stand-ins for the few framework types it uses.
+GENUI=system/assistant/tests/genui-coordinator
+rm -rf "$OUTPUT/genui"
+mkdir -p "$OUTPUT/genui/fakes"
+"$JDK/bin/javac" --release 17 -cp "$ANDROID_JAR" -d "$OUTPUT/genui/fakes" $(find "$GENUI/fakes" -name '*.java')
+compile_jvm "$OUTPUT/genui/classes" "$OUTPUT/genui/fakes:$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" \
+  "$GENUI/org/agentos/assistant/PanelRegistry.kt" \
+  system/assistant/src/org/agentos/assistant/GenUiCoordinator.kt \
+  "$GENUI/org/agentos/lab/PhoneNativeTools.java" \
+  system/assistant/broker/org/agentos/lab/PhoneGenUi.java \
+  "$GENUI/org/agentos/lab/ReminderCardDataTest.java"
+"$JDK/bin/java" -cp "$OUTPUT/genui/fakes:$OUTPUT/genui/classes:$OUTPUT/classes:$JSON_JAR:$KOTLIN_LIB/kotlin-stdlib.jar:$ANDROID_JAR" \
+  org.agentos.lab.ReminderCardDataTest | tee -a "$OUTPUT/result.txt"

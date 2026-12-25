@@ -183,23 +183,24 @@ final class PhoneGenUi {
 
     /**
      * {@link ConnectorFeed.Projects} on the phone: compiles or reuses a project for an automatic
-     * reminders card and binds it to {@code presentationRef}, without publishing it. The Feed agent's
-     * read-only conversation cannot call the {@code genui} tool; its card goes to the Home Feed only
-     * from {@link ConnectorFeed}, with the card's own checks, times and actions.
+     * reminders card, without publishing it. The Feed agent's read-only conversation cannot call the
+     * {@code genui} tool; its card goes to the Home Feed only from {@link ConnectorFeed}, with the
+     * card's own checks, times and actions.
      */
-    static JSONObject build(String presentationRef, JSONObject project, JSONObject params, String fallbackText) throws Exception {
-        // Only a build binds a ref, so one without a build is at revision 0 even while an old view of it is still mounted.
-        JSONObject bound = result(callOpenAccess("genui/views/get", new JSONObject().put("presentationRef", presentationRef)));
-        JSONObject build = result(callOpenAccess("genui/builds/submit", new JSONObject().put("requestId", UUID.randomUUID().toString())
-            .put("presentationRef", presentationRef).put("skipAutoPublish", true)
-            .put("expectedProjectRevision", bound.optString("buildId").isEmpty() ? 0L : bound.getLong("projectRevision"))
-            .put("project", project).put("params", params).put("fallbackText", fallbackText)));
+    static JSONObject build(String presentationRef, JSONObject project) throws Exception {
+        JSONObject build = result(callOpenAccess("genui/builds/submit", cardBuild(presentationRef, project)));
         if (!build.optString("state").equals("compiled")) {
             JSONObject diagnostics = build.optJSONObject("diagnostics");
             throw new ConnectorFeed.Refused(diagnostics == null ? "COMPILE_FAILED" : diagnostics.optString("code", "COMPILE_FAILED"),
                 diagnostics == null ? "the build ended as " + build.optString("state") : diagnostics.optString("message"));
         }
         return build;
+    }
+
+    /** The coordinator keeps no presentation of these cards, so there is never an earlier revision to replace. */
+    static JSONObject cardBuild(String presentationRef, JSONObject project) throws Exception {
+        return new JSONObject().put("requestId", UUID.randomUUID().toString()).put("presentationRef", presentationRef)
+            .put("skipAutoPublish", true).put("expectedProjectRevision", 0L).put("project", project);
     }
 
     private static JSONObject result(JSONObject envelope) throws Exception {

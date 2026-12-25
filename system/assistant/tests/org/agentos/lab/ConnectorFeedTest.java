@@ -254,7 +254,7 @@ public final class ConnectorFeedTest {
         Runnable building = () -> {};
         String failure = "";
 
-        @Override public JSONObject build(String presentationRef, JSONObject project, JSONObject params, String fallbackText) throws Exception {
+        @Override public JSONObject build(String presentationRef, JSONObject project) throws Exception {
             if (!failure.isEmpty()) throw new ConnectorFeed.Refused("COMPILE_FAILED", failure);
             building.run();
             refs.add(presentationRef);
@@ -272,12 +272,15 @@ public final class ConnectorFeedTest {
         final java.util.Map<String, JSONObject> cards = new java.util.LinkedHashMap<>();
         final List<String> calls = new ArrayList<>();
         final List<JSONObject> stream = new ArrayList<>();
+        /** The publication of each card the user removed, as the Home Feed keeps it. */
+        final java.util.Map<String, Long> removed = new java.util.HashMap<>();
         long cursor = 5;
-        boolean unavailable;
+        boolean unavailable, eventsUnavailable;
 
         @Override public JSONObject call(String method, JSONObject argument) throws Exception {
             if (unavailable) throw new java.io.IOException("Home Feed is unavailable");
             if (method.equals("feed/connector-actions")) {
+                if (eventsUnavailable) throw new java.io.IOException("Home Feed events are unavailable");
                 String after = argument.getString("after");
                 queries.add(after);
                 // A single event per page forces a cursor round trip.
@@ -292,6 +295,9 @@ public final class ConnectorFeedTest {
             }
             if (method.equals("feed/publish")) {
                 JSONObject card = new JSONObject(argument.getJSONObject("card").toString());
+                if (removed.getOrDefault(card.getString("id"), -1L) >= argument.getLong("unlessRemovedSince"))
+                    throw new ConnectorFeed.Refused("CARD_REMOVED", "the user removed this card");
+                removed.remove(card.getString("id"));
                 calls.add("publish " + card.getString("id"));
                 cards.put(card.getString("id"), card);
                 return new JSONObject().put("id", card.getString("id"));
@@ -317,7 +323,10 @@ public final class ConnectorFeedTest {
                     .put("revision", revision);
             if (op.equals("action")) frame.put("actionId", "a").put("phase", "accepted").put("intentType", intentType);
             stream.add(frame);
-            if (op.equals("remove") || "dismiss".equals(intentType)) cards.remove(cardId);
+            if ((op.equals("remove") || "dismiss".equals(intentType)) && cards.containsKey(cardId) && cards.get(cardId).getLong("revision") == revision) {
+                cards.remove(cardId);
+                removed.put(cardId, revision);
+            }
         }
     }
 
@@ -436,6 +445,7 @@ public final class ConnectorFeedTest {
             staleActions(new File(root, "stale-actions"));
             fullStore(new File(root, "full-store"));
             whileCompiling(new File(root, "while-compiling"));
+            changedWhileCompiling(new File(root, "changed-while-compiling"));
             retiredFormat(new File(root, "retired-format"));
         } finally {
             delete(root);
@@ -1515,9 +1525,9 @@ public final class ConnectorFeedTest {
             JSONObject first = rig.agent.tool(thread, card("gmail:t2", 0.8, "Ada asks for the quote").put("state", "m1"));
             String id = first.getString("cardId");
             check(rig.feed.cards.get(id).getLong("revision") == first.getLong("revision"), "the Feed's card carries its publication revision");
-            rig.feed.user("action", id, "dismiss", rig.clock.get());
             JSONObject second = rig.agent.tool(thread, card("gmail:t2", 0.9, "Ada replied: by 6pm").put("state", "m2"));
-            check(second.getBoolean("replaced") && second.getLong("revision") > first.getLong("revision"), "replaced before the dismissal was read");
+            check(second.getBoolean("replaced") && second.getLong("revision") > first.getLong("revision"), "replaced before the dismissal arrives");
+            rig.feed.user("action", id, "dismiss", rig.clock.get(), first.getLong("revision"));
             rig.agent.tend(rig.events);
             JSONObject item = row(rig.agent.tool(thread, new JSONObject().put("action", "items")), "items", "item", "gmail:t2");
             check(rig.feed.cards.containsKey(id) && item.getString("disposition").equals("card") && !item.has("removedByUserInStates") && item.getString("cardId").equals(id),
@@ -1525,6 +1535,22 @@ public final class ConnectorFeedTest {
             rig.feed.user("remove", id, null, rig.clock.get());
             rig.agent.tend(rig.events);
             check(rig.agent.tool(thread, card("gmail:t2", 0.9, "Again").put("state", "m2")).getString("code").equals("REMOVED_BY_USER"), "a removal of the card shown now applies");
+            // Dismissed and not read yet when a later state is published: the dismissal is kept, and the new state shows.
+            rig.agent.tool(thread, card("gmail:t2", 0.9, "Ada: by 5pm after all").put("state", "m3"));
+            rig.feed.user("action", id, "dismiss", rig.clock.get());
+            JSONObject fourth = rig.agent.tool(thread, card("gmail:t2", 0.9, "Ada: thanks, one more thing").put("state", "m4"));
+            item = row(rig.agent.tool(thread, new JSONObject().put("action", "items")), "items", "item", "gmail:t2");
+            check(fourth.getBoolean("shown") && !fourth.getBoolean("replaced") && item.getJSONArray("removedByUserInStates").toString().equals("[\"m2\",\"m3\"]"),
+                    "what the user did is read before the next state is published: " + item);
+            // The next state could not reach the Feed, and the user removes the card still shown.
+            rig.feed.unavailable = true;
+            rig.agent.tool(thread, card("gmail:t2", 0.9, "Ada: never mind").put("state", "m5"));
+            rig.feed.unavailable = false;
+            check(rig.feed.cards.get(id).getLong("revision") == fourth.getLong("revision"), "the Feed still shows the state before");
+            rig.feed.user("remove", id, null, rig.clock.get());
+            JSONArray due = rig.cards.tend("sub:user-1");
+            check(!rig.feed.cards.containsKey(id) && due.length() == 1 && due.getJSONObject(0).getJSONArray("removedByUserInStates").toString().equals("[\"m2\",\"m3\",\"m4\"]"),
+                    "the retry does not bring the card back; the state the user has not seen is judged again: " + due);
         } finally {
             rig.close();
         }
@@ -1614,11 +1640,13 @@ public final class ConnectorFeedTest {
             rig.projects.building = () -> {
                 try {
                     rig.feed.user("remove", id, null, rig.clock.get());
-                    rig.cards.tend("sub:user-1");
                 } catch (Exception failure) { throw new IllegalStateException(failure); }
             };
             check(rig.agent.tool(thread, card("gmail:t1", 0.9, "Ada asks for the quote, again").put("state", "m1")).getString("code").equals("REMOVED_BY_USER")
-                    && !rig.feed.cards.containsKey(id), "a card removed while it was compiled stays removed");
+                    && !rig.feed.cards.containsKey(id), "a card removed while it was compiled stays removed, before any housekeeping read it");
+            rig.projects.building = () -> {};
+            rig.cards.tend("sub:user-1");
+            check(!rig.feed.cards.containsKey(id), "and after it");
             // An app is switched off during the build: neither a card nor a digest of it comes back.
             rig.projects.building = () -> {};
             for (String item : new String[] {"gmail:n1", "slack:n2"})
@@ -1636,6 +1664,122 @@ public final class ConnectorFeedTest {
             check(rig.feed.calls.size() == published && !items.toString().contains("slack:D1"), "and nothing is published or tracked for it");
         } finally {
             FeedAgent.install(null);
+        }
+    }
+
+    private interface Meanwhile {
+        void run(Rig rig, String cardId) throws Exception;
+    }
+
+    /**
+     * One kind of card on the Feed, then published again while {@code meanwhile} happens during the
+     * build. Returns the answer; {@code after} looks at what is left.
+     */
+    private static JSONObject compiledWhile(File directory, boolean digest, String state, Meanwhile meanwhile, Meanwhile after) throws Exception {
+        Rig rig = new Rig(directory, "gmail");
+        try {
+            rig.turn();
+            String thread = rig.thread();
+            JSONObject request = card("gmail:t1", 0.8, "Ada asks for the quote").put("state", "m1");
+            if (digest) {
+                rig.agent.tool(thread, new JSONObject().put("action", "track").put("item", "gmail:t1").put("disposition", "digest").put("title", "News"));
+                request.put("action", "digest").put("items", new JSONArray().put("gmail:t1"));
+                request.remove("item");
+                request.remove("expiresAt");
+            }
+            String cardId = rig.agent.tool(thread, request).getString("cardId");
+            check(rig.feed.cards.containsKey(cardId), "on the Feed before the build");
+            rig.projects.building = () -> {
+                rig.projects.building = () -> {};
+                try { meanwhile.run(rig, cardId); } catch (Exception failure) { throw new IllegalStateException(failure); }
+            };
+            JSONObject answer = rig.agent.tool(thread, new JSONObject(request.toString()).put("state", state).put("title", "Ada asks again"));
+            after.run(rig, cardId);
+            return answer;
+        } finally {
+            rig.close();
+        }
+    }
+
+    /** The account signed in, the user's own removals and the agent's retractions are read again after a build, for both kinds of card. */
+    static void changedWhileCompiling(File directory) throws Exception {
+        for (boolean digest : new boolean[] {false, true}) {
+            String kind = digest ? "digest" : "item";
+            Meanwhile gone = (rig, cardId) -> {
+                rig.cards.tend(rig.user[0]);
+                check(!rig.feed.cards.containsKey(cardId), "the card stays off the Feed");
+            };
+            // Another account signs in, and its first reconcile and turn have not run.
+            JSONObject switched = compiledWhile(new File(directory, kind + "-switched"), digest, "m1", (rig, cardId) -> rig.user[0] = "sub:user-2", gone);
+            check(switched.getString("code").equals("STALE_TURN"), kind + ": another account signed in: " + switched);
+            // Another account signed in, was reconciled and already tracks something: the old turn must not open its own account's cards again.
+            byte[][] kept = {null};
+            Meanwhile secondAccount = (rig, cardId) -> {
+                rig.user[0] = "sub:user-2";
+                rig.agent.ensure(rig.on);
+                rig.cards.track("sub:user-2", new JSONObject().put("item", "gmail:second").put("disposition", "track").put("title", "Second account"), app -> {});
+                kept[0] = Files.readAllBytes(new File(directory, kind + "-synced/connectors/feed.json").toPath());
+            };
+            JSONObject synced = compiledWhile(new File(directory, kind + "-synced"), digest, "m1", secondAccount, (rig, cardId) -> {
+                check(java.util.Arrays.equals(kept[0], Files.readAllBytes(new File(directory, kind + "-synced/connectors/feed.json").toPath())), "nothing is written");
+                check(rig.cards.items("sub:user-2", 10).length() == 1 && rig.feed.cards.isEmpty(), "the new account keeps its tracked item and gets no card");
+            });
+            check(synced.getString("code").equals("STALE_TURN"), kind + ": the new account is untouched: " + synced);
+            JSONObject signedOut = compiledWhile(new File(directory, kind + "-signed-out"), digest, "m1", (rig, cardId) -> rig.user[0] = null, (rig, cardId) ->
+                    check(rig.feed.calls.stream().filter(call -> call.startsWith("publish")).count() == 1, "nothing more is published after sign-out"));
+            check(signedOut.getString("code").equals("STALE_TURN"), kind + ": signed out: " + signedOut);
+
+            // The user removes the card, and nothing has read it from the Feed when the build ends.
+            JSONObject removed = compiledWhile(new File(directory, kind + "-removed"), digest, "m1", (rig, cardId) -> rig.feed.user("remove", cardId, null, rig.clock.get()), gone);
+            check(removed.getString("code").equals(digest ? "STALE_TURN" : "REMOVED_BY_USER"), kind + ": removed by the user: " + removed);
+            // Even when the Feed's events cannot be read, the Feed itself refuses to bring it back.
+            JSONObject unread = compiledWhile(new File(directory, kind + "-unread"), digest, "m1", (rig, cardId) -> {
+                rig.feed.user("remove", cardId, null, rig.clock.get());
+                rig.feed.eventsUnavailable = true;
+            }, (rig, cardId) -> {
+                rig.feed.eventsUnavailable = false;
+                gone.run(rig, cardId);
+            });
+            check(unread.getString("code").equals("REMOVED_BY_USER"), kind + ": the Feed refuses a card the user removed: " + unread);
+            // A retraction, by item or by card.
+            JSONObject retracted = compiledWhile(new File(directory, kind + "-retracted"), digest, "m1",
+                    (rig, cardId) -> rig.agent.tool(rig.thread(), new JSONObject().put("action", "retract").put("cardId", cardId)), gone);
+            check(retracted.getString("code").equals("STALE_TURN"), kind + ": retracted: " + retracted);
+            JSONObject ignored = compiledWhile(new File(directory, kind + "-ignored"), digest, "m1",
+                    (rig, cardId) -> rig.agent.tool(rig.thread(), new JSONObject().put("action", "retract").put("item", "gmail:t1").put("ignore", true)),
+                    (rig, cardId) -> check(new JSONObject(Files.readString(new File(directory, kind + "-ignored/connectors/feed.json").toPath())).getJSONObject("items")
+                            .getJSONObject("gmail:t1").getString("disposition").equals("ignore"), "the item stays ignored"));
+            check(ignored.getString("code").equals("STALE_TURN"), kind + ": its item is ignored: " + ignored);
+        }
+        // A later state than the one removed: refused this time, and shown when the agent asks again.
+        JSONObject later = compiledWhile(new File(directory, "later"), false, "m2", (rig, cardId) -> rig.feed.user("remove", cardId, null, rig.clock.get()), (rig, cardId) -> {
+            check(!rig.feed.cards.containsKey(cardId), "a removal during the build stops this publication");
+            check(rig.agent.tool(rig.thread(), card("gmail:t1", 0.8, "Ada asks again").put("state", "m2")).getBoolean("shown"), "the new state may be published after it");
+        });
+        check(later.getString("code").equals("STALE_TURN"), "the item changed: " + later);
+
+        // A first card, retracted before there is one to take down.
+        Rig rig = new Rig(new File(directory, "first"), "gmail");
+        try {
+            rig.turn();
+            String thread = rig.thread();
+            rig.agent.tool(thread, new JSONObject().put("action", "track").put("item", "gmail:t9").put("disposition", "track").put("title", "Quote"));
+            rig.projects.building = () -> {
+                try {
+                    rig.agent.tool(thread, new JSONObject().put("action", "retract").put("item", "gmail:t9").put("ignore", true));
+                } catch (Exception failure) { throw new IllegalStateException(failure); }
+            };
+            check(rig.agent.tool(thread, card("gmail:t9", 0.8, "Quote")).getString("code").equals("STALE_TURN") && rig.feed.cards.isEmpty(), "an ignored item gets no first card");
+            rig.projects.building = () -> {};
+            // The project fits and the whole card does not: the item must not name a card that never was.
+            JSONObject large = card("gmail:t8", 0.8, "Large").put("params", new JSONObject().put("text", "x".repeat(95_000)));
+            large.getJSONObject("actions").put("ask", new JSONObject().put("label", "Ask").put("intent", new JSONObject().put("type", "ask-taku").put("prompt", "y".repeat(8_000))));
+            rig.agent.tool(thread, new JSONObject().put("action", "track").put("item", "gmail:t8").put("disposition", "track").put("title", "Small"));
+            check(rig.agent.tool(thread, large).getString("code").equals("CARD_TOO_LARGE"), "a card past the limit is refused");
+            JSONObject item = row(rig.agent.tool(thread, new JSONObject().put("action", "items")), "items", "item", "gmail:t8");
+            check(!item.has("cardId") && item.getString("disposition").equals("track") && item.getString("title").equals("Small"), "and leaves its item as it was: " + item);
+        } finally {
+            rig.close();
         }
     }
 
