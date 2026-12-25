@@ -181,6 +181,33 @@ final class PhoneGenUi {
             : PhoneNativeTools.failure(env.toString());
     }
 
+    /**
+     * {@link ConnectorFeed.Projects} on the phone: compiles or reuses a project for an automatic
+     * reminders card and binds it to {@code presentationRef}, without publishing it. The Feed agent's
+     * read-only conversation cannot call the {@code genui} tool; its card goes to the Home Feed only
+     * from {@link ConnectorFeed}, with the card's own checks, times and actions.
+     */
+    static JSONObject build(String presentationRef, JSONObject project, JSONObject params, String fallbackText) throws Exception {
+        // Only a build binds a ref, so one without a build is at revision 0 even while an old view of it is still mounted.
+        JSONObject bound = result(callOpenAccess("genui/views/get", new JSONObject().put("presentationRef", presentationRef)));
+        JSONObject build = result(callOpenAccess("genui/builds/submit", new JSONObject().put("requestId", UUID.randomUUID().toString())
+            .put("presentationRef", presentationRef).put("skipAutoPublish", true)
+            .put("expectedProjectRevision", bound.optString("buildId").isEmpty() ? 0L : bound.getLong("projectRevision"))
+            .put("project", project).put("params", params).put("fallbackText", fallbackText)));
+        if (!build.optString("state").equals("compiled")) {
+            JSONObject diagnostics = build.optJSONObject("diagnostics");
+            throw new ConnectorFeed.Refused(diagnostics == null ? "COMPILE_FAILED" : diagnostics.optString("code", "COMPILE_FAILED"),
+                diagnostics == null ? "the build ended as " + build.optString("state") : diagnostics.optString("message"));
+        }
+        return build;
+    }
+
+    private static JSONObject result(JSONObject envelope) throws Exception {
+        if (!envelope.optBoolean("ok", false))
+            throw new ConnectorFeed.Refused(envelope.optString("code", "GENUI_FAILED"), envelope.optString("message", "the project compiler refused the request"));
+        return envelope.getJSONObject("result");
+    }
+
     static void clearTurnBuild(String turnId) {
         if (turnId != null && !turnId.isEmpty()) ACTIVE_TURN_BUILDS.remove(turnId);
     }

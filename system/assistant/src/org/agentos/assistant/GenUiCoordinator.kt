@@ -152,6 +152,11 @@ internal class GenUiCoordinator private constructor(private val context: Context
         val rawPresentationRef = input.optString("presentationRef").trim()
         val presentationRef = canonicalPresentationRef(rawPresentationRef)
         if (requestId.isEmpty() || presentationRef.isEmpty()) throw IOException("INVALID_ARGUMENT")
+        // Automatic reminders cards carry reply actions, times and a revision that only their owner, the
+        // task service, publishes; an automatic publication here would replace one with a bare card.
+        if (presentationRef.startsWith(REMINDER_CARDS) && !input.optBoolean("skipAutoPublish", false)) {
+            throw IOException("RESERVED_PRESENTATION")
+        }
         if (!input.has("expectedProjectRevision")) throw IOException("INVALID_ARGUMENT")
         val expectedRevision = input.optLong("expectedProjectRevision", -1L)
         if (expectedRevision < 0L) throw IOException("INVALID_ARGUMENT")
@@ -924,6 +929,7 @@ internal class GenUiCoordinator private constructor(private val context: Context
         const val TAKU_UI_VERSION = "1.0.0"
         const val TARGET_ABI = "arm64-v8a"
         const val HOST_INTERFACE = "taku.genui/1"
+        private const val REMINDER_CARDS = "feed:rec.connector."
 
         @Volatile
         private var instance: GenUiCoordinator? = null

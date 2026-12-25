@@ -31,11 +31,13 @@ taku_call "$D" genui/views/receipts/get '{"receiptId":"rcpt-123"}'
 - **Data vs source revisions:** Business data updates use `genui/views/pushData` (`host.on("taku.data", ...)`), avoiding recompilation. Source or asset changes compile a new `projectRevision` while Chat turn, Panel, and Feed IDs stay stable.
 - **`taku-ui` (`v1.0.0`):** Always available from the fixed on-device dependency set (`import { TakuSurface, TakuCard, TakuButton, TakuChip, TakuBadge, TakuInput, TakuTabs, TakuDialog, TakuKeyValue, TakuDivider, TakuSwitch, TakuSlider, TakuProgress, TakuTokens } from "taku-ui"`). Full docs, `.d.ts` declarations, and tokens are returned by `genui/capabilities`.
 - **Home Feed publication (`taku-nsh-1`):** `feed/publish` and `feed/generate` require `ui.catalog:"taku-nsh-1"` with `ui.project: {presentationRef, projectId, projectRevision, artifactKey, params?}`. Legacy `taku-feed-1` publication is rejected with `LEGACY_FORMAT_RETIRED`; historical legacy records show their stored readable `summary`.
+- **Automatic reminders cards (`feed:rec.connector.*`)** belong to the task service, which compiles their projects itself and publishes them with their reply actions and times (see [services](services.md)). A submit for such a ref without `skipAutoPublish:true` is refused with `RESERVED_PRESENTATION`.
+- **Card actions:** a Feed body runs one of its card's own actions with `host.call("taku.action", {actionId, values?})`; Home checks it like `feed/action` and records it as the user's (`origin:"gui"`).
 
 ## Permissions & Errors
 
 - Trusted callers (`UID 0 / 1000 / 2000` and platform-signed components) have direct access. Ordinary third-party apps are governed by `content://org.agentos.assistant.permissions` (default `deny`): `genui/capabilities` requires `taku.control`; all other `genui/*` methods require `taku.root`.
-- Common errors: `INVALID_ARGUMENT`, `INVALID_PROJECT`, `INVALID_ASSET`, `REMOTE_IMPORT_FORBIDDEN`, `PROJECT_TOO_LARGE`, `ASSET_TOO_LARGE`, `OUTPUT_TOO_LARGE`, `COMPILE_FAILED`, `COMPILER_TIMEOUT`, `COMPILER_BUSY`, `VERSION_CONFLICT`, `DATA_REVISION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `PROJECT_NOT_FOUND`, `BUILD_NOT_FOUND`, `BUILD_NOT_COMPILED`, `VIEW_NOT_FOUND`, `VIEW_NOT_MOUNTED`, `RECEIPT_NOT_FOUND`, `RENDER_HOST_UNAVAILABLE`, `LEGACY_FORMAT_RETIRED`, `PERMISSION_DENIED`.
+- Common errors: `INVALID_ARGUMENT`, `INVALID_PROJECT`, `INVALID_ASSET`, `REMOTE_IMPORT_FORBIDDEN`, `PROJECT_TOO_LARGE`, `ASSET_TOO_LARGE`, `OUTPUT_TOO_LARGE`, `COMPILE_FAILED`, `COMPILER_TIMEOUT`, `COMPILER_BUSY`, `VERSION_CONFLICT`, `DATA_REVISION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `PROJECT_NOT_FOUND`, `BUILD_NOT_FOUND`, `BUILD_NOT_COMPILED`, `VIEW_NOT_FOUND`, `VIEW_NOT_MOUNTED`, `RECEIPT_NOT_FOUND`, `RENDER_HOST_UNAVAILABLE`, `LEGACY_FORMAT_RETIRED`, `RESERVED_PRESENTATION`, `PERMISSION_DENIED`.
 
 ## Native Broker Tool (`taku_phone.genui`)
 
