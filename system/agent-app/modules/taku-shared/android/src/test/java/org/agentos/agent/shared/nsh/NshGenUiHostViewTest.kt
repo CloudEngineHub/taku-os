@@ -9,9 +9,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.widget.FrameLayout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -96,6 +99,11 @@ class NshGenUiHostViewTest {
     return sent.drop(before).single { it.what == HOST_ACTION_REPLY }.data
   }
 
+  private fun touch(vararg actions: Int) {
+    val at = SystemClock.uptimeMillis()
+    for (action in actions) MotionEvent.obtain(at, at, action, 50f, 50f, 0).let { host.dispatchTouchEvent(it); it.recycle() }
+  }
+
   @Test fun mountsTheProjectItShows() {
     val mount = mounts.last().data
     assertEquals("feed:a", mount.getString("presentationRef"))
@@ -105,17 +113,41 @@ class NshGenUiHostViewTest {
     assertEquals(400, mount.getInt("width"))
   }
 
-  @Test fun aCardActsThroughItsHostsActions() {
+  @Test fun aScriptActingWithoutATouchIsRefused() {
+    val answer = scriptActs()
+    assertFalse(answer.getBoolean("ok"))
+    assertEquals("USER_GESTURE_REQUIRED", answer.getString("code"))
+    assertTrue(ran.isEmpty())
+  }
+
+  @Test fun aTapAdmitsOneAction() {
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     assertTrue(scriptActs().getBoolean("ok"))
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
     assertEquals(listOf("open"), ran)
+  }
+
+  @Test fun aTouchTheListTookToScrollAdmitsNothing() {
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+  }
+
+  @Test fun aTouchDoesNotCarryOverToTheNextCard() {
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-2"), NshSurface.FEED)
+    settle()
+    assertEquals("CARD_REPLACED", scriptActs("feed:a").getString("code"))
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs("feed:b").getString("code"))
+    assertTrue(ran.isEmpty())
   }
 
   @Test fun aSurfaceWithoutActionsSaysSo() {
     host.actions = null
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     assertEquals("ACTION_UNSUPPORTED", scriptActs().getString("code"))
   }
 
-  @Test fun heightAndErrorsReachTheListener() {
+  @Test fun heightAndErrorsNeedNoTouch() {
     reply(CONTENT_SIZE) { putInt("heightPx", 240) }
     reply(MOUNT_ERROR) { putString("code", "RUNTIME_ERROR") }
     assertEquals(listOf("height feed:a 240", "failed feed:a RUNTIME_ERROR"), events)

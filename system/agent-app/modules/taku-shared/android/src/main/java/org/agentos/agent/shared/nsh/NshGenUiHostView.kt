@@ -55,6 +55,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   private val instanceId = UUID.randomUUID().toString()
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val touches = NshTouchGate()
   private var shown: Shown? = null
   private var surfaceOnTop = false
   private var surfaceReady = false
@@ -94,6 +95,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     addView(surfaceView)
     surfaceView.setOnTouchListener { view, event ->
       if (event.actionMasked != MotionEvent.ACTION_DOWN || !handGestureToCard()) return@setOnTouchListener false
+      touches.onHandedOver()
       view.parent?.requestDisallowInterceptTouchEvent(true)
       true
     }
@@ -124,6 +126,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     shown = next
     placeSurface(onTop = surface == NshSurface.PANELS)
     if (previous == null || previous.mountKey != next.mountKey) {
+      // A touch on the card that was here says nothing about the one that replaces it.
+      touches.clear()
       lastMountedKey = ""
       maybeMount(force = false)
     } else if (previous.project.paramsJson != project.paramsJson && lastMountedKey.isNotEmpty()) {
@@ -139,6 +143,11 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     shown = null
     listener = null
     actions = null
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    touches.onTouch(event.actionMasked)
+    return super.dispatchTouchEvent(event)
   }
 
   override fun onAttachedToWindow() {
@@ -210,11 +219,18 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private fun Bundle.surfacePackage(): SurfaceControlViewHost.SurfacePackage? =
     getParcelable("surfacePackage", SurfaceControlViewHost.SurfacePackage::class.java)
 
-  /** Runs an action the card's script asked for. */
+  /**
+   * Runs an action the card's script asked for. The script is the card author's code and can ask at
+   * any moment, so only a touch the user just made on this card lets one through.
+   */
   private fun runCardAction(requestId: String, actionId: String, valuesJson: String) {
     val handler = actions
     if (handler == null || actionId.isEmpty()) {
       replyToAction(requestId, NshActionReply.refused("ACTION_UNSUPPORTED", "No host action handler for ${shown?.project?.presentationRef}"))
+      return
+    }
+    if (!touches.takeTouch()) {
+      replyToAction(requestId, NshActionReply.refused("USER_GESTURE_REQUIRED", "A card action needs the user's touch on the card"))
       return
     }
     actionExecutor.execute {
@@ -346,6 +362,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** Tells the render host to drop this view's session; the service and the project stay. */
   private fun endSession() {
     cancelMountRetry()
+    touches.clear()
     childInputTransferToken = null
     lastMountedKey = ""
     sendToSession(MSG_RELEASE) {}
