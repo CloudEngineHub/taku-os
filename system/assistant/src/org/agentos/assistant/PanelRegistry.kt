@@ -89,9 +89,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         rawPanelId: String,
         rawTitle: String,
         originThreadId: String,
-        projectId: String,
-        projectRevision: Long,
-        artifactKey: String,
+        project: JSONObject,
     ): JSONObject {
         val rawSlug = rawPanelId.trim()
         val panelId = nshPanelUuid(rawSlug)
@@ -100,6 +98,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         val boundedTitle = cleanTitle.substring(0, cleanTitle.offsetByCodePoints(0, minOf(120, cleanTitle.codePointCount(0, cleanTitle.length))))
         val thread = originThreadId.trim().ifBlank { "nsh-genui" }
         val now = System.currentTimeMillis()
+        val shown = nshReference(JSONObject().put("presentationRef", "panel:$panelId").put("slug", rawSlug), project)
         val result = runtime.state(true) {
             if (legacyKey.isNotEmpty() && legacyKey != panelId && store.get("panel_records", legacyKey) != null) {
                 store.remove("panel_records", legacyKey)
@@ -108,22 +107,14 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
             val record = if (existing != null) {
                 val existingThread = existing.optString("originThreadId", "")
                 val nextThread = if (thread != "nsh-genui") thread else existingThread.ifBlank { "nsh-genui" }
-                val nextSourceVersion = maxOf(existing.optLong("sourceVersion", 0L) + 1L, projectRevision)
+                val nextSourceVersion = maxOf(existing.optLong("sourceVersion", 0L) + 1L, project.getLong("projectRevision"))
                 existing
                     .put("originThreadId", nextThread)
                     .put("title", boundedTitle)
                     .put("sourceVersion", nextSourceVersion)
                     .put("metadataRevision", existing.optLong("metadataRevision", 0L) + 1L)
                     .put("updatedAt", now)
-                    .put(
-                        "nshGenUi",
-                        JSONObject()
-                            .put("presentationRef", "panel:$panelId")
-                            .put("slug", rawSlug)
-                            .put("projectId", projectId)
-                            .put("projectRevision", projectRevision)
-                            .put("artifactKey", artifactKey),
-                    )
+                    .put("nshGenUi", shown)
             } else {
                 val rows = store.all("panel_records")
                 var position = 0L
@@ -132,21 +123,13 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
                     .put("panelId", panelId)
                     .put("originThreadId", thread)
                     .put("matterId", "nsh:$panelId")
-                    .put("sourceVersion", projectRevision)
+                    .put("sourceVersion", project.getLong("projectRevision"))
                     .put("metadataRevision", 0L)
                     .put("title", boundedTitle)
                     .put("position", position)
                     .put("createdAt", now)
                     .put("updatedAt", now)
-                    .put(
-                        "nshGenUi",
-                        JSONObject()
-                            .put("presentationRef", "panel:$panelId")
-                            .put("slug", rawSlug)
-                            .put("projectId", projectId)
-                            .put("projectRevision", projectRevision)
-                            .put("artifactKey", artifactKey),
-                    )
+                    .put("nshGenUi", shown)
             }
             store.put("panel_records", panelId, record)
             val rev = advance()
@@ -158,17 +141,22 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
 
     /** The panel shows an earlier project of its own again: the one that replaced it never drew. */
     @Throws(Exception::class)
-    fun restoreNshPanel(panelId: String, projectId: String, projectRevision: Long, artifactKey: String) {
+    fun restoreNshPanel(panelId: String, project: JSONObject) {
         val restored = runtime.state(true) {
             val record = store.get("panel_records", panelId) ?: return@state false
             val shown = record.optJSONObject("nshGenUi") ?: return@state false
-            shown.put("projectId", projectId).put("projectRevision", projectRevision).put("artifactKey", artifactKey)
+            nshReference(shown, project)
             record.put("sourceVersion", record.optLong("sourceVersion", 0L) + 1L).put("updatedAt", System.currentTimeMillis())
             store.put("panel_records", panelId, record)
             advance()
             true
         }
         if (restored) services.notifyDirectory()
+    }
+
+    private fun nshReference(record: JSONObject, project: JSONObject): JSONObject {
+        for (field in arrayOf("projectId", "projectRevision", "artifactKey", "buildId")) record.put(field, project.opt(field))
+        return record
     }
 
     @Throws(Exception::class)

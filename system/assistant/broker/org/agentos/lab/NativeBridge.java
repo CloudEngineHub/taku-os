@@ -631,6 +631,9 @@ final class NativeBridge {
     if(cause instanceof IOException && "UI_CONFIRMATION_REQUIRED".equals(cause.getMessage()))error.put("code","UI_CONFIRMATION_REQUIRED");
     if("systemAi".equals(input.optString("op")) && cause instanceof ImeReplyError ai
             && "rate_limited".equals(ai.code))error.put("code",ai.code);
+    // A caller that pays per request must know whether this one was sent.
+    if("ui".equals(input.optString("op")))error.put("dispatched",!(failure instanceof SystemAi.NotSent))
+            .put("code",cause instanceof ImeReplyError ai?"UI_"+ai.code.toUpperCase(Locale.ROOT):"UI_UNAVAILABLE");
    }
    s.getOutputStream().write(error.toString().getBytes(StandardCharsets.UTF_8));
    return;

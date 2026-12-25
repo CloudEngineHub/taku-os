@@ -263,7 +263,7 @@ public final class ConnectorFeedTest {
                 sources.add(new JSONObject(project.toString()));
                 id = "proj-" + sources.size();
             } else if (Integer.parseInt(id.substring(5)) > sources.size()) throw new ConnectorFeed.Refused("PROJECT_NOT_FOUND", "PROJECT_NOT_FOUND");
-            return new JSONObject().put("projectId", id).put("projectRevision", 1).put("artifactKey", "art-" + id).put("state", "compiled");
+            return new JSONObject().put("projectId", id).put("projectRevision", 1).put("artifactKey", "art-" + id).put("buildId", "bld-" + id).put("state", "compiled");
         }
     }
 

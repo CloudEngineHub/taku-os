@@ -205,6 +205,7 @@ final class SystemAi {
     static void settingsChanged() {}
     static JSONObject control(JSONObject input) { return new JSONObject(); }
     static JSONObject ui(JSONObject input) { throw new AssertionError("UI generation is outside this routing test"); }
+    static final class NotSent extends java.io.IOException {}
 }
 final class PhoneExecutionScreens {
     static final class Admission {final long revision;Admission(long revision){this.revision=revision;}}

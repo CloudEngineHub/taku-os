@@ -19,7 +19,7 @@ object GenUiToolchain {
   /** Failures of the compiler or the phone, not of the source: the same project may compile later. */
   private val PASSING_FAILURES = setOf(
     COMPILER_OUTDATED, "COMPILER_BUSY", "COMPILER_TIMEOUT", "CANCELLED", "STORAGE_UNAVAILABLE", "UNAVAILABLE",
-    "RENDER_HOST_UNAVAILABLE", "PERMISSION_DENIED", "INTERNAL_ERROR",
+    "RENDER_HOST_UNAVAILABLE", "PERMISSION_DENIED", "INTERNAL_ERROR", "INTERRUPTED",
   )
 
   /** Whether compiling the same project again may get past [code]; any other failure is the source's own. */
@@ -31,4 +31,10 @@ object GenUiToolchain {
 
   /** Writes into [record] that it is of these versions. */
   fun stamp(record: JSONObject): JSONObject = record.put("nshVersion", NSH_VERSION).put("takuUiVersion", TAKU_UI_VERSION)
+
+  /** Takes that back: whatever [record] was made with is gone, and it is compiled again. */
+  fun unstamp(record: JSONObject) {
+    record.remove("nshVersion")
+    record.remove("takuUiVersion")
+  }
 }

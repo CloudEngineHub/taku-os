@@ -52,7 +52,7 @@ final class ConnectorFeed {
         /**
          * Builds {@code project} (a new source, or {@code projectId} and {@code projectRevision} of an
          * earlier one) for {@code presentationRef} without showing it anywhere, and returns its
-         * {@code projectId}, {@code projectRevision} and {@code artifactKey}. {@link Refused} when it
+         * {@code projectId}, {@code projectRevision}, {@code artifactKey} and {@code buildId}. {@link Refused} when it
          * does not compile or is not there. What the card says is not given to it: mail and calendar
          * text belongs to the card alone, and goes when the card goes.
          */
@@ -342,7 +342,7 @@ final class ConnectorFeed {
         }
         return new JSONObject().put("catalog", CATALOG).put("project", new JSONObject().put("presentationRef", presentationRef)
                 .put("projectId", built.getString("projectId")).put("projectRevision", built.getLong("projectRevision"))
-                .put("artifactKey", built.getString("artifactKey")).put("params", params));
+                .put("artifactKey", built.getString("artifactKey")).put("buildId", built.getString("buildId")).put("params", params));
     }
 
     /** Takes an item's card down ({@code item}), or one card by its ID ({@code cardId}). {@code ignore:true} also stops tracking the item. */

@@ -32,6 +32,8 @@ internal object NativeClient {
         val reason: String? = null,
         val saved: org.json.JSONArray? = null,
         val incomplete: org.json.JSONArray? = null,
+        /** Whether a request for the model may have been sent to it, when the service says (`ui`). */
+        val dispatched: Boolean? = null,
     ) : IOException(message)
 
     @JvmField val io: ExecutorService = Executors.newCachedThreadPool()
@@ -113,6 +115,7 @@ internal object NativeClient {
                     answer.optString("reason").ifEmpty { null },
                     answer.optJSONArray("saved"),
                     answer.optJSONArray("incomplete"),
+                    if (answer.has("dispatched")) answer.getBoolean("dispatched") else null,
                 )
             }
             throw IOException(message)

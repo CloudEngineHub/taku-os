@@ -29,6 +29,7 @@
         "presentationRef": "feed:rec.connector.gmail.646473819d1a75e989ac",
         "projectRevision": 1,
         "artifactKey": "art-proj-1",
+        "buildId": "bld-proj-1",
         "params": {
           "app": "Gmail",
           "quote": "Could you send the revised quote before 5pm?",
@@ -97,6 +98,7 @@
         "presentationRef": "feed:rec.connector.gmail.8428edd2c25cbf9ade16",
         "projectRevision": 1,
         "artifactKey": "art-proj-2",
+        "buildId": "bld-proj-2",
         "params": {
           "title": "Acme needs the revised quote today",
           "actions": {"done": {"label": "Done"}}

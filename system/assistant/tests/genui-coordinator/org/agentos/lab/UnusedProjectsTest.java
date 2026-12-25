@@ -22,11 +22,12 @@ public final class UnusedProjectsTest {
 
     /** The Home Feed, and a render host that records what it is told to keep. */
     private static final class Providers extends ContentResolver {
-        String home;
+        String home, views = "{\"ok\":true,\"result\":{\"views\":[]}}";
         JSONObject pruned;
 
         @Override public String answer(String authority, String method, String argument) {
             if (method.equals("feed/projects")) return home;
+            if (method.equals("view/list")) return views;
             check(authority.equals("org.agentos.nshgenui.compiler") && method.equals("pruneArtifacts"), authority + " " + method);
             pruned = new JSONObject(argument);
             return new JSONObject().put("ok", true).put("result", new JSONObject().put("removedCount", 1)).toString();
@@ -60,7 +61,10 @@ public final class UnusedProjectsTest {
     private static void run(Path root) throws Exception {
         Path store = Files.createDirectories(root.resolve("nsh-genui"));
         JSONObject projects = new JSONObject();
-        for (String id : new String[] {"chat", "candidate", "stable", "card", "gone", "superseded"}) projects.put(id + "@1", project(id, OLD));
+        for (String id : new String[] {"chat", "candidate", "stable", "card", "gone", "superseded", "on-screen", "built", "designed"}) projects.put(id + "@1", project(id, OLD));
+        // The same source under a revision nothing names any more: its bundle stays, its record does not.
+        projects.put("card@2", project("card", OLD).put("projectRevision", 2));
+        projects.put("used@1", project("used", OLD).put("lastUsedAt", NEW));
         projects.put("just-built@1", project("just-built", NEW));
         projects.put("unseen@1", project("unseen", OLD).put("reusable", true));
         for (int i = 0; i < 70; i++) projects.put("reuse-" + i + "@1", project("reuse-" + i, OLD - i).put("reusable", true).put("mountVerified", true));
@@ -70,8 +74,14 @@ public final class UnusedProjectsTest {
                 .put("panel:trip", binding("candidate", OLD).put("confirmed", false).put("stable", binding("stable", OLD)))
                 .put("feed:held", binding("card", OLD)).put("feed:gone", binding("gone", OLD)).put("feed:new", binding("just-built", NEW)).toString());
         Files.writeString(store.resolve("builds.json"), new JSONObject().put("bld-old", new JSONObject().put("updatedAt", OLD)).put("bld-new", new JSONObject().put("updatedAt", NEW))
+                .put("bld-today", project("built", NOW).put("updatedAt", NOW - 1))
                 .put("_requests", new JSONObject().put("r-old", new JSONObject().put("buildId", "bld-old")).put("r-new", new JSONObject().put("buildId", "bld-new"))).toString());
         Files.writeString(store.resolve("receipts.json"), new JSONObject().put("rcpt-old", new JSONObject().put("createdAt", OLD)).put("rcpt-new", new JSONObject().put("createdAt", NEW)).toString());
+
+        Files.writeString(store.resolve("designs.json"), new JSONObject().put("designs", new JSONObject()
+                .put("dsn-held", project("designed", OLD).put("buildId", "bld-designed").put("cardId", "held").put("state", "COMPILED").put("modelCalls", 1))
+                .put("dsn-spent", new JSONObject().put("cardId", "held").put("state", "EXHAUSTED").put("modelCalls", 3))
+                .put("dsn-gone", new JSONObject().put("cardId", "gone").put("state", "EXHAUSTED").put("modelCalls", 3))).toString());
 
         Providers providers = new Providers();
         GenUiCoordinator coordinator = new GenUiCoordinator(new Context(root.toFile(), providers), (delay, work) -> Unit.INSTANCE);
@@ -82,18 +92,25 @@ public final class UnusedProjectsTest {
             check(providers.pruned == null && stored(root, "projects.json").equals(before), "without the Feed's word nothing is unused");
         }
 
-        // An automatic reminders card has no project record named by a binding; the Feed names its bundle.
+        // An automatic reminders card has no project record named by a binding; the Feed names its project.
         providers.home = new JSONObject().put("ok", true).put("result", new JSONObject().put("cardIds", new JSONArray().put("held").put("rec.connector.gmail.a"))
-                .put("artifactKeys", new JSONArray().put("art-card").put("art-reminder").put("taku-memory-evening-v1"))).toString();
+                .put("projects", new JSONArray().put(project("card", 0)).put(project("reminder", 0)))).toString();
+        String shown = new JSONObject().put("ok", true).put("result", new JSONObject().put("views", new JSONArray().put(project("on-screen", 0)))).toString();
+        providers.views = "{\"ok\":false,\"code\":\"RENDER_HOST_UNAVAILABLE\"}";
+        coordinator.tidy(NOW);
+        check(providers.pruned == null && stored(root, "projects.json").equals(before), "nor without the render host's");
+        providers.views = shown;
         coordinator.tidy(NOW);
         Set<String> kept = providers.kept(), left = stored(root, "projects.json");
-        for (String shown : new String[] {"art-chat", "art-candidate", "art-stable", "art-card", "art-just-built", "art-reminder", "taku-memory-evening-v1", "art-reuse-0", "art-reuse-63"})
-            check(kept.contains(shown), shown + " is still named: " + kept);
+        for (String named : new String[] {"chat", "candidate", "stable", "card", "used", "just-built", "reminder", "on-screen", "built", "designed", "reuse-0", "reuse-63"})
+            check(kept.contains("art-" + named), named + " is still named: " + kept);
         for (String unused : new String[] {"gone", "superseded", "unseen", "reuse-64", "reuse-69"})
             check(!kept.contains("art-" + unused) && !left.contains(unused + "@1"), unused + " goes with its bundle");
-        check(left.size() == 5 + 64 && providers.pruned.getLong("minAgeMs") == 86_400_000L, "a bound on what is only kept for reuse, and time for a build under way: " + left.size());
+        check(!left.contains("card@2") && left.contains("card@1"), "a source stays for the revision that is named");
+        check(left.size() == 9 + 64 && providers.pruned.getLong("minAgeMs") == 86_400_000L, "a bound on what is only kept for reuse, and time for a build under way: " + left.size());
         check(stored(root, "bindings.json").equals(Set.of("chat:t:turn", "panel:trip", "feed:held", "feed:new")), "a card's binding goes with the card");
-        check(stored(root, "builds.json").equals(Set.of("_requests", "bld-new")) && stored(root, "receipts.json").equals(Set.of("rcpt-new"))
+        check(stored(root, "builds.json").equals(Set.of("_requests", "bld-new", "bld-today")) && stored(root, "receipts.json").equals(Set.of("rcpt-new"))
                 && new JSONObject(Files.readString(store.resolve("builds.json"))).getJSONObject("_requests").keySet().equals(Set.of("r-new")), "history is bounded too");
+        check(new JSONObject(Files.readString(store.resolve("designs.json"))).getJSONObject("designs").keySet().equals(Set.of("dsn-held", "dsn-spent")), "what a design cost is kept while its card is");
     }
 }

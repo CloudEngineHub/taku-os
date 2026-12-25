@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import org.agentos.genui.GenUiToolchain
+import org.agentos.assistant.GenUiRetention.UNDER_WAY
+import org.agentos.assistant.GenUiRetention.objects
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -27,7 +29,10 @@ import java.util.concurrent.TimeUnit
 internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val context: Context,
     later: (Long, Runnable) -> Unit,
-    private val askModel: (JSONObject) -> JSONObject = { NativeClient.exchange(it) },
+    private val askModel: (JSONObject) -> JSONObject = GenUiCardComposer::askBroker,
+    /** Names who is signed in to Taku; empty when nobody is. */
+    private val account: () -> String = { "" },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
     private val rootDir = File(context.filesDir, "nsh-genui").apply { mkdirs() }
@@ -37,11 +42,17 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val receiptsFile = File(rootDir, "receipts.json")
 
     private var projects: JSONObject = loadJson(projectsFile)
-    private var builds: JSONObject = loadJson(buildsFile)
+    private var builds: JSONObject = loadJson(buildsFile).also(::endInterruptedBuilds)
     private var bindings: JSONObject = loadJson(bindingsFile).also(::dropReminderCards)
     private var receipts: JSONObject = loadJson(receiptsFile)
     private val activeTurns = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val recompilation = RetriedWork(later, ::recompileOutdated)
+    private val designsFile = File(rootDir, "designs.json")
+    private val ledger = GenUiDesignLedger(loadJson(designsFile), { saveJson(designsFile, it) })
+    private val composer = GenUiCardComposer(lock, ledger, askModel, ::compileDesign, account, clock)
+    private val leases = GenUiLeases()
+    /** Feed presentations whose card is on its way to Home, which has yet to say which publication it is. */
+    private val publishing = HashSet<String>()
 
     @Throws(Exception::class)
     fun call(method: String, input: JSONObject, ownerKey: String): JSONObject = when (method) {
@@ -161,7 +172,13 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         if (projectId.isEmpty() || projectRevision <= 0L || artifactKey.isEmpty()) throw IOException("INVALID_ARGUMENT")
         val key = projectKey(projectId, projectRevision)
         val known = synchronized(lock) {
-            projects.optJSONObject(key)?.let { it.optString("ownerKey") == ownerKey && it.optString("artifactKey") == artifactKey } == true
+            val project = projects.optJSONObject(key)?.takeIf { it.optString("ownerKey") == ownerKey && it.optString("artifactKey") == artifactKey }
+            // The render host lost the bundle, whatever the record says of it.
+            if (project != null && input.optBoolean("missing", false) && GenUiToolchain.compiled(project)) {
+                GenUiToolchain.unstamp(project)
+                saveJson(projectsFile, projects)
+            }
+            project != null
         }
         return JSONObject().put("recompiling", known && recompileWaiting(key))
     }
@@ -194,10 +211,49 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         saveJson(bindingsFile, stored)
     }
 
+    /** No worker of an earlier process still compiles; whoever asked may ask again. */
+    private fun endInterruptedBuilds(stored: JSONObject) {
+        val left = stored.keys().asSequence().mapNotNull(stored::optJSONObject).filter { it.optString("state") in UNDER_WAY }.toList()
+        if (left.isEmpty()) return
+        for (build in left) build.put("state", "failed").put("diagnostics", Compilation.Failed("INTERRUPTED", "Taku Assistant restarted during the build").diagnostics())
+        saveJson(buildsFile, stored)
+    }
+
     private fun cardsCompose(ownerKey: String, input: JSONObject): JSONObject {
         if ("feed:${input.optString("cardId")}".startsWith(REMINDER_CARDS)) throw IOException("RESERVED_PRESENTATION")
-        return GenUiCardComposer(askModel, { buildsSubmit(ownerKey, it) }, { boundView(ownerKey, it) ?: JSONObject() })
-            .compose(input, ::sha256Hex)
+        return composer.compose(ownerKey, input, ::sha256Hex)
+    }
+
+    /**
+     * Compiles a designed [source] and nothing else: no presentation is bound to it and no other build of
+     * [ref] ends for it. The build is named after the source and the toolchain, so the same step taken
+     * again finds what it already made, and one of another version is made anew.
+     */
+    private fun compileDesign(ownerKey: String, ref: String, projectId: String, designKey: String, source: JSONObject): JSONObject {
+        val files = source.getJSONObject("files")
+        val entry = source.getString("entry")
+        val artifactKey = computeArtifactKey(ownerKey, entry, files, JSONObject(), false)
+        val buildId = "bld-" + sha256Hex("$designKey\n${source.getString("sourceId")}\n$artifactKey").take(24)
+        val project = synchronized(lock) {
+            val before = builds.optJSONObject(buildId)
+            if (before?.optString("state") == "compiled" && projects.has(projectKey(projectId, before.getLong("projectRevision")))) return JSONObject(before.toString())
+            projectRecord(ownerKey, projectId, before?.getLong("projectRevision") ?: nextRevisionForProject(projectId), artifactKey, source).also { project ->
+                leases.take(project)
+                builds.put(buildId, buildRecord(buildId, "", ownerKey, ref, project))
+                saveJson(buildsFile, builds)
+            }
+        }
+        try {
+            val outcome = compile(compileRequest(project).put("buildId", buildId))
+            return synchronized(lock) {
+                val build = builds.getJSONObject(buildId)
+                finishBuild(build, project, outcome)
+                saveJson(buildsFile, builds)
+                JSONObject(build.toString())
+            }
+        } finally {
+            synchronized(lock) { leases.release(project) }
+        }
     }
 
     private fun buildsSubmit(ownerKey: String, input: JSONObject): JSONObject {
@@ -214,306 +270,229 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val expectedRevision = input.optLong("expectedProjectRevision", -1L)
         if (expectedRevision < 0L) throw IOException("INVALID_ARGUMENT")
         val projectInput = input.optJSONObject("project") ?: throw IOException("INVALID_ARGUMENT")
-        val derivedFrom = input.optJSONObject("derivedFrom")
         val params = input.optJSONObject("params")
         val fallbackText = input.optString("fallbackText", "")
         val minify = input.optBoolean("minify", false)
-
         val requestHash = sha256Hex(canonicalJson(input))
+        // Reused by reference, or a new or derived source.
+        val reusing = !projectInput.has("files") && projectInput.has("projectId") && projectInput.has("projectRevision")
 
-        // 1. Check idempotency and revision fence under lock.
-        val existingReplay = synchronized(lock) {
-            val reqMap = builds.optJSONObject("_requests") ?: JSONObject()
-            val prior = reqMap.optJSONObject(requestId)?.takeUnless(::mayBeTriedAgain)
-            if (prior != null) {
-                if (prior.optString("ownerKey") != ownerKey || prior.optString("hash") != requestHash) {
-                    throw IOException("IDEMPOTENCY_CONFLICT")
-                }
-                val bId = prior.getString("buildId")
-                val bRec = builds.optJSONObject(bId) ?: throw IOException("BUILD_NOT_FOUND")
-                JSONObject(bRec.toString()).put("replayed", true)
-            } else null
-        }
-        if (existingReplay != null) return existingReplay
-
-        // Determine whether this is a reuse-by-reference or a new/derived source submission.
-        val isReuseRef = !projectInput.has("files") &&
-            projectInput.has("projectId") &&
-            projectInput.has("projectRevision")
-
-        val projectId: String
-        val projectRevision: Long
-        val entry: String
-        val files: JSONObject
-        val assets: JSONObject
-        val purpose: String
-        val inputContract: JSONObject
-        val operationContract: JSONArray
-        val requiredCaps: JSONObject
-        val reusable: Boolean
-        val sourceIndependent: Boolean
-        val artifactKey: String
-        var verifiedDerivedFrom: JSONObject? = null
-
+        val buildId: String
+        val project: JSONObject
         synchronized(lock) {
+            replayed(ownerKey, requestId, requestHash)?.let { return it }
             val currentBinding = bindings.optJSONObject(presentationRef)
-            if (currentBinding != null && currentBinding.optString("ownerKey") != ownerKey) {
-                throw IOException("PERMISSION_DENIED")
+            if (currentBinding != null && currentBinding.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+            if ((currentBinding?.optLong("projectRevision", 0L) ?: 0L) != expectedRevision) throw IOException("VERSION_CONFLICT")
+            project = if (reusing) reusedProject(ownerKey, projectInput) else submittedProject(ownerKey, projectInput, input.optJSONObject("derivedFrom"), minify)
+            val requestedBuildId = input.optString("buildId").trim()
+            buildId = requestedBuildId.takeIf { it.matches(Regex("^bld-[A-Za-z0-9_-]{8,32}$")) && !builds.has(it) }
+                ?: ("bld-" + UUID.randomUUID().toString().take(12))
+            // Any earlier build of this presentation still under way has been overtaken.
+            for (key in builds.keys().asSequence().toList()) {
+                val earlier = builds.optJSONObject(key)?.takeIf { it.optString("presentationRef") == presentationRef && it.optString("state") in UNDER_WAY } ?: continue
+                earlier.put("state", "superseded").put("updatedAt", clock())
             }
-            val currentRevision = currentBinding?.optLong("projectRevision", 0L) ?: 0L
-            if (currentRevision != expectedRevision) {
-                throw IOException("VERSION_CONFLICT")
-            }
-
-            if (isReuseRef) {
-                val refPid = projectInput.optString("projectId").trim()
-                val refRev = projectInput.optLong("projectRevision", -1L)
-                val stored = projects.optJSONObject(projectKey(refPid, refRev))
-                    ?: throw IOException("PROJECT_NOT_FOUND")
-                if (stored.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-                projectId = refPid
-                projectRevision = refRev
-                entry = stored.optString("entry", "App.tsx")
-                files = JSONObject(stored.optJSONObject("files")?.toString() ?: "{}")
-                assets = JSONObject(stored.optJSONObject("assets")?.toString() ?: "{}")
-                purpose = stored.optString("purpose")
-                inputContract = stored.optJSONObject("inputContract") ?: JSONObject()
-                operationContract = stored.optJSONArray("operationContract") ?: JSONArray()
-                requiredCaps = stored.optJSONObject("requiredCapabilities") ?: JSONObject()
-                reusable = stored.optBoolean("reusable", false)
-                sourceIndependent = stored.optBoolean("sourceIndependentOfConversation", true)
-                verifiedDerivedFrom = stored.optJSONObject("derivedFrom")
-                // The key this revision's cards and panels name, whichever version it was computed with: a
-                // second key would compile the same source twice and be missed by the next update.
-                artifactKey = stored.getString("artifactKey")
-            } else {
-                if (derivedFrom != null) {
-                    val dPid = derivedFrom.optString("projectId").trim()
-                    val dRev = derivedFrom.optLong("projectRevision", -1L)
-                    val origin = projects.optJSONObject(projectKey(dPid, dRev))
-                        ?: throw IOException("PROJECT_NOT_FOUND")
-                    if (origin.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-                    verifiedDerivedFrom = JSONObject().put("projectId", dPid).put("projectRevision", dRev)
-                }
-                val suppliedPid = projectInput.optString("projectId").trim()
-                projectId = if (suppliedPid.isNotEmpty() && !isProjectOwnedByOther(suppliedPid, ownerKey)) {
-                    suppliedPid
-                } else {
-                    "proj-" + UUID.randomUUID().toString().take(12)
-                }
-                projectRevision = nextRevisionForProject(projectId)
-                entry = projectInput.optString("entry").ifBlank { "App.tsx" }
-                files = projectInput.optJSONObject("files") ?: throw IOException("INVALID_PROJECT")
-                assets = projectInput.optJSONObject("assets") ?: JSONObject()
-                purpose = projectInput.optString("purpose").trim()
-                inputContract = projectInput.optJSONObject("inputContract") ?: JSONObject()
-                operationContract = projectInput.optJSONArray("operationContract") ?: JSONArray()
-                requiredCaps = projectInput.optJSONObject("requiredCapabilities") ?: JSONObject()
-                reusable = projectInput.optBoolean("reusable", false)
-                sourceIndependent = projectInput.optBoolean("sourceIndependentOfConversation", true)
-                // Deterministic over owner, source & asset digests, settings, deps, compiler, ABI, runtime, host.
-                artifactKey = computeArtifactKey(ownerKey, entry, files, assets, minify)
-            }
-        }
-
-        val requestedBuildId = input.optString("buildId").trim()
-        val buildId = synchronized(lock) {
-            if (requestedBuildId.matches(Regex("^bld-[A-Za-z0-9_-]{8,32}$")) && !builds.has(requestedBuildId)) {
-                requestedBuildId
-            } else {
-                "bld-" + UUID.randomUUID().toString().take(12)
-            }
-        }
-        val now = System.currentTimeMillis()
-
-        // Mark any previously queued/compiling build on this presentationRef as superseded.
-        synchronized(lock) {
-            val bKeys = builds.keys()
-            while (bKeys.hasNext()) {
-                val k = bKeys.next()
-                if (k == "_requests") continue
-                val b = builds.optJSONObject(k) ?: continue
-                if (b.optString("presentationRef") == presentationRef &&
-                    b.optString("state") in setOf("queued", "compiling")
-                ) {
-                    b.put("state", "superseded").put("updatedAt", now)
-                }
-            }
-            val initialBuild = JSONObject()
-                .put("buildId", buildId)
-                .put("requestId", requestId)
-                .put("ownerKey", ownerKey)
-                .put("presentationRef", presentationRef)
-                .put("projectId", projectId)
-                .put("projectRevision", projectRevision)
-                .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
-                .put("artifactKey", artifactKey)
-                .put("reused", false)
-                .put("state", "compiling")
-                .put("diagnostics", JSONObject.NULL)
-                .put("createdAt", now)
-                .put("updatedAt", now)
-            builds.put(buildId, initialBuild)
-            val reqMap = builds.optJSONObject("_requests") ?: JSONObject().also { builds.put("_requests", it) }
-            reqMap.put(requestId, JSONObject().put("ownerKey", ownerKey).put("hash", requestHash).put("buildId", buildId))
+            builds.put(buildId, buildRecord(buildId, requestId, ownerKey, presentationRef, project))
+            val requests = builds.optJSONObject("_requests") ?: JSONObject().also { builds.put("_requests", it) }
+            requests.put(requestId, JSONObject().put("ownerKey", ownerKey).put("hash", requestHash).put("buildId", buildId))
             saveJson(buildsFile, builds)
+            leases.take(project)
         }
 
-        // Invoke isolated on-device NSH compiler worker.
-        val compileReq = JSONObject()
-            .put("buildId", buildId)
-            .put("projectId", projectId)
-            .put("projectRevision", projectRevision)
-            .put("artifactKey", artifactKey)
-            .put("entry", entry)
-            .put("files", files)
-            .put("assets", assets)
-            .put("minify", minify)
-            .put("grantedCapabilities", requiredCaps)
-
-        val outcome = compile(compileReq)
-        val finishedAt = System.currentTimeMillis()
-
-        return synchronized(lock) {
-            if (isReuseRef) recordOutcome(projectKey(projectId, projectRevision), outcome)
-            val record = builds.optJSONObject(buildId) ?: JSONObject().put("buildId", buildId)
-            val currentState = record.optString("state")
-            if (currentState == "cancelled" || currentState == "superseded") {
+        val out = try {
+            val outcome = compile(compileRequest(project).put("buildId", buildId).put("minify", minify))
+            synchronized(lock) {
+                val build = builds.getJSONObject(buildId)
+                val stillWanted = build.optString("state") in UNDER_WAY
+                finishBuild(build, project, outcome)
+                if (stillWanted && outcome is Compilation.Done && !presentationRef.startsWith(REMINDER_CARDS)) {
+                    bind(ownerKey, presentationRef, build, params, fallbackText)
+                }
                 saveJson(buildsFile, builds)
-                return@synchronized JSONObject(record.toString())
+                JSONObject(build.toString())
             }
+        } finally {
+            synchronized(lock) { leases.release(project) }
+        }
+        if (out.optString("state") == "compiled") present(input, rawPresentationRef, presentationRef, project, out)
+        return out
+    }
 
-            if (outcome is Compilation.Done) {
-                val res = outcome.manifest
-                val reused = res.optBoolean("reused", false)
-                record
-                    .put("state", "compiled")
-                    .put("reused", reused)
-                    .put("bundleBytes", res.optInt("bundleBytes", 0))
-                    .put("bundleSha256", res.optString("bundleSha256"))
-                    .put("compileMs", res.optDouble("compileMs", 0.0))
-                    .put("assets", res.optJSONArray("assets") ?: JSONArray())
-                    .put("natives", res.optJSONArray("natives") ?: JSONArray())
-                    .put("diagnostics", JSONObject.NULL)
-                    .put("updatedAt", finishedAt)
+    /** Under [lock]: the build this request already made, unless it ended in what may pass. */
+    private fun replayed(ownerKey: String, requestId: String, requestHash: String): JSONObject? {
+        val prior = builds.optJSONObject("_requests")?.optJSONObject(requestId) ?: return null
+        if (prior.optString("ownerKey") != ownerKey || prior.optString("hash") != requestHash) throw IOException("IDEMPOTENCY_CONFLICT")
+        if (mayBeTriedAgain(prior)) return null
+        val build = builds.optJSONObject(prior.getString("buildId")) ?: throw IOException("BUILD_NOT_FOUND")
+        return JSONObject(build.toString()).put("replayed", true)
+    }
 
-                // Store immutable project revision if newly submitted.
-                if (!isReuseRef) {
-                    val projRecord = GenUiToolchain.stamp(JSONObject())
-                        .put("ownerKey", ownerKey)
-                        .put("projectId", projectId)
-                        .put("projectRevision", projectRevision)
-                        .put("purpose", purpose)
-                        .put("entry", entry)
-                        .put("files", files)
-                        .put("assets", assets)
-                        .put("inputContract", inputContract)
-                        .put("operationContract", operationContract)
-                        .put("requiredCapabilities", requiredCaps)
-                        .put("reusable", reusable)
-                        .put("sourceIndependentOfConversation", sourceIndependent)
-                        .put("mountVerified", false)
-                        .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
-                        .put("artifactKey", artifactKey)
-                        .put("natives", res.optJSONArray("natives") ?: JSONArray())
-                        .put("createdAt", finishedAt)
-                    projects.put(projectKey(projectId, projectRevision), projRecord)
-                    saveJson(projectsFile, projects)
+    // Its artifact key is the one this revision's cards and panels name, whichever version it was computed
+    // with: a second key would compile the same source twice and be missed by the next update.
+    private fun reusedProject(ownerKey: String, input: JSONObject): JSONObject {
+        val stored = projects.optJSONObject(projectKey(input.optString("projectId").trim(), input.optLong("projectRevision", -1L)))
+            ?: throw IOException("PROJECT_NOT_FOUND")
+        if (stored.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+        return JSONObject(stored.toString())
+    }
+
+    private fun submittedProject(ownerKey: String, input: JSONObject, derivedFrom: JSONObject?, minify: Boolean): JSONObject {
+        val origin = derivedFrom?.let {
+            val projectId = it.optString("projectId").trim()
+            val revision = it.optLong("projectRevision", -1L)
+            val stored = projects.optJSONObject(projectKey(projectId, revision)) ?: throw IOException("PROJECT_NOT_FOUND")
+            if (stored.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+            JSONObject().put("projectId", projectId).put("projectRevision", revision)
+        }
+        val supplied = input.optString("projectId").trim()
+        val projectId = if (supplied.isNotEmpty() && !isProjectOwnedByOther(supplied, ownerKey)) supplied else "proj-" + UUID.randomUUID().toString().take(12)
+        val files = input.optJSONObject("files") ?: throw IOException("INVALID_PROJECT")
+        // Deterministic over owner, source & asset digests, settings, deps, compiler, ABI, runtime, host.
+        val artifactKey = computeArtifactKey(ownerKey, input.optString("entry").ifBlank { "App.tsx" }, files, input.optJSONObject("assets") ?: JSONObject(), minify)
+        return projectRecord(ownerKey, projectId, nextRevisionForProject(projectId), artifactKey, input).put("derivedFrom", origin ?: JSONObject.NULL)
+    }
+
+    /** A project revision as it is stored once it has compiled. */
+    private fun projectRecord(ownerKey: String, projectId: String, revision: Long, artifactKey: String, source: JSONObject) = JSONObject()
+        .put("ownerKey", ownerKey)
+        .put("projectId", projectId)
+        .put("projectRevision", revision)
+        .put("artifactKey", artifactKey)
+        .put("purpose", source.optString("purpose").trim())
+        .put("entry", source.optString("entry").ifBlank { "App.tsx" })
+        .put("files", source.getJSONObject("files"))
+        .put("assets", source.optJSONObject("assets") ?: JSONObject())
+        .put("inputContract", source.optJSONObject("inputContract") ?: JSONObject())
+        .put("operationContract", source.optJSONArray("operationContract") ?: JSONArray())
+        .put("requiredCapabilities", source.optJSONObject("requiredCapabilities") ?: JSONObject())
+        .put("reusable", source.optBoolean("reusable", false))
+        .put("sourceIndependentOfConversation", source.optBoolean("sourceIndependentOfConversation", true))
+        .put("mountVerified", false)
+        .put("derivedFrom", JSONObject.NULL)
+        .put("createdAt", clock())
+
+    private fun buildRecord(buildId: String, requestId: String, ownerKey: String, presentationRef: String, project: JSONObject) = JSONObject()
+        .put("buildId", buildId)
+        .put("requestId", requestId)
+        .put("ownerKey", ownerKey)
+        .put("presentationRef", presentationRef)
+        .put("projectId", project.getString("projectId"))
+        .put("projectRevision", project.getLong("projectRevision"))
+        .put("derivedFrom", project.opt("derivedFrom") ?: JSONObject.NULL)
+        .put("artifactKey", project.getString("artifactKey"))
+        .put("reused", false)
+        .put("state", "compiling")
+        .put("diagnostics", JSONObject.NULL)
+        .put("createdAt", clock())
+        .put("updatedAt", clock())
+
+    private fun compileRequest(project: JSONObject) = JSONObject()
+        .put("projectId", project.getString("projectId"))
+        .put("projectRevision", project.getLong("projectRevision"))
+        .put("artifactKey", project.getString("artifactKey"))
+        .put("entry", project.optString("entry", "App.tsx"))
+        .put("files", project.optJSONObject("files") ?: JSONObject())
+        .put("assets", project.optJSONObject("assets") ?: JSONObject())
+        .put("grantedCapabilities", project.optJSONObject("requiredCapabilities") ?: JSONObject())
+
+    /**
+     * Under [lock]: records what became of [build], and with a bundle the project it is of, whether that
+     * is new or reused. A build that was cancelled or overtaken meanwhile keeps saying so.
+     */
+    private fun finishBuild(build: JSONObject, project: JSONObject, outcome: Compilation) {
+        val now = clock()
+        val key = projectKey(project.getString("projectId"), project.getLong("projectRevision"))
+        val wanted = build.optString("state") in UNDER_WAY
+        when (outcome) {
+            is Compilation.Done -> if (wanted || projects.has(key)) storeProject(key, project, outcome.manifest, now)
+            is Compilation.Failed -> recordOutcome(key, outcome)
+        }
+        if (!wanted) return
+        build.put("updatedAt", now)
+        when (outcome) {
+            is Compilation.Done -> build.put("state", "compiled").put("reused", outcome.manifest.optBoolean("reused", false))
+                .put("bundleBytes", outcome.manifest.optInt("bundleBytes", 0))
+                .put("bundleSha256", outcome.manifest.optString("bundleSha256"))
+                .put("compileMs", outcome.manifest.optDouble("compileMs", 0.0))
+                .put("assets", outcome.manifest.optJSONArray("assets") ?: JSONArray())
+                .put("natives", outcome.manifest.optJSONArray("natives") ?: JSONArray())
+                .put("diagnostics", JSONObject.NULL)
+            is Compilation.Failed -> build.put("state", if (outcome.code == "CANCELLED") "cancelled" else "failed").put("diagnostics", outcome.diagnostics())
+        }
+    }
+
+    private fun storeProject(key: String, project: JSONObject, manifest: JSONObject, now: Long) {
+        val stored = projects.optJSONObject(key) ?: project.also { projects.put(key, it) }
+        GenUiToolchain.stamp(stored).put("natives", manifest.optJSONArray("natives") ?: JSONArray()).put("lastUsedAt", now).remove(REFUSAL)
+        saveJson(projectsFile, projects)
+    }
+
+    private fun bind(ownerKey: String, ref: String, build: JSONObject, params: JSONObject?, fallbackText: String) {
+        val previous = bindings.optJSONObject(ref)
+        val candidate = JSONObject(build.toString())
+            .put("params", params ?: previous?.optJSONObject("params") ?: JSONObject())
+            .put("fallbackText", fallbackText.ifEmpty { previous?.optString("fallbackText", "").orEmpty() })
+        putBinding(ownerKey, ref, GenUiBinding.next(previous, candidate), previous)
+    }
+
+    private fun putBinding(ownerKey: String, ref: String, binding: JSONObject, previous: JSONObject?) {
+        bindings.put(
+            ref,
+            binding.put("presentationRef", ref).put("ownerKey", ownerKey).put("dataRevision", previous?.optLong("dataRevision", 0L) ?: 0L).put("updatedAt", clock()),
+        )
+        saveJson(bindingsFile, bindings)
+    }
+
+    /** Shows a compiled build where its presentation lives, and says in [out] where that is. */
+    private fun present(input: JSONObject, rawPresentationRef: String, presentationRef: String, project: JSONObject, out: JSONObject) {
+        val originThread = input.optString("threadId", "").trim()
+        val originTurn = input.optString("turnId", "").trim()
+        val fallbackText = input.optString("fallbackText", "")
+        val purpose = project.optString("purpose")
+        if (rawPresentationRef.startsWith("chat:")) {
+            val parts = rawPresentationRef.removePrefix("chat:").split(":")
+            val inferredThread = originThread.ifEmpty { parts.firstOrNull().orEmpty().trim() }
+            val effectiveTurn = originTurn.ifEmpty { if (inferredThread.isNotEmpty()) activeTurns[inferredThread].orEmpty() else "" }
+            if (inferredThread.isNotEmpty() && effectiveTurn.isNotEmpty()) {
+                val targetRef = "chat:$inferredThread:$effectiveTurn"
+                synchronized(lock) {
+                    val srcBinding = bindings.optJSONObject(presentationRef)
+                    if (srcBinding != null && targetRef != presentationRef) {
+                        bindings.put(targetRef, JSONObject(srcBinding.toString()).put("presentationRef", targetRef))
+                        saveJson(bindingsFile, bindings)
+                    }
                 }
-
-                if (!presentationRef.startsWith(REMINDER_CARDS)) {
-                    val prevBinding = bindings.optJSONObject(presentationRef)
-                    val candidate = JSONObject()
-                        .put("projectId", projectId)
-                        .put("projectRevision", projectRevision)
-                        .put("artifactKey", artifactKey)
-                        .put("buildId", buildId)
-                        .put("reused", reused)
-                        .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
-                        .put("params", params ?: prevBinding?.optJSONObject("params") ?: JSONObject())
-                        .put("fallbackText", fallbackText.ifEmpty { prevBinding?.optString("fallbackText", "").orEmpty() })
-                    bindings.put(
-                        presentationRef,
-                        GenUiBinding.next(prevBinding, candidate)
-                            .put("presentationRef", presentationRef)
-                            .put("ownerKey", ownerKey)
-                            .put("dataRevision", prevBinding?.optLong("dataRevision", 0L) ?: 0L)
-                            .put("updatedAt", finishedAt),
-                    )
-                    saveJson(bindingsFile, bindings)
-                }
-            } else if (outcome is Compilation.Failed) {
-                record
-                    .put("state", if (outcome.code == "CANCELLED") "cancelled" else "failed")
-                    .put("reused", false)
-                    .put("diagnostics", outcome.diagnostics())
-                    .put("updatedAt", finishedAt)
-                // The presentation keeps what it is bound to.
+                out.put("presentationRef", targetRef)
             }
-            builds.put(buildId, record)
-            saveJson(buildsFile, builds)
-            JSONObject(record.toString())
-        }.also { out ->
-            if (out.optString("state") == "compiled") {
-                val originThread = input.optString("threadId", "").trim()
-                val originTurn = input.optString("turnId", "").trim()
-                if (rawPresentationRef.startsWith("chat:")) {
-                    val parts = rawPresentationRef.removePrefix("chat:").split(":")
-                    val inferredThread = originThread.ifEmpty { parts.firstOrNull().orEmpty().trim() }
-                    val effectiveTurn = originTurn.ifEmpty {
-                        if (inferredThread.isNotEmpty()) activeTurns[inferredThread].orEmpty() else ""
-                    }
-                    if (inferredThread.isNotEmpty() && effectiveTurn.isNotEmpty()) {
-                        val targetRef = "chat:$inferredThread:$effectiveTurn"
-                        synchronized(lock) {
-                            val srcBinding = bindings.optJSONObject(presentationRef)
-                            if (srcBinding != null && targetRef != presentationRef) {
-                                bindings.put(
-                                    targetRef,
-                                    JSONObject(srcBinding.toString()).put("presentationRef", targetRef),
-                                )
-                                saveJson(bindingsFile, bindings)
-                            }
-                        }
-                        out.put("presentationRef", targetRef)
-                    }
-                    out.put("surface", "chat")
-                } else if (rawPresentationRef.startsWith("panel:")) {
-                    val rawPanelId = rawPresentationRef.removePrefix("panel:").trim()
-                    if (rawPanelId.isNotEmpty()) {
-                        runCatching {
-                            val title = purpose.ifBlank { fallbackText.ifBlank { rawPanelId } }
-                            val panelRes = PanelRegistry.get(context).upsertNshPanel(
-                                rawPanelId = rawPanelId,
-                                rawTitle = title,
-                                originThreadId = originThread,
-                                projectId = projectId,
-                                projectRevision = projectRevision,
-                                artifactKey = artifactKey,
-                            )
-                            out.put("panelId", panelRes.getJSONObject("panel").getString("panelId"))
-                            out.put("surface", "panels")
-                        }
-                    }
-                } else if (rawPresentationRef.startsWith("feed:") && !input.optBoolean("skipAutoPublish", false)) {
-                    val cardId = presentationRef.removePrefix("feed:")
-                    if (cardId.isNotEmpty()) {
-                        runCatching {
-                            publishFeedCard(
-                                cardId = cardId,
-                                title = purpose.ifBlank { cardId },
-                                summary = fallbackText.ifBlank { purpose.ifBlank { cardId } },
-                                presentationRef = presentationRef,
-                                projectId = projectId,
-                                projectRevision = projectRevision,
-                                artifactKey = artifactKey,
-                                params = params ?: JSONObject(),
-                            )
-                            out.put("feedCardId", cardId)
-                            out.put("surface", "feed")
-                        }
-                    }
-                }
+            out.put("surface", "chat")
+        } else if (rawPresentationRef.startsWith("panel:")) {
+            val rawPanelId = rawPresentationRef.removePrefix("panel:").trim()
+            if (rawPanelId.isEmpty()) return
+            runCatching {
+                val panel = PanelRegistry.get(context).upsertNshPanel(
+                    rawPanelId = rawPanelId,
+                    rawTitle = purpose.ifBlank { fallbackText.ifBlank { rawPanelId } },
+                    originThreadId = originThread,
+                    project = out,
+                )
+                out.put("panelId", panel.getJSONObject("panel").getString("panelId"))
+                out.put("surface", "panels")
+            }
+        } else if (rawPresentationRef.startsWith("feed:") && !input.optBoolean("skipAutoPublish", false)) {
+            val cardId = presentationRef.removePrefix("feed:")
+            if (cardId.isEmpty()) return
+            runCatching {
+                publishFeedCard(
+                    cardId = cardId,
+                    title = purpose.ifBlank { cardId },
+                    summary = fallbackText.ifBlank { purpose.ifBlank { cardId } },
+                    presentationRef = presentationRef,
+                    build = out,
+                    params = input.optJSONObject("params") ?: JSONObject(),
+                )
+                out.put("feedCardId", cardId)
+                out.put("surface", "feed")
             }
         }
     }
@@ -540,6 +519,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
      * an answer counts only when it is of this version and, for a bundle, under the key that was asked for.
      */
     private fun compile(request: JSONObject): Compilation {
+        leases.awaitPruned()
         val reply = callRenderHostEnvelope(COMPILER_AUTHORITY, "bundle", request)
         val manifest = reply.optJSONObject("result")?.takeIf { reply.optBoolean("ok", false) }
         val code = reply.optString("code", "COMPILE_FAILED")
@@ -562,7 +542,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun recordOutcome(key: String, outcome: Compilation) {
         val project = projects.optJSONObject(key)?.takeUnless(GenUiToolchain::compiled) ?: return
         when (outcome) {
-            is Compilation.Done -> GenUiToolchain.stamp(project).remove(REFUSAL)
+            is Compilation.Done -> GenUiToolchain.stamp(project).put("lastUsedAt", clock()).remove(REFUSAL)
             is Compilation.Failed -> {
                 if (GenUiToolchain.mayPass(outcome.code)) return
                 project.put(REFUSAL, GenUiToolchain.stamp(outcome.diagnostics()))
@@ -604,18 +584,12 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         var waiting = false
         for ((key, project) in outdated) {
             val outcome = try {
-                compile(
-                    JSONObject()
-                        .put("projectId", project.getString("projectId"))
-                        .put("projectRevision", project.getLong("projectRevision"))
-                        .put("artifactKey", project.getString("artifactKey"))
-                        .put("entry", project.optString("entry", "App.tsx"))
-                        .put("files", project.optJSONObject("files") ?: JSONObject())
-                        .put("assets", project.optJSONObject("assets") ?: JSONObject())
-                        .put("grantedCapabilities", project.optJSONObject("requiredCapabilities") ?: JSONObject()),
-                )
+                synchronized(lock) { leases.take(project) }
+                compile(compileRequest(project))
             } catch (damaged: JSONException) {
                 Compilation.Failed("INVALID_PROJECT", "The stored project is incomplete: ${damaged.message}")
+            } finally {
+                synchronized(lock) { leases.release(project) }
             }
             if (outcome is Compilation.Failed) {
                 Log.w(TAG, "$key is not compiled for this version: ${outcome.code}")
@@ -633,46 +607,54 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     /**
-     * Forgets what nothing shows, returns to or may reuse, and has the render host delete its bundles.
-     * The Home Feed is asked first, since its cards name projects themselves; without its answer
-     * nothing is known to be unused, and nothing goes.
+     * Forgets what nothing shows, returns to, builds or may reuse, and has the render host delete its
+     * bundles. The Home Feed and the render host are asked first, since their cards and views name projects
+     * themselves; without either answer nothing is known to be unused, and nothing goes.
      */
-    fun tidy(now: Long = System.currentTimeMillis()) {
-        val answer = callRenderHostEnvelope(HOME_FEED_AUTHORITY, "feed/projects", JSONObject())
-        val home = answer.optJSONObject("result")?.takeIf { answer.optBoolean("ok", false) }?.let(GenUiRetention.HomeCards::parse)
-        if (home == null) {
-            Log.w(TAG, "unused projects stay: ${answer.optString("code", "HOME_FEED_UNAVAILABLE")}")
-            return
-        }
-        val keep = synchronized(lock) {
-            if (GenUiRetention.dropBindings(bindings, home, now)) saveJson(bindingsFile, bindings)
-            if (GenUiRetention.dropProjects(projects, bindings, home, now)) saveJson(projectsFile, projects)
-            if (GenUiRetention.dropHistory(builds, receipts, now)) {
-                saveJson(buildsFile, builds)
-                saveJson(receiptsFile, receipts)
+    fun tidy(now: Long = clock()) {
+        val home = answered(HOME_FEED_AUTHORITY, "feed/projects") { GenUiRetention.HomeCards.parse(it) } ?: return
+        val views = answered(HOST_AUTHORITY, "view/list") { it.getJSONArray("views").objects() } ?: return
+        // From here on a compilation waits, so that none is given a bundle that is about to be deleted.
+        leases.pruning {
+            val keep = synchronized(lock) {
+                if (GenUiRetention.dropBindings(bindings, home, now)) saveJson(bindingsFile, bindings)
+                ledger.drop(home.ids, now - GenUiRetention.RETENTION_MS)
+                val live = liveReferences(home, views, now)
+                if (GenUiRetention.dropProjects(projects, live, now)) saveJson(projectsFile, projects)
+                if (GenUiRetention.dropHistory(builds, receipts, now)) {
+                    saveJson(buildsFile, builds)
+                    saveJson(receiptsFile, receipts)
+                }
+                projects.keys().asSequence().mapNotNullTo(live.bundles) { projects.optJSONObject(it)?.optString("artifactKey") }
             }
-            projects.keys().asSequence().mapNotNullTo(HashSet()) { projects.optJSONObject(it)?.optString("artifactKey") } +
-                GenUiRetention.artifactKeys(bindings) + home.artifactKeys
+            val pruned = callRenderHostEnvelope(
+                COMPILER_AUTHORITY,
+                "pruneArtifacts",
+                JSONObject().put("keepKeys", JSONArray(keep)).put("minAgeMs", GenUiRetention.BUNDLE_GRACE_MS),
+            )
+            Log.i(TAG, "kept ${keep.size} bundles; ${pruned.optJSONObject("result") ?: pruned.optString("code")}")
         }
-        val pruned = callRenderHostEnvelope(
-            COMPILER_AUTHORITY,
-            "pruneArtifacts",
-            JSONObject().put("keepKeys", JSONArray(keep)).put("minAgeMs", GenUiRetention.BUNDLE_GRACE_MS),
-        )
-        Log.i(TAG, "kept ${keep.size} bundles; ${pruned.optJSONObject("result") ?: pruned.optString("code")}")
     }
 
-    private fun publishFeedCard(
-        cardId: String,
-        title: String,
-        summary: String,
-        presentationRef: String,
-        projectId: String,
-        projectRevision: Long,
-        artifactKey: String,
-        params: JSONObject,
-    ) {
-        val now = System.currentTimeMillis()
+    private fun <T> answered(authority: String, method: String, parse: (JSONObject) -> T): T? {
+        val answer = callRenderHostEnvelope(authority, method, JSONObject())
+        val value = answer.optJSONObject("result")?.takeIf { answer.optBoolean("ok", false) }?.let { runCatching { parse(it) }.getOrNull() }
+        if (value == null) Log.w(TAG, "unused projects stay: $method ${answer.optString("code", "INVALID_ANSWER")}")
+        return value
+    }
+
+    /** Under [lock]: everything that names a project or a bundle. Nothing else keeps one from being deleted. */
+    private fun liveReferences(home: GenUiRetention.HomeCards, views: List<JSONObject>, now: Long) = GenUiReferences().also { live ->
+        GenUiRetention.addStored(live, bindings, builds, now)
+        home.projects.forEach(live::add)
+        views.forEach(live::add)
+        ledger.builds().forEach(live::add)
+        leases.projects().forEach(live::add)
+    }
+
+    /** Publishes [build] as a card of its own and binds it to the publication Home answers with. */
+    private fun publishFeedCard(cardId: String, title: String, summary: String, presentationRef: String, build: JSONObject, params: JSONObject) {
+        val now = clock()
         val pinLabel = title.trim().take(24).ifBlank { "GenUI" }
         val card = JSONObject()
             .put("schema", "taku.feed-card/1")
@@ -693,23 +675,25 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 "ui",
                 JSONObject()
                     .put("catalog", "taku-nsh-1")
-                    .put(
-                        "project",
-                        JSONObject()
-                            .put("presentationRef", presentationRef)
-                            .put("projectId", projectId)
-                            .put("projectRevision", projectRevision)
-                            .put("artifactKey", artifactKey)
-                            .put("params", params),
-                    ),
+                    .put("project", GenUiBinding.reference(build).put("presentationRef", presentationRef).put("params", params)),
             )
             .put("actions", JSONObject())
-        context.contentResolver.call(
-            Uri.parse("content://$HOME_FEED_AUTHORITY"),
-            "feed/publish",
-            JSONObject().put("card", card).toString(),
-            null,
-        )
+        synchronized(lock) { publishing += presentationRef }
+        var publication = ""
+        try {
+            val answer = callRenderHostEnvelope(HOME_FEED_AUTHORITY, "feed/publish", JSONObject().put("card", card))
+            publication = answer.optJSONObject("result")?.optString("publication").orEmpty()
+            if (!answer.optBoolean("ok", false)) throw IOException(answer.optString("code", "HOME_FEED_UNAVAILABLE"))
+        } finally {
+            synchronized(lock) {
+                publishing -= presentationRef
+                val shown = bindings.optJSONObject(presentationRef)?.takeIf { GenUiBinding.names(it, build) }
+                if (shown != null && publication.isNotEmpty()) {
+                    shown.put("publication", publication)
+                    saveJson(bindingsFile, bindings)
+                }
+            }
+        }
     }
 
     private fun buildsList(ownerKey: String, input: JSONObject): JSONObject {
@@ -756,7 +740,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             val b = builds.optJSONObject(buildId) ?: throw IOException("BUILD_NOT_FOUND")
             if (b.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
             val state = b.optString("state")
-            if (state in setOf("queued", "compiling")) {
+            if (state in UNDER_WAY) {
                 b.put("state", "cancelled").put("updatedAt", System.currentTimeMillis())
                 saveJson(buildsFile, builds)
                 true
@@ -805,6 +789,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             putExtra("presentationRef", ref)
             putExtra("projectId", build.getString("projectId"))
             putExtra("projectRevision", build.getLong("projectRevision"))
+            putExtra("buildId", buildId)
             putExtra("surface", surfaceOf(ref))
             binding?.optJSONObject("params")?.let { putExtra("paramsJson", it.toString()) }
             binding?.optString("fallbackText")?.takeIf { it.isNotEmpty() }?.let { putExtra("fallbackText", it) }
@@ -830,9 +815,12 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val liveEnv = callRenderHostEnvelope(HOST_AUTHORITY, "view/get", JSONObject().put("presentationRef", ref))
         val live = liveEnv.optJSONObject("result") ?: JSONObject()
         val mountOutcome = live.optString("mountOutcome", "unmounted")
-        // The dedicated screen has no view in a Taku app that reports for it.
-        if (bound != null && mountOutcome in SETTLED_OUTCOMES) {
-            settle(ownerKey, ref, live, mountOutcome == "mounted", JSONObject().put("code", "RUNTIME_ERROR").put("message", live.optString("error")))
+        // The dedicated screen has no view in a Taku app that reports for it. A Feed card's view reports itself,
+        // and only it knows which publication of the card was drawn.
+        if (bound != null && !ref.startsWith("feed:") && mountOutcome in DEDICATED_OUTCOMES) {
+            val failure = JSONObject().put("code", "RUNTIME_ERROR").put("message", live.optString("error"))
+            val rolledBack = synchronized(lock) { settle(ownerKey, ref, live, mountOutcome == "mounted", failure) }.rolledBack
+            rolledBack.forEach(::restorePanel)
         }
         val binding = boundView(ownerKey, ref)
 
@@ -853,6 +841,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             .put("state", live.optJSONObject("state") ?: JSONObject())
             .put("operations", live.optJSONArray("operations") ?: JSONArray())
             .put("fallbackText", binding?.optString("fallbackText", "").orEmpty())
+            .put("publication", binding?.optString("publication", "").orEmpty())
             .put("confirmed", binding != null && GenUiBinding.confirmed(binding))
             .put("refused", binding?.optJSONObject("refused") ?: JSONObject.NULL)
             .put("error", live.opt("error") ?: JSONObject.NULL)
@@ -865,60 +854,92 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     /**
-     * What became of the project a surface mounted. Its first frame makes it the version the
-     * presentation returns to; an end before that gives the presentation back the version before it,
-     * answered as `project`, or leaves it with its text when there is none.
+     * A surface's receipt for the build it was given: Home put it on a card (`adopted`), it drew (`drawn`),
+     * or it ended before it could (`refused`). A first frame makes it the version the presentation returns
+     * to; a refusal gives the presentation back the version before it, answered as `project`, or leaves it
+     * with its text, and has a designed card designed anew. Receipts arrive again until they are answered,
+     * so each counts once. `retry` asks for the same receipt later: what it refers to is still on its way.
      */
     private fun viewsSettle(ownerKey: String, input: JSONObject): JSONObject {
         val ref = canonicalPresentationRef(input.optString("presentationRef"))
+        val receiptId = input.optString("receiptId")
         val outcome = input.optString("outcome")
-        if (ref.isEmpty() || input.optString("projectId").isBlank() || input.optLong("projectRevision", 0L) <= 0L ||
-            input.optString("artifactKey").isBlank() || outcome !in SETTLED_OUTCOMES
+        if (ref.isEmpty() || receiptId.isBlank() || input.optString("projectId").isBlank() || input.optLong("projectRevision", 0L) <= 0L ||
+            input.optString("artifactKey").isBlank() || outcome !in RECEIPTS
         ) throw IOException("INVALID_ARGUMENT")
-        boundView(ownerKey, ref)
-        val mounted = outcome == "mounted"
-        settle(ownerKey, ref, input, mounted, JSONObject().put("code", input.optString("code", "RUNTIME_ERROR")).put("message", input.optString("message")))
-        val now = boundView(ownerKey, ref)
-        // A card published with a project that was refused since keeps naming it until it is published again.
-        val instead = now?.takeIf { !mounted && GenUiBinding.confirmed(it) && !GenUiBinding.names(it, input) }
-        return JSONObject()
-            .put("presentationRef", ref)
-            .put("confirmed", now != null && GenUiBinding.names(now, input) && GenUiBinding.confirmed(now))
-            .put("project", instead?.let { GenUiBinding.reference(it).put("presentationRef", ref) } ?: JSONObject.NULL)
+        val signedIn = account()
+        val settled: Settled
+        val answer: JSONObject
+        synchronized(lock) {
+            val repeated = boundView(ownerKey, ref)?.let { GenUiBinding.settled(it, receiptId) } == true
+            settled = when {
+                repeated -> Settled(APPLIED)
+                ref in publishing -> Settled(RETRY)
+                outcome == "adopted" -> adopt(ownerKey, ref, input, signedIn)
+                else -> settle(ownerKey, ref, input, outcome == "drawn", JSONObject().put("code", input.optString("code", "RUNTIME_ERROR")).put("message", input.optString("message")))
+            }
+            val now = bindings.optJSONObject(ref)
+            // The version that took over from the refused one, also when another receipt already refused it.
+            val instead = now?.takeIf {
+                outcome == "refused" && GenUiBinding.confirmed(it) && it.optJSONObject("refused")?.optString("buildId") == input.optString("buildId").ifEmpty { null }
+            }
+            answer = JSONObject().put("presentationRef", ref).put("state", settled.state)
+                .put("confirmed", now != null && GenUiBinding.names(now, input) && GenUiBinding.confirmed(now))
+                .put("project", instead?.let { GenUiBinding.reference(it).put("presentationRef", ref) } ?: JSONObject.NULL)
+            if (settled.state == APPLIED && !repeated && now != null) {
+                GenUiBinding.remember(now, receiptId)
+                saveJson(bindingsFile, bindings)
+            }
+        }
+        settled.rolledBack.forEach(::restorePanel)
+        return answer
     }
 
-    /** Applies the outcome of [project] to [ref] and to every presentation of the same build. */
-    private fun settle(ownerKey: String, ref: String, project: JSONObject, mounted: Boolean, failure: JSONObject) {
-        val rolledBack = ArrayList<JSONObject>()
-        synchronized(lock) {
-            if (mounted) markMountVerified(ownerKey, project)
-            val shown = bindings.optJSONObject(ref)?.takeIf { it.optString("ownerKey") == ownerKey && GenUiBinding.names(it, project) } ?: return
-            if (GenUiBinding.confirmed(shown)) return
-            val build = shown.optString("buildId")
-            val now = System.currentTimeMillis()
-            for (key in bindings.keys().asSequence().toList()) {
-                val binding = bindings.getJSONObject(key)
-                if (key != ref && (binding.optString("ownerKey") != ownerKey || binding.optString("buildId") != build)) continue
-                if (mounted) {
-                    GenUiBinding.confirm(binding)
-                } else {
-                    // A script's message can quote the card, whose text is only ever kept in the card.
-                    val reason = if (key.startsWith("feed:")) JSONObject().put("code", failure.optString("code")) else failure
-                    val restored = GenUiBinding.refuse(binding, reason).put("updatedAt", now)
-                    bindings.put(key, restored)
-                    if (GenUiBinding.shows(restored)) rolledBack.add(JSONObject(restored.toString()))
-                }
-            }
-            saveJson(bindingsFile, bindings)
+    private class Settled(val state: String, val rolledBack: List<JSONObject> = emptyList())
+
+    /** Under [lock]: binds the design the card shows now. Only here does a designed build replace another. */
+    private fun adopt(ownerKey: String, ref: String, input: JSONObject, signedIn: String): Settled {
+        val version = ledger.adopted(ref.removePrefix("feed:"), input.optString("buildId"), input.optString("publication"), input.optLong("accountGeneration"), signedIn) ?: return Settled(SUPERSEDED)
+        val previous = bindings.optJSONObject(ref)
+        if (previous != null && GenUiBinding.names(previous, version)) {
+            putBinding(ownerKey, ref, previous.put("publication", version.getString("publication")).put("design", version.getString("design")), previous)
+        } else {
+            putBinding(ownerKey, ref, GenUiBinding.next(previous, version), previous)
         }
-        for (binding in rolledBack) restorePanel(binding)
+        return Settled(APPLIED)
+    }
+
+    /** Under [lock]: applies the outcome of [project] to [ref] and to every presentation of the same build. */
+    private fun settle(ownerKey: String, ref: String, project: JSONObject, drawn: Boolean, failure: JSONObject): Settled {
+        if (drawn) markMountVerified(ownerKey, project)
+        val build = project.optString("buildId")
+        val shown = bindings.optJSONObject(ref)
+            ?.takeIf { it.optString("ownerKey") == ownerKey && GenUiBinding.names(it, project) && GenUiBinding.published(it, project) }
+            ?: return Settled(if (ledger.awaitsAdoption(build)) RETRY else SUPERSEDED)
+        if (GenUiBinding.confirmed(shown)) return Settled(APPLIED)
+        val rolledBack = ArrayList<JSONObject>()
+        for (key in bindings.keys().asSequence().toList()) {
+            val binding = bindings.getJSONObject(key)
+            if (key != ref && (binding.optString("ownerKey") != ownerKey || binding.optString("buildId") != build)) continue
+            if (drawn) {
+                GenUiBinding.confirm(binding)
+            } else {
+                // A script's message can quote the card, whose text is only ever kept in the card.
+                val reason = if (key.startsWith("feed:")) JSONObject().put("code", failure.optString("code")) else failure
+                val restored = GenUiBinding.refuse(binding, reason).put("updatedAt", clock())
+                bindings.put(key, restored)
+                if (GenUiBinding.shows(restored)) rolledBack.add(JSONObject(restored.toString()))
+            }
+        }
+        saveJson(bindingsFile, bindings)
+        if (!drawn) ledger.buildRefused(build, failure.optString("code"))
+        return Settled(APPLIED, rolledBack)
     }
 
     private fun markMountVerified(ownerKey: String, project: JSONObject) {
         val stored = projects.optJSONObject(projectKey(project.optString("projectId"), project.optLong("projectRevision", 0L))) ?: return
         if (stored.optString("ownerKey") != ownerKey || stored.optString("artifactKey") != project.optString("artifactKey")) return
-        if (stored.optBoolean("mountVerified", false)) return
-        stored.put("mountVerified", true)
+        stored.put("mountVerified", true).put("lastUsedAt", clock())
         saveJson(projectsFile, projects)
     }
 
@@ -926,9 +947,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun restorePanel(binding: JSONObject) {
         val panelId = binding.getString("presentationRef").takeIf { it.startsWith("panel:") }?.removePrefix("panel:") ?: return
         try {
-            PanelRegistry.get(context).restoreNshPanel(
-                panelId, binding.getString("projectId"), binding.getLong("projectRevision"), binding.getString("artifactKey"),
-            )
+            PanelRegistry.get(context).restoreNshPanel(panelId, binding)
         } catch (failure: Exception) {
             Log.w(TAG, "panel $panelId keeps the project that was refused", failure)
         }
@@ -1197,7 +1216,11 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         private const val REMINDER_CARDS = "feed:rec.connector."
         /** In a stored project: why the versions stamped on it cannot compile its source. */
         private const val REFUSAL = "refusal"
-        private val SETTLED_OUTCOMES = setOf("mounted", "failed")
+        private val RECEIPTS = setOf("adopted", "drawn", "refused")
+        private val DEDICATED_OUTCOMES = setOf("mounted", "failed")
+        private const val APPLIED = "applied"
+        private const val SUPERSEDED = "superseded"
+        private const val RETRY = "retry"
 
         @Volatile
         private var instance: GenUiCoordinator? = null
@@ -1205,8 +1228,16 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         @JvmStatic
         fun get(context: Context): GenUiCoordinator =
             instance ?: synchronized(this) {
-                instance ?: GenUiCoordinator(context.applicationContext, ::onRecompileThread).also { instance = it }
+                instance ?: context.applicationContext.let { app ->
+                    GenUiCoordinator(app, ::onRecompileThread, account = { signedInAccount(app) }).also { instance = it }
+                }
             }
+
+        private fun signedInAccount(context: Context): String = try {
+            TakuAuthManager.get(context).localAccountSubject
+        } catch (_: Exception) {
+            ""
+        }
 
         private val recompileThread by lazy {
             Executors.newSingleThreadScheduledExecutor { Thread(it, "taku-genui-recompile").apply { isDaemon = true } }

@@ -6,12 +6,11 @@ import org.json.JSONObject
 /** Stands in for the Panels screen, which these tests do not publish to. */
 internal class PanelRegistry private constructor() {
     fun upsertNshPanel(
-        rawPanelId: String, rawTitle: String, originThreadId: String,
-        projectId: String, projectRevision: Long, artifactKey: String,
+        rawPanelId: String, rawTitle: String, originThreadId: String, project: JSONObject,
     ): JSONObject = throw UnsupportedOperationException()
 
-    fun restoreNshPanel(panelId: String, projectId: String, projectRevision: Long, artifactKey: String) {
-        restored += "$panelId $projectId@$projectRevision $artifactKey"
+    fun restoreNshPanel(panelId: String, project: JSONObject) {
+        restored += "$panelId ${project.getString("projectId")}@${project.getLong("projectRevision")} ${project.getString("artifactKey")} ${project.getString("buildId")}"
     }
 
     fun call(method: String, input: JSONObject): JSONObject = throw UnsupportedOperationException()
