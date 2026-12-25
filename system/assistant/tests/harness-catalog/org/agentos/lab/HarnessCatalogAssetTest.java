@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.json.JSONObject;
@@ -15,6 +16,31 @@ public final class HarnessCatalogAssetTest {
     private static final String CONTRACT = "assets/native/reply-contract.json";
     private static final int SKILL_LIMIT = 256 * 1024;
 
+    /** Every prompt that asks for a card takes the rules from {@link GenUiGuide}; the skill's reader gets the same text. */
+    private static void genUiGuide(Path skills) throws IOException {
+        List<String> layout = GenUiGuide.LAYOUT.lines().toList(), rules = Stream.concat(GenUiGuide.SYNTAX.lines(), layout.stream()).toList();
+        if (layout.isEmpty() || layout.size() > 10) throw new AssertionError("The layout rules are at most ten lines, not " + layout.size());
+        Path skill = skills.resolve("taku-open-access/references/genui.md");
+        String text = Files.readString(skill);
+        if (!text.contains("\n### Syntax\n\n" + GenUiGuide.SYNTAX) || !text.endsWith("\n### Layout\n\n" + GenUiGuide.LAYOUT))
+            throw new AssertionError(skill + " differs from GenUiGuide: copy SYNTAX and LAYOUT into it");
+
+        Path broker = Path.of("system/assistant/broker/org/agentos/lab");
+        for (String prompt : List.of("HarnessContext.java", "PhoneGenUi.java", "FeedAgent.java", "SystemAi.kt"))
+            if (!Files.readString(broker.resolve(prompt)).contains("GenUiGuide.RULES")) throw new AssertionError(prompt + " does not give the model GenUiGuide.RULES");
+        List<Path> sources;
+        try (var paths = Files.walk(broker)) {
+            sources = Stream.concat(paths.filter(path -> path.toString().matches(".*\\.(java|kt)") && !path.endsWith("GenUiGuide.java")),
+                    Stream.of(Path.of("system/agent-app/src/feed/feedGeneration.ts"))).toList();
+        }
+        for (Path source : sources) {
+            String code = Files.readString(source);
+            for (String rule : rules) if (code.contains(rule.substring(2))) throw new AssertionError(source + " copies a rule of GenUiGuide: " + rule);
+            if (code.contains("useState") || code.contains("nsh/base/plot")) throw new AssertionError(source + " writes NSH syntax rules of its own; use GenUiGuide");
+        }
+        System.out.println("PASS: one source for the " + rules.size() + " card rules, " + layout.size() + " of them layout");
+    }
+
     public static void main(String[] args) throws Exception {
         Path skills = Path.of(args[0]);
         List<Path> files;
@@ -23,6 +49,8 @@ public final class HarnessCatalogAssetTest {
         }
         if (!files.contains(skills.resolve("taku-open-access/SKILL.md")))
             throw new AssertionError("Missing open-access skill in " + skills);
+
+        genUiGuide(skills);
 
         Path apk = Files.createTempFile("harness-catalog-", ".apk");
         try {

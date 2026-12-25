@@ -37,9 +37,10 @@ class VersionTest(unittest.TestCase):
 
     def test_no_other_file_writes_a_version(self):
         """A second constant keeps old bundles in use; a version in a prompt goes stale."""
+        guides = [ROOT / 'system/agent-app/src/feed/feedGeneration.ts', ROOT / 'system/assistant/assets/skills/taku-open-access/references/genui.md']
         sources = [path for folder, pattern in ((KOTLIN, '**/*.kt'), (MODULE, '*.md'), (MODULE, '*.sh'), (LIBRARY, '*.md'), (LIBRARY, '*.tsx'),
                    (MODULE / 'tests', '*.py'), (ROOT / 'system/assistant/broker/org/agentos/lab', '*.java')) for path in folder.glob(pattern)]
-        for path in [COORDINATOR, *sources]:
+        for path in [COORDINATOR, *guides, *sources]:
             for number, line in enumerate(read(path).splitlines(), 1):
                 self.assertNotRegex(line, r'(?i)taku-?_?ui\b.{0,24}\b\d+\.\d+\.\d+|(?:TAKU_UI|NSH)_VERSION\s*=\s*"\d', '%s:%d' % (path.relative_to(ROOT), number))
 
@@ -64,6 +65,8 @@ class LibraryTest(unittest.TestCase):
         components = set(re.findall(r'^export function (Taku\w+)', self.source, re.M))
         table = read(LIBRARY / 'README.md').split('## Styling')[0]
         self.assertEqual({name for row in re.findall(r'^\| (`Taku.*?) \|', table, re.M) for name in re.findall(r'`(Taku\w+)`', row)}, components)
+        skill = read(ROOT / 'system/assistant/assets/skills/taku-open-access/references/genui.md')
+        self.assertEqual(components - set(re.findall(r'\bTaku\w+', skill)), set(), 'genui.md lists every component')
 
     def test_the_compiler_gives_a_project_what_the_library_imports(self):
         given = set(re.findall(r'"([^"]+)"', re.search(r'TAKU_UI_FILES = listOf\((.*?)\)', read(KOTLIN / 'CompilerProvider.kt')).group(1)))

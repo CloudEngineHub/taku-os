@@ -499,7 +499,8 @@ class AgentGatewayProvider : ContentProvider() {
                 return AgentGatewayProtocol.clean(JevApiClient().decide(model, input.getJSONObject("state"), input.getJSONObject("questions"), true), 0) as JSONObject
             }
             "generateUi" -> return AgentGatewayProtocol.clean(NativeClient.exchange(JSONObject().put("op", "ui")
-                .put("instructions", input.getString("instructions")).put("prompt", input.getString("prompt"))), 0) as JSONObject
+                .put("instructions", input.getString("instructions")).put("prompt", input.getString("prompt"))
+                .put("catalogVersion", input.getString("catalogVersion"))), 0) as JSONObject
             "memoryCitation" -> return NativeClient.exchange(JSONObject(input.toString()).put("op", "memoryCitation"))
             "mainReply" -> {
                 val params = JSONObject(input.toString())

@@ -2,7 +2,7 @@
 
 Use the [shell helpers and access rules](../SKILL.md) for these commands (`D=content://org.agentos.assistant.open-access`).
 
-Taku OS compiles model-authored **NSH TSX projects** (`v0.10.1`, `taku-ui` `v1.0.0`) on the phone inside an isolated non-privileged compiler worker (`org.agentos.nshgenui:compiler`) and renders them natively through `NshView` (`org.agentos.nshgenui`, zero network permissions, inline `SurfaceControlViewHost` embedding for Chat, Panels, and Home Feed plus dedicated full-screen fallback).
+Taku OS compiles model-authored **NSH TSX projects** (with `taku-ui`; `genui/capabilities` names both versions) on the phone inside an isolated non-privileged compiler worker (`org.agentos.nshgenui:compiler`) and renders them natively through `NshView` (`org.agentos.nshgenui`, zero network permissions, inline `SurfaceControlViewHost` embedding for Chat, Panels, and Home Feed plus dedicated full-screen fallback).
 
 ## Commands (`content://org.agentos.assistant.open-access`)
 
@@ -29,7 +29,7 @@ taku_call "$D" genui/views/receipts/get '{"receiptId":"rcpt-123"}'
 - **Reuse without recompiling:** Submit `project: {"projectId":"...","projectRevision":N}` to bind an existing revision to a new `presentationRef` with new `params`. Compatible cached artifacts return `reused:true`.
 - **Adapt / derive:** Call `genui/projects/get` to read authorized source, then submit modified source with `derivedFrom: {"projectId":"...","projectRevision":N}`. Prior revisions and existing presentation bindings remain untouched.
 - **Data vs source revisions:** Business data updates use `genui/views/pushData` (`host.on("taku.data", ...)`), avoiding recompilation. Source or asset changes compile a new `projectRevision` while Chat turn, Panel, and Feed IDs stay stable.
-- **`taku-ui` (`v1.0.0`):** Always available from the fixed on-device dependency set (`import { TakuSurface, TakuCard, TakuButton, TakuChip, TakuBadge, TakuInput, TakuTabs, TakuDialog, TakuKeyValue, TakuDivider, TakuSwitch, TakuSlider, TakuProgress, TakuTokens } from "taku-ui"`). Full docs, `.d.ts` declarations, and tokens are returned by `genui/capabilities`.
+- **`taku-ui`:** Always available from the fixed on-device dependency set (`import { TakuSurface, TakuCard, TakuButton, TakuChip, TakuBadge, TakuInput, TakuTabs, TakuDialog, TakuKeyValue, TakuSectionHeader, TakuEmptyState, TakuDivider, TakuSwitch, TakuSlider, TakuProgress, TakuTokens } from "taku-ui"`). Full docs, `.d.ts` declarations, and tokens are returned by `genui/capabilities`.
 - **Home Feed publication (`taku-nsh-1`):** `feed/publish` and `feed/generate` require `ui.catalog:"taku-nsh-1"` with `ui.project: {presentationRef, projectId, projectRevision, artifactKey, params?}`. Legacy `taku-feed-1` publication is rejected with `LEGACY_FORMAT_RETIRED`; historical legacy records show their stored readable `summary`.
 - **Automatic reminders cards (`feed:rec.connector.*`)** belong to the task service, which compiles their projects itself and publishes them with their reply actions and times (see [services](services.md)). A submit for such a ref without `skipAutoPublish:true` is refused with `RESERVED_PRESENTATION`, and one with it only compiles: these cards have no binding, so `genui/views/get` has no `params` for them. Read what they say with `feed/get`.
 - **Card actions:** a Feed body runs one of its card's own actions with `host.call("taku.action", {actionId, values?})`; Home checks it like `feed/action` and records it as use of the card (`origin:"gui"`, `via:"card"`). An action that needs the user's own confirmation opens Home's prompt or sheet instead of running.
@@ -43,9 +43,22 @@ taku_call "$D" genui/views/receipts/get '{"receiptId":"rcpt-123"}'
 
 Actions: `capabilities`, `find_projects`, `get_project`, `submit_project`, `list_builds`, `get_build`, `cancel_build`, `open_build`, `get_view`, `push_data`, `dispatch_operation`, `get_receipt`. Interrupting a turn automatically cancels any pending build submitted during that turn.
 
-## NSH v0.10.1 TSX Authoring Rules
-- Import core primitives and host bridge from `"nsh"`: `import { host, mount, signal, Text, View, Scroll, Canvas, List } from "nsh";`.
-- **Always call `mount(App);`** at the end of `App.tsx` (exporting default without `mount(App)` fails compilation / renders blank).
-- **Signals:** read via `val()`, write via `val.set(next)` or `val.update(fn)` — never `.value` or React `useState`.
-- **Charts (`nsh/base/plot`):** `<Plot data={rows} xScale={{ type: "band", paddingInner: 0.3, paddingOuter: 0.2 }} yScale={{ type: "linear", domain: [0, 100] }} style={{ height: 180 }}>` with `<Bar value="temp" cornerRadii={4} style={{ fill: "#FF5A1F" }} />`, `<Grid y={[...]} />`, `<PlotAxis placement="bottom" />`, `<PlotAxis placement="left" />`.
-- **Virtualized lists:** `<List each={rows} estimatedItemSize={44}>{(item) => <Text>{item().label}</Text>}</List>` (`item` is an accessor `item()`).
+## Writing the project
+
+### Syntax
+
+- Import primitives from "nsh" ({ host, mount, signal, token, Text, View, Scroll, Canvas, List }) and components from "taku-ui".
+- End App.tsx with mount(App); an export default alone renders blank.
+- Read a signal with s() and write it with s.set(next) or s.update(fn), never s.value or useState. A component runs once; only JSX expressions that read a signal run again.
+- Long lists: <List each={rows} estimatedItemSize={44}>{(item) => <Text>{item().label}</Text>}</List>.
+- Charts: import { Plot, Bar, Grid, PlotAxis } from "nsh/base/plot"; <Plot data={rows} xScale={{ type: "band", paddingInner: 0.3, paddingOuter: 0.2 }} yScale={{ type: "linear", domain: [lo, hi] }} style={{ height: 180 }}><Bar value="temp" cornerRadii={4} style={{ fill: token("chart-1") }} /><PlotAxis placement="bottom" /><PlotAxis placement="left" /></Plot>.
+
+### Layout
+
+- One focal point per card: the fact the user came for, largest. At most one primary button (variant="brand"); any other is "secondary" or "ghost".
+- TakuBadge marks an exception (late, failed, running low), never a count such as "3 items" or a normal state, and never the brand color for decoration.
+- Say each fact once. Delete every sentence the user can act without: what the card is, how it works, where the data came from.
+- Color only carries meaning (a state, the one action) and only comes from Taku's classes and tokens: never a hex value, gradient or tint for looks.
+- No card inside a card, no border around a filled block, no small label above a title, no 01/02 numbering.
+- Hierarchy comes from size, weight and space: at most three text sizes, gap-2 within a group, gap-4 between groups.
+- A button names its result: "Reply to Ada", "Pay $12". Never "OK", "Confirm" or "View".

@@ -96,7 +96,7 @@ final class ConnectorFeed {
 
     static final Set<String> DISPOSITIONS = Set.of("card", "digest", "track", "ignore");
     static final Set<String> INTENTS = Set.of("ask-taku", "open-app", "open-url", "reply-email", "dismiss", "none");
-    static final String PREFIX = "rec.connector.", ICON = "asset:feed/icons/sparkle-8.svg", CATALOG = "taku-nsh-1";
+    static final String PREFIX = "rec.connector.", ICON = "asset:feed/icons/sparkle-8.svg", CATALOG = GenUiGuide.CATALOG;
     /** A project's source and params travel as one command argument, which the kernel holds to 128 KB. */
     static final int MAX_BODY_BYTES = 96 * 1024;
     static final int MAX_CARD_CHARS = 100_000, MAX_ACTIONS_KEPT = 500, MAX_ITEMS = 1000, MAX_REPLIES_KEPT = 200;

@@ -154,11 +154,11 @@ export async function prepareFeedGeneration(
     ) {
       throw new FeedGenerationError('INVALID_REQUEST', 'The prompt must contain 1 to 16000 UTF16 units and cannot be blank.');
     }
+    // The broker appends how to write the project (GenUiGuide) to instructions for this catalog.
     const instructions = [
-      'Author an on-device NSH v0.10.1 TSX project (using taku-ui v1.0.0 and NSH primitives) for this Home Feed card.',
+      'Author an on-device NSH TSX project (using taku-ui and NSH primitives) for this Home Feed card.',
       'Return exactly one complete JSON object without markdown fences:',
       '{"summary":"concise 1-line summary","project":{"entry":"App.tsx","purpose":"short title","files":{"App.tsx":"..."},"params":{}},"actions":{}}',
-      'NSH v0.10.1 rules: import { mount, signal, Text, View } from "nsh"; read signals with s() and write with s.set(v) (never useState or .value); ALWAYS call mount(App); at the bottom of App.tsx.',
       'Never emit legacy taku-feed-1 element trees or JSONL, and never fabricate compiled artifactKey strings.',
       'Each action is {label:string,intent:{type:"ask-taku",prompt:string}}, {label:string,intent:{type:"open-app",package:string,uri?:string}}, {label:string,intent:{type:"open-url",url:string}}, or {label:string,intent:{type:"dismiss"|"none"}}.',
       'Use only user-supplied facts and never execute external actions during card generation.',

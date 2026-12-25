@@ -35,11 +35,26 @@ def java_text_block(path, opening):
     return textwrap.dedent(body[:body.index('"""')].lstrip('\n'))
 
 
+def guide_examples():
+    """The list and the chart the authoring rules show, in a project that gives them data."""
+    rules = java_text_block(BROKER / 'broker/org/agentos/lab/GenUiGuide.java', 'SYNTAX = """')
+    listed, plot = (re.search('<%s .*</%s>' % (tag, tag), rules).group(0) for tag in ('List', 'Plot'))
+    return textwrap.dedent("""\
+        import { host, mount, signal, token, Text, View, Scroll, Canvas, List } from "nsh";
+        import { Plot, Bar, Grid, PlotAxis } from "nsh/base/plot";
+        const rows = [{ label: "Mon", temp: 12 }, { label: "Tue", temp: 15 }];
+        const [lo, hi] = [0, 20];
+        const App = () => <View>%s%s</View>;
+        mount(App);
+        """) % (listed, plot)
+
+
 def projects():
     for app in sorted(MODULE.glob('assets/builtin-templates/*/App.tsx')) + sorted(MODULE.glob('examples/*/App.tsx')):
         yield app.parent.name, app.parent, None
     yield 'feed-agent-example', None, java_text_block(BROKER / 'broker/org/agentos/lab/FeedAgent.java', 'EXAMPLE_SOURCE = """')
     yield 'connector-feed-test', None, java_text_block(BROKER / 'tests/org/agentos/lab/ConnectorFeedTest.java', 'String source = """')
+    yield 'guide-examples', None, guide_examples()
     yield 'readme', None, re.search(r'```tsx\n(import .*?mount\(App\);\n)```', (LIBRARY / 'README.md').read_text(encoding='utf-8'), re.S).group(1)
 
 

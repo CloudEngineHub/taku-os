@@ -531,7 +531,7 @@ final class FeedAgent implements Connectors.Reminders {
      */
     static final String EXAMPLE_SOURCE = """
             import { host, mount, signal, Text, View } from "nsh";
-            import { TakuButton, TakuCard, TakuSurface, TakuTokens } from "taku-ui";
+            import { TakuButton, TakuCard, TakuSurface } from "taku-ui";
 
             interface Params {
               app?: string;
@@ -560,44 +560,27 @@ final class FeedAgent implements Connectors.Reminders {
                 );
               };
               return (
-                <TakuSurface padding={12} gap={10}>
-                  <TakuCard title={card().app} subtitle={card().time}>
-                    <Text style={{ fontSize: 16, fontWeight: "600", color: TakuTokens.colors.textPrimary }}>
-                      {card().title ?? ""}
-                    </Text>
+                <TakuSurface>
+                  <TakuCard title={card().title} subtitle={[card().app, card().time].filter(Boolean).join(" · ")}>
                     {card().quote ? (
-                      <View
-                        style={{
-                          backgroundColor: TakuTokens.colors.surfaceSecondary,
-                          borderRadius: TakuTokens.radius.md,
-                          padding: 12,
-                          gap: 4,
-                        }}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: "600", color: TakuTokens.colors.textTertiary }}>
-                          {card().sender ?? ""}
-                        </Text>
-                        <Text style={{ fontSize: 14, color: TakuTokens.colors.textSecondary }}>{card().quote ?? ""}</Text>
+                      <View class="gap-1 rounded-md bg-muted p-3">
+                        <Text class="text-xs font-medium text-muted-foreground">{card().sender ?? ""}</Text>
+                        <Text class="text-sm text-foreground">{card().quote ?? ""}</Text>
                       </View>
                     ) : null}
-                    {card().suggestion ? (
-                      <Text style={{ fontSize: 14, color: TakuTokens.colors.textPrimary }}>{card().suggestion ?? ""}</Text>
-                    ) : null}
-                    <View style={{ flexDirection: "row", gap: 8 }}>
+                    {card().suggestion ? <Text class="text-sm text-foreground">{card().suggestion ?? ""}</Text> : null}
+                    <View class="flex-row gap-2">
                       {BUTTONS.filter((id) => card().actions?.[id]).map((id) => (
-                        <View style={{ flex: 1 }}>
+                        <View class="flex-1">
                           <TakuButton
                             label={card().actions?.[id]?.label ?? id}
                             variant={id === "go" ? "brand" : "secondary"}
-                            compact
                             onPress={() => press(id)}
                           />
                         </View>
                       ))}
                     </View>
-                    {error() ? (
-                      <Text style={{ fontSize: 12, color: TakuTokens.colors.destructive }}>{error()}</Text>
-                    ) : null}
+                    {error() ? <Text class="text-xs text-labels-destructive">{error()}</Text> : null}
                   </TakuCard>
                 </TakuSurface>
               );
@@ -630,13 +613,12 @@ final class FeedAgent implements Connectors.Reminders {
                             + "The body has no network: no remote addresses, images or imports. "
                             + "A refused source comes back with the compiler's message (COMPILE_FAILED); correct it and publish again. "
                             + "The task service adds the card's ID, source, rank, creation time and pin; its showAt and expiresAt are yours (cardTiming).")
-                    .put("syntax", "NSH 0.10.1. Import {host, mount, signal, Text, View} from \"nsh\"; end with mount(App). A signal is read with s() and written with s.set(next), never s.value or useState. "
-                            + "A component runs once; only expressions in the JSX that read a signal run again. "
-                            + "host.on(\"taku.data\", ({data}) => ...) receives new params when the card is published again. Styles are React Native's (flex, fontSize, fontWeight as a string).")
-                    .put("components", new JSONArray().put("TakuSurface {padding, gap}: the root").put("TakuCard {title, subtitle, trailing}")
-                            .put("TakuButton {label, onPress, variant: primary|brand|secondary|ghost|destructive, compact}").put("TakuBadge {label, tone: neutral|brand|positive|destructive}")
+                    .put("rules", GenUiGuide.RULES)
+                    .put("data", "host.on(\"taku.data\", ({data}) => ...) receives new params when the card is published again.")
+                    .put("components", new JSONArray().put("TakuSurface: the root").put("TakuCard {title, subtitle, trailing}: Home draws its frame")
+                            .put("TakuButton {label, onPress, variant: primary|brand|secondary|ghost|destructive, disabled, loading, compact}").put("TakuBadge {label, tone: neutral|brand|positive|warning|destructive}")
                             .put("TakuKeyValue {label, value, accent}").put("TakuSectionHeader {title, detail}").put("TakuDivider")
-                            .put("TakuTokens.colors: textPrimary, textSecondary, textTertiary, surfaceSecondary, brand, positive, destructive; TakuTokens.radius: sm, md, lg"))
+                            .put("Classes for your own Text and View: text-xs|sm|base|xl, font-medium|semibold, text-foreground, text-muted-foreground, bg-muted, rounded-md, p-3, flex-row, flex-1"))
                     .put("example", new JSONObject().put("action", "publish").put("item", "gmail:18f0a1b2c3d4e5f6")
                             .put("state", "18f0a1b2c3d4e5f6m2").put("score", 0.8).put("title", "Acme needs the revised quote today")
                             .put("summary", "Ada asks for the revised quote before 5pm.").put("dueAt", "2026-12-17T17:00:00+08:00")

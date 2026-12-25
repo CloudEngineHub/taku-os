@@ -40,6 +40,7 @@ fi
   system/assistant/broker/org/agentos/lab/ConnectorSafety.java \
   system/assistant/broker/org/agentos/lab/ConnectorFeed.java \
   system/assistant/broker/org/agentos/lab/FeedAgent.java \
+  system/assistant/broker/org/agentos/lab/GenUiGuide.java \
   system/assistant/broker/org/agentos/lab/FeedTurns.java \
   system/assistant/broker/org/agentos/lab/ProactiveEventBus.java \
   system/assistant/broker/org/agentos/lab/ProactiveEventContext.java \

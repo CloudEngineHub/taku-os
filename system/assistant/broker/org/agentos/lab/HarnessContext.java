@@ -46,15 +46,10 @@ final class HarnessContext {
               * Use `panel:<slug>` to publish/update a live interactive Panel page on Home Panels.
               * Use `feed:<slug>` to publish an inline card on Home Feed.
               * Do NOT call `open_build` — Chat, Panels, and Feed render inline automatically.
-            - NSH v0.10.1 TSX syntax:
-              * `import { mount, signal, Text, View, Scroll } from "nsh";`
-              * Read signals with `s()`, write with `s.set(next)` (NEVER `useState` or `s.value`).
-              * ALWAYS call `mount(App);` at the bottom of `App.tsx` (export default alone renders blank).
-              * Charts: `import { Plot, Bar, Grid, PlotAxis } from "nsh/base/plot";` with
-                `<Plot data={rows()} xScale={{ type: "band", paddingInner: 0.3, paddingOuter: 0.2 }} yScale={{ type: "linear", domain: [lo, hi] }} style={{ height: 180 }}><Bar value="temp" cornerRadii={4} style={{ fill: "#FF5A1F" }} /><PlotAxis placement="bottom" /><PlotAxis placement="left" /></Plot>`.
             - Keep your text reply concise (1-2 sentences); the interactive NSH card itself renders
               inline in the chat message or Panel.
-            """;
+
+            """ + GenUiGuide.RULES;
     private static HarnessStore store;
     static boolean auditIncomplete;
     static synchronized HarnessStore store() throws Exception {

@@ -60,11 +60,8 @@ final class PhoneGenUi {
                 + "use 'feed:<slug>' to automatically publish a live inline card on Home Feed. "
                 + "Do NOT call open_build for normal Chat, Panels, or Home Feed cards — they render inline inside Taku directly. "
                 + "Before authoring a new NSH TSX project, call find_projects to reuse a matching owner project revision. "
-                + "IMPORTANT NSH v0.10.1 syntax: import { host, mount, signal, Text, View, Scroll, Canvas, List } from \"nsh\"; "
-                + "read signals with s() and write with s.set(next) (NEVER s.value or React useState); "
-                + "ALWAYS call mount(App); at the bottom of App.tsx (export default alone renders blank); "
-                + "for bar charts import { Plot, Bar, Grid, PlotAxis } from \"nsh/base/plot\" with <Plot data={rows} xScale={{ type: \"band\", paddingInner: 0.3, paddingOuter: 0.2 }} yScale={{ type: \"linear\", domain: [lo, hi] }} style={{ height: 180 }}><Bar value=\"temp\" cornerRadii={4} style={{ fill: \"#FF5A1F\" }} /><PlotAxis placement=\"bottom\" /><PlotAxis placement=\"left\" /></Plot>. "
-                + "Submit complete snapshots (entry, files, optional assets, purpose, inputContract, operationContract, reusable) or reuse {projectId, projectRevision}.",
+                + "Submit complete snapshots (entry, files, optional assets, purpose, inputContract, operationContract, reusable) or reuse {projectId, projectRevision}.\n"
+                + GenUiGuide.RULES,
             props,
             "action");
     }

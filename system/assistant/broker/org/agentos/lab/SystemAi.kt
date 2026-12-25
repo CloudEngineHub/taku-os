@@ -346,7 +346,8 @@ internal class SystemAi {
         @JvmStatic
         @Throws(Exception::class)
         fun ui(p: JSONObject): JSONObject {
-            val instructions = p.getString("instructions")
+            val rules = if (p.optString("catalogVersion") == GenUiGuide.CATALOG) "\n" + GenUiGuide.RULES else ""
+            val instructions = p.getString("instructions") + rules
             val prompt = p.getString("prompt")
             if (blank(instructions) || instructions.length > 60000 || blank(prompt) || prompt.length > 16000) throw IOException("UI generation request is too long or empty")
             val selected = resolve("agent-ui", "text", "")
