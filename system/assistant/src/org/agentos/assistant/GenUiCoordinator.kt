@@ -621,6 +621,36 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         return waiting
     }
 
+    /**
+     * Forgets what nothing shows, returns to or may reuse, and has the render host delete its bundles.
+     * The Home Feed is asked first, since its cards name projects themselves; without its answer
+     * nothing is known to be unused, and nothing goes.
+     */
+    fun tidy(now: Long = System.currentTimeMillis()) {
+        val answer = callRenderHostEnvelope(HOME_FEED_AUTHORITY, "feed/projects", JSONObject())
+        val home = answer.optJSONObject("result")?.takeIf { answer.optBoolean("ok", false) }?.let(GenUiRetention.HomeCards::parse)
+        if (home == null) {
+            Log.w(TAG, "unused projects stay: ${answer.optString("code", "HOME_FEED_UNAVAILABLE")}")
+            return
+        }
+        val keep = synchronized(lock) {
+            if (GenUiRetention.dropBindings(bindings, home, now)) saveJson(bindingsFile, bindings)
+            if (GenUiRetention.dropProjects(projects, bindings, home, now)) saveJson(projectsFile, projects)
+            if (GenUiRetention.dropHistory(builds, receipts, now)) {
+                saveJson(buildsFile, builds)
+                saveJson(receiptsFile, receipts)
+            }
+            projects.keys().asSequence().mapNotNullTo(HashSet()) { projects.optJSONObject(it)?.optString("artifactKey") } +
+                GenUiRetention.artifactKeys(bindings) + home.artifactKeys
+        }
+        val pruned = callRenderHostEnvelope(
+            COMPILER_AUTHORITY,
+            "pruneArtifacts",
+            JSONObject().put("keepKeys", JSONArray(keep)).put("minAgeMs", GenUiRetention.BUNDLE_GRACE_MS),
+        )
+        Log.i(TAG, "kept ${keep.size} bundles; ${pruned.optJSONObject("result") ?: pruned.optString("code")}")
+    }
+
     private fun publishFeedCard(
         cardId: String,
         title: String,
@@ -664,7 +694,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
             )
             .put("actions", JSONObject())
         context.contentResolver.call(
-            Uri.parse("content://org.agentos.agent.home-feed"),
+            Uri.parse("content://$HOME_FEED_AUTHORITY"),
             "feed/publish",
             JSONObject().put("card", card).toString(),
             null,
@@ -1150,6 +1180,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         const val RENDER_HOST_PACKAGE = "org.agentos.nshgenui"
         const val COMPILER_AUTHORITY = "org.agentos.nshgenui.compiler"
         const val HOST_AUTHORITY = "org.agentos.nshgenui.host"
+        private const val HOME_FEED_AUTHORITY = "org.agentos.agent.home-feed"
         const val TARGET_ABI = "arm64-v8a"
         const val HOST_INTERFACE = "taku.genui/1"
         private const val REMINDER_CARDS = "feed:rec.connector."
@@ -1169,6 +1200,20 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         private val recompileThread by lazy {
             Executors.newSingleThreadScheduledExecutor { Thread(it, "taku-genui-recompile").apply { isDaemon = true } }
         }
+
+        /** Tidies some time after a start, when the outdated projects are compiled, and then once a day. */
+        fun tidyDaily(context: Context) {
+            recompileThread.scheduleWithFixedDelay({
+                try {
+                    get(context).tidy()
+                } catch (failure: Throwable) {
+                    Log.w(TAG, "unused projects stay", failure)
+                }
+            }, TIDY_AFTER_START_MINUTES, TIDY_INTERVAL_MINUTES, TimeUnit.MINUTES)
+        }
+
+        private const val TIDY_AFTER_START_MINUTES = 15L
+        private const val TIDY_INTERVAL_MINUTES = 24 * 60L
 
         private fun onRecompileThread(delayMs: Long, work: Runnable) {
             recompileThread.schedule(work, delayMs, TimeUnit.MILLISECONDS)

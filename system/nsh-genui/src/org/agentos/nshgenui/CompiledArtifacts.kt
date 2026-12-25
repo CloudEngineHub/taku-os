@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets
 /** The compiled projects under the app's files directory, one directory for each artifact key. */
 internal object CompiledArtifacts {
     private const val DIRECTORY = "genui-artifacts"
+    private val lock = Any()
 
     fun root(filesDir: File) = File(filesDir, DIRECTORY)
 
@@ -38,6 +39,23 @@ internal object CompiledArtifacts {
         if (refused && outdated(filesDir, artifactKey)) File(root(filesDir), artifactKey).deleteRecursively()
         return GenUiToolchain.stamp(reply)
     }
+
+    /**
+     * [manifest] for a build that is about to name [artifactKey] again. It counts as new from now on, so
+     * [prune], whose caller may not know of that build yet, leaves it alone.
+     */
+    fun claim(filesDir: File, artifactKey: String): JSONObject? = synchronized(lock) {
+        manifest(filesDir, artifactKey)?.also { File(root(filesDir), artifactKey).setLastModified(System.currentTimeMillis()) }
+    }
+
+    /**
+     * Deletes what is neither in [keep] nor changed since [before], with the staging directories that a
+     * stopped compiler left behind. Returns how many went.
+     */
+    fun prune(filesDir: File, keep: Set<String>, before: Long): Int =
+        root(filesDir).listFiles().orEmpty().count { directory ->
+            synchronized(lock) { directory.name !in keep && directory.lastModified() < before && directory.deleteRecursively() }
+        }
 
     /** The directory of [artifactKey] when it is compiled and current. */
     fun directory(filesDir: File, artifactKey: String): File? =

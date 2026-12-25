@@ -17,6 +17,7 @@ internal object CompilerQuotas {
     const val MAX_OUTPUT_BYTES = 2 * 1024 * 1024
     const val MAX_QUEUE_DEPTH = 8
     const val COMPILE_TIMEOUT_MS = 30_000L
+    const val MIN_PRUNE_AGE_MS = 3_600_000L
 
     private val ALLOWED_SOURCE_EXT = setOf(
         ".ts", ".tsx", ".js", ".jsx", ".json", ".css", ".yml", ".yaml",

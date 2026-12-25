@@ -58,6 +58,24 @@ public final class CompiledArtifactsTest {
         }
     }
 
+    /** Pruning runs from a list made a moment earlier: what was built or claimed since is not in it. */
+    private static void pruningKeepsWhatIsNamedNewOrClaimed(File files) throws IOException {
+        long now = System.currentTimeMillis(), old = now - 10 * 86_400_000L;
+        Path root = CompiledArtifacts.INSTANCE.root(files).toPath();
+        for (String key : new String[] {"art-shown", "art-stable", "art-claimed", "art-left", "art-fresh"}) commit(files, key, GenUiToolchain.NSH_VERSION, GenUiToolchain.TAKU_UI_VERSION);
+        commit(files, "art-left-outdated", GenUiToolchain.NSH_VERSION, "0.9.0");
+        Files.createDirectories(root.resolve(".staging-art-stopped-1"));
+        try (Stream<Path> all = Files.list(root)) {
+            for (Path directory : all.toList()) if (!directory.endsWith("art-fresh")) check(directory.toFile().setLastModified(old), "aged " + directory);
+        }
+        check(CompiledArtifacts.INSTANCE.claim(files, "art-claimed") != null, "a build names it again");
+        CompiledArtifacts.INSTANCE.prune(files, java.util.Set.of("art-shown", "art-stable"), now - 86_400_000L);
+        try (Stream<Path> all = Files.list(root)) {
+            check(all.map(path -> path.getFileName().toString()).sorted().toList().equals(java.util.List.of("art-claimed", "art-fresh", "art-shown", "art-stable")), "only what nothing names went");
+        }
+        check(CompiledArtifacts.INSTANCE.prune(files.toPath().resolve("empty").toFile(), java.util.Set.of(), now) == 0, "nothing compiled yet");
+    }
+
     private static void projectsGetTheLibraryAndItsTheme() {
         JSONObject plain = CompilerQuotas.INSTANCE.buildControlledNshConfig(null, "proj-1", "App.tsx", "./.taku-deps/taku-ui");
         check(plain.getString("theme").equals("./.taku-deps/taku-ui/tokens.json"), "classes are checked against Taku's theme: " + plain);
@@ -71,6 +89,7 @@ public final class CompiledArtifactsTest {
         try {
             onlyCurrentBundlesCount(files.toFile());
             aRefusedSourceKeepsNobodyWaiting(files.toFile());
+            pruningKeepsWhatIsNamedNewOrClaimed(files.toFile());
             projectsGetTheLibraryAndItsTheme();
         } finally {
             try (Stream<Path> all = Files.walk(files)) {

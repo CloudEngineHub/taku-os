@@ -98,6 +98,7 @@ class AgentGatewayProvider : ContentProvider() {
         // An update may bring another NSH or taku-ui: with the image, after which this process starts, or
         // with the render host alone, while it runs.
         recompileCards()
+        GenUiCoordinator.tidyDaily(context!!.applicationContext ?: context!!)
         val renderHostReplaced = IntentFilter(Intent.ACTION_PACKAGE_REPLACED).apply {
             addDataScheme("package")
             addDataSchemeSpecificPart(GenUiCoordinator.RENDER_HOST_PACKAGE, PatternMatcher.PATTERN_LITERAL)

@@ -46,6 +46,7 @@ class HomeFeedProvider : ContentProvider() {
       if (invitation) repo.awaitInvitations()
       val result: Any = when (method) {
         "feed/list" -> { awaitFirstPage(repo); repo.snapshot() }
+        "feed/projects" -> { repo.awaitInvitations(); repo.projects() }
         "feed/connector-actions" -> connectorActions(repo, p)
         "feed/get" -> {
           if (!invitation) awaitFirstPage(repo)

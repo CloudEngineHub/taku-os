@@ -208,6 +208,13 @@ class FeedRepository internal constructor(
       .put("eventCursor", FeedCursor(store.epoch, eventHead).toString())
   }
 
+  /** Every card the Feed holds, removed ones included, and the compiled bundles they name: none of these may be deleted. */
+  fun projects(): JSONObject = synchronized(lock) {
+    val held = published.values + loaded.values
+    JSONObject().put("cardIds", JSONArray(held.map { it.id }.distinct()))
+      .put("artifactKeys", JSONArray(held.mapNotNull { it.artifactKey }.distinct()))
+  }
+
   private fun summary(card: FeedCard) = JSONObject()
     .put("id", card.id).put("app", card.app).put("source", card.sourceId)
     .put("span", card.span.name.lowercase()).put("surface", card.surface.name.lowercase())

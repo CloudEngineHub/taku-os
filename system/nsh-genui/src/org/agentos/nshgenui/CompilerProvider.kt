@@ -137,18 +137,13 @@ class CompilerProvider : ContentProvider() {
     }
 
     private fun handlePruneArtifacts(ctx: Context, payload: JSONObject): String {
-        val keep = HashSet<String>()
-        val arr = payload.optJSONArray("keepKeys")
-        if (arr != null) {
-            for (i in 0 until arr.length()) keep.add(arr.optString(i))
+        val keepKeys = payload.optJSONArray("keepKeys") ?: throw CompilerQuotaException("INVALID_ARGUMENT", "keepKeys is required")
+        val minAgeMs = payload.optLong("minAgeMs", -1L)
+        if (minAgeMs < CompilerQuotas.MIN_PRUNE_AGE_MS) {
+            throw CompilerQuotaException("INVALID_ARGUMENT", "minAgeMs must be at least ${CompilerQuotas.MIN_PRUNE_AGE_MS}")
         }
-        val root = CompiledArtifacts.root(ctx.filesDir)
-        var removed = 0
-        if (root.isDirectory) {
-            root.listFiles()?.forEach { dir ->
-                if (dir.name !in keep && dir.deleteRecursively()) removed++
-            }
-        }
+        val keep = (0 until keepKeys.length()).mapTo(HashSet()) { keepKeys.getString(it) }
+        val removed = CompiledArtifacts.prune(ctx.filesDir, keep, System.currentTimeMillis() - minAgeMs)
         return ok(JSONObject().put("removedCount", removed))
     }
 
@@ -187,7 +182,7 @@ class CompilerProvider : ContentProvider() {
         val minify = payload.optBoolean("minify", false)
         val requestedCaps = payload.optJSONObject("grantedCapabilities")
 
-        CompiledArtifacts.manifest(ctx.filesDir, artifactKey)?.let { committed ->
+        CompiledArtifacts.claim(ctx.filesDir, artifactKey)?.let { committed ->
             committed.put("reused", true)
             committed.put("artifactDir", File(CompiledArtifacts.root(ctx.filesDir), artifactKey).absolutePath)
             return ok(committed)
