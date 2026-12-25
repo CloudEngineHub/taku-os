@@ -63,8 +63,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     fun onFailed(presentationRef: String, code: String, message: String?)
     /** Nothing is shown for now: after an update the project is being compiled again, and is mounted then. */
     fun onRecompiling(presentationRef: String)
-    /** The project never drew, and the view shows [project], the last version that did, in its place. */
-    fun onRolledBack(project: NshProject) = Unit
+    /** The project ended with [code] before it drew, and the view shows [project], the last version that did, in its place. */
+    fun onRolledBack(code: String, project: NshProject) = Unit
     /** The project's natural height at the current width. */
     fun onContentHeight(presentationRef: String, heightDp: Int)
   }
@@ -325,7 +325,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
         }
         rollback = Rollback(ended.project, stable)
         display(current.copy(project = stable))
-        listener?.onRolledBack(stable)
+        listener?.onRolledBack(code, stable)
       }
     }
   }

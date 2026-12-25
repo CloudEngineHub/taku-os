@@ -173,6 +173,15 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
     }
   }
 
+  /** Another body for a published card, which is neither a publication nor anyone's action. */
+  fun replaceBody(card: FeedCard) {
+    try {
+      writableDatabase.update("published_cards", ContentValues().apply { put("json", card.json.toString()) }, "id = ?", arrayOf(card.id))
+    } catch (_: Exception) {
+      throw FeedException("STATE_WRITE_FAILED", "Could not store the body of ${card.id}")
+    }
+  }
+
   fun isDiningShareRequestPending(cardId: String, requested: FeedCursor): Boolean {
     if (requested.epoch != epoch) return false
     try {

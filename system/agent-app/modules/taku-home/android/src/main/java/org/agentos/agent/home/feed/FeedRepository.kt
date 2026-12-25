@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.agentos.agent.home.assistant.AgentGateway
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -55,6 +56,7 @@ class FeedRepository internal constructor(
   context: Context,
   private val sources: List<FeedSource>,
   readInvitations: (suspend () -> JSONObject)? = null,
+  composeBody: (JSONObject) -> JSONObject = { AgentGateway(context.applicationContext.contentResolver).call("genui/cards/compose", it) },
 ) {
   private val lock = Object()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -88,6 +90,11 @@ class FeedRepository internal constructor(
 
   private val memory = MemoryFeed(context, ::replaceInvitations, readInvitations)
 
+  private class Body(val design: FeedDesign, val project: JSONObject)
+  /** Memory sends invitations again at every refresh and Home stores none; their bodies last as long as this process. */
+  private val invitationBodies = HashMap<String, Body>()
+  private val composer = FeedComposer(scope, ::withoutBody, composeBody, ::attachBody)
+
   init {
     try {
       preferences = store.restore(published)
@@ -108,9 +115,66 @@ class FeedRepository internal constructor(
     }
     publish()
     memory.start()
+    composer.start()
   }
 
-  fun onHomeResume() = memory.invalidate()
+  fun onHomeResume() {
+    memory.invalidate()
+    composer.retryNow()
+  }
+
+  // ---- Bodies the Agent designs -------------------------------------------------------
+
+  private fun withoutBody(): List<FeedCard> = synchronized(lock) {
+    val now = System.currentTimeMillis()
+    (published.values + loaded.values).filter { it.body == null && it.id !in preferences.removed && !it.expired(now) && FeedDesign.of(it) != null }
+      .sortedByDescending { it.rank }
+  }
+
+  /** [project] was designed for [asked]; the card may have left or been published for another design since. */
+  private fun attachBody(asked: FeedCard, project: JSONObject) {
+    synchronized(lock) {
+      val card = published[asked.id] ?: loaded[asked.id] ?: return
+      val design = FeedDesign.of(card)
+      if (design == null || design != FeedDesign.of(asked) || card.body != null) return
+      replaceBody(card, project, design)
+    }
+    publish()
+  }
+
+  /**
+   * The body [refusedKey] of [cardId] cannot be shown. The card names [stable], the version before it,
+   * from now on; a body the Agent designed is dropped otherwise, for the next design.
+   */
+  fun refuseBody(cardId: String, refusedKey: String, stable: JSONObject?) {
+    scope.launch {
+      synchronized(lock) {
+        val card = published[cardId] ?: loaded[cardId] ?: return@launch
+        val design = FeedDesign.of(card)
+        if (card.artifactKey != refusedKey || (stable == null && design == null)) return@launch
+        replaceBody(card, stable, design)
+      }
+      if (stable == null) composer.refused(cardId)
+      publish()
+    }
+  }
+
+  // Under lock.
+  private fun replaceBody(card: FeedCard, project: JSONObject?, design: FeedDesign?) {
+    val next = card.withBody(project)
+    if (card.id in published) {
+      store.replaceBody(next)
+      published[card.id] = next
+    } else {
+      loaded[card.id] = next
+      if (project != null && design != null) invitationBodies[card.id] = Body(design, project) else invitationBodies.remove(card.id)
+    }
+    revision++
+  }
+
+  /** A card published again without a body keeps the one that was designed for the same purpose and data. */
+  private fun FeedCard.keepingBody(design: FeedDesign?, project: JSONObject?): FeedCard =
+    if (body == null && project != null && design != null && design == FeedDesign.of(this)) withBody(project) else this
 
   private fun replaceInvitations(request: Long, cards: List<FeedCard>, retained: Set<String>?, pending: Boolean) {
     synchronized(lock) {
@@ -121,7 +185,8 @@ class FeedRepository internal constructor(
       if (retained != null) knownInvitations.retainAll(retained)
       knownInvitations.addAll(cards.map { it.id })
       previous.forEach { loaded.remove(it) }
-      cards.forEach { loaded[it.id] = it }
+      if (retained != null) invitationBodies.keys.retainAll(retained)
+      cards.forEach { card -> loaded[card.id] = invitationBodies[card.id].let { card.keepingBody(it?.design, it?.project) } }
       val ids = cards.map { it.id }
       for (id in previous) if (id !in ids) {
         leaving.remove(id)
@@ -133,6 +198,7 @@ class FeedRepository internal constructor(
       _state.value = computeState()
       if (!pending) lock.notifyAll()
     }
+    composer.wake()
   }
 
   // Called under lock. A later refresh owns cleanup. An intervening pin or
@@ -395,10 +461,12 @@ class FeedRepository internal constructor(
 
   /** [unlessRemovedSince]: see [FeedPreferences.publishing]. */
   fun publishCard(cardJson: JSONObject, origin: FeedOrigin, unlessRemovedSince: Long? = null): JSONObject {
-    val card = FeedCard.parse(cardJson, forcedSource = "agent")
-    if (card.id.startsWith(MemoryFeed.PREFIX)) throw FeedException("ID_CONFLICT", "Reserved Memory invitation")
+    val parsed = FeedCard.parse(cardJson, forcedSource = "agent")
+    if (parsed.id.startsWith(MemoryFeed.PREFIX)) throw FeedException("ID_CONFLICT", "Reserved Memory invitation")
+    val card: FeedCard
     val replaced: Boolean
     synchronized(lock) {
+      card = published[parsed.id].let { parsed.keepingBody(it?.let(FeedDesign::of), it?.body) }
       if (loaded.containsKey(card.id)) throw FeedException("ID_CONFLICT", "${card.id} belongs to source ${loaded[card.id]?.sourceId}")
       replaced = card.id in published
       val next = preferences.publishing(card, published[card.id], unlessRemovedSince)
@@ -659,6 +727,7 @@ class FeedRepository internal constructor(
 
   private fun publish() {
     synchronized(lock) { _state.value = computeState() }
+    composer.wake()
   }
 
   companion object {

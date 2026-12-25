@@ -24,7 +24,11 @@ import java.util.concurrent.TimeUnit
  * Both GUI surfaces (Chat, Panels, Home Feed) and Agent Open Access commands (`content://org.agentos.assistant.open-access`)
  * share this exact state, authorization, revision checks, and idempotency records.
  */
-internal class GenUiCoordinator internal constructor(private val context: Context, later: (Long, Runnable) -> Unit) {
+internal class GenUiCoordinator @JvmOverloads internal constructor(
+    private val context: Context,
+    later: (Long, Runnable) -> Unit,
+    private val askModel: (JSONObject) -> JSONObject = { NativeClient.exchange(it) },
+) {
     private val lock = Any()
     private val rootDir = File(context.filesDir, "nsh-genui").apply { mkdirs() }
     private val projectsFile = File(rootDir, "projects.json")
@@ -46,6 +50,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         "genui/projects/find" -> projectsFind(ownerKey, input)
         "genui/projects/get" -> projectsGet(ownerKey, input)
         "genui/projects/recompile" -> projectsRecompile(ownerKey, input)
+        "genui/cards/compose" -> cardsCompose(ownerKey, input)
         "genui/builds/submit" -> buildsSubmit(ownerKey, input)
         "genui/builds/list" -> buildsList(ownerKey, input)
         "genui/builds/get" -> buildsGet(ownerKey, input)
@@ -187,6 +192,12 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         if (reminders.isEmpty()) return
         reminders.forEach(stored::remove)
         saveJson(bindingsFile, stored)
+    }
+
+    private fun cardsCompose(ownerKey: String, input: JSONObject): JSONObject {
+        if ("feed:${input.optString("cardId")}".startsWith(REMINDER_CARDS)) throw IOException("RESERVED_PRESENTATION")
+        return GenUiCardComposer(askModel, { buildsSubmit(ownerKey, it) }, { boundView(ownerKey, it) ?: JSONObject() })
+            .compose(input, ::sha256Hex)
     }
 
     private fun buildsSubmit(ownerKey: String, input: JSONObject): JSONObject {

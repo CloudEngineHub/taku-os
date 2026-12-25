@@ -1,8 +1,8 @@
 #!/bin/bash
 # Host-only regression for the connector client (Connectors) against a fake Taku Workers gateway, and
 # for the project coordinator (GenUiCoordinator): what it keeps of an automatic reminders card, which
-# projects it compiles again after an update, which version a presentation goes back to, and
-# what it deletes.
+# projects it compiles again after an update, which version a presentation goes back to, what
+# it deletes, and how the Agent designs a card for a system service.
 set -euo pipefail
 cd "$(python3 -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0")/../.."
 source scripts/android-env.sh
@@ -67,13 +67,13 @@ rm -rf "$OUTPUT/genui"
 mkdir -p "$OUTPUT/genui/fakes"
 "$JDK/bin/javac" --release 17 -cp "$ANDROID_JAR" -d "$OUTPUT/genui/fakes" $(find "$GENUI/fakes" -name '*.java')
 compile_jvm "$OUTPUT/genui/classes" "$OUTPUT/genui/fakes:$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" \
-  "$GENUI/org/agentos/assistant/PanelRegistry.kt" \
-  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiBinding,GenUiRetention,RetriedWork}.kt \
+  "$GENUI"/org/agentos/assistant/{PanelRegistry,NativeClient}.kt \
+  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiBinding,GenUiRetention,RetriedWork}.kt \
   system/agent-app/contract/genui/org/agentos/genui/GenUiToolchain.kt \
   "$GENUI/org/agentos/lab/PhoneNativeTools.java" \
   system/assistant/broker/org/agentos/lab/PhoneGenUi.java \
-  "$GENUI"/org/agentos/lab/{ReminderCardDataTest,OutdatedProjectsTest,CandidateProjectsTest,UnusedProjectsTest}.java
-for test in ReminderCardDataTest OutdatedProjectsTest CandidateProjectsTest UnusedProjectsTest; do
+  "$GENUI"/org/agentos/lab/{ReminderCardDataTest,OutdatedProjectsTest,CandidateProjectsTest,UnusedProjectsTest,ComposedCardsTest}.java
+for test in ReminderCardDataTest OutdatedProjectsTest CandidateProjectsTest UnusedProjectsTest ComposedCardsTest; do
   "$JDK/bin/java" -cp "$OUTPUT/genui/fakes:$OUTPUT/genui/classes:$OUTPUT/classes:$JSON_JAR:$KOTLIN_LIB/kotlin-stdlib.jar:$ANDROID_JAR" \
     "org.agentos.lab.$test" | tee -a "$OUTPUT/result.txt"
 done

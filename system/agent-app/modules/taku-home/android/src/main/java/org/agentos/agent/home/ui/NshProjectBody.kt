@@ -22,8 +22,9 @@ import org.agentos.genui.CardGround
 internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 
 /**
- * An NSH project in a [modifier] frame, with [standIn] over it until its first mount, so the space
- * is never blank. After a failure [standIn] takes the place of the frame and sizes itself. A new
+ * An NSH project in a [modifier] frame, with [standIn] over it until it has drawn, so the space
+ * is never blank. After a failure [standIn] takes the place of the frame and sizes itself; [onEnded]
+ * is told, with the earlier version the frame shows instead when there is one. A new
  * revision of the project, or a new publication of its card, gets a fresh attempt. [behind] is what is
  * drawn behind the body where its surface covers it, see [CardGround].
  *
@@ -33,15 +34,20 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 @Composable
 internal fun NshProjectBody(
   project: NshProject, surface: NshSurface, behind: Color, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
-  modifier: Modifier = Modifier, standIn: @Composable (NshBodyState) -> Unit,
+  modifier: Modifier = Modifier, onEnded: (code: String, stable: NshProject?) -> Unit = { _, _ -> }, standIn: @Composable (NshBodyState) -> Unit,
 ) {
   val attempt = project.copy(paramsJson = "")
   var state by remember(attempt) { mutableStateOf(NshBodyState.LOADING) }
   val reportHeight by rememberUpdatedState(onContentHeight)
+  val ended by rememberUpdatedState(onEnded)
   val listener = remember(attempt) {
     object : NshGenUiHostView.Listener {
       override fun onMounted(presentationRef: String, mountId: String) { state = NshBodyState.SHOWN }
-      override fun onFailed(presentationRef: String, code: String, message: String?) { state = NshBodyState.FAILED }
+      override fun onFailed(presentationRef: String, code: String, message: String?) {
+        state = NshBodyState.FAILED
+        ended(code, null)
+      }
+      override fun onRolledBack(code: String, project: NshProject) = ended(code, project)
       override fun onRecompiling(presentationRef: String) { state = NshBodyState.LOADING }
       override fun onContentHeight(presentationRef: String, heightDp: Int) = reportHeight(heightDp)
     }

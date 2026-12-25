@@ -47,6 +47,15 @@ class FeedContractTest {
     assertEquals("ask-taku", card.json.getJSONObject("actions").getJSONObject("open").getJSONObject("intent").getString("type"))
   }
 
+  @Test fun aCardBringsItsBodyOrABriefToDesignOneFrom() {
+    val brief = minimal().apply { put("ui", JSONObject("""{"catalog":"taku-nsh-1","brief":"A note.","params":{"state":{"n":1}}}""")) }
+    assertEquals(1, FeedCard.parse(brief).state.getInt("n"))
+    rejects("INVALID_CARD") { getJSONObject("ui").remove("project") }
+    rejects("INVALID_CARD") { put("ui", JSONObject("""{"catalog":"taku-nsh-1","brief":" "}""")) }
+    rejects("INVALID_CARD") { put("ui", JSONObject("""{"catalog":"taku-nsh-1","brief":"A note.","params":[]}""")) }
+    rejects("INVALID_CARD") { getJSONObject("ui").put("brief", "A note.").getJSONObject("project").put("artifactKey", "") }
+  }
+
   private val reply = """{"type":"reply-email","app":"gmail","threadId":"thread1","to":"test@example.com","subject":"Example","text":"Yes"}"""
 
   @Test fun onlyAutomaticRemindersCardsOfferAReply() {

@@ -77,6 +77,27 @@ class FeedCardBodyTest {
     assertTrue("$height", height!! > 0f)
   }
 
+  private fun withActions(ui: String) = FeedCard.parse(JSONObject(card(ui).json.toString()).put("actions", JSONObject("""
+    {"open":{"label":"Open the app","intent":{"type":"open-app","package":"org.example"}},"played":{"label":"Nothing","intent":{"type":"none"}},
+     "go":{"label":"Draft a reply","intent":{"type":"ask-taku","prompt":"Reply"}}}""")))
+
+  @Test fun aCardWithoutABodyYetHasItsSummaryAndActions() {
+    show(withActions("""{"catalog":"taku-nsh-1","brief":"A message.","params":{"say":"Hello"}}"""))
+    assertNull(host())
+    assertEquals(listOf("A note.", "Open the app", "Draft a reply"), texts().distinct())
+    assertTrue("$height", height!! > 40f)
+  }
+
+  /** What an earlier release drew with a template the render host no longer has. */
+  @Test fun aCardOfARemovedTemplateSettlesOnItsSummaryAndActions() {
+    show(withActions("""{"catalog":"taku-nsh-1","project":{"projectId":"taku.memory.message","projectRevision":1,"artifactKey":"taku-memory-message-v2","params":{}}}"""))
+    assertEquals("only the summary while it may still be mounted", listOf("A note."), texts())
+    host()!!.listener!!.onFailed("feed:note", "ARTIFACT_NOT_FOUND", null)
+    settle()
+    assertNull(host())
+    assertEquals(listOf("A note.", "Open the app", "Draft a reply"), texts().distinct())
+  }
+
   @Test fun anNshCardShowsItsSummaryUntilTheProjectIsMounted() {
     show(nsh())
     assertEquals(listOf("A note."), texts())

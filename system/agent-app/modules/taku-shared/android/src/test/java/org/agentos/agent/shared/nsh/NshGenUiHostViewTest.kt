@@ -137,7 +137,7 @@ class NshGenUiHostViewTest {
     host.listener = object : NshGenUiHostView.Listener {
       override fun onMounted(presentationRef: String, mountId: String) { events += "mounted $presentationRef" }
       override fun onFailed(presentationRef: String, code: String, message: String?) { events += "failed $presentationRef $code" }
-      override fun onRolledBack(project: NshProject) { events += "rolled back ${project.artifactKey}" }
+      override fun onRolledBack(code: String, project: NshProject) { events += "rolled back ${project.artifactKey}" }
       override fun onRecompiling(presentationRef: String) { events += "recompiling $presentationRef" }
       override fun onContentHeight(presentationRef: String, heightDp: Int) { events += "height $presentationRef $heightDp" }
     }

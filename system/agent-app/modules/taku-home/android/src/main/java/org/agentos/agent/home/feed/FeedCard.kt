@@ -103,13 +103,15 @@ data class FeedCard(
   val artifactKey: String? get() = json.getJSONObject("ui").optJSONObject("project")?.optString("artifactKey")?.ifBlank { null }
 
   /**
-   * The publisher's own data on the card, which the body also receives: `ui.project.params.state`.
-   * Cards stored before bodies were NSH projects, and publishers that never moved it, have `ui.state`.
+   * The publisher's own data on the card, which the body also receives: `ui.project.params.state`, or
+   * `ui.params.state` on a card whose body the Agent designs. Cards stored before bodies were NSH
+   * projects, and publishers that never moved it, have `ui.state`.
    */
   val state: JSONObject
     get() {
       val ui = json.getJSONObject("ui")
-      return ui.optJSONObject("project")?.optJSONObject("params")?.optJSONObject("state") ?: ui.optJSONObject("state") ?: JSONObject()
+      return ui.optJSONObject("project")?.optJSONObject("params")?.optJSONObject("state")
+        ?: ui.optJSONObject("params")?.optJSONObject("state") ?: ui.optJSONObject("state") ?: JSONObject()
     }
 
   companion object {
@@ -120,6 +122,7 @@ data class FeedCard(
     private val DINING_RESERVATION = Regex("dining\\.reservation\\.(?:[0-9a-f]{24}|[0-9a-f]{40})")
     private val SOURCES = setOf("sample", "agent", "recommendation", "system")
     private const val MAX_BYTES = 256 * 1024
+    private const val MAX_BRIEF = 1_000
     private val GENERATION_NUMBERS = arrayOf("rank", "createdAt", "expiresAt")
 
     fun isValidId(id: String) = ID.matches(id)
@@ -154,11 +157,20 @@ data class FeedCard(
         }
       } else {
         if (ui.optString("catalog") != NSH_CATALOG) fail("INVALID_CARD", "ui.catalog must be $NSH_CATALOG")
-        val project = ui.optJSONObject("project") ?: fail("INVALID_CARD", "ui.project is required for $NSH_CATALOG")
-        if (project.optString("projectId").isBlank()) fail("INVALID_CARD", "ui.project.projectId is required")
-        if (project.optLong("projectRevision", 0L) <= 0L) fail("INVALID_CARD", "ui.project.projectRevision must be >= 1")
-        if (project.optString("artifactKey").isBlank()) fail("INVALID_CARD", "ui.project.artifactKey is required")
-        if (project.optString("presentationRef").isBlank()) project.put("presentationRef", "feed:$id")
+        if (ui.has("brief")) {
+          val brief = ui.opt("brief") as? String
+          if (brief.isNullOrBlank() || brief.length > MAX_BRIEF) fail("INVALID_CARD", "ui.brief must be 1 to $MAX_BRIEF characters")
+          if (ui.has("params") && ui.opt("params") !is JSONObject) fail("INVALID_CARD", "ui.params must be an object")
+        }
+        val project = ui.optJSONObject("project")
+        if (project == null) {
+          if (!ui.has("brief") || ui.has("project")) fail("INVALID_CARD", "ui.project, or a ui.brief to design one from, is required for $NSH_CATALOG")
+        } else {
+          if (project.optString("projectId").isBlank()) fail("INVALID_CARD", "ui.project.projectId is required")
+          if (project.optLong("projectRevision", 0L) <= 0L) fail("INVALID_CARD", "ui.project.projectRevision must be >= 1")
+          if (project.optString("artifactKey").isBlank()) fail("INVALID_CARD", "ui.project.artifactKey is required")
+          if (project.optString("presentationRef").isBlank()) project.put("presentationRef", "feed:$id")
+        }
       }
       val actionJson = raw.optJSONObject("actions") ?: JSONObject()
       val nativeDining = sourceId == "agent" && source.optString("package") == "com.opentable" &&
