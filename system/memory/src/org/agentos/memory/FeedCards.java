@@ -32,7 +32,7 @@ final class FeedCards {
   * inside the 0.1 between kinds.
   */
  static double rank(double kind,long now){return kind+now*1e-14;}
- /** What each kind of body is for (`ui.brief`). Fixed text: Home designs one body for all cards that share it. */
+ /** What each kind of body is for (`ui.brief`). It goes to a model, so it is fixed text that quotes no reminder. */
  static final String EVENING_BODY="A bedtime brief of what tomorrow needs. heading is its title and title its theme. items lists the things to remember, "
   +"the most pressing first: show three at a time and let the user page through the rest.";
  static final String MESSAGE_BODY="A reminder about a message that just arrived. say is what the user should know about it and matters most; sender and message "

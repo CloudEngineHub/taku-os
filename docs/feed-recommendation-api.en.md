@@ -53,7 +53,7 @@ Save this as `rec-card.json`. It contains the demo content shown in the screensh
 }
 ```
 
-`PROJECT_ID`, `projectRevision` and `ARTIFACT_KEY` come from a build: submit an NSH TSX project with `genui/builds/submit`, `presentationRef` set to `feed:<card ID>` and `skipAutoPublish:true`, and publish the card once its state is `compiled`. See [genui.md](../system/assistant/assets/skills/taku-open-access/references/genui.md) for commands, authoring rules and permissions.
+`PROJECT_ID`, `projectRevision` and `ARTIFACT_KEY` come from a build: submit an NSH TSX project with `genui/builds/submit`, `presentationRef` set to `feed:<card ID>` and `skipAutoPublish:true`, and publish the card once its state is `compiled`. To leave the body to the phone, send `"brief"` (what it is for) and `"params"` (its data) in place of `"project"`: the card appears with its summary and buttons, and its body follows. See [genui.md](../system/assistant/assets/skills/taku-open-access/references/genui.md) for commands, authoring rules and permissions.
 
 | Empty Feed | After publishing the example |
 | --- | --- |
@@ -122,7 +122,7 @@ feed feed/retract '{"id":"rec.docs.feed-example"}'
 | `rank`, `createdAt` | Descending `rank`, with source order for ties; `createdAt` does not affect sorting |
 | `expiresAt` | Epoch milliseconds or `null`; expired cards are filtered from the visible Feed |
 | `pinned`, `pin` | Prefer `pinned:false`. Required `pin` includes an icon and `label` (up to 24 characters) or `value` (up to 12); `detail` allows 32 |
-| `ui` | `catalog:"taku-nsh-1"`; `project` names a compiled NSH project (`projectId`, `projectRevision`, `artifactKey`); `params` holds the facts the body draws, and `params.state` the publisher's own data |
+| `ui` | `catalog:"taku-nsh-1"` with `brief` or `project`. `brief` (1–1000 characters) says what the body is for; it goes to the model, so quote nothing of the card in it. `project` names a compiled NSH project (`projectId`, `projectRevision`, `artifactKey`). `params` (in `ui` beside a `brief`, in `project` otherwise) holds the facts the body draws, and `params.state` the publisher's own data |
 | `actions` | Action IDs map to `label` and `intent`; body buttons run a declared ID with `host.call("taku.action", {actionId, values?})` |
 
 The phone's NSH render host draws the body. Adapt to the host width; half-width card bodies are square. `source.icon` and `pin.icon.src` support `https://` or existing `asset:feed/…` resources bundled in the APK. Native pins have separate limits on remote images.

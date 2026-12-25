@@ -53,7 +53,7 @@ Provider 的公开声明与调用时授权共同生效。完整策略见[权限�
 }
 ```
 
-`PROJECT_ID`、`projectRevision` 和 `ARTIFACT_KEY` 取自编译结果：先用 `genui/builds/submit` 提交 NSH TSX 工程，`presentationRef` 填 `feed:<卡片 ID>`，带 `skipAutoPublish:true`，状态为 `compiled` 后再发布卡片。命令、编写规则和权限见 [genui.md](../system/assistant/assets/skills/taku-open-access/references/genui.md)。
+`PROJECT_ID`、`projectRevision` 和 `ARTIFACT_KEY` 取自编译结果：先用 `genui/builds/submit` 提交 NSH TSX 工程，`presentationRef` 填 `feed:<卡片 ID>`，带 `skipAutoPublish:true`，状态为 `compiled` 后再发布卡片。不想自己写正文时，用 `"brief"`（正文要画什么）和 `"params"`（正文的数据）代替 `"project"`：卡片先带摘要和按钮上屏，正文随后在手机上设计好再补上。命令、编写规则和权限见 [genui.md](../system/assistant/assets/skills/taku-open-access/references/genui.md)。
 
 | 空 Feed | 发布示例后 |
 | --- | --- |
@@ -122,7 +122,7 @@ feed feed/retract '{"id":"rec.docs.feed-example"}'
 | `rank`、`createdAt` | 按 `rank` 降序排列，同分保持来源顺序；`createdAt` 不参与排序 |
 | `expiresAt` | epoch 毫秒或 `null`，到期后从可见 Feed 中过滤 |
 | `pinned`、`pin` | 建议 `pinned:false`；`pin` 必填，需图标和 `label`（最多 24 字符）或 `value`（最多 12 字符），`detail` 最多 32 字符 |
-| `ui` | `catalog:"taku-nsh-1"`，`project` 引用已编译的 NSH 工程（`projectId`、`projectRevision`、`artifactKey`）；`params` 是正文显示的数据，`params.state` 可放发布方自己的数据 |
+| `ui` | `catalog:"taku-nsh-1"`，加 `brief` 或 `project`。`brief`（1–1000 字符）说明正文要画什么，不要写入卡片内容，它会发给模型；`project` 引用已编译的 NSH 工程（`projectId`、`projectRevision`、`artifactKey`）。`params`（用 `brief` 时在 `ui` 下，否则在 `project` 下）是正文显示的数据，`params.state` 可放发布方自己的数据 |
 | `actions` | 动作 ID 对应 `label` 和 `intent`；正文按钮用 `host.call("taku.action", {actionId, values?})` 执行已声明 ID |
 
 正文由手机上的 NSH 渲染宿主绘制，宽度适配宿主，半宽卡片主体为正方形。`source.icon` 和 `pin.icon.src` 支持 `https://` 或 APK 中实际存在的 `asset:feed/…`，原生 Pin 对远程图片的显示能力有独立限制。

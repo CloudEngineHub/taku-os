@@ -29,7 +29,7 @@ Design source: Figma “Taku Mobile OS”, frames 0, 0-0 … 0-5 and 4-1.
 | Card/bridge contract | `CONTRACT.md` |
 | Host description / real JSON file caller | `scripts/generate-feed-card.mjs` |
 | Host event replay and listener | `scripts/read-feed-events.mjs` |
-| Sample data from the design | `android/src/main/assets/feed/sample-feed.json` |
+| Sample data for the web gallery and tests | `android/src/main/assets/feed/sample-feed.json` |
 
 ## Pages
 
@@ -102,7 +102,8 @@ while an icon is dragged past the last app page, and an app page other than 0 di
 ## Data pipeline
 
 Memory / Agent `feed/publish` → `FeedCard` (`taku.feed-card/1`) → `FeedRepository`
-→ Compose shell + NSH body. A recommendation service becomes another
+→ Compose shell + NSH body. A card published with `ui.brief` gets its body afterwards (`feed/FeedComposer.kt`,
+see [Card bodies](CONTRACT.md#card-bodies)). A recommendation service becomes another
 `FeedSource` returning the same `FeedCard`s; nothing in the UI changes. Agent cards
 enter through `feed/generate` to create a new card or `feed/publish` to upsert a caller-owned ID, and are ranked with the rest.
 Recommendation producers: see [Pushing proactive recommendations into the Feed](../../../../docs/feed-recommendation-api.en.md)
@@ -374,7 +375,7 @@ the file contains the inner FeedCard object, without a request wrapper. For exam
 ```
 
 `projectId`, `projectRevision` and `artifactKey` come from a compiled `genui/builds/submit` with
-`skipAutoPublish:true`.
+`skipAutoPublish:true`. With `"brief"` and `"params"` in place of `"project"`, Home has the body designed.
 
 Success prints `{"ok":true,"result":{"id":"agent-generated:...","replaced":false}}`;
 description success also includes the configured model or routing-group ID. Each call creates a fresh card,
