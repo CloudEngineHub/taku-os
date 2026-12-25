@@ -26,6 +26,8 @@ android {
   buildFeatures {
     compose true
   }
+  // Compose pages are tested with the module's real strings.
+  testOptions.unitTests.includeAndroidResources = true
   // The shared Audio Engine's client (Binder protocol + request types), compiled from its source
   // so the app gets no second Kotlin runtime (audio-client.jar bundles one). Only this module
   // compiles it; taku-agent reaches voice through this module.

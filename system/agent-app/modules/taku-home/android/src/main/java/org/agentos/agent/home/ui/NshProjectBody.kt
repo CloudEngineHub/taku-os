@@ -18,8 +18,9 @@ import org.agentos.agent.shared.nsh.NshSurface
 internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 
 /**
- * An NSH project filling [modifier], with [standIn] in its place until its first mount and after a
- * failure, so the space is never blank. A new revision of the project gets a fresh attempt.
+ * An NSH project in a [modifier] frame, with [standIn] over it until its first mount, so the space
+ * is never blank. After a failure [standIn] takes the place of the frame and sizes itself. A new
+ * revision of the project gets a fresh attempt.
  *
  * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
  * ends the render session whenever it is parked or dropped.
@@ -39,8 +40,9 @@ internal fun NshProjectBody(
       override fun onContentHeight(presentationRef: String, heightDp: Int) = reportHeight(heightDp)
     }
   }
+  if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
   Box(modifier) {
-    if (state != NshBodyState.FAILED) AndroidView(
+    AndroidView(
       factory = ::NshGenUiHostView,
       update = { host ->
         host.listener = listener
@@ -51,7 +53,7 @@ internal fun NshProjectBody(
       onRelease = NshGenUiHostView::clear,
       modifier = Modifier.fillMaxSize(),
     )
-    if (state != NshBodyState.SHOWN) standIn(state)
+    if (state == NshBodyState.LOADING) standIn(NshBodyState.LOADING)
   }
 }
 

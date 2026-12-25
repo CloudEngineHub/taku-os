@@ -294,8 +294,8 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
                   panelId != null -> PanelPage(
                     panelId = panelId,
                     title = controller.panelTitle(panelId),
-                    pool = controller.pool,
                     mounted = kotlin.math.abs(page - pager.currentPage) <= 1,
+                    selected = controller.selectedPanelId == panelId,
                     top = topInset,
                     bottom = bottomInset,
                   )

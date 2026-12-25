@@ -1,0 +1,152 @@
+package org.agentos.agent.home.panels
+
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.dp
+import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.shared.nsh.NshGenUiHostView
+import org.agentos.agent.shared.nsh.NshProject
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+private const val REF = "panel:p1"
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "en")
+class PanelContentViewTest {
+  private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+  private var content by mutableStateOf<PanelContent?>(null)
+  private var retries = 0
+
+  private fun ready(body: PanelBody, canContinue: Boolean = true) = PanelContent.Ready(
+    PanelDetail.parse(JSONObject("""{"panel":{"panelId":"p1","matterId":"m1","title":"Weather"},
+      "sourceState":{"state":"current"},"capabilities":{"canContinue":$canContinue}}""")), body)
+
+  private fun project(revision: Int = 1) = PanelBody.Project(NshProject.parse(JSONObject(
+    """{"presentationRef":"$REF","projectId":"taku.test","projectRevision":$revision,"artifactKey":"key"}"""))!!, "Words.")
+
+  private fun show(next: PanelContent) {
+    content = next
+    controller.get().setContent { TakuTheme { content?.let { PanelContentView(it, "Directory title", 0.dp, 0.dp) { retries++ } } } }
+    settle()
+  }
+
+  private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+  private fun views(view: View = controller.get().window.decorView): List<View> =
+    listOf(view) + ((view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { views(group.getChildAt(it)) } } ?: emptyList())
+  private fun host() = views().filterIsInstance<NshGenUiHostView>().singleOrNull()
+  private fun nodes(merged: Boolean) = views().filterIsInstance<RootForTest>().flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = merged) }
+  private fun SemanticsNode.says(text: String) = config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
+  private fun shows(text: String) = nodes(merged = false).any { it.says(text) }
+  private fun button(text: String) = nodes(merged = true).single { it.says(text) && it.config.getOrNull(SemanticsProperties.Role) != null }
+  private fun click(text: String) {
+    button(text).config[SemanticsActions.OnClick].action!!()
+    settle()
+  }
+
+  @After fun close() { controller.pause().stop().destroy(); settle() }
+
+  @Test fun aPageWithoutContentAlwaysSaysWhy() {
+    show(PanelContent.Loading)
+    assertTrue(shows("Directory title") && shows("Loading…"))
+    content = PanelContent.Missing
+    settle()
+    assertTrue(shows("This panel is no longer available."))
+    content = PanelContent.Failed("INTERNAL")
+    settle()
+    click("Try again")
+    assertEquals(1, retries)
+  }
+
+  @Test fun aProjectIsMountedWithoutCardActionsAndSaysItsWordsUntilThen() {
+    show(ready(project()))
+    assertTrue(shows("Weather") && shows("Words."))
+    assertNull(host()!!.actions)
+    host()!!.listener!!.onMounted(REF, "mount")
+    settle()
+    assertTrue(!shows("Words."))
+    assertNotNull(host())
+  }
+
+  @Test fun theProjectGetsTheHeightItMeasuresWithinThePageLimit() {
+    show(ready(project()))
+    val density = controller.get().resources.displayMetrics.density
+    fun height() = host()!!.height / density
+    assertEquals(460f, height(), 1f)
+    host()!!.listener!!.onContentHeight(REF, 200)
+    settle()
+    assertEquals(200f, height(), 1f)
+    host()!!.listener!!.onContentHeight(REF, 5_000)
+    settle()
+    assertEquals(640f, height(), 1f)
+  }
+
+  @Test fun aFailedProjectLeavesItsWordsAndCanBeTriedAgain() {
+    show(ready(project()))
+    val failed = host()!!
+    failed.listener!!.onFailed(REF, "RUNTIME_ERROR", null)
+    settle()
+    assertNull(host())
+    assertNull(failed.listener)
+    assertTrue(shows("Words."))
+    click("Try again")
+    assertNotSame(failed, host()!!)
+  }
+
+  @Test fun leavingThePageReleasesTheView() {
+    show(ready(project()))
+    val host = host()!!
+    content = null
+    settle()
+    assertNull(host())
+    assertNull(host.listener)
+  }
+
+  @Test fun aReplyStillArrivingIsReadableAndIsNotReplacedByItsProject() {
+    val reply = """{"kind":"primary","project":{"presentationRef":"$REF","projectId":"taku.test","projectRevision":1,"artifactKey":"key"},
+      "reply":{"readableText":"So far.","lifecycle":{"phase":"%s"},"card":{"request":{"key":"k","title":"Rain"}}}}"""
+    fun matter(phase: String) = ready(PanelBody.Matter(PanelMatter.parse(matterSnapshot(presentation = reply.format(phase)), "m1")!!))
+    show(matter("streaming"))
+    assertNull(host())
+    assertTrue(shows("So far.") && shows("Reply is arriving…"))
+    content = matter("final")
+    settle()
+    assertNotNull(host())
+  }
+
+  @Test fun continueEditingNeedsAConversationAndContent() {
+    fun enabled() = SemanticsProperties.Disabled !in button("Continue editing").config
+    show(ready(project()))
+    assertTrue(enabled())
+    content = ready(project(), canContinue = false)
+    settle()
+    assertTrue(!enabled())
+    content = ready(PanelBody.Unavailable)
+    settle()
+    assertTrue(!enabled())
+  }
+}
