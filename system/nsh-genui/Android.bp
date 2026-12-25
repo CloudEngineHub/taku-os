@@ -21,7 +21,7 @@ cc_prebuilt_library_shared {
 android_app {
     name: "TakuNshGenUi",
     manifest: "AndroidManifest.xml",
-    srcs: ["src/**/*.kt"],
+    srcs: ["src/**/*.kt", ":taku-genui-contract-sources"],
     asset_dirs: ["assets"],
     static_libs: ["taku-nsh-runtime"],
     jni_libs: ["libtaku_nsh_compiler"],

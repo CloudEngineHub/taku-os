@@ -20,9 +20,21 @@ import android.view.SurfaceControlViewHost
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.InputTransferToken
+import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
+import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
+import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
+import org.agentos.genui.InlineRenderContract.MSG_MOUNT
+import org.agentos.genui.InlineRenderContract.MSG_MOUNT_ERROR
+import org.agentos.genui.InlineRenderContract.MSG_MOUNT_REPLY
+import org.agentos.genui.InlineRenderContract.MSG_PUSH_DATA
+import org.agentos.genui.InlineRenderContract.MSG_RELAYOUT
+import org.agentos.genui.InlineRenderContract.MSG_RELEASE
+import org.agentos.genui.MountIdentity
+import org.agentos.genui.UserActivation
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.math.ceil
@@ -49,20 +61,31 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val mountKey get() = "${project.presentationRef}|${project.artifactKey}|${project.projectId}|${project.projectRevision}|${surface.wire}"
   }
 
+  /**
+   * One attempt to show the project. Everything that is only valid for it lives here, so ending or
+   * replacing the mount also ends its replies' say over this view and the user's touches on it.
+   */
+  private inner class Mount(val identity: MountIdentity) {
+    /** The card's surface is in this view: from here on the user can touch it. */
+    var attached = false
+    /** Where the card's own window takes over a gesture, on Android 15 and later. */
+    var inputToken: InputTransferToken? = null
+    val touches = NshTouchGate(ViewConfiguration.get(context).scaledTouchSlop)
+  }
+
   var listener: Listener? = null
   /** What the shown card may ask Taku to do; null refuses every action. */
   var actions: NshCardActions? = null
 
   private val instanceId = UUID.randomUUID().toString()
   private val mainHandler = Handler(Looper.getMainLooper())
-  private val touches = NshTouchGate()
   private var shown: Shown? = null
   private var surfaceOnTop = false
   private var surfaceReady = false
   private var serviceMessenger: Messenger? = null
   private var bound = false
-  private var lastMountedKey = ""
-  private var childInputTransferToken: InputTransferToken? = null
+  private var mount: Mount? = null
+  private var mountCount = 0L
   private var mountRetries = 0
   private var retryRunnable: Runnable? = null
 
@@ -94,8 +117,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   init {
     addView(surfaceView)
     surfaceView.setOnTouchListener { view, event ->
-      if (event.actionMasked != MotionEvent.ACTION_DOWN || !handGestureToCard()) return@setOnTouchListener false
-      touches.onHandedOver()
+      val card = mount
+      if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null || !handGestureTo(card)) return@setOnTouchListener false
+      card.touches.onHandedOver()
       view.parent?.requestDisallowInterceptTouchEvent(true)
       true
     }
@@ -107,7 +131,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
       override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
-        if (lastMountedKey.isNotEmpty()) sendRelayout(width, height) else maybeMount(force = false)
+        if (mount != null) sendRelayout(width, height) else maybeMount(force = false)
       }
 
       override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -122,15 +146,12 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val previous = shown
     val next = Shown(project, surface, grantsJson.ifBlank { "{}" })
     if (next == previous) return
-    if (previous != null && previous.project.presentationRef != project.presentationRef) endSession()
+    if (previous != null && previous.mountKey != next.mountKey) endSession()
     shown = next
     placeSurface(onTop = surface == NshSurface.PANELS)
     if (previous == null || previous.mountKey != next.mountKey) {
-      // A touch on the card that was here says nothing about the one that replaces it.
-      touches.clear()
-      lastMountedKey = ""
       maybeMount(force = false)
-    } else if (previous.project.paramsJson != project.paramsJson && lastMountedKey.isNotEmpty()) {
+    } else if (previous.project.paramsJson != project.paramsJson) {
       sendData(project.paramsJson)
     }
   }
@@ -146,18 +167,18 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    touches.onTouch(event.actionMasked)
+    mount?.takeIf { it.attached }?.touches?.onTouch(event)
     return super.dispatchTouchEvent(event)
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (lastMountedKey.isEmpty()) maybeMount(force = true)
+    if (mount == null) maybeMount(force = true)
   }
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    if (visibility == View.VISIBLE && isAttachedToWindow && lastMountedKey.isEmpty()) maybeMount(force = true)
+    if (visibility == View.VISIBLE && isAttachedToWindow && mount == null) maybeMount(force = true)
   }
 
   override fun onDetachedFromWindow() {
@@ -167,69 +188,67 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     super.onDetachedFromWindow()
   }
 
+  /** Only the current mount may change this view; what any other one still sends is let go. */
   private fun onReply(what: Int, data: Bundle) {
-    val current = shown?.project
-    val replyInstance = data.getString("instanceId").orEmpty()
-    val replyRef = data.getString("presentationRef").orEmpty()
-    val stale = current == null || !surfaceReady ||
-      (replyInstance.isNotEmpty() && replyInstance != instanceId) ||
-      (replyRef.isNotEmpty() && replyRef != current.presentationRef)
-    if (what == MSG_HOST_ACTION) {
-      val requestId = data.getString("actionRequestId").orEmpty()
-      if (requestId.isEmpty()) return
-      if (stale) replyToAction(requestId, NshActionReply.refused("CARD_REPLACED", "The card is no longer shown"))
-      else runCardAction(requestId, data.getString("actionId").orEmpty(), data.getString("valuesJson").orEmpty().ifBlank { "{}" })
-      return
-    }
-    if (stale || current == null) {
+    val current = mount?.takeIf { it.identity == MountIdentity.from(data) }
+    if (current == null) {
       data.surfacePackage()?.release()
+      if (what == MSG_HOST_ACTION) replyToAction(data.actionRequestId, NshActionReply.refused("CARD_REPLACED", "The card is no longer shown"))
       return
     }
-    val ref = current.presentationRef
+    val ref = current.identity.presentationRef
     when (what) {
+      MSG_HOST_ACTION -> runCardAction(current, data)
       MSG_CONTENT_SIZE -> {
         val heightPx = data.getInt("heightPx", 0)
         if (heightPx > 0) listener?.onContentHeight(ref, ceil(heightPx / resources.displayMetrics.density.coerceAtLeast(1f)).toInt())
       }
       MSG_MOUNT_ERROR ->
         listener?.onFailed(ref, data.getString("code", "RUNTIME_ERROR"), data.getString("message", "NSH runtime error"))
-      MSG_MOUNT_REPLY -> onMountReply(ref, data)
+      MSG_MOUNT_REPLY -> onMountReply(current, data)
     }
   }
 
-  private fun onMountReply(ref: String, data: Bundle) {
+  private fun onMountReply(current: Mount, data: Bundle) {
+    val ref = current.identity.presentationRef
     if (!data.getBoolean("ok", false)) {
-      lastMountedKey = ""
+      mount = null
       listener?.onFailed(ref, data.getString("code", "MOUNT_FAILED"), data.getString("message", "Unable to mount NSH view"))
       return
     }
     val pkg = data.surfacePackage()
     if (pkg == null) {
-      lastMountedKey = ""
+      mount = null
       scheduleMountRetry(delayMs = 150L)
       listener?.onFailed(ref, "NO_SURFACE_PACKAGE", null)
       return
     }
     mountRetries = 0
-    if (Build.VERSION.SDK_INT >= 35) childInputTransferToken = pkg.inputTransferToken
+    if (Build.VERSION.SDK_INT >= 35) current.inputToken = pkg.inputTransferToken
     surfaceView.setChildSurfacePackage(pkg)
-    listener?.onMounted(ref, data.getString("mountId").orEmpty())
+    current.attached = true
+    listener?.onMounted(ref, current.identity.key)
   }
+
+  private val Bundle.actionRequestId get() = getString("actionRequestId").orEmpty()
 
   private fun Bundle.surfacePackage(): SurfaceControlViewHost.SurfacePackage? =
     getParcelable("surfacePackage", SurfaceControlViewHost.SurfacePackage::class.java)
 
   /**
    * Runs an action the card's script asked for. The script is the card author's code and can ask at
-   * any moment, so only a touch the user just made on this card lets one through.
+   * any moment, so only the user having just activated this card lets one through.
    */
-  private fun runCardAction(requestId: String, actionId: String, valuesJson: String) {
+  private fun runCardAction(card: Mount, data: Bundle) {
+    val requestId = data.actionRequestId
+    val actionId = data.getString("actionId").orEmpty()
+    val valuesJson = data.getString("valuesJson").orEmpty().ifBlank { "{}" }
     val handler = actions
     if (handler == null || actionId.isEmpty()) {
-      replyToAction(requestId, NshActionReply.refused("ACTION_UNSUPPORTED", "No host action handler for ${shown?.project?.presentationRef}"))
+      replyToAction(requestId, NshActionReply.refused("ACTION_UNSUPPORTED", "No host action handler for ${card.identity.presentationRef}"))
       return
     }
-    if (!touches.takeTouch()) {
+    if (!card.attached || !card.touches.admit(UserActivation.from(data))) {
       replyToAction(requestId, NshActionReply.refused("USER_GESTURE_REQUIRED", "A card action needs the user's touch on the card"))
       return
     }
@@ -249,10 +268,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   /** Gives the gesture that just started to the card's own window; false keeps it in this one. */
-  private fun handGestureToCard(): Boolean {
+  private fun handGestureTo(card: Mount): Boolean {
     if (Build.VERSION.SDK_INT < 35) return false
     val hostToken = surfaceView.rootSurfaceControl?.inputTransferToken ?: return false
-    val childToken = childInputTransferToken ?: return false
+    val childToken = card.inputToken ?: return false
     return runCatching {
       context.getSystemService(WindowManager::class.java)?.transferTouchGesture(hostToken, childToken) == true
     }.getOrDefault(false)
@@ -289,8 +308,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   private fun onConnectionLost(retryDelayMs: Long) {
     unbind()
-    lastMountedKey = ""
-    childInputTransferToken = null
+    mount = null
     scheduleMountRetry(retryDelayMs)
   }
 
@@ -328,12 +346,12 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       scheduleMountRetry(delayMs = 60L)
       return
     }
-    if (!force && target.mountKey == lastMountedKey) return
+    if (!force && mount != null) return
     cancelMountRetry()
-    lastMountedKey = target.mountKey
+    val identity = MountIdentity(target.project.presentationRef, instanceId, ++mountCount)
+    mount = Mount(identity)
     val sent = send(MSG_MOUNT) {
-      putString("presentationRef", target.project.presentationRef)
-      putString("instanceId", instanceId)
+      identity.writeTo(this)
       putString("artifactKey", target.project.artifactKey)
       if (hostToken != null) putBinder("hostToken", hostToken)
       if (hostInputTransferToken != null) putParcelable("hostInputTransferToken", hostInputTransferToken)
@@ -362,10 +380,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** Tells the render host to drop this view's session; the service and the project stay. */
   private fun endSession() {
     cancelMountRetry()
-    touches.clear()
-    childInputTransferToken = null
-    lastMountedKey = ""
     sendToSession(MSG_RELEASE) {}
+    mount = null
   }
 
   private fun dropSurfacePackage() {
@@ -373,10 +389,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   private fun sendToSession(what: Int, fill: Bundle.() -> Unit) {
-    val ref = shown?.project?.presentationRef ?: return
+    val identity = mount?.identity ?: return
     send(what) {
-      putString("presentationRef", ref)
-      putString("instanceId", instanceId)
+      identity.writeTo(this)
       fill()
     }
   }
@@ -397,14 +412,5 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     const val TAG = "NshGenUiHostView"
     const val HOST_PACKAGE = "org.agentos.nshgenui"
     const val MAX_MOUNT_RETRIES = 15
-    const val MSG_MOUNT = 1
-    const val MSG_MOUNT_REPLY = 2
-    const val MSG_RELAYOUT = 3
-    const val MSG_PUSH_DATA = 4
-    const val MSG_RELEASE = 5
-    const val MSG_CONTENT_SIZE = 6
-    const val MSG_HOST_ACTION = 7
-    const val MSG_HOST_ACTION_REPLY = 8
-    const val MSG_MOUNT_ERROR = 9
   }
 }

@@ -46,7 +46,8 @@ cp -R "$module/assets/builtin-templates" "$work/assets/builtin-templates"
 "$KOTLINC" -jvm-target 17 -no-stdlib -no-reflect \
   -classpath "$ANDROID_JAR:$work/aar/classes.jar:$KOTLIN_LIB/kotlin-stdlib.jar" \
   -d "$work/classes" \
-  "$module"/src/org/agentos/nshgenui/*.kt
+  "$module"/src/org/agentos/nshgenui/*.kt "$module"/src/org/agentos/nshgenui/activation/*.kt \
+  system/agent-app/contract/genui/org/agentos/genui/*.kt
 
 "$JDK/bin/jar" --create --file "$work/app-classes.jar" -C "$work/classes" .
 

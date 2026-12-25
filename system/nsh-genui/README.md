@@ -11,6 +11,8 @@
 | `src/org/agentos/nshgenui/CompilerProvider.kt` | Isolated killable `:compiler` worker process with strict file/byte/output/timeout quotas and atomic artifact commits |
 | `src/org/agentos/nshgenui/RenderHostSession.kt` | `NshView` lifecycle wrapper enforcing `setGrantedCapabilities`, `setLimits`, per-target `setStorageDirectory`, `setParams`, TakuOS theme overrides, `taku.*` host channels, and real first-frame reporting |
 | `src/org/agentos/nshgenui/InlineRenderService.kt` | Cross-process inline embedding via `SurfaceControlViewHost` + `SurfacePackage` |
+| `src/org/agentos/nshgenui/activation/` | Root of an inline card's window: recognises completed taps, accessibility clicks and confirm keys, and gives each out once as the proof a `taku.action` request carries. Tested by `modules/taku-shared` of the agent app |
+| `../agent-app/contract/genui/` | Messages, mount identity and activation proof shared with the host view (`NshGenUiHostView`); both sides must come from the same revision |
 | `src/org/agentos/nshgenui/RenderActivity.kt` | Dedicated screen presentation and fallback entry for inline surfaces |
 | `src/org/agentos/nshgenui/RenderHostProvider.kt` | Authenticated host control & inspection provider (`content://org.agentos.nshgenui.host`) |
 

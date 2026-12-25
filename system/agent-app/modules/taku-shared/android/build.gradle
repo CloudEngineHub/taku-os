@@ -14,6 +14,12 @@ android {
   defaultConfig {
     minSdk rootProject.ext.minSdkVersion
   }
+  sourceSets {
+    // What the host view and the render service (system/nsh-genui) say to each other.
+    main.java.srcDirs += "${projectDir}/../../../contract/genui"
+    // The render service has no Gradle build; its part of the touch check is tested with the host's.
+    test.java.srcDirs += "${projectDir}/../../../../nsh-genui/src/org/agentos/nshgenui/activation"
+  }
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17

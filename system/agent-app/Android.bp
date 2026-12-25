@@ -13,3 +13,9 @@ android_app_import {
     ],
     system_ext_specific: true,
 }
+
+// The messages between the app's NSH host view and TakuNshGenUi; the app compiles them with Gradle.
+filegroup {
+    name: "taku-genui-contract-sources",
+    srcs: ["contract/genui/**/*.kt"],
+}

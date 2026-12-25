@@ -1,0 +1,121 @@
+package org.agentos.nshgenui.activation
+
+import android.content.Context
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
+import org.agentos.genui.TapRecognizer
+import org.agentos.genui.UserActivation
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The root of a card's own window. Only this window sees a whole gesture: the app around it hands
+ * the touch over as soon as the finger is down. The root therefore decides here whether the user
+ * activated the card, and [takeActivation] gives that out once.
+ */
+internal class UserActivationRoot(context: Context) : FrameLayout(context) {
+    private val taps = TapRecognizer(ViewConfiguration.get(context).scaledTouchSlop)
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    private val latest = AtomicReference<UserActivation?>(null)
+    private var activations = 0L
+    private var confirmKeyDown = KeyEvent.KEYCODE_UNKNOWN
+    private val watchBeforeDraw = ViewTreeObserver.OnPreDrawListener {
+        if (accessibility?.isEnabled == true) watchAccessibilityClicks(this)
+        true
+    }
+
+    /** The user's last activation if a script may still act on it; it is used up either way. */
+    fun takeActivation(): UserActivation? = latest.getAndSet(null)?.takeIf { it.isRecent(SystemClock.uptimeMillis()) }
+
+    // Recorded before the card gets the event, because its script may act while handling it.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (taps.onTouch(event)) recordActivation()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (completesConfirm(event)) recordActivation()
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(watchBeforeDraw)
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(watchBeforeDraw)
+        latest.set(null)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onRequestSendAccessibilityEvent(child: View, event: AccessibilityEvent): Boolean {
+        // A view announces that its semantics changed, which may come without a new frame.
+        watchAccessibilityClicks(child)
+        return super.onRequestSendAccessibilityEvent(child, event)
+    }
+
+    private fun recordActivation() {
+        latest.set(UserActivation(++activations, SystemClock.uptimeMillis()))
+    }
+
+    private fun completesConfirm(event: KeyEvent): Boolean {
+        if (event.keyCode !in CONFIRM_KEYS) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.repeatCount == 0) confirmKeyDown = event.keyCode
+            return false
+        }
+        val completed = event.action == KeyEvent.ACTION_UP && !event.isCanceled && confirmKeyDown == event.keyCode
+        confirmKeyDown = KeyEvent.KEYCODE_UNKNOWN
+        return completed
+    }
+
+    /**
+     * An accessibility service clicks a view directly, without a touch or an event its parents see,
+     * so each view that can be clicked reports it through its delegate. NSH replaces the delegates
+     * when a card changes; a view it has just replaced one on is watched again before the next frame.
+     */
+    private fun watchAccessibilityClicks(view: View) {
+        val delegate = view.accessibilityDelegate
+        if (delegate !is ClickWatcher && (delegate != null || view.isClickable)) {
+            view.accessibilityDelegate = ClickWatcher(delegate ?: AccessibilityDelegate(), ::recordActivation)
+        }
+        if (view is ViewGroup) for (index in 0 until view.childCount) watchAccessibilityClicks(view.getChildAt(index))
+    }
+
+    /** Behaves as [target] and reports the clicks accessibility services perform. */
+    private class ClickWatcher(private val target: AccessibilityDelegate, private val onClick: () -> Unit) : AccessibilityDelegate() {
+        override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+            if (action == AccessibilityNodeInfo.ACTION_CLICK) onClick()
+            return target.performAccessibilityAction(host, action, args)
+        }
+
+        override fun sendAccessibilityEvent(host: View, eventType: Int) = target.sendAccessibilityEvent(host, eventType)
+        override fun sendAccessibilityEventUnchecked(host: View, event: AccessibilityEvent) = target.sendAccessibilityEventUnchecked(host, event)
+        override fun dispatchPopulateAccessibilityEvent(host: View, event: AccessibilityEvent) = target.dispatchPopulateAccessibilityEvent(host, event)
+        override fun onPopulateAccessibilityEvent(host: View, event: AccessibilityEvent) = target.onPopulateAccessibilityEvent(host, event)
+        override fun onInitializeAccessibilityEvent(host: View, event: AccessibilityEvent) = target.onInitializeAccessibilityEvent(host, event)
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) = target.onInitializeAccessibilityNodeInfo(host, info)
+        override fun addExtraDataToAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo, extraDataKey: String, arguments: Bundle?) =
+            target.addExtraDataToAccessibilityNodeInfo(host, info, extraDataKey, arguments)
+        override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent) =
+            target.onRequestSendAccessibilityEvent(host, child, event)
+        override fun getAccessibilityNodeProvider(host: View) = target.getAccessibilityNodeProvider(host)
+    }
+
+    private companion object {
+        /** The keys `View` treats as a click on the focused view. */
+        val CONFIRM_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE,
+        )
+    }
+}

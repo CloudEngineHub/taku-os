@@ -34,9 +34,9 @@ internal class RenderHostSession(
     val projectId: String,
     val projectRevision: Long,
     val surface: String,
+    val mountId: String = "mnt-${System.nanoTime()}",
     private val onActionRequest: ((JSONObject, NshHostReply) -> Unit)? = null,
 ) {
-    val mountId: String = "mnt-${System.nanoTime()}"
     val view: NshView = NshView(context)
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)

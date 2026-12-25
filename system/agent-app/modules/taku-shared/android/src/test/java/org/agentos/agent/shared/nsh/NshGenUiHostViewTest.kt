@@ -11,8 +11,12 @@ import android.os.Message
 import android.os.Messenger
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.SurfaceControlViewHost.SurfacePackage
 import android.view.SurfaceView
 import android.widget.FrameLayout
+import org.agentos.genui.InlineRenderContract
+import org.agentos.genui.MountIdentity
+import org.agentos.genui.UserActivation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,18 +30,27 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowSurfaceView
 import java.time.Duration
 
 /** Robolectric windows have no input channel, so the surface has no token of its own to embed with. */
 @Implements(SurfaceView::class)
 class TokenSurfaceView : ShadowSurfaceView() {
+  var child: SurfacePackage? = null
   @Implementation fun getHostToken(): IBinder = Binder()
+  @Implementation fun setChildSurfacePackage(child: SurfacePackage) { this.child = child }
+}
+
+@Implements(SurfacePackage::class)
+class RecordedSurfacePackage {
+  var released = false
+  @Implementation fun release() { released = true }
 }
 
 /** The host view against a stand-in render service that records what it is sent. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [TokenSurfaceView::class])
+@Config(sdk = [34], manifest = Config.NONE, shadows = [TokenSurfaceView::class, RecordedSurfacePackage::class])
 class NshGenUiHostViewTest {
   private class Sent(val what: Int, val data: Bundle, val replyTo: Messenger?)
 
@@ -66,6 +79,18 @@ class NshGenUiHostViewTest {
     callbacks.forEach { it.surfaceCreated(surface.holder) }
     callbacks.forEach { it.surfaceChanged(surface.holder, 0, surface.width, surface.height) }
     settle()
+    attach()
+    events.clear()
+  }
+
+  private fun surfacePackage() = Shadow.newInstanceOf(SurfacePackage::class.java)
+  private val SurfacePackage.released get() = Shadow.extract<RecordedSurfacePackage>(this).released
+  private val shownSurface get() = Shadow.extract<TokenSurfaceView>(host.getChildAt(0)).child
+
+  /** The render service has mounted what the host asked for last. */
+  private fun attach(surface: SurfacePackage = surfacePackage(), mount: Sent = mounts.last()) = reply(MOUNT_REPLY, mount) {
+    putBoolean("ok", true)
+    putParcelable("surfacePackage", surface)
   }
 
   private fun listen() {
@@ -79,24 +104,29 @@ class NshGenUiHostViewTest {
 
   private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
-  /** The render service speaking to the mounted host. */
-  private fun reply(what: Int, ref: String = "feed:a", fill: Bundle.() -> Unit = {}) {
-    mounts.first().replyTo!!.send(Message.obtain(null, what).apply {
+  /** The render service answering for [mount]. */
+  private fun reply(what: Int, mount: Sent = mounts.last(), fill: Bundle.() -> Unit = {}) {
+    mount.replyTo!!.send(Message.obtain(null, what).apply {
       data = Bundle().apply {
-        putString("presentationRef", ref)
-        putString("instanceId", mounts.first().data.getString("instanceId"))
+        MountIdentity.from(mount.data)!!.writeTo(this)
         fill()
       }
     })
     settle()
   }
 
-  private fun scriptActs(ref: String = "feed:a"): Bundle {
+  private fun scriptActs(mount: Sent = mounts.last(), activation: UserActivation? = null): Bundle {
     val before = sent.size
-    reply(HOST_ACTION, ref) { putString("actionRequestId", "r"); putString("actionId", "open") }
+    reply(HOST_ACTION, mount) { putString("actionRequestId", "r"); putString("actionId", "open"); activation?.writeTo(this) }
     val deadline = System.currentTimeMillis() + 5_000
     while (sent.drop(before).none { it.what == HOST_ACTION_REPLY } && System.currentTimeMillis() < deadline) { Thread.sleep(5); settle() }
     return sent.drop(before).single { it.what == HOST_ACTION_REPLY }.data
+  }
+
+  private fun activation(number: Long = 1) = UserActivation(number, SystemClock.uptimeMillis())
+  private fun showNext() {
+    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-2"), NshSurface.FEED)
+    settle()
   }
 
   private fun touch(vararg actions: Int) {
@@ -127,18 +157,94 @@ class NshGenUiHostViewTest {
     assertEquals(listOf("open"), ran)
   }
 
-  @Test fun aTouchTheListTookToScrollAdmitsNothing() {
-    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)
+  @Test fun aFingerDownOrATouchTheListTookToScrollAdmitsNothing() {
+    touch(MotionEvent.ACTION_DOWN)
     assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+    touch(MotionEvent.ACTION_CANCEL)
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+  }
+
+  @Test fun theCardWindowsProofAdmitsOneAction() {
+    val proof = activation()
+    assertTrue(scriptActs(activation = proof).getBoolean("ok"))
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs(activation = proof).getString("code"))
+    assertEquals(listOf("open"), ran)
+  }
+
+  @Test fun nothingIsAdmittedBeforeTheCardIsMounted() {
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    settle()
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs(activation = activation()).getString("code"))
+    attach()
+    assertEquals("the tap came before the card", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+    assertTrue(ran.isEmpty())
+  }
+
+  @Test fun mountingTheSameCardAgainOrLosingTheServiceForgetsTheTap() {
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    val before = mounts.last()
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    settle()
+    attach()
+    assertEquals("CARD_REPLACED", scriptActs(before, activation()).getString("code"))
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    val connection = shadowOf(activity.application).boundServiceConnections.single()
+    connection.onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
+    settle()
+    settle()
+    settle()
+    attach()
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+    assertTrue(ran.isEmpty())
   }
 
   @Test fun aTouchDoesNotCarryOverToTheNextCard() {
     touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
-    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-2"), NshSurface.FEED)
-    settle()
-    assertEquals("CARD_REPLACED", scriptActs("feed:a").getString("code"))
-    assertEquals("USER_GESTURE_REQUIRED", scriptActs("feed:b").getString("code"))
+    val first = mounts.last()
+    showNext()
+    attach()
+    assertEquals("CARD_REPLACED", scriptActs(first, activation()).getString("code"))
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
     assertTrue(ran.isEmpty())
+  }
+
+  @Test fun whatAnEarlierMountStillSendsDoesNotReachTheNextCard() {
+    val first = mounts.last()
+    showNext()
+    val shown = surfacePackage()
+    attach(shown)
+    val late = surfacePackage()
+    attach(late, first)
+    reply(MOUNT_REPLY, first) { putBoolean("ok", false); putString("code", "ARTIFACT_NOT_FOUND") }
+    reply(MOUNT_ERROR, first) { putString("code", "RUNTIME_ERROR") }
+    reply(CONTENT_SIZE, first) { putInt("heightPx", 240) }
+    assertEquals(listOf("mounted feed:b"), events)
+    assertTrue(late.released)
+    assertFalse(shown.released)
+    assertEquals(shown, shownSurface)
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertTrue("the next card stays mounted", scriptActs().getBoolean("ok"))
+  }
+
+  @Test fun anEarlierMountOfTheSameCardIsToldApartToo() {
+    val first = mounts.last()
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    settle()
+    val late = surfacePackage()
+    attach(late, first)
+    reply(MOUNT_REPLY, first) { putBoolean("ok", false); putString("code", "MOUNT_FAILED") }
+    assertTrue(late.released)
+    assertTrue(events.isEmpty())
+  }
+
+  @Test fun aReplyThatDoesNotNameItsMountIsDropped() {
+    for (missing in listOf("presentationRef", "instanceId", "mountId")) {
+      reply(MOUNT_REPLY) { remove(missing); putBoolean("ok", false); putString("code", "MOUNT_FAILED") }
+    }
+    assertTrue(events.isEmpty())
   }
 
   @Test fun aSurfaceWithoutActionsSaysSo() {
@@ -194,12 +300,13 @@ class NshGenUiHostViewTest {
   }
 
   private companion object {
-    const val MOUNT = 1
-    const val PUSH_DATA = 4
-    const val RELEASE = 5
-    const val CONTENT_SIZE = 6
-    const val HOST_ACTION = 7
-    const val HOST_ACTION_REPLY = 8
-    const val MOUNT_ERROR = 9
+    const val MOUNT = InlineRenderContract.MSG_MOUNT
+    const val MOUNT_REPLY = InlineRenderContract.MSG_MOUNT_REPLY
+    const val PUSH_DATA = InlineRenderContract.MSG_PUSH_DATA
+    const val RELEASE = InlineRenderContract.MSG_RELEASE
+    const val CONTENT_SIZE = InlineRenderContract.MSG_CONTENT_SIZE
+    const val HOST_ACTION = InlineRenderContract.MSG_HOST_ACTION
+    const val HOST_ACTION_REPLY = InlineRenderContract.MSG_HOST_ACTION_REPLY
+    const val MOUNT_ERROR = InlineRenderContract.MSG_MOUNT_ERROR
   }
 }

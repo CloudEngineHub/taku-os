@@ -122,8 +122,10 @@ these card-body rules do not add network-image rendering to native pin pills.
   body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.
 * The card's `summary` stands in until the project is mounted, and replaces it when the project cannot be shown.
 * `host.call("taku.action", {actionId, values?})` runs one of the card's declared actions through `feed/action` of the
-  Home provider, which records it as the user's. The host runs it only within 5 seconds of a touch on the card, one
-  action per touch; any other call answers `USER_GESTURE_REQUIRED`.
+  Home provider, which records it as the user's. The host runs it only within 5 seconds of the user activating the
+  mounted card, one action per activation: a completed tap (a swipe, a second finger or a cancelled gesture is none), an
+  accessibility click or a confirm key. Mounting again forgets earlier activations. Any other call is rejected with the
+  message `USER_GESTURE_REQUIRED`; every refusal's message is its code alone.
 * A stored card of the retired `taku-feed-1` format shows its `summary` until it expires. `feed/publish` refuses that
   format with `LEGACY_FORMAT_RETIRED`, for every publisher.
 

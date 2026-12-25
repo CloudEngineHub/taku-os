@@ -1,0 +1,76 @@
+package org.agentos.genui
+
+import android.os.Bundle
+
+/**
+ * The messages between a view that shows an NSH project (`NshGenUiHostView`) and the service that
+ * renders it in its own window (`InlineRenderService`). Both compile this file.
+ *
+ * Every message names its mount, except [MSG_HOST_ACTION_REPLY], which answers one action request.
+ */
+object InlineRenderContract {
+  const val MSG_MOUNT = 1
+  const val MSG_MOUNT_REPLY = 2
+  const val MSG_RELAYOUT = 3
+  const val MSG_PUSH_DATA = 4
+  const val MSG_RELEASE = 5
+  const val MSG_CONTENT_SIZE = 6
+  const val MSG_HOST_ACTION = 7
+  const val MSG_HOST_ACTION_REPLY = 8
+  const val MSG_MOUNT_ERROR = 9
+}
+
+/**
+ * One mount of a project. A view is reused for other projects and mounts the same one again, so
+ * neither the project nor the view ([instanceId]) tells a late reply from a current one; [mountId]
+ * does, because the view never uses a number twice.
+ */
+data class MountIdentity(val presentationRef: String, val instanceId: String, val mountId: Long) {
+  /** This mount as one string, for scripts and inspection. */
+  val key: String get() = "$instanceId-$mountId"
+
+  fun writeTo(data: Bundle) {
+    data.putString(PRESENTATION_REF, presentationRef)
+    data.putString(INSTANCE_ID, instanceId)
+    data.putLong(MOUNT_ID, mountId)
+  }
+
+  companion object {
+    private const val PRESENTATION_REF = "presentationRef"
+    private const val INSTANCE_ID = "instanceId"
+    private const val MOUNT_ID = "mountId"
+
+    /** Null unless [data] names its mount completely. */
+    fun from(data: Bundle): MountIdentity? {
+      val ref = data.getString(PRESENTATION_REF).orEmpty().trim()
+      val instance = data.getString(INSTANCE_ID).orEmpty().trim()
+      val mount = data.getLong(MOUNT_ID, 0L)
+      return if (ref.isEmpty() || instance.isEmpty() || mount <= 0L) null else MountIdentity(ref, instance, mount)
+    }
+  }
+}
+
+/**
+ * Proof that the user activated something in a card's window: a completed tap, an accessibility
+ * click or a confirm key. The render service attaches it to the one action request it admits.
+ * [number] grows within a mount, so the view can refuse one it has already accepted; [at] is
+ * `SystemClock.uptimeMillis`, which all processes share.
+ */
+data class UserActivation(val number: Long, val at: Long) {
+  fun isRecent(now: Long) = now - at in 0..WINDOW_MS
+
+  fun writeTo(data: Bundle) {
+    data.putLong(NUMBER, number)
+    data.putLong(AT, at)
+  }
+
+  companion object {
+    /** How long after the user's touch a script may still act on it. */
+    const val WINDOW_MS = 5_000L
+    private const val NUMBER = "userActivation"
+    private const val AT = "userActivationAt"
+
+    fun from(data: Bundle): UserActivation? =
+      data.getLong(NUMBER, 0L).takeIf { it > 0L }?.let { UserActivation(it, data.getLong(AT, 0L)) }
+  }
+}

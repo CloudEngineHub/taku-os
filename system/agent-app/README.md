@@ -522,6 +522,7 @@ Agents can inspect the same native primary snapshot through the standard Android
 - `src/chat/`: Figma tokens, icons and copy for the chat (2-1) and the Taku Home page (2-5: the Panels directory, chat history, settings and tools), mounted by the chat's Home button. The chat passes the threads and actions through `TakuHomeProps`.
 - `src/panels/`: the Panel wire client and product surfaces. `client.ts` calls `panels` and `cardView` on the Assistant gateway and checks the `taku.panels/1` contract; `PanelCatalogView.tsx` is the Home list; `matterDemand.ts` is the one ref-counted owner of the chat's native matter leases; `cardViewSync.ts` writes shared inputs back with revision-conflict rebasing; `host.ts` reads Taku Home's directory invalidation. Desktop Panel pages are Kotlin/Compose in modules/taku-home.
 - `modules/taku-shared/`: Android code that `taku-agent` and `taku-home` both use: the NSH host view, the touch check for card actions, matter events and the way back to a panel's conversation. It has no Expo or React Native dependency.
+- `contract/`: sources the app shares with system components: `genui/` is the protocol between the NSH host view and the render service (`system/nsh-genui`), `localapp/` the app receipt rule.
 - `modules/taku-agent/`: local Expo module for Android IPC, navigation intents, the window backdrop and `EdgeBlurView`.
 - `plugins/`: repeatable Android manifest, theme, branding and build configuration.
 
