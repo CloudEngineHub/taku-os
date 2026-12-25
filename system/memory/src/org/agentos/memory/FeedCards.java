@@ -11,7 +11,7 @@ import java.time.*;
 import java.util.*;
 
 /**
- * Proactive reminders as Taku Home feed cards: `taku.feed-card/1` with a `taku-feed-1` json-render body, published through
+ * Proactive reminders as Taku Home feed cards: `taku.feed-card/1` with a built-in `taku-nsh-1` project as body, published through
  * `content://org.agentos.agent.home-feed` (system/agent-app/modules/taku-home/CONTRACT.md). Cards are built from what the
  * reminder already says; nothing is rewritten by another model. Ids are unique per reminder because a card the user removed
  * stays removed under its id.
@@ -31,38 +31,24 @@ final class FeedCards {
   * inside the 0.1 between kinds.
   */
  static double rank(double kind,long now){return kind+now*1e-14;}
- /** Components and props this class emits; StoreTests checks every card against it. */
- static final Set<String> TYPES=Set.of("Column","Row","AppHeader","Inset","Text","Tags","Pager","Dots","Button");
+ /** The built-in NSH projects (system/nsh-genui/assets/builtin-templates) that draw memory's cards. Each kind of card names its own. */
+ enum Template{
+  EVENING("taku.memory.evening","taku-memory-evening-v1"),MESSAGE("taku.memory.message","taku-memory-message-v1");
+  final String projectId,artifactKey;
+  Template(String projectId,String artifactKey){this.projectId=projectId;this.artifactKey=artifactKey;}
+ }
 
  static boolean available(Context c){try{return c.getPackageManager().resolveContentProvider(AUTHORITY,0)!=null;}catch(RuntimeException e){return false;}}
 
- /** Bedtime brief: what tomorrow needs, three items a page (a feed card shows one line per checklist row, too short for these sentences). */
+ /** Bedtime brief: what tomorrow needs, three items a page. */
  static JSONObject evening(Context c,String id,String title,List<String> items,long now)throws Exception{
   List<String> shown=briefItems(items);
   String heading=c.getString(R.string.nudge_evening_title);
-  JSONObject header=new JSONObject().put("icon",ICON).put("title",heading);
-  if(title!=null&&!title.isBlank())header.put("trailing",cut(title,16));else header.put("count",""+shown.size());
-  int pages=(shown.size()+2)/3;
-  JSONObject el=new JSONObject().put("header",node("AppHeader",header))
-   .put("buttons",node("Row",new JSONObject().put("gap",8),"hide","plan"))
-   .put("hide",button(c.getString(R.string.feed_hide),"secondary",false,"hide"))
-   .put("plan",button(c.getString(R.string.feed_plan),"primary",true,"plan"));
-  String[] pageIds=new String[pages];
-  for(int p=0;p<pages;p++){
-   List<String> rows=new ArrayList<>();
-   for(int i=p*3;i<Math.min(shown.size(),p*3+3);i++){el.put("item"+i,node("Text",new JSONObject().put("text",cut(shown.get(i),90)).put("variant","body-md").put("tone","primary").put("lines",2)));rows.add("item"+i);}
-   pageIds[p]="page"+p;el.put(pageIds[p],node("Column",new JSONObject().put("gap",10),rows.toArray(new String[0])));
-  }
-  List<String> kids=new ArrayList<>(List.of("header"));JSONObject state=new JSONObject();
-  if(pages==1)kids.add("page0");
-  else{el.put("pager",node("Pager",new JSONObject().put("index",new JSONObject().put("$bindState","/ui/page")),pageIds))
-    .put("dots",node("Dots",new JSONObject().put("count",pages).put("index",new JSONObject().put("$state","/ui/page"))));
-   kids.add("pager");kids.add("dots");state.put("ui",new JSONObject().put("page",0));}
-  kids.add("buttons");el.put("card",node("Column",new JSONObject().put("gap",12),kids.toArray(new String[0])));
+  JSONObject state=new JSONObject();if(shown.size()>3)state.put("ui",new JSONObject().put("page",0));
   JSONObject actions=eveningActions(c,shown);
   String summary=briefSummary(c,title,shown);
-  JSONObject extra=new JSONObject().put("heading",heading).put("title",title==null?"":title.trim()).put("items",new JSONArray(shown));
-  return card(c,id,rank(RANK_BRIEF,now),now,expiresTomorrow(now),summary,new JSONObject().put("label",cut(heading,24)).put("detail",cut(shown.get(0),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","moon")),el,state,actions,extra);
+  JSONObject content=new JSONObject().put("heading",heading).put("title",title==null?"":title.trim()).put("items",new JSONArray(shown));
+  return card(c,Template.EVENING,id,rank(RANK_BRIEF,now),now,expiresTomorrow(now),summary,new JSONObject().put("label",cut(heading,24)).put("detail",cut(shown.get(0),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","moon")),state,actions,content);
  }
 
  /** A new message touched something remembered: the message, what Taku remembers about it, and a reply or hand-off. */
@@ -77,24 +63,9 @@ final class FeedCards {
  static JSONObject message(Context c,String id,String sender,String message,String say,MessageKind kind,String pkg,long now)throws Exception{
   String who=who(c,sender);
   JSONObject actions=messageActions(c,who,message,say,kind,pkg);
-  boolean open=actions.has("open");String primary=actions.getJSONObject("go").getString("label");
-  JSONObject el=new JSONObject()
-   .put("header",node("AppHeader",new JSONObject().put("icon",ICON).put("title",c.getString(R.string.app_name)).put("trailing",cut(c.getString(R.string.nudge_message_title,who),16))))
-   .put("quote",node("Inset",new JSONObject(),"quoted"))
-   .put("quoted",node("Column",new JSONObject().put("gap",4).put("padding",12),"from","incoming"))
-   .put("from",node("Text",new JSONObject().put("text",cut(c.getString(R.string.feed_from,who),24)).put("variant","body-sm-medium").put("tone","tertiary")))
-   .put("incoming",node("Text",new JSONObject().put("text",cut(message==null?"":message.trim(),200)).put("tone","secondary").put("lines",4).put("variant","body-md")))
-   .put("say",node("Text",new JSONObject().put("text",cut(say.trim(),160)).put("variant","body-lg-medium").put("tone","primary")))
-   .put("buttons",node("Row",new JSONObject().put("gap",8),open?"open":"hide","go"))
-   .put("go",button(primary,"primary",true,"go"));
-  List<String> kids=new ArrayList<>(List.of("header","quote","say"));
-  if(kind==MessageKind.CONFLICT){el.put("tags",node("Tags",new JSONObject().put("items",new JSONArray().put(cut(c.getString(R.string.feed_conflict),24)))));kids.add("tags");}
-  kids.add("buttons");el.put("card",node("Column",new JSONObject().put("gap",12),kids.toArray(new String[0])));
-  if(open)el.put("open",button(c.getString(R.string.feed_open),"secondary",false,"open"));
-  else el.put("hide",button(c.getString(R.string.feed_hide),"secondary",false,"hide"));
-  JSONObject extra=new JSONObject().put("sender",who).put("message",message==null?"":message.trim()).put("say",say.trim()).put("kind",kind.name());
-  return card(c,id,rank(kind==MessageKind.CONFLICT?RANK_CLASH:RANK_MESSAGE,now),now,now+24L*3600000L,say.trim(),new JSONObject().put("label",cut(who,24)).put("detail",cut(say.trim(),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","chat")),
-   el,new JSONObject(),actions,extra);
+  JSONObject content=new JSONObject().put("sender",who).put("message",message==null?"":message.trim()).put("say",say.trim()).put("kind",kind.name());
+  return card(c,Template.MESSAGE,id,rank(kind==MessageKind.CONFLICT?RANK_CLASH:RANK_MESSAGE,now),now,now+24L*3600000L,say.trim(),new JSONObject().put("label",cut(who,24)).put("detail",cut(say.trim(),32)).put("icon",new JSONObject().put("kind","pixel").put("glyph","chat")),
+   new JSONObject(),actions,content);
  }
 
  static List<String> briefItems(List<String> items){
@@ -166,41 +137,20 @@ final class FeedCards {
   return tomorrow.atTime(23,59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
  }
 
- static JSONObject card(Context c,String id,double rank,long now,long expires,String summary,JSONObject pin,JSONObject elements,JSONObject state,JSONObject actions)throws Exception{
-  return card(c,id,rank,now,expires,summary,pin,elements,state,actions,null);
- }
- static JSONObject card(Context c,String id,double rank,long now,long expires,String summary,JSONObject pin,JSONObject elements,JSONObject state,JSONObject actions,JSONObject extraParams)throws Exception{
-  String projectId=id.contains("evening")?"taku.memory.evening":"taku.memory.message";
-  String artifactKey=id.contains("evening")?"taku-memory-evening-v1":"taku-memory-message-v1";
-  JSONObject params=new JSONObject()
-   .put("summary",cut(summary,200))
-   .put("state",state)
-   .put("actions",actions);
-  if(extraParams!=null){
-   Iterator<String> it=extraParams.keys();
-   while(it.hasNext()){String k=it.next();params.put(k,extraParams.opt(k));}
-  }
-  JSONObject project=new JSONObject()
-   .put("presentationRef","feed:"+id)
-   .put("projectId",projectId)
-   .put("projectRevision",1)
-   .put("artifactKey",artifactKey)
-   .put("params",params);
+ /**
+  * One card: {@code content} is what {@code template} draws; {@code state} is the card's own data, which Home reads back from
+  * {@code ui.project.params.state} (FeedCard.state); {@code actions} are also given to the template, which shows them in this order.
+  */
+ static JSONObject card(Context c,Template template,String id,double rank,long now,long expires,String summary,JSONObject pin,JSONObject state,JSONObject actions,JSONObject content)throws Exception{
+  JSONObject params=new JSONObject(content.toString()).put("summary",cut(summary,200)).put("state",state).put("actions",actions);
+  JSONObject project=new JSONObject().put("presentationRef","feed:"+id).put("projectId",template.projectId).put("projectRevision",1)
+   .put("artifactKey",template.artifactKey).put("params",params);
   return new JSONObject().put("schema",SCHEMA).put("id",id)
    .put("source",new JSONObject().put("id","agent").put("app",c.getString(R.string.app_name)).put("package",c.getPackageName()).put("icon",ICON))
    .put("layout",new JSONObject().put("span","full").put("surface","card")).put("rank",rank).put("createdAt",now).put("expiresAt",expires).put("pinned",false)
    .put("summary",cut(summary,200)).put("pin",pin)
    .put("ui",new JSONObject().put("catalog",CATALOG).put("project",project))
    .put("actions",actions);
- }
- static JSONObject node(String type,JSONObject props,String... children){JSONArray k=new JSONArray();for(String x:children)k.put(x);try{return new JSONObject().put("type",type).put("props",props).put("children",k);}catch(JSONException e){throw new IllegalStateException(e);}}
- static JSONObject button(String label,String variant,boolean sparkle,String actionId)throws Exception{
-  JSONObject p=new JSONObject().put("label",cut(label,32)).put("variant",variant).put("flex",1);if(sparkle)p.put("icon","sparkle");
-  return node("Button",p).put("on",new JSONObject().put("press",dispatch(actionId)));
- }
- static JSONObject dispatch(String actionId,String... select)throws Exception{
-  JSONObject params=new JSONObject().put("actionId",actionId);if(select.length>0)params.put("select",new JSONArray(Arrays.asList(select)));
-  return new JSONObject().put("action","dispatch").put("params",params);
  }
  static JSONObject action(String label,JSONObject intent)throws Exception{return new JSONObject().put("label",cut(label,32)).put("intent",intent);}
  /**

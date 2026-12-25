@@ -70,22 +70,14 @@ final class ConflictPresentation {
                 ?c.getString(R.string.conflict_plan,range(c,match.plan().slot(),zone),zoneLabel)
                 :c.getString(R.string.conflict_multiple,group.items().size(),zoneLabel);
         String view=c.getString(R.string.conflict_view),reply=c.getString(R.string.conflict_draft);
-        JSONObject elements=new JSONObject()
-                .put("header",node("AppHeader",new JSONObject().put("icon",ICON).put("title",title).put("trailing",cut(duration,16))))
-                .put("invite",node("Text",new JSONObject().put("text",c.getString(R.string.conflict_invite,incoming))
-                        .put("tone","primary").put("variant","body-lg-medium")))
-                .put("plan",node("Text",new JSONObject().put("text",existing)
-                        .put("tone","secondary").put("variant","body-md")))
-                .put("detail",button(view,"secondary",false,"detail"))
-                .put("draft",button(reply,"primary",true,"draft"))
-                .put("buttons",node("Row",new JSONObject().put("gap",8),"detail","draft"))
-                .put("card",node("Column",new JSONObject().put("gap",12),"header","invite","plan","buttons"));
         JSONObject actions=new JSONObject().put("detail",route(c,item,view,"detail")).put("draft",route(c,item,reply,"draft"));
         JSONObject pin=new JSONObject().put("label",cut(title,24)).put("detail",cut(incoming,32))
                 .put("icon",new JSONObject().put("kind","image").put("src",ICON));
         var state=new JSONObject().put("groupRevision",revision).put("decisionCount",group.items().size())
                 .put("decisions",new org.json.JSONArray().put(item.ref()));
-        return FeedCards.card(c,group.cardId(),rank(RANK_CLASH,now),now,group.expiresAt(),
-                title+" · "+incoming+" ("+zoneLabel+") · "+duration,pin,elements,state,actions);
+        var content=new JSONObject().put("heading",title).put("detail",duration).put("kind",MessageKind.CONFLICT.name())
+                .put("message",c.getString(R.string.conflict_invite,incoming)).put("say",existing);
+        return FeedCards.card(c,Template.MESSAGE,group.cardId(),rank(RANK_CLASH,now),now,group.expiresAt(),
+                title+" · "+incoming+" ("+zoneLabel+") · "+duration,pin,state,actions,content);
     }
 }

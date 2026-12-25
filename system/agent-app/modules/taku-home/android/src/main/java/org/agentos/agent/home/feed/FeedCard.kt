@@ -96,6 +96,16 @@ data class FeedCard(
 ) {
   fun expired(now: Long) = expiresAt != null && expiresAt <= now
 
+  /**
+   * The publisher's own data on the card, which the body also receives: `ui.project.params.state`.
+   * Cards stored before bodies were NSH projects, and publishers that never moved it, have `ui.state`.
+   */
+  val state: JSONObject
+    get() {
+      val ui = json.getJSONObject("ui")
+      return ui.optJSONObject("project")?.optJSONObject("params")?.optJSONObject("state") ?: ui.optJSONObject("state") ?: JSONObject()
+    }
+
   companion object {
     const val SCHEMA = "taku.feed-card/1"
     const val NSH_CATALOG = "taku-nsh-1"

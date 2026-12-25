@@ -169,13 +169,9 @@ internal class MemoryFeed(
         val cards = result.getJSONArray("cards")
         val parsed = (0 until cards.length()).mapNotNull { index ->
           try {
-            FeedCard.parse(cards.getJSONObject(index), "agent").also { card ->
-              require(card.id.startsWith(PREFIX) && card.id in retained && card.expiresAt != null)
-              require(card.json.getJSONObject("source").getString("package") == PACKAGE)
-              require(references(card).isNotEmpty())
-            }
-          } catch (_: Exception) {
-            android.util.Log.w("TakuHome", "Invalid invitation at index $index")
+            MemoryInvitation.parse(cards.getJSONObject(index), retained)
+          } catch (invalid: Exception) {
+            android.util.Log.w("TakuHome", "Invalid invitation at index $index: ${invalid.message}")
             null
           }
         }
@@ -202,18 +198,7 @@ internal class MemoryFeed(
   fun matches(expected: FeedCard, current: FeedCard?): Boolean {
     val now = System.currentTimeMillis()
     return current != null && current.id == expected.id && current.summary == expected.summary &&
-      !current.expired(now) && !expected.expired(now) && references(current) == references(expected)
-  }
-
-  private fun references(card: FeedCard): List<Pair<String, Long>> {
-    val state = card.json.getJSONObject("ui").getJSONObject("state")
-    val refs = state.getJSONArray("decisions")
-    return List(refs.length()) { index ->
-      val ref = refs.getJSONObject(index)
-      ref.getString("decisionId") to ref.getLong("decisionRevision")
-    } + if (state.has("groupRevision")) {
-      listOf(state.getString("groupRevision").also { require(it.isNotBlank()) } to state.getLong("decisionCount"))
-    } else emptyList()
+      !current.expired(now) && !expected.expired(now) && MemoryInvitation.references(current) == MemoryInvitation.references(expected)
   }
 
   companion object {

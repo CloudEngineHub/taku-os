@@ -36,8 +36,13 @@ CP="$ANDROID_JAR:$MARKDOWN_CP:$OUTPUT/ort/classes.jar"
 "$JDK/bin/javac" --release 17 -nowarn -cp "$CP" -d "$OUTPUT/classes" "$OUTPUT/generated/org/agentos/memory/R.java" "$OUTPUT/generated/BuildFlags.java" src/org/agentos/memory/{MemoryStore,MemoryValidity,ForgetPolicy,ExplicitMemory,ScheduleMemory,ScheduleDecisions,ConflictCards,ConflictRequests,ConflictPresentation,InvitationSessions,InvitationConflicts,EventSourceClient,ImmediateRecall,RecallModel,MemoryIntents,SearchTerms,ChatTurn,MemoryResult,MemoryContent,MemoryCopy,Delta,Recall,Embedder,Bpe,Lang,Organizer,Privacy,BrokerClient,MemoryMaintenance,Proactive,FeedCards,FeedCheck,FeedFeedback}.java ../ai/client/org/agentos/ai/AiClient.java \
   ../assistant/broker/org/agentos/lab/{ProactiveDecisionCoordinator,ProactiveEventBus,ProactiveEventSources,ConnectorSafety,ProactiveEventContext,ProactiveCron,DeviceContextGate,OneTimeCodeFilter,SensitiveAppPolicy}.java tests/fixture/*.java
 "$JDK/bin/javac" --release 17 -d "$OUTPUT/fakes" tests/host/android/util/Log.java
-"$JDK/bin/javac" --release 17 -cp "$OUTPUT/fakes:$OUTPUT/classes:$CP" -d "$OUTPUT/classes" tests/host/org/agentos/memory/*.java
+"$JDK/bin/javac" --release 17 -cp "$OUTPUT/fakes:$OUTPUT/classes:$CP" -d "$OUTPUT/classes" tests/host/org/agentos/memory/{EmbedderFallback,LangPrivacy,NudgeLines,ShadowSignals}HostTests.java
 "$JDK/bin/java" -cp "$OUTPUT/fakes:$OUTPUT/classes:$CP" org.agentos.memory.EmbedderFallbackHostTests
 "$JDK/bin/java" -cp "$OUTPUT/fakes:$OUTPUT/classes:$CP" org.agentos.memory.LangPrivacyHostTests
 "$JDK/bin/java" -cp "$OUTPUT/fakes:$OUTPUT/classes:$CP" org.agentos.memory.NudgeLinesHostTests
 "$JDK/bin/java" -cp "$OUTPUT/fakes:$OUTPUT/classes:$CP" org.agentos.memory.ShadowSignalsHostTests
+# FeedCards builds its cards with the real org.json and a Context that only has strings.
+python3 ../../scripts/fetch-host-json.py "$OUTPUT/json.jar"
+"$JDK/bin/javac" --release 17 -d "$OUTPUT/fakes" tests/host/android/content/Context.java
+"$JDK/bin/javac" --release 17 -cp "$OUTPUT/json.jar:$OUTPUT/fakes:$OUTPUT/classes:$CP" -d "$OUTPUT/classes" tests/host/org/agentos/memory/FeedCardsHostTests.java
+"$JDK/bin/java" -cp "$OUTPUT/json.jar:$OUTPUT/fakes:$OUTPUT/classes:$CP" org.agentos.memory.FeedCardsHostTests
