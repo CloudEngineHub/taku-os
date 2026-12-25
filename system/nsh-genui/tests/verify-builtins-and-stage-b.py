@@ -2,7 +2,7 @@
 """
 Device acceptance test for:
   1. Built-in NSH Feed templates & auto-seeding (Memory Evening, Memory Message,
-     Dining Reservation, and Sample Feed cards).
+     Dining Reservation, Dining Calendar, and Sample Feed cards).
   2. Stage B expressiveness: nsh/base/plot, Editor, RichEditor, nsh/i18n
      (en + zh-CN live switching), virtualized <List> (120 rows), and custom
      .ttf font asset (Space Grotesk).
@@ -108,6 +108,7 @@ def main():
                 "message": "Can we move lunch to 12:30 tomorrow?",
                 "say": "Conflicts with your 12:00 design review.",
                 "kind": "CONFLICT",
+                "actions": {"open": {"label": "Open app"}, "go": {"label": "Reply"}},
             },
         ),
         (
@@ -117,6 +118,20 @@ def main():
                 "restaurantName": "Bar Kismet",
                 "scheduled": "2026-12-25 · 19:30 · 4 guests",
                 "seating": "Patio · Window booth",
+            },
+        ),
+        (
+            "taku-dining-calendar-v1",
+            "taku.dining.calendar",
+            {
+                "month": "2026 / 12",
+                "days": [
+                    {"weekday": name, "day": 20 + index, "selected": index == 5}
+                    for index, name in enumerate(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+                ],
+                "restaurant": "Bar Kismet",
+                "time": "19:30 – 21:00 · 4 guests",
+                "address": "2733 Agricola St",
             },
         ),
         (

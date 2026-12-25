@@ -13,12 +13,14 @@ import java.nio.charset.StandardCharsets
  */
 internal object BuiltinTemplates {
     private const val DINING_TEMPLATE = "taku-dining-reservation-v1"
+    private const val DINING_CALENDAR_TEMPLATE = "taku-dining-calendar-v1"
     private val SAMPLE_KEY_RE = Regex("^taku-sample-[a-z0-9-]+-v1$")
 
     fun templateAssetDir(artifactKey: String): String? = when {
         artifactKey == "taku-memory-evening-v1" -> "builtin-templates/memory-evening"
         artifactKey == "taku-memory-message-v1" -> "builtin-templates/memory-message"
         artifactKey == DINING_TEMPLATE -> "builtin-templates/dining-reservation"
+        artifactKey == DINING_CALENDAR_TEMPLATE -> "builtin-templates/dining-calendar"
         SAMPLE_KEY_RE.matches(artifactKey) -> "builtin-templates/feed-sample-card"
         else -> null
     }
@@ -27,6 +29,7 @@ internal object BuiltinTemplates {
         artifactKey == "taku-memory-evening-v1" -> "taku.memory.evening"
         artifactKey == "taku-memory-message-v1" -> "taku.memory.message"
         artifactKey == DINING_TEMPLATE -> "taku.dining.reservation"
+        artifactKey == DINING_CALENDAR_TEMPLATE -> "taku.dining.calendar"
         SAMPLE_KEY_RE.matches(artifactKey) ->
             "taku.sample." + artifactKey.removePrefix("taku-sample-").removeSuffix("-v1")
         else -> "taku.builtin.$artifactKey"

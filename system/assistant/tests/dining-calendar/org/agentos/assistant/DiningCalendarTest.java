@@ -418,6 +418,32 @@ public final class DiningCalendarTest {
                         && intent.getString("uri")
                                 .equals("content://com.android.calendar/events/42"),
                 "Feed opens the verified event using the current native vocabulary");
+        JSONObject project = card.getJSONObject("ui").getJSONObject("project");
+        JSONObject drawn = project.getJSONObject("params");
+        check(
+                card.getJSONObject("ui").getString("catalog").equals("taku-nsh-1")
+                        && !card.getJSONObject("ui").has("spec")
+                        && project.getString("presentationRef")
+                                .equals("feed:" + card.getString("id"))
+                        && project.getString("projectId").equals("taku.dining.calendar")
+                        && project.getInt("projectRevision") == 1
+                        && project.getString("artifactKey").equals("taku-dining-calendar-v1"),
+                "Home accepts only an NSH project reference: " + project);
+        int selected = 0;
+        for (int i = 0; i < drawn.getJSONArray("days").length(); i++) {
+            JSONObject day = drawn.getJSONArray("days").getJSONObject(i);
+            if (day.getBoolean("selected")) {
+                selected++;
+                check(day.getInt("day") == meal.getInt("day"), "The event's own day is marked");
+            }
+        }
+        check(
+                selected == 1
+                        && drawn.getJSONArray("days").length() == 7
+                        && drawn.getString("restaurant").equals(meal.getString("restaurant"))
+                        && drawn.getString("address").equals(meal.getString("address"))
+                        && drawn.getString("time").endsWith(meal.getInt("partySize") + " guests"),
+                "The receipt shows the event's week, place, time and party: " + drawn);
         check(
                 card.getString("id")
                         .equals(
