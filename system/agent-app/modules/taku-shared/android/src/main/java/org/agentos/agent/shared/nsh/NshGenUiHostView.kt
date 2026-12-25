@@ -24,6 +24,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.InputTransferToken
+import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
@@ -56,9 +57,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     fun onContentHeight(presentationRef: String, heightDp: Int)
   }
 
-  private data class Shown(val project: NshProject, val surface: NshSurface, val grantsJson: String) {
+  private data class Shown(val project: NshProject, val surface: NshSurface, val ground: CardGround, val grantsJson: String) {
     /** Everything but the data, which a mounted project takes without mounting again. */
-    val mountKey get() = project.copy(paramsJson = "") to surface
+    val mountKey get() = Triple(project.copy(paramsJson = ""), surface, ground)
   }
 
   /**
@@ -142,9 +143,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   /** Shows [project]. New data alone is pushed to the mounted project; any other change mounts again. */
-  fun show(project: NshProject, surface: NshSurface, grantsJson: String = "{}") {
+  fun show(project: NshProject, surface: NshSurface, ground: CardGround, grantsJson: String = "{}") {
     val previous = shown
-    val next = Shown(project, surface, grantsJson.ifBlank { "{}" })
+    val next = Shown(project, surface, ground, grantsJson.ifBlank { "{}" })
     if (next == previous) return
     if (previous != null && previous.mountKey != next.mountKey) endSession()
     shown = next
@@ -352,6 +353,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     mount = Mount(identity)
     val sent = send(MSG_MOUNT) {
       identity.writeTo(this)
+      target.ground.writeTo(this)
       putString("artifactKey", target.project.artifactKey)
       if (hostToken != null) putBinder("hostToken", hostToken)
       if (hostInputTransferToken != null) putParcelable("hostInputTransferToken", hostInputTransferToken)

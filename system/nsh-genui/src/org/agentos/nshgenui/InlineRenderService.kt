@@ -2,7 +2,7 @@ package org.agentos.nshgenui
 
 import android.app.Service
 import android.content.Intent
-import android.graphics.Color
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +17,7 @@ import android.view.SurfaceControlViewHost
 import android.view.ViewGroup
 import android.window.InputTransferToken
 import com.longbridge.nsh.NshHostReply
+import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
@@ -120,7 +121,10 @@ class InlineRenderService : Service() {
         // Release any previous mount for this presentationRef.
         embedded.remove(presentationRef)?.let(::end)
 
-        val displayContext = createDisplayContext(display)
+        // NshView takes light or dark from its context, which would otherwise follow the system setting.
+        val ground = CardGround.from(data)
+        val night = if (ground.dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        val displayContext = createDisplayContext(display).createConfigurationContext(Configuration().apply { uiMode = night })
         val scvh = if (Build.VERSION.SDK_INT >= 35 && hostInputTransferToken != null) {
             SurfaceControlViewHost(displayContext, display, hostInputTransferToken)
         } else {
@@ -175,11 +179,7 @@ class InlineRenderService : Service() {
         session.onRuntimeError = { errMsg ->
             replyError(replyTo, MSG_MOUNT_ERROR, mount, "RUNTIME_ERROR", errMsg)
         }
-        // Match Chat's translucent backdrop tint (#E0000000) so punch-hole SurfaceView corners
-        // blend seamlessly into MainActivity instead of exposing untinted wallpaper behind it.
-        session.view.setBackgroundColor(
-            if (surface == "chat") Color.parseColor("#E0000000") else Color.TRANSPARENT,
-        )
+        session.view.setBackgroundColor(ground.argb)
         root.addView(session.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         scvh.setView(root, width, height)
         RenderSessionRegistry.register(session)

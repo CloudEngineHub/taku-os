@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -166,6 +167,7 @@ private fun PanelProject(project: NshProject, fallbackText: String) {
     NshProjectBody(
       project = project,
       surface = NshSurface.PANELS,
+      behind = Color.Transparent,
       // A panel's project changes through its conversation; it has no actions of its own on Home.
       actions = null,
       onContentHeight = { measured -> NshBodyHeight.PANEL.next(height, measured)?.let { height = it } },

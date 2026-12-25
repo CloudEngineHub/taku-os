@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.SurfaceControlViewHost.SurfacePackage
 import android.view.SurfaceView
 import android.widget.FrameLayout
+import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract
 import org.agentos.genui.MountIdentity
 import org.agentos.genui.UserActivation
@@ -63,6 +64,7 @@ class NshGenUiHostViewTest {
   private val ran = mutableListOf<String>()
   private val events = mutableListOf<String>()
 
+  private val ground = CardGround(dark = false, argb = 0xE6FFFFFF.toInt())
   private val card = NshProject("feed:a", "key-1", "taku.sample", 1L, """{"n":1}""")
   private val mounts get() = sent.filter { it.what == MOUNT }
   private val releases get() = sent.filter { it.what == RELEASE }
@@ -72,7 +74,7 @@ class NshGenUiHostViewTest {
       ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"), service.binder)
     activity.setContentView(host, FrameLayout.LayoutParams(400, 300))
     listen()
-    host.show(card, NshSurface.FEED)
+    host.show(card, NshSurface.FEED, ground)
     val surface = host.getChildAt(0) as SurfaceView
     settle()
     val callbacks = shadowOf(surface).fakeSurfaceHolder.callbacks
@@ -125,7 +127,7 @@ class NshGenUiHostViewTest {
 
   private fun activation(number: Long = 1) = UserActivation(number, SystemClock.uptimeMillis())
   private fun showNext() {
-    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-2"), NshSurface.FEED)
+    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-2"), NshSurface.FEED, ground)
     settle()
   }
 
@@ -172,7 +174,7 @@ class NshGenUiHostViewTest {
   }
 
   @Test fun nothingIsAdmittedBeforeTheCardIsMounted() {
-    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED, ground)
     settle()
     touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     assertEquals("USER_GESTURE_REQUIRED", scriptActs(activation = activation()).getString("code"))
@@ -184,7 +186,7 @@ class NshGenUiHostViewTest {
   @Test fun mountingTheSameCardAgainOrLosingTheServiceForgetsTheTap() {
     touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     val before = mounts.last()
-    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED, ground)
     settle()
     attach()
     assertEquals("CARD_REPLACED", scriptActs(before, activation()).getString("code"))
@@ -231,7 +233,7 @@ class NshGenUiHostViewTest {
 
   @Test fun anEarlierMountOfTheSameCardIsToldApartToo() {
     val first = mounts.last()
-    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED, ground)
     settle()
     val late = surfacePackage()
     attach(late, first)
@@ -261,19 +263,19 @@ class NshGenUiHostViewTest {
 
   @Test fun newDataIsPushedWithoutMountingAgain() {
     val before = mounts.size
-    host.show(card.copy(paramsJson = """{"n":2}"""), NshSurface.FEED)
+    host.show(card.copy(paramsJson = """{"n":2}"""), NshSurface.FEED, ground)
     settle()
     assertEquals(before, mounts.size)
     assertEquals("""{"n":2}""", sent.last { it.what == PUSH_DATA }.data.getString("dataJson"))
   }
 
   @Test fun aNewPublicationOfTheSameProjectMountsAgainWithItsData() {
-    host.show(card.copy(publication = 1L), NshSurface.FEED)
+    host.show(card.copy(publication = 1L), NshSurface.FEED, ground)
     settle()
     attach()
     val first = mounts.last()
     events.clear()
-    host.show(card.copy(paramsJson = """{"n":2}""", publication = 2L), NshSurface.FEED)
+    host.show(card.copy(paramsJson = """{"n":2}""", publication = 2L), NshSurface.FEED, ground)
     settle()
     assertEquals("""{"n":2}""", mounts.last().data.getString("paramsJson"))
     assertTrue(sent.none { it.what == PUSH_DATA })
@@ -288,12 +290,22 @@ class NshGenUiHostViewTest {
     assertEquals(listOf("mounted feed:a"), events)
   }
 
+  @Test fun theRenderServiceIsToldWhatTheCardIsShownOnAndAnotherAppearanceMountsAgain() {
+    assertEquals(ground, CardGround.from(mounts.last().data))
+    val before = mounts.size
+    val night = CardGround(dark = true, argb = 0xE0000000.toInt())
+    host.show(card, NshSurface.FEED, night)
+    settle()
+    assertEquals(before + 1, mounts.size)
+    assertEquals(night, CardGround.from(mounts.last().data))
+  }
+
   @Test fun aNewRevisionMountsAgainAndShowingTheSameDoesNothing() {
     val before = mounts.size
-    host.show(card.copy(), NshSurface.FEED)
+    host.show(card.copy(), NshSurface.FEED, ground)
     settle()
     assertEquals(before, mounts.size)
-    host.show(card.copy(projectRevision = 2L), NshSurface.FEED)
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED, ground)
     settle()
     assertEquals(before + 1, mounts.size)
   }
@@ -307,7 +319,7 @@ class NshGenUiHostViewTest {
 
     val before = mounts.size
     listen()
-    host.show(card.copy(presentationRef = "feed:b"), NshSurface.FEED)
+    host.show(card.copy(presentationRef = "feed:b"), NshSurface.FEED, ground)
     settle()
     assertEquals(before + 1, mounts.size)
     assertEquals("feed:b", mounts.last().data.getString("presentationRef"))

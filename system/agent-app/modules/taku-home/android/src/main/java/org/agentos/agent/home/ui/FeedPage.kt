@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -250,6 +251,14 @@ fun cardPadding(surface: CardSurface): Dp = when (surface) {
   CardSurface.CARD -> TakuSpacing.md
 }
 
+/** What [CardFrame] draws behind a card's body; a media body covers the frame itself. */
+@Composable
+internal fun cardFill(surface: CardSurface): Color = when (surface) {
+  CardSurface.CONTROL -> TakuTheme.colors.surfaceGlass
+  CardSurface.MEDIA -> Color.Transparent
+  CardSurface.CARD -> TakuTheme.colors.surfaceCard
+}
+
 /**
  * The native card frame shared by the feed and the panel pages: glass surface (blurred
  * wallpaper + Surface/900, radius 24, padding 12; the fully-rounded Surface/600 control track;
@@ -266,9 +275,8 @@ fun CardFrame(
 ) {
   var origin by remember { mutableStateOf(Offset.Zero) }
   val control = card.surface == CardSurface.CONTROL
-  val media = card.surface == CardSurface.MEDIA
   val shape = if (control) CircleShape else RoundedCornerShape(TakuRadius.card)
-  val fill = if (control) TakuTheme.colors.surfaceGlass else TakuTheme.colors.surfaceCard
+  val fill = cardFill(card.surface)
   Box(
     modifier
       .then(sizing)
@@ -280,7 +288,7 @@ fun CardFrame(
       }
       .clip(shape)
       .drawBehind {
-        if (media) return@drawBehind
+        if (fill == Color.Transparent) return@drawBehind
         if (backdrop != null) with(backdrop) { drawBlurredAt(origin) }
         drawRect(fill)
       }

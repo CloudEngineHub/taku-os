@@ -9,25 +9,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
+import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.shared.nsh.NshCardActions
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.agent.shared.nsh.NshProject
 import org.agentos.agent.shared.nsh.NshSurface
+import org.agentos.genui.CardGround
 
 internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until its first mount, so the space
  * is never blank. After a failure [standIn] takes the place of the frame and sizes itself. A new
- * revision of the project, or a new publication of its card, gets a fresh attempt.
+ * revision of the project, or a new publication of its card, gets a fresh attempt. [behind] is what is
+ * drawn behind the body where its surface covers it, see [CardGround].
  *
  * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
  * ends the render session whenever it is parked or dropped.
  */
 @Composable
 internal fun NshProjectBody(
-  project: NshProject, surface: NshSurface, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
+  project: NshProject, surface: NshSurface, behind: Color, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
   modifier: Modifier = Modifier, standIn: @Composable (NshBodyState) -> Unit,
 ) {
   val attempt = project.copy(paramsJson = "")
@@ -41,13 +46,14 @@ internal fun NshProjectBody(
     }
   }
   if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
+  val ground = CardGround(TakuTheme.colors.isDark, behind.toArgb())
   Box(modifier) {
     AndroidView(
       factory = ::NshGenUiHostView,
       update = { host ->
         host.listener = listener
         host.actions = actions
-        host.show(project, surface)
+        host.show(project, surface, ground)
       },
       onReset = NshGenUiHostView::clear,
       onRelease = NshGenUiHostView::clear,

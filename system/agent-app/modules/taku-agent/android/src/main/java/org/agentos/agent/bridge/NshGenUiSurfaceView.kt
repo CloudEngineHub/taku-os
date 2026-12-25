@@ -1,6 +1,7 @@
 package org.agentos.agent.bridge
 
 import android.content.Context
+import android.graphics.Color
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -8,6 +9,7 @@ import org.agentos.agent.shared.nsh.FeedCardActions
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.agent.shared.nsh.NshProject
 import org.agentos.agent.shared.nsh.NshSurface
+import org.agentos.genui.CardGround
 
 /** Chat's React Native handle on [NshGenUiHostView]: props in, mount and height events out. */
 class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(context, appContext), NshGenUiHostView.Listener {
@@ -21,6 +23,8 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   var surfaceKind = ""
   var paramsJson = ""
   var grantsJson = ""
+  var dark = false
+  var behind = Color.TRANSPARENT
 
   private val host = NshGenUiHostView(context)
 
@@ -42,6 +46,7 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         paramsJson = paramsJson.ifBlank { "{}" },
       ),
       NshSurface.of(surfaceKind),
+      CardGround(dark, behind),
       grantsJson,
     )
   }

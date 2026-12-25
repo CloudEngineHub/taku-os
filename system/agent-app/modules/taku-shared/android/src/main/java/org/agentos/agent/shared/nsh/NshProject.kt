@@ -34,7 +34,7 @@ data class NshProject(
   }
 }
 
-/** Where a project is shown; the render host picks the backdrop and `host.params.surface` from [wire]. */
+/** Where a project is shown; [wire] is its `host.params.surface`. */
 enum class NshSurface(val wire: String) {
   CHAT("chat"), PANELS("panels"), FEED("feed"), INLINE("inline");
 

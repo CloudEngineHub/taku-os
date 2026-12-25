@@ -51,6 +51,25 @@ data class MountIdentity(val presentationRef: String, val instanceId: String, va
 }
 
 /**
+ * What a card is shown on. Only the view that shows it knows: Chat has an appearance setting of its
+ * own and Home is always light, whatever the system's is. A card's surface below the app's window shows
+ * through a hole in it, so [argb] is what the window would have drawn there; above it, transparent.
+ */
+data class CardGround(val dark: Boolean, val argb: Int) {
+  fun writeTo(data: Bundle) {
+    data.putBoolean(DARK, dark)
+    data.putInt(ARGB, argb)
+  }
+
+  companion object {
+    private const val DARK = "groundDark"
+    private const val ARGB = "groundArgb"
+
+    fun from(data: Bundle) = CardGround(data.getBoolean(DARK, false), data.getInt(ARGB, 0))
+  }
+}
+
+/**
  * Proof that the user activated something in a card's window: a completed tap, an accessibility
  * click or a confirm key. The render service attaches it to the one action request it admits.
  * [number] grows within a mount, so the view can refuse one it has already accepted; [at] is

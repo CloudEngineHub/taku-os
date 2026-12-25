@@ -903,6 +903,8 @@ class TakuAgentModule : Module() {
       Prop("surfaceKind") { view: NshGenUiSurfaceView, value: String -> view.surfaceKind = value }
       Prop("paramsJson") { view: NshGenUiSurfaceView, value: String -> view.paramsJson = value }
       Prop("grantsJson") { view: NshGenUiSurfaceView, value: String -> view.grantsJson = value }
+      Prop("dark") { view: NshGenUiSurfaceView, value: Boolean -> view.dark = value }
+      Prop("behind") { view: NshGenUiSurfaceView, value: String -> view.behind = android.graphics.Color.parseColor(value) }
       OnViewDidUpdateProps { view: NshGenUiSurfaceView -> view.update() }
     }
 
