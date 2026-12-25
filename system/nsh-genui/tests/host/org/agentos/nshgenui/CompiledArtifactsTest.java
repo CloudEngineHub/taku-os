@@ -1,0 +1,61 @@
+package org.agentos.nshgenui;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+import org.agentos.genui.GenUiToolchain;
+import org.json.JSONObject;
+
+/** Which bundles on the device may be shown, and what a project is compiled with. */
+public final class CompiledArtifactsTest {
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    /** An artifact as the compiler commits it, by a release with these versions. */
+    private static void commit(File files, String key, String nsh, String takuUi) throws IOException {
+        Path directory = Files.createDirectories(CompiledArtifacts.INSTANCE.root(files).toPath().resolve(key));
+        Files.writeString(directory.resolve("bundle.js"), "// " + takuUi);
+        Files.writeString(directory.resolve("manifest.json"), new JSONObject().put("nshVersion", nsh).put("takuUiVersion", takuUi).toString());
+    }
+
+    private static void onlyCurrentBundlesCount(File files) throws IOException {
+        String nsh = GenUiToolchain.NSH_VERSION, takuUi = GenUiToolchain.TAKU_UI_VERSION;
+        commit(files, "taku-memory-evening-v1", nsh, "0.9.0");
+        commit(files, "art-another-nsh", "0.8.0", takuUi);
+        commit(files, "art-current", nsh, takuUi);
+        commit(files, "art-half-written", nsh, takuUi);
+        Files.delete(CompiledArtifacts.INSTANCE.root(files).toPath().resolve("art-half-written/bundle.js"));
+        for (String key : new String[] {"taku-memory-evening-v1", "art-another-nsh", "art-half-written", "art-never-compiled"})
+            check(CompiledArtifacts.INSTANCE.directory(files, key) == null && CompiledArtifacts.INSTANCE.manifest(files, key) == null, key + " must be compiled again");
+        check(CompiledArtifacts.INSTANCE.outdated(files, "taku-memory-evening-v1") && CompiledArtifacts.INSTANCE.outdated(files, "art-another-nsh"), "an earlier bundle is known to be coming back");
+        for (String key : new String[] {"art-current", "art-half-written", "art-never-compiled"}) check(!CompiledArtifacts.INSTANCE.outdated(files, key), key + " is not outdated");
+        check("art-current".equals(CompiledArtifacts.INSTANCE.directory(files, "art-current").getName()), "a current bundle is reused");
+        // Compiling a template again puts the new bundle under the same key.
+        commit(files, "taku-memory-evening-v1", nsh, takuUi);
+        check(CompiledArtifacts.INSTANCE.directory(files, "taku-memory-evening-v1") != null, "the template's own key has the new bundle");
+    }
+
+    private static void projectsGetTheLibraryAndItsTheme() {
+        JSONObject plain = CompilerQuotas.INSTANCE.buildControlledNshConfig(null, "proj-1", "App.tsx", "./.taku-deps/taku-ui");
+        check(plain.getString("theme").equals("./.taku-deps/taku-ui/tokens.json"), "classes are checked against Taku's theme: " + plain);
+        check(plain.getJSONObject("resolve").getJSONObject("alias").toString().equals("{\"taku-ui\":\"./.taku-deps/taku-ui/index.tsx\"}"), "the alias: " + plain);
+        JSONObject themed = CompilerQuotas.INSTANCE.buildControlledNshConfig("{\"theme\":\"./theme.json\",\"capabilities\":{\"network\":true}}", "proj-1", "App.tsx", "./.taku-deps/taku-ui");
+        check(themed.getString("theme").equals("./theme.json") && !themed.getJSONObject("capabilities").has("network"), "a project's own theme stays, its capabilities do not: " + themed);
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path files = Files.createTempDirectory("taku-genui-artifacts");
+        try {
+            onlyCurrentBundlesCount(files.toFile());
+            projectsGetTheLibraryAndItsTheme();
+        } finally {
+            try (Stream<Path> all = Files.walk(files)) {
+                for (Path file : all.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
+            }
+        }
+        System.out.println("CompiledArtifactsTest passed");
+    }
+}

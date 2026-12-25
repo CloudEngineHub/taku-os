@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.window.InputTransferToken
 import com.longbridge.nsh.NshHostReply
 import org.agentos.genui.CardGround
+import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
@@ -107,7 +108,8 @@ class InlineRenderService : Service() {
         }
         val artifactDir = BuiltinTemplates.ensureArtifactDir(this, artifactKey)
         if (artifactDir == null) {
-            replyError(replyTo, MSG_MOUNT_REPLY, mount, "ARTIFACT_NOT_FOUND", "Compiled artifact not found: $artifactKey")
+            val code = if (CompiledArtifacts.outdated(filesDir, artifactKey)) ARTIFACT_OUTDATED else "ARTIFACT_NOT_FOUND"
+            replyError(replyTo, MSG_MOUNT_REPLY, mount, code, "No current artifact: $artifactKey")
             return
         }
 

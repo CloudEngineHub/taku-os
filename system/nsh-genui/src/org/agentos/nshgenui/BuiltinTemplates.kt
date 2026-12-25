@@ -12,8 +12,8 @@ import java.nio.charset.StandardCharsets
  * mount genuine native NSH views without a separate network or host build step.
  */
 internal object BuiltinTemplates {
-    // A compiled template is kept under its key, so a template that changes takes a new key. Cards
-    // already published name the earlier one, which stays readable.
+    // A compiled template is kept under its key until the toolchain changes, so a template that changes
+    // without it takes a new key. Cards already published name the earlier one, which stays readable.
     private val MEMORY_MESSAGE_TEMPLATES = setOf("taku-memory-message-v1", "taku-memory-message-v2")
     private const val DINING_TEMPLATE = "taku-dining-reservation-v1"
     private const val DINING_CALENDAR_TEMPLATE = "taku-dining-calendar-v1"
@@ -48,12 +48,13 @@ internal object BuiltinTemplates {
 
     /**
      * Returns the committed artifact directory for [artifactKey], auto-compiling it through the
-     * isolated `:compiler` worker if it is a known built-in template not yet cached on disk.
+     * isolated `:compiler` worker if it is a known built-in template not yet compiled with this
+     * toolchain. A submitted project's source is with Taku Assistant, which compiles it again after an
+     * update (`GenUiCoordinator.recompileOutdated`).
      */
     fun ensureArtifactDir(ctx: Context, artifactKey: String): File? {
         if (artifactKey.isBlank()) return null
-        val artifactDir = File(File(ctx.filesDir, CompilerProvider.ARTIFACTS_DIR), artifactKey)
-        if (File(artifactDir, "bundle.js").isFile) return artifactDir
+        CompiledArtifacts.directory(ctx.filesDir, artifactKey)?.let { return it }
         if (templateAssetDir(artifactKey) == null) return null
 
         val callResult = runCatching {
@@ -66,6 +67,6 @@ internal object BuiltinTemplates {
         }.getOrNull()?.getString("result") ?: return null
         val parsed = runCatching { JSONObject(callResult) }.getOrNull() ?: return null
         if (!parsed.optBoolean("ok", false)) return null
-        return if (File(artifactDir, "bundle.js").isFile) artifactDir else null
+        return CompiledArtifacts.directory(ctx.filesDir, artifactKey)
     }
 }

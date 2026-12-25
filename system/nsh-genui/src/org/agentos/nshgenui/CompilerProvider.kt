@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Base64
+import org.agentos.genui.GenUiToolchain
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -83,7 +84,7 @@ class CompilerProvider : ContentProvider() {
         val takuUiTokens = readAssetText(ctx, "taku-ui/tokens.json")?.let { JSONObject(it) } ?: JSONObject()
 
         val result = JSONObject()
-            .put("nshVersion", nativeJson.optString("nshVersion", CompilerQuotas.NSH_VERSION))
+            .put("nshVersion", nativeJson.optString("nshVersion", GenUiToolchain.NSH_VERSION))
             .put("bundlerFeature", nativeJson.optString("bundlerFeature", "bundle"))
             .put("split", nativeJson.optBoolean("split", false))
             .put("uiSets", nativeJson.optJSONArray("uiSets") ?: JSONArray())
@@ -95,7 +96,7 @@ class CompilerProvider : ContentProvider() {
                 "takuUi",
                 JSONArray().put(
                     JSONObject()
-                        .put("version", CompilerQuotas.TAKU_UI_VERSION)
+                        .put("version", GenUiToolchain.TAKU_UI_VERSION)
                         .put("importSpecifier", "taku-ui")
                         .put("docs", takuUiReadme)
                         .put("declarations", takuUiDts)
@@ -140,7 +141,7 @@ class CompilerProvider : ContentProvider() {
         if (arr != null) {
             for (i in 0 until arr.length()) keep.add(arr.optString(i))
         }
-        val root = File(ctx.filesDir, ARTIFACTS_DIR)
+        val root = CompiledArtifacts.root(ctx.filesDir)
         var removed = 0
         if (root.isDirectory) {
             root.listFiles()?.forEach { dir ->
@@ -176,14 +177,10 @@ class CompilerProvider : ContentProvider() {
         val minify = payload.optBoolean("minify", false)
         val requestedCaps = payload.optJSONObject("grantedCapabilities")
 
-        // Reuse existing committed artifact if present.
-        val artifactDir = File(File(ctx.filesDir, ARTIFACTS_DIR), artifactKey)
-        val committedManifest = File(artifactDir, "manifest.json")
-        if (committedManifest.isFile && File(artifactDir, "bundle.js").isFile) {
-            val existing = JSONObject(committedManifest.readText(StandardCharsets.UTF_8))
-            existing.put("reused", true)
-            existing.put("artifactDir", artifactDir.absolutePath)
-            return ok(existing)
+        CompiledArtifacts.manifest(ctx.filesDir, artifactKey)?.let { committed ->
+            committed.put("reused", true)
+            committed.put("artifactDir", File(CompiledArtifacts.root(ctx.filesDir), artifactKey).absolutePath)
+            return ok(committed)
         }
 
         if (cancelledIds.remove(buildId)) {
@@ -254,9 +251,11 @@ class CompilerProvider : ContentProvider() {
             // Unpack fixed on-device `taku-ui` dependency into `.taku-deps/taku-ui/`.
             val takuDepsDir = File(workRoot, ".taku-deps/taku-ui")
             takuDepsDir.mkdirs()
-            val takuUiSrc = readAssetText(ctx, "taku-ui/index.tsx")
-                ?: throw CompilerQuotaException("STORAGE_UNAVAILABLE", "Missing bundled taku-ui library")
-            File(takuDepsDir, "index.tsx").writeText(takuUiSrc, StandardCharsets.UTF_8)
+            for (name in TAKU_UI_FILES) {
+                val content = readAssetText(ctx, "taku-ui/$name")
+                    ?: throw CompilerQuotaException("STORAGE_UNAVAILABLE", "Missing bundled taku-ui library")
+                File(takuDepsDir, name).writeText(content, StandardCharsets.UTF_8)
+            }
 
             // Write validated source files.
             val keys = filesObj.keys()
@@ -321,7 +320,7 @@ class CompilerProvider : ContentProvider() {
                 rawProjectNshJson = rawNshJson,
                 projectId = projectId,
                 entryPath = entryPath,
-                takuUiEntryRelPath = "./.taku-deps/taku-ui/index.tsx",
+                takuUiDir = "./.taku-deps/taku-ui",
             )
             File(workRoot, "nsh.json").writeText(controlledNsh.toString(2), StandardCharsets.UTF_8)
 
@@ -359,7 +358,7 @@ class CompilerProvider : ContentProvider() {
             val assetRoot = File(parsed.optString("assetRoot", workRoot.absolutePath))
 
             // Atomically stage and commit artifact directory.
-            val artifactsRoot = File(ctx.filesDir, ARTIFACTS_DIR)
+            val artifactsRoot = CompiledArtifacts.root(ctx.filesDir)
             artifactsRoot.mkdirs()
             val staging = File(artifactsRoot, ".staging-$artifactKey-${System.nanoTime()}")
             staging.mkdirs()
@@ -385,11 +384,9 @@ class CompilerProvider : ContentProvider() {
                 }
 
                 val bundleSha = sha256Hex(codeBytes)
-                val manifest = JSONObject()
+                val manifest = GenUiToolchain.stamp(JSONObject())
                     .put("artifactKey", artifactKey)
                     .put("projectId", projectId)
-                    .put("nshVersion", CompilerQuotas.NSH_VERSION)
-                    .put("takuUiVersion", CompilerQuotas.TAKU_UI_VERSION)
                     .put("bundleSha256", bundleSha)
                     .put("bundleBytes", codeBytes.size)
                     .put("hasSourceMap", sourceMap.isNotEmpty())
@@ -438,7 +435,8 @@ class CompilerProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     companion object {
-        const val ARTIFACTS_DIR = "genui-artifacts"
+        /** What a compiled project takes from the library: its source, the version it reports and its theme. */
+        private val TAKU_UI_FILES = listOf("index.tsx", "package.json", "tokens.json")
         private val ARTIFACT_KEY_RE = Regex("^[A-Za-z0-9._-]{8,128}$")
     }
 }

@@ -73,6 +73,7 @@ android_app {
     srcs: [
         "system/assistant/src/**/*.java",
         "system/assistant/src/**/*.kt",
+        ":taku-genui-contract-sources",
     ],
     // The broker supplies the shared claw planner and owner lookup to the APK.
     exclude_srcs: [

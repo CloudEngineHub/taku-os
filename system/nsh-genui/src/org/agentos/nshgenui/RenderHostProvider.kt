@@ -8,10 +8,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import org.agentos.genui.GenUiToolchain
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.nio.charset.StandardCharsets
 
 /**
  * Main-process render host control and inspection provider (`content://org.agentos.nshgenui.host`).
@@ -63,7 +62,7 @@ class RenderHostProvider : ContentProvider() {
 
         val result = JSONObject()
             .put("renderHostPackage", ctx.packageName)
-            .put("nshVersion", compilerResult.optString("nshVersion", CompilerQuotas.NSH_VERSION))
+            .put("nshVersion", compilerResult.optString("nshVersion", GenUiToolchain.NSH_VERSION))
             .put("bundlerFeature", compilerResult.optString("bundlerFeature", "bundle"))
             .put("split", compilerResult.optBoolean("split", false))
             .put("uiSets", compilerResult.optJSONArray("uiSets") ?: JSONArray())
@@ -150,11 +149,10 @@ class RenderHostProvider : ContentProvider() {
     private fun handleArtifactGet(ctx: Context, payload: JSONObject): String {
         val artifactKey = payload.optString("artifactKey").trim()
         if (artifactKey.isEmpty()) return err("INVALID_ARGUMENT", "artifactKey is required")
-        val artifactDir = BuiltinTemplates.ensureArtifactDir(ctx, artifactKey)
+        BuiltinTemplates.ensureArtifactDir(ctx, artifactKey)
+        val manifest = CompiledArtifacts.manifest(ctx.filesDir, artifactKey)
             ?: return err("ARTIFACT_NOT_FOUND", "Artifact not found: $artifactKey")
-        val manifest = File(artifactDir, "manifest.json")
-        if (!manifest.isFile) return err("ARTIFACT_NOT_FOUND", "Artifact not found: $artifactKey")
-        return ok(JSONObject(manifest.readText(StandardCharsets.UTF_8)))
+        return ok(manifest)
     }
 
     private fun ok(result: JSONObject): String = JSONObject().put("ok", true).put("result", result).toString()

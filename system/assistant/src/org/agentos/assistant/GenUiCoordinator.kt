@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
+import org.agentos.genui.GenUiToolchain
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -130,8 +132,8 @@ internal class GenUiCoordinator private constructor(private val context: Context
             .put("requiredCapabilities", rev.optJSONObject("requiredCapabilities") ?: JSONObject())
             .put("reusable", rev.optBoolean("reusable", false))
             .put("mountVerified", rev.optBoolean("mountVerified", false))
-            .put("takuUiVersion", rev.optString("takuUiVersion", TAKU_UI_VERSION))
-            .put("nshVersion", rev.optString("nshVersion", NSH_VERSION))
+            .put("takuUiVersion", rev.optString("takuUiVersion"))
+            .put("nshVersion", rev.optString("nshVersion"))
             .put("derivedFrom", rev.optJSONObject("derivedFrom") ?: JSONObject.NULL)
             .put("artifactKey", rev.optString("artifactKey"))
     }
@@ -361,7 +363,7 @@ internal class GenUiCoordinator private constructor(private val context: Context
 
                 // Store immutable project revision if newly submitted.
                 if (!isReuseRef) {
-                    val projRecord = JSONObject()
+                    val projRecord = GenUiToolchain.stamp(JSONObject())
                         .put("ownerKey", ownerKey)
                         .put("projectId", projectId)
                         .put("projectRevision", projectRevision)
@@ -376,8 +378,6 @@ internal class GenUiCoordinator private constructor(private val context: Context
                         .put("sourceIndependentOfConversation", sourceIndependent)
                         .put("mountVerified", false)
                         .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
-                        .put("takuUiVersion", TAKU_UI_VERSION)
-                        .put("nshVersion", NSH_VERSION)
                         .put("artifactKey", artifactKey)
                         .put("natives", res.optJSONArray("natives") ?: JSONArray())
                         .put("createdAt", finishedAt)
@@ -481,6 +481,40 @@ internal class GenUiCoordinator private constructor(private val context: Context
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Compiles the projects made with an earlier NSH or taku-ui again, from their stored source and under
+     * the artifact key their cards and panels name. The render host shows none of them until then.
+     */
+    fun recompileOutdated() {
+        val outdated = synchronized(lock) {
+            projects.keys().asSequence().map(projects::getJSONObject).filterNot(GenUiToolchain::compiled)
+                .map { JSONObject(it.toString()) }.toList()
+        }
+        for (project in outdated) {
+            val key = projectKey(project.getString("projectId"), project.getLong("projectRevision"))
+            val compiled = callRenderHostEnvelope(
+                COMPILER_AUTHORITY,
+                "bundle",
+                JSONObject()
+                    .put("projectId", project.getString("projectId"))
+                    .put("projectRevision", project.getLong("projectRevision"))
+                    .put("artifactKey", project.getString("artifactKey"))
+                    .put("entry", project.optString("entry", "App.tsx"))
+                    .put("files", project.optJSONObject("files") ?: JSONObject())
+                    .put("assets", project.optJSONObject("assets") ?: JSONObject())
+                    .put("grantedCapabilities", project.optJSONObject("requiredCapabilities") ?: JSONObject()),
+            )
+            if (!compiled.optBoolean("ok", false)) {
+                Log.w(TAG, "$key is not compiled for this version: ${compiled.optString("code")}")
+                continue
+            }
+            synchronized(lock) {
+                projects.optJSONObject(key)?.let(GenUiToolchain::stamp)
+                saveJson(projectsFile, projects)
             }
         }
     }
@@ -792,8 +826,8 @@ internal class GenUiCoordinator private constructor(private val context: Context
         .put("operationContract", rev.optJSONArray("operationContract") ?: JSONArray())
         .put("requiredCapabilities", rev.optJSONObject("requiredCapabilities") ?: JSONObject())
         .put("natives", rev.optJSONArray("natives") ?: JSONArray())
-        .put("takuUiVersion", rev.optString("takuUiVersion", TAKU_UI_VERSION))
-        .put("nshVersion", rev.optString("nshVersion", NSH_VERSION))
+        .put("takuUiVersion", rev.optString("takuUiVersion"))
+        .put("nshVersion", rev.optString("nshVersion"))
         .put("artifactKey", rev.optString("artifactKey"))
         .put("derivedFrom", rev.opt("derivedFrom") ?: JSONObject.NULL)
         .put("createdAt", rev.optLong("createdAt", 0L))
@@ -888,8 +922,8 @@ internal class GenUiCoordinator private constructor(private val context: Context
             .put("files", canonicalJson(files))
             .put("assets", canonicalJson(assets))
             .put("minify", minify)
-            .put("takuUi", TAKU_UI_VERSION)
-            .put("nsh", NSH_VERSION)
+            .put("takuUi", GenUiToolchain.TAKU_UI_VERSION)
+            .put("nsh", GenUiToolchain.NSH_VERSION)
             .put("abi", TARGET_ABI)
             .put("hostInterface", HOST_INTERFACE)
         return "art-" + sha256Hex(canonical.toString()).take(32)
@@ -940,11 +974,10 @@ internal class GenUiCoordinator private constructor(private val context: Context
     }
 
     companion object {
+        private const val TAG = "GenUiCoordinator"
         const val RENDER_HOST_PACKAGE = "org.agentos.nshgenui"
         const val COMPILER_AUTHORITY = "org.agentos.nshgenui.compiler"
         const val HOST_AUTHORITY = "org.agentos.nshgenui.host"
-        const val NSH_VERSION = "0.10.1"
-        const val TAKU_UI_VERSION = "1.0.0"
         const val TARGET_ABI = "arm64-v8a"
         const val HOST_INTERFACE = "taku.genui/1"
         private const val REMINDER_CARDS = "feed:rec.connector."

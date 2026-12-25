@@ -94,9 +94,14 @@ internal class RenderHostSession(
         storageDir.mkdirs()
         view.setStorageDirectory(storageDir)
 
-        // 3. Apply TakuOS design tokens as base theme overrides.
-        loadTakuThemeCssVars()?.let { cssVarsJson ->
-            runCatching { view.setThemeOverrides(cssVarsJson) }
+        // 3. Apply the design system's tokens. Without them every class of taku-ui is unknown, so a card
+        // that cannot have them does not mount.
+        try {
+            view.setThemeOverrides(context.assets.open("taku-ui/tokens.json").use { it.readBytes().toString(StandardCharsets.UTF_8) })
+        } catch (e: Exception) {
+            mountOutcome = "failed"
+            lastError = "Taku theme is unavailable: ${e.message}"
+            return false
         }
 
         // 4. Bind launch params (`host.params`).
@@ -367,13 +372,6 @@ internal class RenderHostSession(
         val task = Runnable { runCatching { view.destroy() } }
         if (Looper.myLooper() == Looper.getMainLooper()) task.run() else main.post(task)
     }
-
-    private fun loadTakuThemeCssVars(): String? = runCatching {
-        val raw = context.assets.open("taku-ui/tokens.json").use { it.readBytes().toString(StandardCharsets.UTF_8) }
-        val root = JSONObject(raw)
-        val cssVars = root.optJSONObject("cssVars") ?: return null
-        JSONObject().put("cssVars", cssVars).toString()
-    }.getOrNull()
 
     private fun toJsonObject(data: Any?): JSONObject = when (data) {
         is JSONObject -> data

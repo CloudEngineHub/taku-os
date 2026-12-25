@@ -18,6 +18,9 @@ object InlineRenderContract {
   const val MSG_HOST_ACTION = 7
   const val MSG_HOST_ACTION_REPLY = 8
   const val MSG_MOUNT_ERROR = 9
+
+  /** Why a mount failed: the card was compiled by an earlier version and is being compiled again. */
+  const val ARTIFACT_OUTDATED = "ARTIFACT_OUTDATED"
 }
 
 /**

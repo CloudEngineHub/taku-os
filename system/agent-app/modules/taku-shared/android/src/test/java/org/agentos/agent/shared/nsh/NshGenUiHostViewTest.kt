@@ -300,6 +300,29 @@ class NshGenUiHostViewTest {
     assertEquals(night, CardGround.from(mounts.last().data))
   }
 
+  @Test fun aCardThatIsBeingCompiledAgainIsLateAndNotFailed() {
+    showNext()
+    val before = mounts.size
+    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
+    assertEquals(before, mounts.size)
+    assertTrue(events.isEmpty())
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+    assertEquals(before + 1, mounts.size)
+    attach()
+    assertEquals(listOf("mounted feed:b"), events)
+
+    host.show(card.copy(projectRevision = 3L), NshSurface.FEED, ground)
+    settle()
+    events.clear()
+    repeat(20) {
+      if (events.isEmpty()) {
+        reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+      }
+    }
+    assertEquals(listOf("failed feed:a ARTIFACT_OUTDATED"), events)
+  }
+
   @Test fun aNewRevisionMountsAgainAndShowingTheSameDoesNothing() {
     val before = mounts.size
     host.show(card.copy(), NshSurface.FEED, ground)

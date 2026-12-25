@@ -25,6 +25,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.InputTransferToken
 import org.agentos.genui.CardGround
+import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
@@ -214,7 +215,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val ref = current.identity.presentationRef
     if (!data.getBoolean("ok", false)) {
       mount = null
-      listener?.onFailed(ref, data.getString("code", "MOUNT_FAILED"), data.getString("message", "Unable to mount NSH view"))
+      val code = data.getString("code", "MOUNT_FAILED")
+      // After an update Taku Assistant compiles stored cards again; the card is only late.
+      if (code == ARTIFACT_OUTDATED && scheduleMountRetry(delayMs = RECOMPILE_CHECK_MS)) return
+      listener?.onFailed(ref, code, data.getString("message", "Unable to mount NSH view"))
       return
     }
     val pkg = data.surfacePackage()
@@ -318,8 +322,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     retryRunnable = null
   }
 
-  private fun scheduleMountRetry(delayMs: Long) {
-    if (!isAttachedToWindow || !surfaceReady || shown == null || mountRetries >= MAX_MOUNT_RETRIES) return
+  /** False when the view shows nothing to retry, or has retried enough. */
+  private fun scheduleMountRetry(delayMs: Long): Boolean {
+    if (!isAttachedToWindow || !surfaceReady || shown == null || mountRetries >= MAX_MOUNT_RETRIES) return false
     cancelMountRetry()
     mountRetries += 1
     val task = Runnable {
@@ -328,6 +333,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     }
     retryRunnable = task
     mainHandler.postDelayed(task, delayMs)
+    return true
   }
 
   private fun maybeMount(force: Boolean) {
@@ -414,5 +420,6 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     const val TAG = "NshGenUiHostView"
     const val HOST_PACKAGE = "org.agentos.nshgenui"
     const val MAX_MOUNT_RETRIES = 15
+    const val RECOMPILE_CHECK_MS = 2_000L
   }
 }

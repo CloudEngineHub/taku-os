@@ -91,6 +91,8 @@ class AgentGatewayProvider : ContentProvider() {
         // run on their own thread: a stalled stream must not hold Jev or an Agent's reactions/set.
         MessageReactions.listener = { thread, turn, item, emoji -> reactionPushes.execute { pushReaction(thread, turn, item, emoji) } }
         LiveCallStore.listener = { thread, call -> reactionPushes.execute { pushLiveCall(thread, call) } }
+        // An update of the image may bring another NSH or taku-ui, and this process starts after it.
+        Thread({ GenUiCoordinator.get(context!!).recompileOutdated() }, "taku-genui-recompile").start()
         return true
     }
 

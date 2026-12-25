@@ -48,7 +48,7 @@ compile_jvm out/classes "$ANDROID_JAR:$AUDIO_CP" out/generated/org/agentos/assis
  broker/org/agentos/lab/ComposerInput.java broker/org/agentos/lab/MailArgumentPrivacy.java broker/org/agentos/lab/SensitiveAppPolicy.java broker/org/agentos/lab/OneTimeCodeFilter.java \
  broker/org/agentos/lab/{WorkspaceAccess,AppBudgetStore,ContentWellbeingPolicy,ContentSignals,AppUsageWindow,AppUsageProbe}.java \
  broker/org/agentos/lab/LiveTaskProgress.java broker/org/agentos/lab/LocalAppUpload.java \
- ../../tooling/app-kit/apk-shell/src/org/agentos/runtime/AppApiClient.java \
+ ../../tooling/app-kit/apk-shell/src/org/agentos/runtime/AppApiClient.java ../agent-app/contract/genui/org/agentos/genui/*.kt \
  ../surfaces/contract/org/agentos/surfaces/*.java ../surfaces/wire/org/agentos/surfaces/*.java ../surfaces/client/org/agentos/surfaces/client/*.java
 "$JDK/bin/jar" --create --file out/classes.jar -C out/classes .
 # audio-client.jar is built with -include-runtime (same kotlinc), so it already carries the

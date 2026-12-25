@@ -10,8 +10,6 @@ internal data class CompilerQuotaException(
 ) : RuntimeException(message)
 
 internal object CompilerQuotas {
-    const val NSH_VERSION = "0.10.1"
-    const val TAKU_UI_VERSION = "1.0.0"
     const val MAX_FILES = 64
     const val MAX_SOURCE_BYTES = 512 * 1024
     const val MAX_ASSET_BYTES = 8 * 1024 * 1024
@@ -107,13 +105,14 @@ internal object CompilerQuotas {
     /**
      * Builds the Taku-controlled `nsh.json` for compilation: preserves safe project theme/locales/entry
      * while stripping unauthorized capabilities, URL schemes, links, native rust extensions, and scripts,
-     * and injects the fixed on-device `taku-ui` alias.
+     * and injects the fixed on-device `taku-ui` in [takuUiDir]: its alias, and its theme for a project
+     * that has none.
      */
     fun buildControlledNshConfig(
         rawProjectNshJson: String?,
         projectId: String,
         entryPath: String,
-        takuUiEntryRelPath: String,
+        takuUiDir: String,
     ): JSONObject {
         val parsed = if (!rawProjectNshJson.isNullOrBlank()) {
             try {
@@ -132,12 +131,12 @@ internal object CompilerQuotas {
         out.put("entry", entryPath)
 
         // Preserve optional theme and locales configuration if valid.
-        parsed.opt("theme")?.let { out.put("theme", it) }
+        out.put("theme", parsed.opt("theme") ?: "$takuUiDir/tokens.json")
         parsed.opt("locales")?.let { out.put("locales", it) }
 
         // Explicitly bind fixed on-device dependencies (`taku-ui`) via resolve.alias.
         val alias = JSONObject()
-        alias.put("taku-ui", takuUiEntryRelPath)
+        alias.put("taku-ui", "$takuUiDir/index.tsx")
         out.put("resolve", JSONObject().put("alias", alias))
 
         // Grant only Taku's structured host bridge (`taku.*`); deny network, fs, shell, and external URLs.
