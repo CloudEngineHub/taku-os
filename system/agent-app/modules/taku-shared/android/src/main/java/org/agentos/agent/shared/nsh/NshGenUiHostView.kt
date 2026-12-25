@@ -55,6 +55,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   interface Listener {
     fun onMounted(presentationRef: String, mountId: String)
     fun onFailed(presentationRef: String, code: String, message: String?)
+    /** Nothing is shown for now: after an update the project is being compiled again, and is mounted then. */
+    fun onRecompiling(presentationRef: String)
     /** The project's natural height at the current width. */
     fun onContentHeight(presentationRef: String, heightDp: Int)
   }
@@ -146,7 +148,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   /**
    * Shows [project]. New data, or another color of [ground], is sent to the mounted project; any other
-   * change mounts again.
+   * change mounts again, with every retry ahead of it.
    */
   fun show(project: NshProject, surface: NshSurface, ground: CardGround, grantsJson: String = "{}") {
     val previous = shown
@@ -154,6 +156,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (next == previous) return
     if (previous == null || previous.mountKey != next.mountKey) {
       endSession()
+      mountRetries = 0
       shown = next
       placeSurface(onTop = surface == NshSurface.PANELS)
       maybeMount(force = false)
@@ -223,7 +226,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       mount = null
       val code = data.getString("code", "MOUNT_FAILED")
       // After an update Taku Assistant compiles stored cards again; the card is only late.
-      if (code == ARTIFACT_OUTDATED && scheduleMountRetry(delayMs = RECOMPILE_CHECK_MS)) return
+      if (code == ARTIFACT_OUTDATED && scheduleMountRetry(delayMs = RECOMPILE_CHECK_MS)) {
+        listener?.onRecompiling(ref)
+        return
+      }
       listener?.onFailed(ref, code, data.getString("message", "Unable to mount NSH view"))
       return
     }

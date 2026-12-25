@@ -102,6 +102,7 @@ class NshGenUiHostViewTest {
     host.listener = object : NshGenUiHostView.Listener {
       override fun onMounted(presentationRef: String, mountId: String) { events += "mounted $presentationRef" }
       override fun onFailed(presentationRef: String, code: String, message: String?) { events += "failed $presentationRef $code" }
+      override fun onRecompiling(presentationRef: String) { events += "recompiling $presentationRef" }
       override fun onContentHeight(presentationRef: String, heightDp: Int) { events += "height $presentationRef $heightDp" }
     }
   }
@@ -350,16 +351,41 @@ class NshGenUiHostViewTest {
   private fun outdated() = reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
   private fun untilItAsksAgain() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
 
+  @Test fun aCardThatWillNotBeCompiledFailsAtTheNextAnswer() {
+    showNext()
+    outdated()
+    untilItAsksAgain()
+    val before = mounts.size
+    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", "ARTIFACT_NOT_FOUND") }
+    repeat(5) { untilItAsksAgain() }
+    assertEquals(listOf("recompiling feed:b", "failed feed:b ARTIFACT_NOT_FOUND"), events)
+    assertEquals(before, mounts.size)
+  }
+
+  @Test fun theNextCardDoesNotInheritSpentRetries() {
+    showNext()
+    repeat(20) { if (events.none { it.startsWith("failed") }) { outdated(); untilItAsksAgain() } }
+    assertEquals("failed feed:b ARTIFACT_OUTDATED", events.last())
+    events.clear()
+    host.show(card.copy(presentationRef = "feed:c"), NshSurface.FEED, ground)
+    settle()
+    val before = mounts.size
+    outdated()
+    untilItAsksAgain()
+    assertEquals(before + 1, mounts.size)
+    assertEquals(listOf("recompiling feed:c"), events)
+  }
+
   @Test fun aCardThatIsBeingCompiledAgainIsLateAndNotFailed() {
     showNext()
     val before = mounts.size
     outdated()
     assertEquals(before, mounts.size)
-    assertTrue(events.isEmpty())
+    assertEquals(listOf("recompiling feed:b"), events)
     untilItAsksAgain()
     assertEquals(before + 1, mounts.size)
     attach()
-    assertEquals(listOf("mounted feed:b"), events)
+    assertEquals(listOf("recompiling feed:b", "mounted feed:b"), events)
 
     host.show(card.copy(projectRevision = 3L), NshSurface.FEED, ground)
     settle()

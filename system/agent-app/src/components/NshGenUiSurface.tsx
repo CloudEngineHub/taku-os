@@ -41,25 +41,25 @@ export function NshGenUiSurface({
   compileState?: 'queued' | 'compiling' | 'compiled' | 'failed' | 'cancelled' | 'superseded';
 }) {
   const appearance = useChatAppearance();
-  const [mountStatus, setMountStatus] = useState<'mounting' | 'mounted' | 'failed'>('mounting');
-  const [mountError, setMountError] = useState('');
+  const [mount, setMount] = useState<{key: string; status: 'recompiling' | 'mounted' | 'failed'; error?: string} | null>(null);
   const [measured, setMeasured] = useState<{key: string; height: number} | null>(null);
   const paramsJson = useMemo(() => JSON.stringify(project?.params ?? {}), [project?.params]);
 
-  const measureKey = `${project?.presentationRef ?? ''}|${project?.artifactKey ?? ''}|${project?.projectRevision ?? 0}`;
+  const projectKey = `${project?.presentationRef ?? ''}|${project?.artifactKey ?? ''}|${project?.projectRevision ?? 0}`;
   const maxHeight = surface === 'panels' ? 640 : surface === 'chat' ? 560 : 480;
-  const resolvedHeight = measured?.key === measureKey ? measured.height : height;
+  // Another card or revision in this view gets its own attempt.
+  const mountStatus = mount?.key === projectKey ? mount.status : 'mounting';
+  const resolvedHeight = measured?.key === projectKey ? measured.height : height;
 
   const readableFallback = fallbackText || project?.fallbackText || '';
 
-  if (compileState === 'queued' || compileState === 'compiling') {
-    return (
-      <View style={styles.fallbackCard} testID="nsh-genui-compiling">
-        <Text style={styles.statusText}>Compiling interactive UI on device…</Text>
-        {!!readableFallback && <Text style={styles.fallbackText}>{readableFallback}</Text>}
-      </View>
-    );
-  }
+  const compiling = (
+    <View style={styles.fallbackCard} testID="nsh-genui-compiling">
+      <Text style={styles.statusText}>Compiling interactive UI on device…</Text>
+      {!!readableFallback && <Text style={styles.fallbackText}>{readableFallback}</Text>}
+    </View>
+  );
+  if (compileState === 'queued' || compileState === 'compiling') return compiling;
 
   if (!project || compileState === 'failed' || compileState === 'cancelled') {
     return (
@@ -73,7 +73,7 @@ export function NshGenUiSurface({
 
   return (
     <View style={styles.container} testID={`nsh-genui-${project.projectId}`}>
-      {NativeSurface && mountStatus !== 'failed' ? (
+      {NativeSurface && mountStatus !== 'failed' ? <>
         <NativeSurface
           presentationRef={project.presentationRef}
           artifactKey={project.artifactKey}
@@ -85,31 +85,28 @@ export function NshGenUiSurface({
           chatDark={appearance === 'dark'}
           style={[styles.nativeSurface, {height: resolvedHeight}]}
           onMountStatus={(e) => {
-            const st = e.nativeEvent.status;
-            if (st === 'mounted') {
-              setMountStatus('mounted');
-              setMountError('');
-            } else if (st === 'failed') {
-              setMountStatus('failed');
-              setMountError(e.nativeEvent.message || e.nativeEvent.code || 'Mount failed');
-            }
+            const {status, message, code} = e.nativeEvent;
+            if (status === 'mounted' || status === 'recompiling') setMount({key: projectKey, status});
+            else if (status === 'failed') setMount({key: projectKey, status, error: message || code || 'Mount failed'});
           }}
           onContentSize={(e) => {
             const raw = e.nativeEvent.height;
             if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
               const clamped = Math.max(80, Math.min(maxHeight, Math.ceil(raw)));
               setMeasured((prev) =>
-                prev && prev.key === measureKey && Math.abs(prev.height - clamped) < 2
+                prev && prev.key === projectKey && Math.abs(prev.height - clamped) < 2
                   ? prev
-                  : {key: measureKey, height: clamped},
+                  : {key: projectKey, height: clamped},
               );
             }
           }}
         />
-      ) : (
+        {/* The native view stays mounted under it: it is the one that asks for the new bundle. */}
+        {mountStatus === 'recompiling' && <View style={StyleSheet.absoluteFill}>{compiling}</View>}
+      </> : (
         <View style={styles.fallbackCard}>
           <Text style={styles.fallbackText}>
-            {readableFallback || (mountError ? `UI mount failed: ${mountError}` : 'Interactive UI unavailable')}
+            {readableFallback || (mount?.error ? `UI mount failed: ${mount.error}` : 'Interactive UI unavailable')}
           </Text>
         </View>
       )}

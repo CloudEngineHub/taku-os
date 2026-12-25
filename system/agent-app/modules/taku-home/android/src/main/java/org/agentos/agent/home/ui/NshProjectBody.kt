@@ -42,6 +42,7 @@ internal fun NshProjectBody(
     object : NshGenUiHostView.Listener {
       override fun onMounted(presentationRef: String, mountId: String) { state = NshBodyState.SHOWN }
       override fun onFailed(presentationRef: String, code: String, message: String?) { state = NshBodyState.FAILED }
+      override fun onRecompiling(presentationRef: String) { state = NshBodyState.LOADING }
       override fun onContentHeight(presentationRef: String, heightDp: Int) = reportHeight(heightDp)
     }
   }

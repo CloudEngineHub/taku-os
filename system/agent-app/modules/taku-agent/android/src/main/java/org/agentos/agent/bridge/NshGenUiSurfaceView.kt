@@ -75,6 +75,9 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       put("presentationRef", presentationRef)
     })
 
+  override fun onRecompiling(presentationRef: String) =
+    onMountStatus(mapOf("status" to "recompiling", "presentationRef" to presentationRef))
+
   override fun onContentHeight(presentationRef: String, heightDp: Int) =
     onContentSize(mapOf("height" to heightDp, "presentationRef" to presentationRef))
 }
