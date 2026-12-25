@@ -120,4 +120,10 @@ class FeedEventsTest {
     assertEquals(original, event.getJSONObject("values").getString("/ui/text"))
     assertEquals(old.toString(), event.getJSONObject("legacy").toString())
   }
+
+  @Test fun onlyACallFromHomesOwnSurfaceIsTheUsers() {
+    val home = 10_123
+    assertEquals(FeedOrigin.GUI, FeedOrigin.ofCaller(home, home))
+    for (uid in listOf(0, 1000, 2000, 10_124)) assertEquals(FeedOrigin.AGENT, FeedOrigin.ofCaller(uid, home))
+  }
 }

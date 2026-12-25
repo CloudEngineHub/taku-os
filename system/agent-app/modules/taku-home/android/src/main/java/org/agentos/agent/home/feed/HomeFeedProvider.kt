@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.os.SystemClock
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -67,7 +68,8 @@ class HomeFeedProvider : ContentProvider() {
         "feed/action" -> runBlocking {
           val values = if (!p.has("values")) JSONObject() else p.optJSONObject("values")
             ?: throw FeedException("INVALID_ARGUMENT", "values must be an object")
-          FeedActions.dispatch(ctx, id(p), p.optString("actionId").ifBlank { throw FeedException("INVALID_ARGUMENT", "actionId is required") }, values, ORIGIN)
+          FeedActions.dispatch(ctx, id(p), p.optString("actionId").ifBlank { throw FeedException("INVALID_ARGUMENT", "actionId is required") },
+            values, FeedOrigin.ofCaller(callerUid, Process.myUid()))
         }
         "feed/ask-taku" -> runBlocking { FeedActions.askAbout(ctx, id(p), ORIGIN) }
         "feed/reset" -> repo.reset(ORIGIN)

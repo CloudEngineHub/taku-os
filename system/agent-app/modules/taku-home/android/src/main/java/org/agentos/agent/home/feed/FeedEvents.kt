@@ -7,7 +7,17 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 
-enum class FeedOrigin(val wire: String) { GUI("gui"), AGENT("agent") }
+enum class FeedOrigin(val wire: String) {
+  GUI("gui"), AGENT("agent");
+
+  companion object {
+    /**
+     * Who a provider call acts for. A card's body draws in another process, so its taps reach the
+     * Feed through this app's own surface view: a call from Home's own UID is the user's.
+     */
+    fun ofCaller(callerUid: Int, homeUid: Int): FeedOrigin = if (callerUid == homeUid) GUI else AGENT
+  }
+}
 
 internal enum class FeedOperation(val wire: String) {
   ACTION("action"), PUBLISH("publish"), GENERATE("generate"), REMOVE("remove"), RESTORE("restore"),
