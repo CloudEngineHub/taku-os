@@ -20,6 +20,7 @@ import com.longbridge.nsh.NshHostReply
 import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
+import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
 import org.agentos.genui.InlineRenderContract.MSG_GROUND
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
@@ -180,6 +181,7 @@ class InlineRenderService : Service() {
                 },
             )
         }
+        session.onFirstFrame = { sendReply(replyTo, MSG_FIRST_FRAME, mount, Bundle().apply { putBoolean("ok", true) }) }
         session.onRuntimeError = { errMsg ->
             replyError(replyTo, MSG_MOUNT_ERROR, mount, "RUNTIME_ERROR", errMsg)
         }

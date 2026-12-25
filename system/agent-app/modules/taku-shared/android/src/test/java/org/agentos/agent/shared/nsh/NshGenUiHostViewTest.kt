@@ -60,12 +60,17 @@ class RecordedSurfacePackage {
 /** Taku Assistant's gateway, which compiles nothing here but keeps what it is asked. */
 class RecordedGateway : ContentProvider() {
   class Asked(val method: String, val input: JSONObject, val onMainThread: Boolean)
-  val asked = CopyOnWriteArrayList<Asked>()
+  private val calls = CopyOnWriteArrayList<Asked>()
+  val asked get() = calls.filter { it.method == "genui/projects/recompile" }
+  val settled get() = calls.filter { it.method == "genui/views/settle" }
+  /** The version a refused project is replaced with. */
+  @Volatile var stable: String? = null
   @Volatile var answer: String? = """{"ok":true,"result":{"recompiling":true}}"""
   override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-    asked += Asked(method, JSONObject(arg!!), Looper.myLooper() == Looper.getMainLooper())
-    return Bundle().apply { putString("result", answer) }
+    calls += Asked(method, JSONObject(arg!!), Looper.myLooper() == Looper.getMainLooper())
+    return Bundle().apply { putString("result", if (method.endsWith("settle")) """{"ok":true,"result":{"project":$stable}}""" else answer) }
   }
+  fun clear() = calls.clear()
   override fun onCreate() = true
   override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? = null
   override fun getType(uri: Uri): String? = null
@@ -116,9 +121,15 @@ class NshGenUiHostViewTest {
   private val shownSurface get() = Shadow.extract<TokenSurfaceView>(host.getChildAt(0)).child
 
   /** The render service has mounted what the host asked for last. */
-  private fun attach(surface: SurfacePackage = surfacePackage(), mount: Sent = mounts.last()) = reply(MOUNT_REPLY, mount) {
+  private fun embed(surface: SurfacePackage = surfacePackage(), mount: Sent = mounts.last()) = reply(MOUNT_REPLY, mount) {
     putBoolean("ok", true)
     putParcelable("surfacePackage", surface)
+  }
+
+  /** The mounted project has drawn as well. */
+  private fun attach(surface: SurfacePackage = surfacePackage(), mount: Sent = mounts.last()) {
+    embed(surface, mount)
+    reply(InlineRenderContract.MSG_FIRST_FRAME, mount)
   }
 
   private fun listen() {
@@ -126,6 +137,7 @@ class NshGenUiHostViewTest {
     host.listener = object : NshGenUiHostView.Listener {
       override fun onMounted(presentationRef: String, mountId: String) { events += "mounted $presentationRef" }
       override fun onFailed(presentationRef: String, code: String, message: String?) { events += "failed $presentationRef $code" }
+      override fun onRolledBack(project: NshProject) { events += "rolled back ${project.artifactKey}" }
       override fun onRecompiling(presentationRef: String) { events += "recompiling $presentationRef" }
       override fun onContentHeight(presentationRef: String, heightDp: Int) { events += "height $presentationRef $heightDp" }
     }
@@ -426,6 +438,91 @@ class NshGenUiHostViewTest {
     assertEquals(count, gateway.asked.size)
   }
 
+  /** A refused project is reported on a thread of its own, and its answer comes back to this one. */
+  private fun awaitEvents(vararg expected: String) {
+    val deadline = System.currentTimeMillis() + 5_000
+    while (events.size < expected.size && System.currentTimeMillis() < deadline) { Thread.sleep(5); settle() }
+    assertEquals(expected.toList(), events)
+  }
+
+  private fun boom() = reply(MOUNT_ERROR) { putString("code", "RUNTIME_ERROR"); putString("message", "boom") }
+  private val stable = """{"presentationRef":"feed:b","projectId":"taku.sample","projectRevision":1,"artifactKey":"key-1","params":{"n":0}}"""
+
+  @Test fun aCardIsShownOnlyOnceItHasDrawn() {
+    showNext()
+    embed()
+    assertTrue("mounted is not drawn", events.isEmpty())
+    reply(InlineRenderContract.MSG_FIRST_FRAME)
+    reply(InlineRenderContract.MSG_FIRST_FRAME)
+    assertEquals(listOf("mounted feed:b"), events)
+    val deadline = System.currentTimeMillis() + 5_000
+    while (gateway.settled.none { it.input.getString("presentationRef") == "feed:b" } && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    val report = gateway.settled.last()
+    assertEquals("mounted", report.input.getString("outcome"))
+    assertEquals("key-2", report.input.getString("artifactKey"))
+    assertFalse(report.onMainThread)
+  }
+
+  @Test fun aNewVersionThatNeverDrawsIsReplacedWithTheOneBeforeIt() {
+    gateway.stable = stable
+    showNext()
+    embed()
+    boom()
+    awaitEvents("rolled back key-1")
+    assertEquals("key-1", mounts.last().data.getString("artifactKey"))
+    assertEquals("""{"n":0}""", mounts.last().data.getString("paramsJson"))
+    attach()
+    assertEquals(listOf("rolled back key-1", "mounted feed:b"), events)
+
+    // Its owner still names the refused version, as at every recomposition.
+    val before = mounts.size
+    showNext()
+    assertEquals(before, mounts.size)
+    host.show(card.copy(presentationRef = "feed:b", artifactKey = "key-3"), NshSurface.FEED, ground)
+    settle()
+    assertEquals("the next version is tried", "key-3", mounts.last().data.getString("artifactKey"))
+  }
+
+  @Test fun aFirstVersionThatNeverDrawsFails() {
+    showNext()
+    reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", "MOUNT_FAILED") }
+    awaitEvents("failed feed:b MOUNT_FAILED")
+    val report = gateway.settled.last().input
+    assertEquals("failed", report.getString("outcome"))
+    assertEquals("MOUNT_FAILED", report.getString("code"))
+  }
+
+  @Test fun aCardThatDoesNotDrawInTimeIsRefused() {
+    showNext()
+    embed()
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(7))
+    assertTrue(events.isEmpty())
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+    awaitEvents("failed feed:b FIRST_FRAME_TIMEOUT")
+    showNext()
+    host.show(card, NshSurface.FEED, ground)
+    settle()
+    attach()
+    events.clear()
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
+    assertTrue("a card that has drawn has no deadline", events.isEmpty())
+  }
+
+  @Test fun aCardThatTakesTheRenderHostDownTwiceIsRefused() {
+    showNext()
+    val connection = shadowOf(activity.application).boundServiceConnections.single()
+    embed()
+    connection.onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
+    repeat(3) { settle() }
+    assertTrue("once may be another card's doing", events.isEmpty())
+    embed()
+    connection.onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
+    awaitEvents("failed feed:b RENDER_HOST_CRASHED")
+    val before = mounts.size
+    repeat(5) { settle() }
+    assertEquals("it is not mounted again", before, mounts.size)
+  }
+
   private fun untilItGivesUp() {
     events.clear()
     repeat(20) { if (events.none { it.startsWith("failed") }) { outdated(); untilItAsksAgain() } }
@@ -436,7 +533,7 @@ class NshGenUiHostViewTest {
   @Test fun anOutdatedCardAsksForItsProjectOnceInAllItsRetriesAndAgainWhenItIsReopened() {
     // Neither card is bound; the second one's project is only named by the card.
     for (ref in listOf("feed:recipe", "feed:rec.connector.gmail.x")) {
-      gateway.asked.clear()
+      gateway.clear()
       host.show(card.copy(presentationRef = ref), NshSurface.FEED, ground)
       settle()
       untilItGivesUp()

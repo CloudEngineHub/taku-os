@@ -156,6 +156,21 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         return result
     }
 
+    /** The panel shows an earlier project of its own again: the one that replaced it never drew. */
+    @Throws(Exception::class)
+    fun restoreNshPanel(panelId: String, projectId: String, projectRevision: Long, artifactKey: String) {
+        val restored = runtime.state(true) {
+            val record = store.get("panel_records", panelId) ?: return@state false
+            val shown = record.optJSONObject("nshGenUi") ?: return@state false
+            shown.put("projectId", projectId).put("projectRevision", projectRevision).put("artifactKey", artifactKey)
+            record.put("sourceVersion", record.optLong("sourceVersion", 0L) + 1L).put("updatedAt", System.currentTimeMillis())
+            store.put("panel_records", panelId, record)
+            advance()
+            true
+        }
+        if (restored) services.notifyDirectory()
+    }
+
     @Throws(Exception::class)
     fun cardView(operation: String, raw: JSONObject): JSONObject {
         val input = PanelProtocol.parse("card-view/$operation", PanelProtocol.copy(raw))

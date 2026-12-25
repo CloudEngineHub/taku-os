@@ -52,6 +52,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         "genui/builds/cancel" -> buildsCancel(ownerKey, input)
         "genui/builds/open" -> buildsOpen(ownerKey, input)
         "genui/views/get" -> viewsGet(ownerKey, input)
+        "genui/views/settle" -> viewsSettle(ownerKey, input)
         "genui/views/pushData" -> viewsPushData(ownerKey, input)
         "genui/views/dispatch" -> viewsDispatch(ownerKey, input)
         "genui/views/receipts/get" -> viewsReceiptsGet(ownerKey, input)
@@ -212,7 +213,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         // 1. Check idempotency and revision fence under lock.
         val existingReplay = synchronized(lock) {
             val reqMap = builds.optJSONObject("_requests") ?: JSONObject()
-            val prior = reqMap.optJSONObject(requestId)
+            val prior = reqMap.optJSONObject(requestId)?.takeUnless(::mayBeTriedAgain)
             if (prior != null) {
                 if (prior.optString("ownerKey") != ownerKey || prior.optString("hash") != requestHash) {
                     throw IOException("IDEMPOTENCY_CONFLICT")
@@ -409,26 +410,25 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
                     saveJson(projectsFile, projects)
                 }
 
-                // Update presentation binding while preserving last usable revision.
                 if (!presentationRef.startsWith(REMINDER_CARDS)) {
                     val prevBinding = bindings.optJSONObject(presentationRef)
-                    val nextBinding = JSONObject()
-                        .put("presentationRef", presentationRef)
-                        .put("ownerKey", ownerKey)
+                    val candidate = JSONObject()
                         .put("projectId", projectId)
                         .put("projectRevision", projectRevision)
                         .put("artifactKey", artifactKey)
                         .put("buildId", buildId)
                         .put("reused", reused)
                         .put("derivedFrom", verifiedDerivedFrom ?: JSONObject.NULL)
-                        .put("lastUsableProjectId", projectId)
-                        .put("lastUsableProjectRevision", projectRevision)
-                        .put("lastUsableArtifactKey", artifactKey)
-                        .put("dataRevision", prevBinding?.optLong("dataRevision", 0L) ?: 0L)
                         .put("params", params ?: prevBinding?.optJSONObject("params") ?: JSONObject())
                         .put("fallbackText", fallbackText.ifEmpty { prevBinding?.optString("fallbackText", "").orEmpty() })
-                        .put("updatedAt", finishedAt)
-                    bindings.put(presentationRef, nextBinding)
+                    bindings.put(
+                        presentationRef,
+                        GenUiBinding.next(prevBinding, candidate)
+                            .put("presentationRef", presentationRef)
+                            .put("ownerKey", ownerKey)
+                            .put("dataRevision", prevBinding?.optLong("dataRevision", 0L) ?: 0L)
+                            .put("updatedAt", finishedAt),
+                    )
                     saveJson(bindingsFile, bindings)
                 }
             } else if (outcome is Compilation.Failed) {
@@ -437,7 +437,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
                     .put("reused", false)
                     .put("diagnostics", outcome.diagnostics())
                     .put("updatedAt", finishedAt)
-                // Retain last usable NSH project revision or fallbackText in binding untouched!
+                // The presentation keeps what it is bound to.
             }
             builds.put(buildId, record)
             saveJson(buildsFile, builds)
@@ -505,6 +505,13 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
                 }
             }
         }
+    }
+
+    /** Whether [request] ended in a failure that was not its project's, so the same request compiles again. */
+    private fun mayBeTriedAgain(request: JSONObject): Boolean {
+        val build = builds.optJSONObject(request.optString("buildId")) ?: return false
+        return build.optString("state") == "failed" &&
+            GenUiToolchain.mayPass(build.optJSONObject("diagnostics")?.optString("code").orEmpty())
     }
 
     /** What became of one compilation. */
@@ -774,29 +781,19 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
     private fun viewsGet(ownerKey: String, input: JSONObject): JSONObject {
         val ref = canonicalPresentationRef(input.optString("presentationRef"))
         if (ref.isEmpty()) throw IOException("INVALID_ARGUMENT")
-        val binding = synchronized(lock) {
-            val b = bindings.optJSONObject(ref)
-            if (b != null && b.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-            b?.let { JSONObject(it.toString()) }
-        }
+        val bound = boundView(ownerKey, ref)
         // Someone is about to look at this card: a project whose retries are spent gets another round.
-        if (binding != null) recompileWaiting(projectKey(binding.getString("projectId"), binding.getLong("projectRevision")))
+        if (bound != null && GenUiBinding.shows(bound)) {
+            recompileWaiting(projectKey(bound.getString("projectId"), bound.getLong("projectRevision")))
+        }
         val liveEnv = callRenderHostEnvelope(HOST_AUTHORITY, "view/get", JSONObject().put("presentationRef", ref))
         val live = liveEnv.optJSONObject("result") ?: JSONObject()
         val mountOutcome = live.optString("mountOutcome", "unmounted")
-
-        // Once a live NshView confirms an actual rendered interactive frame, mark its project revision
-        // as mountVerified so eligible reusable projects become discoverable in genui/projects/find.
-        if (mountOutcome == "mounted" && binding != null) {
-            synchronized(lock) {
-                val pk = projectKey(binding.getString("projectId"), binding.getLong("projectRevision"))
-                val proj = projects.optJSONObject(pk)
-                if (proj != null && !proj.optBoolean("mountVerified", false)) {
-                    proj.put("mountVerified", true)
-                    saveJson(projectsFile, projects)
-                }
-            }
+        // The dedicated screen has no view in a Taku app that reports for it.
+        if (bound != null && mountOutcome in SETTLED_OUTCOMES) {
+            settle(ownerKey, ref, live, mountOutcome == "mounted", JSONObject().put("code", "RUNTIME_ERROR").put("message", live.optString("error")))
         }
+        val binding = boundView(ownerKey, ref)
 
         return JSONObject()
             .put("presentationRef", ref)
@@ -815,7 +812,85 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
             .put("state", live.optJSONObject("state") ?: JSONObject())
             .put("operations", live.optJSONArray("operations") ?: JSONArray())
             .put("fallbackText", binding?.optString("fallbackText", "").orEmpty())
+            .put("confirmed", binding != null && GenUiBinding.confirmed(binding))
+            .put("refused", binding?.optJSONObject("refused") ?: JSONObject.NULL)
             .put("error", live.opt("error") ?: JSONObject.NULL)
+    }
+
+    private fun boundView(ownerKey: String, ref: String): JSONObject? = synchronized(lock) {
+        val binding = bindings.optJSONObject(ref) ?: return null
+        if (binding.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+        JSONObject(binding.toString())
+    }
+
+    /**
+     * What became of the project a surface mounted. Its first frame makes it the version the
+     * presentation returns to; an end before that gives the presentation back the version before it,
+     * answered as `project`, or leaves it with its text when there is none.
+     */
+    private fun viewsSettle(ownerKey: String, input: JSONObject): JSONObject {
+        val ref = canonicalPresentationRef(input.optString("presentationRef"))
+        val outcome = input.optString("outcome")
+        if (ref.isEmpty() || input.optString("projectId").isBlank() || input.optLong("projectRevision", 0L) <= 0L ||
+            input.optString("artifactKey").isBlank() || outcome !in SETTLED_OUTCOMES
+        ) throw IOException("INVALID_ARGUMENT")
+        boundView(ownerKey, ref)
+        val mounted = outcome == "mounted"
+        settle(ownerKey, ref, input, mounted, JSONObject().put("code", input.optString("code", "RUNTIME_ERROR")).put("message", input.optString("message")))
+        val now = boundView(ownerKey, ref)
+        // A card published with a project that was refused since keeps naming it until it is published again.
+        val instead = now?.takeIf { !mounted && GenUiBinding.confirmed(it) && !GenUiBinding.names(it, input) }
+        return JSONObject()
+            .put("presentationRef", ref)
+            .put("confirmed", now != null && GenUiBinding.names(now, input) && GenUiBinding.confirmed(now))
+            .put("project", instead?.let { GenUiBinding.reference(it).put("presentationRef", ref) } ?: JSONObject.NULL)
+    }
+
+    /** Applies the outcome of [project] to [ref] and to every presentation of the same build. */
+    private fun settle(ownerKey: String, ref: String, project: JSONObject, mounted: Boolean, failure: JSONObject) {
+        val rolledBack = ArrayList<JSONObject>()
+        synchronized(lock) {
+            if (mounted) markMountVerified(ownerKey, project)
+            val shown = bindings.optJSONObject(ref)?.takeIf { it.optString("ownerKey") == ownerKey && GenUiBinding.names(it, project) } ?: return
+            if (GenUiBinding.confirmed(shown)) return
+            val build = shown.optString("buildId")
+            val now = System.currentTimeMillis()
+            for (key in bindings.keys().asSequence().toList()) {
+                val binding = bindings.getJSONObject(key)
+                if (key != ref && (binding.optString("ownerKey") != ownerKey || binding.optString("buildId") != build)) continue
+                if (mounted) {
+                    GenUiBinding.confirm(binding)
+                } else {
+                    // A script's message can quote the card, whose text is only ever kept in the card.
+                    val reason = if (key.startsWith("feed:")) JSONObject().put("code", failure.optString("code")) else failure
+                    val restored = GenUiBinding.refuse(binding, reason).put("updatedAt", now)
+                    bindings.put(key, restored)
+                    if (GenUiBinding.shows(restored)) rolledBack.add(JSONObject(restored.toString()))
+                }
+            }
+            saveJson(bindingsFile, bindings)
+        }
+        for (binding in rolledBack) restorePanel(binding)
+    }
+
+    private fun markMountVerified(ownerKey: String, project: JSONObject) {
+        val stored = projects.optJSONObject(projectKey(project.optString("projectId"), project.optLong("projectRevision", 0L))) ?: return
+        if (stored.optString("ownerKey") != ownerKey || stored.optString("artifactKey") != project.optString("artifactKey")) return
+        if (stored.optBoolean("mountVerified", false)) return
+        stored.put("mountVerified", true)
+        saveJson(projectsFile, projects)
+    }
+
+    /** The Panels screen keeps its own record of the project a panel shows. */
+    private fun restorePanel(binding: JSONObject) {
+        val panelId = binding.getString("presentationRef").takeIf { it.startsWith("panel:") }?.removePrefix("panel:") ?: return
+        try {
+            PanelRegistry.get(context).restoreNshPanel(
+                panelId, binding.getString("projectId"), binding.getLong("projectRevision"), binding.getString("artifactKey"),
+            )
+        } catch (failure: Exception) {
+            Log.w(TAG, "panel $panelId keeps the project that was refused", failure)
+        }
     }
 
     private fun viewsPushData(ownerKey: String, input: JSONObject): JSONObject {
@@ -1080,6 +1155,7 @@ internal class GenUiCoordinator internal constructor(private val context: Contex
         private const val REMINDER_CARDS = "feed:rec.connector."
         /** In a stored project: why the versions stamped on it cannot compile its source. */
         private const val REFUSAL = "refusal"
+        private val SETTLED_OUTCOMES = setOf("mounted", "failed")
 
         @Volatile
         private var instance: GenUiCoordinator? = null

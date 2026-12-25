@@ -92,6 +92,11 @@ class RenderActivity : Activity() {
         )
         RenderSessionRegistry.register(session)
         activeSession = session
+        session.onRuntimeError = { message ->
+            runOnUiThread {
+                if (activeSession === session && session.mountOutcome == "failed") showFallback(fallbackText ?: message)
+            }
+        }
         if (!session.mount(artifactDir, paramsJson, grantsJson)) {
             showFallback(fallbackText ?: (session.lastError ?: "Failed to mount GenUI view"))
         }

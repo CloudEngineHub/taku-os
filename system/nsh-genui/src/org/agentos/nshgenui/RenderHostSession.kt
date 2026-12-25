@@ -55,6 +55,7 @@ internal class RenderHostSession(
     private val loadStartElapsedMs = SystemClock.elapsedRealtime()
     @Volatile var onContentHeightPx: ((Int) -> Unit)? = null
     @Volatile var onRuntimeError: ((String) -> Unit)? = null
+    @Volatile var onFirstFrame: (() -> Unit)? = null
     private var lastReportedHeightPx = 0
     private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private val measureRunnable = Runnable { reportContentHeightIfChanged() }
@@ -122,9 +123,7 @@ internal class RenderHostSession(
         // 5. Register standard Taku host channels (`nsh/host`).
         view.setErrorListener { message ->
             lastError = message
-            if (!firstFrameRendered.get()) {
-                mountOutcome = "failed"
-            }
+            if (mountOutcome != "mounted") mountOutcome = "failed"
             onRuntimeError?.invoke(message)
         }
         view.handle("taku.ready") { data, reply ->
@@ -188,6 +187,7 @@ internal class RenderHostSession(
                         if (!destroyed.get() && lastError == null) {
                             firstFrameMs = SystemClock.elapsedRealtime() - loadStartElapsedMs
                             mountOutcome = "mounted"
+                            onFirstFrame?.invoke()
                             scheduleContentHeightReport()
                         }
                     }
@@ -366,6 +366,7 @@ internal class RenderHostSession(
         layoutListener = null
         onContentHeightPx = null
         onRuntimeError = null
+        onFirstFrame = null
         mountOutcome = "closed"
         pendingDispatches.values.forEach { it.cancel(true) }
         pendingDispatches.clear()
