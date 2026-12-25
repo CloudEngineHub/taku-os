@@ -29,15 +29,14 @@
 ## Changing taku-ui
 
 1. Raise `version` in `assets/taku-ui/package.json` and `TAKU_UI_VERSION` in `GenUiToolchain.kt`.
-   A bundle has the library inside, so one made with other versions is never shown: a built-in
-   template is compiled again when it is next needed, and Taku Assistant compiles submitted projects
-   again from their stored source, under the key they have, when it starts and when this app is
-   updated (`GenUiCoordinator.recompileInBackground`). A busy or older compiler is retried a few times
+   A bundle has the library inside, so one made with other versions is never shown: Taku Assistant
+   compiles submitted projects again from their stored source, under the key they have, when it starts
+   and when this app is updated (`GenUiCoordinator.recompileInBackground`). A busy or older compiler is retried a few times
    and the card says it is late. Once those retries are spent, the next surface that is told its bundle
    is outdated asks for another round (`genui/projects/recompile`, from `NshGenUiHostView`). A source
    the new version refuses loses its old bundle, so its card shows its summary at once.
 2. `NSH_CLI=<nsh> python3 system/nsh-genui/tests/check-tsx.py --write` writes the declarations, then
-   type checks and builds every template and example, and runs the library's own tests.
+   type checks and builds every example, and runs the library's own tests.
 3. `bash system/nsh-genui/test-host.sh` compiles the module against the pinned `nsh.aar` and runs its
    host tests. `npm run verify` includes the part that needs no download (`check:nsh-genui`).
 

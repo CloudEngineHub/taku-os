@@ -109,7 +109,7 @@ class InlineRenderService : Service() {
             replyError(replyTo, MSG_MOUNT_REPLY, mount, "INVALID_ARGUMENT", "artifactKey and hostToken are required")
             return
         }
-        val artifactDir = BuiltinTemplates.ensureArtifactDir(this, artifactKey)
+        val artifactDir = CompiledArtifacts.directory(filesDir, artifactKey)
         if (artifactDir == null) {
             val code = if (CompiledArtifacts.outdated(filesDir, artifactKey)) ARTIFACT_OUTDATED else "ARTIFACT_NOT_FOUND"
             replyError(replyTo, MSG_MOUNT_REPLY, mount, code, "No current artifact: $artifactKey")

@@ -12,7 +12,7 @@ type FeedCard = {
   id: string;
   summary: string;
   layout?: {span?: 'full' | 'half'; surface?: 'card' | 'control' | 'media'};
-  ui: {catalog: string; project?: Partial<NshProjectRef>; state?: Record<string, unknown>};
+  ui: {catalog: string; brief?: string; params?: Record<string, unknown>; project?: Partial<NshProjectRef>};
 };
 
 /** Dev-only: public/feed-assets is generated from the bundled APK assets by prepare:feed-assets. */
@@ -34,7 +34,7 @@ function useSampleFeed(assetBase: string): {cards: FeedCard[]; error: string} {
 /** A card body as Home draws it (`CardBody` in modules/taku-home), or its summary when it has no project. */
 function FeedCardBody({card}: {card: FeedCard}) {
   const project = useMemo(() => card.ui.catalog === 'taku-nsh-1' ? extractNshProjectRef({
-    presentationRef: `feed:${card.id}`, projectRevision: 1, params: card.ui.state, ...card.ui.project,
+    presentationRef: `feed:${card.id}`, projectRevision: 1, params: card.ui.params, ...card.ui.project,
     schema: 'taku.nsh-genui/1', fallbackText: card.summary,
   }) : null, [card]);
   const half = card.layout?.span === 'half';
@@ -79,7 +79,7 @@ export function FeedGallery({assetBase}: {assetBase: string}) {
   }
   return <View style={styles.section}>
     <FeedText accessibilityRole="header" text="Home feed cards" variant="body-xl-medium"/>
-    <FeedText text="taku-nsh-1 cards from sample-feed.json, inside a flat stand-in for the native glass shell. NSH bodies need the device's host; here each card shows its summary." tone="tertiary"/>
+    <FeedText text="taku-nsh-1 cards from sample-feed.json, inside a flat stand-in for the native glass shell. Their bodies are designed and drawn on the device; here each card shows its summary." tone="tertiary"/>
     {error ? <FeedStatus state="error" text={error}/> : null}
     <ImageBackground source={{uri: new URL(`${FEED_ASSETS}/home/wallpaper.jpg`, assetBase).href}} resizeMode="cover" style={styles.wall} imageStyle={styles.wallImage}>
       {rows.map(row => <View key={row[0].id} style={styles.row}>

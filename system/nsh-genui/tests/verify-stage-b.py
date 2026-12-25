@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """
-Device acceptance test for:
-  1. Built-in NSH Feed templates & auto-seeding (Memory Evening, Memory Message,
-     Dining Reservation, Dining Calendar, and Sample Feed cards).
-  2. Stage B expressiveness: nsh/base/plot, Editor, RichEditor, nsh/i18n
-     (en + zh-CN live switching), virtualized <List> (120 rows), and custom
-     .ttf font asset (Space Grotesk).
+Device acceptance test for stage B expressiveness: nsh/base/plot, Editor, RichEditor,
+nsh/i18n (en + zh-CN live switching), virtualized <List> (120 rows), and a custom
+.ttf font asset (Space Grotesk).
 """
 import base64
 import json
@@ -83,102 +80,11 @@ def screencap(filename):
 
 
 def main():
-    print(f"=== Verifying Built-in Feed Templates + Stage B Expressiveness on {SERIAL} ===")
+    print(f"=== Verifying Stage B Expressiveness on {SERIAL} ===")
 
-    # Clear cached artifacts for clean auto-seeding verification
-    content_call("org.agentos.nshgenui.compiler", "pruneArtifacts", {"keepKeys": []})
     adb("logcat", "-c")
 
-    # 1. Verify built-in templates auto-seed on demand via artifact/get & RenderActivity
-    builtins = [
-        (
-            "taku-memory-evening-v1",
-            "taku.memory.evening",
-            {
-                "heading": "Tomorrow's brief",
-                "title": "Thu",
-                "items": ["Review NSH GenUI PR", "Book dentist appointment", "Buy coffee beans", "Call Alex"],
-            },
-        ),
-        (
-            "taku-memory-message-v2",
-            "taku.memory.message",
-            {
-                "sender": "Maya",
-                "message": "Can we move lunch to 12:30 tomorrow?",
-                "say": "Conflicts with your 12:00 design review.",
-                "kind": "CONFLICT",
-                "actions": {"open": {"label": "Open app"}, "go": {"label": "Reply"}},
-            },
-        ),
-        (
-            "taku-dining-reservation-v1",
-            "taku.dining.reservation",
-            {
-                "restaurantName": "Bar Kismet",
-                "scheduled": "2026-12-25 · 19:30 · 4 guests",
-                "seating": "Patio · Window booth",
-            },
-        ),
-        (
-            "taku-dining-calendar-v1",
-            "taku.dining.calendar",
-            {
-                "month": "2026 / 12",
-                "days": [
-                    {"weekday": name, "day": 20 + index, "selected": index == 5}
-                    for index, name in enumerate(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
-                ],
-                "restaurant": "Bar Kismet",
-                "time": "19:30 – 21:00 · 4 guests",
-                "address": "2733 Agricola St",
-            },
-        ),
-        (
-            "taku-sample-sleep-last-night-v1",
-            "taku.sample.sleep-last-night",
-            {"app": "Sleep", "summary": "You slept 8h21m last night (11:48 PM – 8:09 AM)."},
-        ),
-        (
-            "taku-sample-starbucks-reorder-v1",
-            "taku.sample.starbucks-reorder",
-            {"app": "Starbucks", "summary": "Reorder your usual Iced Latte for $5.50."},
-        ),
-    ]
-
-    for key, pid, params in builtins:
-        ref = f"test:{key}"
-        art = content_call("org.agentos.nshgenui.host", "artifact/get", {"artifactKey": key})
-        assert art.get("ok"), f"Auto-seed failed for {key}: {art}"
-        manifest = art["result"]
-        print(f"[AUTO-SEED] {key}: compileMs={manifest.get('compileMs'):.1f}ms bytes={manifest.get('bundleBytes')}")
-        start_render_activity(key, ref, pid, params)
-        snap = wait_mounted(ref)
-        assert snap.get("error") is None, f"Runtime error in {key}: {snap}"
-        print(f"[MOUNTED]   {key}: firstFrameMs={snap.get('firstFrameMs')}ms state={snap.get('state')}")
-
-    # Dispatch setPage on memory-evening to verify live operation on built-in template
-    start_render_activity(
-        "taku-memory-evening-v1",
-        "test:memory-evening-op",
-        "taku.memory.evening",
-        builtins[0][2],
-    )
-    wait_mounted("test:memory-evening-op")
-    op = content_call(
-        "org.agentos.nshgenui.host",
-        "view/dispatch",
-        {
-            "presentationRef": "test:memory-evening-op",
-            "requestId": "req-page-1",
-            "operationId": "setPage",
-            "args": {"page": 1},
-        },
-    )
-    assert op.get("ok") and op["result"]["result"]["page"] == 1, f"setPage failed: {op}"
-    print(f"[OP]        memory-evening setPage(1) -> {op['result']}")
-
-    # 2. Compile & mount Stage B expressiveness (Plot, Editor, RichEditor, i18n, List, Custom .ttf Font)
+    # Compile & mount Stage B expressiveness (Plot, Editor, RichEditor, i18n, List, Custom .ttf Font)
     ex_dir = os.path.join(REPO, "system/nsh-genui/examples/stage-b-expressiveness")
     with open(os.path.join(ex_dir, "App.tsx"), "r", encoding="utf-8") as f:
         app_tsx = f.read()
@@ -274,7 +180,7 @@ def main():
             p2 = screencap("stage-b-list-zh.png")
 
     print(f"Screenshots saved: {p1}, {p2}")
-    print("ALL BUILTIN TEMPLATES + STAGE B EXPRESSIVENESS CHECKS PASSED!")
+    print("ALL STAGE B EXPRESSIVENESS CHECKS PASSED!")
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@ class RenderActivity : Activity() {
         activeSession = null
         root.removeAllViews()
 
-        val artifactDir = if (artifactKey.isNotEmpty()) BuiltinTemplates.ensureArtifactDir(this, artifactKey) else null
+        val artifactDir = if (artifactKey.isNotEmpty()) CompiledArtifacts.directory(filesDir, artifactKey) else null
         if (artifactDir == null) {
             showFallback(fallbackText ?: "GenUI artifact is unavailable ($artifactKey)")
             return

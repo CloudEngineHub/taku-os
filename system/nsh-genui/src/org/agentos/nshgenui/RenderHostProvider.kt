@@ -118,8 +118,7 @@ class RenderHostProvider : ContentProvider() {
         val artifactKey = payload.optString("artifactKey").trim()
         val ref = payload.optString("presentationRef").trim().ifBlank { "dedicated:$artifactKey" }
         if (artifactKey.isEmpty()) return err("INVALID_ARGUMENT", "artifactKey is required")
-        val artifactDir = BuiltinTemplates.ensureArtifactDir(ctx, artifactKey)
-        if (artifactDir == null) {
+        if (CompiledArtifacts.directory(ctx.filesDir, artifactKey) == null) {
             return err("ARTIFACT_NOT_FOUND", "Compiled artifact not found: $artifactKey")
         }
         val intent = Intent(ctx, RenderActivity::class.java).apply {
@@ -149,7 +148,6 @@ class RenderHostProvider : ContentProvider() {
     private fun handleArtifactGet(ctx: Context, payload: JSONObject): String {
         val artifactKey = payload.optString("artifactKey").trim()
         if (artifactKey.isEmpty()) return err("INVALID_ARGUMENT", "artifactKey is required")
-        BuiltinTemplates.ensureArtifactDir(ctx, artifactKey)
         val manifest = CompiledArtifacts.manifest(ctx.filesDir, artifactKey)
             ?: return err("ARTIFACT_NOT_FOUND", "Artifact not found: $artifactKey")
         return ok(manifest)

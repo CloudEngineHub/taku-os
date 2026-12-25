@@ -53,13 +53,11 @@ for (const card of sample.cards) {
     assert.equal(card.ui.catalog, 'taku-nsh-1');
   });
 
-  test(`${card.id} body carries a valid taku-nsh-1 project reference`, () => {
-    const project = card.ui.project;
-    assert.ok(project && typeof project === 'object', 'ui.project');
-    assert.equal(project.presentationRef, `feed:${card.id}`);
-    assert.ok(typeof project.projectId === 'string' && project.projectId.length > 0, 'projectId');
-    assert.ok(Number.isInteger(project.projectRevision) && project.projectRevision >= 1, 'projectRevision');
-    assert.ok(typeof project.artifactKey === 'string' && project.artifactKey.length > 0, 'artifactKey');
+  test(`${card.id} says what its body is for and names no compiled project`, () => {
+    const {brief, params, project} = card.ui;
+    assert.ok(brief.trim() && brief.length <= 1000, 'ui.brief');
+    assert.ok(params && typeof params === 'object', 'ui.params');
+    assert.equal(project, undefined, 'a project exists only on the device that compiled it');
   });
 
   test(`${card.id} asset references exist`, () => {

@@ -8,14 +8,16 @@ import java.nio.charset.StandardCharsets
 /** The compiled projects under the app's files directory, one directory for each artifact key. */
 internal object CompiledArtifacts {
     private const val DIRECTORY = "genui-artifacts"
+    /** How the key of a submitted project starts (GenUiCoordinator.computeArtifactKey). */
+    private const val SUBMITTED = "art-"
     private val lock = Any()
 
     fun root(filesDir: File) = File(filesDir, DIRECTORY)
 
     /**
      * The manifest of [artifactKey], or null when it is not compiled. One compiled with another NSH or
-     * taku-ui counts as not compiled: keys of built-in templates and of published cards outlive an
-     * update of this app, and the bundle under them has the old library inside.
+     * taku-ui counts as not compiled: the keys of published cards outlive an update of this app, and the
+     * bundle under them has the old library inside.
      */
     fun manifest(filesDir: File, artifactKey: String): JSONObject? {
         val directory = File(root(filesDir), artifactKey)
@@ -25,9 +27,13 @@ internal object CompiledArtifacts {
         return manifest.takeIf(GenUiToolchain::compiled)
     }
 
-    /** Whether [artifactKey] is compiled, but with another NSH or taku-ui. */
+    /**
+     * Whether [artifactKey] is compiled, but with another NSH or taku-ui, and will be compiled again.
+     * Only a submitted project is: Taku Assistant keeps its source. A card from before that names a
+     * template this app no longer has, and must not wait for it.
+     */
     fun outdated(filesDir: File, artifactKey: String): Boolean =
-        File(root(filesDir), "$artifactKey/bundle.js").isFile && manifest(filesDir, artifactKey) == null
+        artifactKey.startsWith(SUBMITTED) && File(root(filesDir), "$artifactKey/bundle.js").isFile && manifest(filesDir, artifactKey) == null
 
     /**
      * [reply] as the compiler gives it out: with the versions that decided it, so a caller of another

@@ -57,6 +57,22 @@ class VersionTest(unittest.TestCase):
                 self.assertNotIn('"genui-artifacts"', read(path), '%s finds bundles without the version check' % path.name)
 
 
+class NoTemplatesTest(unittest.TestCase):
+    """Every body is a project the Agent composed. A card may only name a bundle that a build on the device gave it."""
+
+    def test_the_render_host_ships_no_card(self):
+        self.assertEqual(sorted(path.name for path in (MODULE / 'assets').iterdir()), ['taku-ui'])
+        self.assertNotRegex(read(MODULE / 'build.sh'), r'assets/(?!taku-ui)')
+
+    def test_no_publisher_names_a_bundle(self):
+        folders = [KOTLIN, ROOT / 'system/memory/src', ROOT / 'system/assistant/src', ROOT / 'system/assistant/broker',
+                   ROOT / 'system/agent-app/src', ROOT / 'system/agent-app/modules/taku-home/android/src/main']
+        for folder in folders:
+            for path in folder.rglob('*'):
+                if path.suffix in ('.java', '.kt', '.ts', '.tsx', '.json'):
+                    self.assertNotRegex(read(path), r'taku-(?:memory|dining|sample)-[a-z-]+-v\d', path.relative_to(ROOT))
+
+
 class LibraryTest(unittest.TestCase):
     source = read(LIBRARY / 'index.tsx')
     theme = json.loads(read(LIBRARY / 'tokens.json'))['cssVars']

@@ -23,19 +23,31 @@ public final class CompiledArtifactsTest {
 
     private static void onlyCurrentBundlesCount(File files) throws IOException {
         String nsh = GenUiToolchain.NSH_VERSION, takuUi = GenUiToolchain.TAKU_UI_VERSION;
-        commit(files, "taku-memory-evening-v1", nsh, "0.9.0");
+        commit(files, "art-another-library", nsh, "0.9.0");
         commit(files, "art-another-nsh", "0.8.0", takuUi);
         commit(files, "art-current", nsh, takuUi);
         commit(files, "art-half-written", nsh, takuUi);
         Files.delete(CompiledArtifacts.INSTANCE.root(files).toPath().resolve("art-half-written/bundle.js"));
-        for (String key : new String[] {"taku-memory-evening-v1", "art-another-nsh", "art-half-written", "art-never-compiled"})
+        for (String key : new String[] {"art-another-library", "art-another-nsh", "art-half-written", "art-never-compiled"})
             check(CompiledArtifacts.INSTANCE.directory(files, key) == null && CompiledArtifacts.INSTANCE.manifest(files, key) == null, key + " must be compiled again");
-        check(CompiledArtifacts.INSTANCE.outdated(files, "taku-memory-evening-v1") && CompiledArtifacts.INSTANCE.outdated(files, "art-another-nsh"), "an earlier bundle is known to be coming back");
+        check(CompiledArtifacts.INSTANCE.outdated(files, "art-another-library") && CompiledArtifacts.INSTANCE.outdated(files, "art-another-nsh"), "an earlier bundle is known to be coming back");
         for (String key : new String[] {"art-current", "art-half-written", "art-never-compiled"}) check(!CompiledArtifacts.INSTANCE.outdated(files, key), key + " is not outdated");
         check("art-current".equals(CompiledArtifacts.INSTANCE.directory(files, "art-current").getName()), "a current bundle is reused");
-        // Compiling a template again puts the new bundle under the same key.
-        commit(files, "taku-memory-evening-v1", nsh, takuUi);
-        check(CompiledArtifacts.INSTANCE.directory(files, "taku-memory-evening-v1") != null, "the template's own key has the new bundle");
+        // Compiling a project again puts the new bundle under the same key.
+        commit(files, "art-another-library", nsh, takuUi);
+        check(CompiledArtifacts.INSTANCE.directory(files, "art-another-library") != null, "the project's own key has the new bundle");
+    }
+
+    /** The source of a removed template is nowhere, so a card that still names one settles on its summary. */
+    private static void noViewWaitsForARemovedTemplate(File files) throws IOException {
+        commit(files, "taku-memory-message-v2", GenUiToolchain.NSH_VERSION, "0.9.0");
+        for (String key : new String[] {"taku-memory-message-v2", "taku-dining-calendar-v1"})
+            check(CompiledArtifacts.INSTANCE.directory(files, key) == null && !CompiledArtifacts.INSTANCE.outdated(files, key), key + " is gone, not late");
+        commit(files, "taku-memory-message-v2", GenUiToolchain.NSH_VERSION, GenUiToolchain.TAKU_UI_VERSION);
+        check(CompiledArtifacts.INSTANCE.directory(files, "taku-memory-message-v2") != null, "a card whose bundle is there and current keeps it");
+        try (Stream<Path> all = Files.walk(CompiledArtifacts.INSTANCE.root(files).toPath().resolve("taku-memory-message-v2"))) {
+            for (Path file : all.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
+        }
     }
 
     private static JSONObject failure(String code) { return new JSONObject().put("ok", false).put("code", code); }
@@ -88,6 +100,7 @@ public final class CompiledArtifactsTest {
         Path files = Files.createTempDirectory("taku-genui-artifacts");
         try {
             onlyCurrentBundlesCount(files.toFile());
+            noViewWaitsForARemovedTemplate(files.toFile());
             aRefusedSourceKeepsNobodyWaiting(files.toFile());
             pruningKeepsWhatIsNamedNewOrClaimed(files.toFile());
             projectsGetTheLibraryAndItsTheme();

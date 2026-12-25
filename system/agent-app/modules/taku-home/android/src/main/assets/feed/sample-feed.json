@@ -28,16 +28,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:weather-now",
-          "projectId": "taku.sample.weather-now",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-weather-now-v1",
-          "params": {
-            "summary": "Sunny and 23° in Halifax right now; high 25°, low 17°.",
-            "app": "Weather",
-            "state": {}
-          }
+        "brief": "The weather right now, for a glance.",
+        "params": {
+          "app": "Weather"
         }
       },
       "glance": {
@@ -85,16 +78,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:music-now-playing",
-          "projectId": "taku.sample.music-now-playing",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-music-now-playing-v1",
-          "params": {
-            "summary": "“365” by Charli xcx (from brat) is paused.",
-            "app": "Now playing",
-            "state": {}
-          }
+        "brief": "What is playing, with a play/pause control.",
+        "params": {
+          "app": "Now playing"
         }
       }
     },
@@ -126,16 +112,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:sleep-last-night",
-          "projectId": "taku.sample.sleep-last-night",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-sleep-last-night-v1",
-          "params": {
-            "summary": "You slept 8h21m last night (11:48 PM – 8:09 AM).",
-            "app": "Sleep",
-            "state": {}
-          }
+        "brief": "How last night's sleep went.",
+        "params": {
+          "app": "Sleep"
         }
       },
       "glance": {
@@ -266,16 +245,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:car-my-car",
-          "projectId": "taku.sample.car-my-car",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-car-my-car-v1",
-          "params": {
-            "summary": "Your car is parked and charged to 82%.",
-            "app": "My Car",
-            "state": {}
-          }
+        "brief": "Whether the car is parked and charged.",
+        "params": {
+          "app": "My Car"
         }
       }
     },
@@ -359,20 +331,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:slack-uiux",
-          "projectId": "taku.sample.slack-uiux",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-slack-uiux-v1",
-          "params": {
-            "summary": "Jack asked in #UIUX whether you can review the final mockups today; 2 more relevant Slack messages.",
-            "app": "Slack",
-            "state": {
-              "ui": {
-                "page": 0
-              }
-            }
-          }
+        "brief": "Slack messages the user should answer, each of which can become a task.",
+        "params": {
+          "app": "Slack"
         }
       }
     },
@@ -410,16 +371,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:home-lock",
-          "projectId": "taku.sample.home-lock",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-home-lock-v1",
-          "params": {
-            "summary": "Everyone has left home; slide to ask Taku to lock the house.",
-            "app": "Home",
-            "state": {}
-          }
+        "brief": "Everyone has left home: offer to lock the house.",
+        "params": {
+          "app": "Home"
         }
       }
     },
@@ -459,20 +413,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:todo-today",
-          "projectId": "taku.sample.todo-today",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-todo-today-v1",
-          "params": {
-            "summary": "6 tasks today, 2 done: order food, prep the meeting, UI review, clean the dishes are open.",
-            "app": "Today",
-            "state": {
-              "ui": {
-                "done": []
-              }
-            }
-          }
+        "brief": "Today's tasks, to check off.",
+        "params": {
+          "app": "Today"
         }
       }
     },
@@ -513,16 +456,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:tesla-model-y",
-          "projectId": "taku.sample.tesla-model-y",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-tesla-model-y-v1",
-          "params": {
-            "summary": "Model Y battery is at 31%.",
-            "app": "Tesla",
-            "state": {}
-          }
+        "brief": "A low car battery, with a way to find a charger.",
+        "params": {
+          "app": "Tesla"
         }
       }
     },
@@ -571,20 +507,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:starbucks-reorder",
-          "projectId": "taku.sample.starbucks-reorder",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-starbucks-reorder-v1",
-          "params": {
-            "summary": "Reorder your usual Iced Latte (2% milk, 2 shots) from Starbucks Spring Garden Rd 5244 for $5.50.",
-            "app": "Starbucks",
-            "state": {
-              "ui": {
-                "size": "tall"
-              }
-            }
-          }
+        "brief": "A usual coffee order, ready to be ordered again.",
+        "params": {
+          "app": "Starbucks"
         }
       }
     },
@@ -633,16 +558,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:uber-home",
-          "projectId": "taku.sample.uber-home",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-uber-home-v1",
-          "params": {
-            "summary": "UberX from the office (1061 Marginal Rd) to home (1480 Brenton St): 4 min away, $5.50 plus $1.20 tax.",
-            "app": "Uber",
-            "state": {}
-          }
+        "brief": "A ride home, ready to be requested.",
+        "params": {
+          "app": "Uber"
         }
       }
     },
@@ -684,16 +602,9 @@
       },
       "ui": {
         "catalog": "taku-nsh-1",
-        "project": {
-          "presentationRef": "feed:instagram-digest",
-          "projectId": "taku.sample.instagram-digest",
-          "projectRevision": 1,
-          "artifactKey": "taku-sample-instagram-digest-v1",
-          "params": {
-            "summary": "3 Instagram posts picked for you, from Malicool and Dizzy.",
-            "app": "Instagram",
-            "state": {}
-          }
+        "brief": "Posts picked for the user.",
+        "params": {
+          "app": "Instagram"
         }
       }
     }

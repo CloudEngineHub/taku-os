@@ -36,7 +36,6 @@ unzip -qo "$NSH_AAR" classes.jar jni/arm64-v8a/libnsh.so -d "$work/aar"
 cp -f "$work/aar/jni/arm64-v8a/libnsh.so" "$work/lib/arm64-v8a/libnsh.so"
 cp -f "$COMPILER_SO" "$work/lib/arm64-v8a/libtaku_nsh_compiler.so"
 cp -R "$module/assets/taku-ui" "$work/assets/taku-ui"
-cp -R "$module/assets/builtin-templates" "$work/assets/builtin-templates"
 
 "$TOOLS/aapt2" link -I "$ANDROID_JAR" \
   --manifest "$module/AndroidManifest.xml" \

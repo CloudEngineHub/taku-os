@@ -58,7 +58,6 @@ class CompilerProvider : ContentProvider() {
             val resultJson = when (method) {
                 "capabilities" -> handleCapabilities(ctx)
                 "bundle" -> handleBundle(ctx, payload)
-                "ensureBuiltin" -> handleEnsureBuiltin(ctx, payload)
                 "compileModule" -> handleCompileModule(payload)
                 "cancel" -> handleCancel(payload)
                 "pruneArtifacts" -> handlePruneArtifacts(ctx, payload)
@@ -145,21 +144,6 @@ class CompilerProvider : ContentProvider() {
         val keep = (0 until keepKeys.length()).mapTo(HashSet()) { keepKeys.getString(it) }
         val removed = CompiledArtifacts.prune(ctx.filesDir, keep, System.currentTimeMillis() - minAgeMs)
         return ok(JSONObject().put("removedCount", removed))
-    }
-
-    private fun handleEnsureBuiltin(ctx: Context, payload: JSONObject): String {
-        val artifactKey = payload.optString("artifactKey").trim()
-            .ifBlank { throw CompilerQuotaException("INVALID_ARGUMENT", "artifactKey is required") }
-        val files = BuiltinTemplates.loadTemplateFiles(ctx, artifactKey)
-            ?: return err("ARTIFACT_NOT_FOUND", "Unknown built-in template: $artifactKey")
-        val bundleReq = JSONObject()
-            .put("buildId", "builtin-$artifactKey")
-            .put("projectId", BuiltinTemplates.projectIdFor(artifactKey))
-            .put("projectRevision", 1L)
-            .put("artifactKey", artifactKey)
-            .put("entry", "App.tsx")
-            .put("files", files)
-        return handleBundle(ctx, bundleReq)
     }
 
     private fun handleBundle(ctx: Context, payload: JSONObject): String {

@@ -50,7 +50,7 @@ def guide_examples():
 
 
 def projects():
-    for app in sorted(MODULE.glob('assets/builtin-templates/*/App.tsx')) + sorted(MODULE.glob('examples/*/App.tsx')):
+    for app in sorted(MODULE.glob('examples/*/App.tsx')):
         yield app.parent.name, app.parent, None
     yield 'feed-agent-example', None, java_text_block(BROKER / 'broker/org/agentos/lab/FeedAgent.java', 'EXAMPLE_SOURCE = """')
     yield 'connector-feed-test', None, java_text_block(BROKER / 'tests/org/agentos/lab/ConnectorFeedTest.java', 'String source = """')
