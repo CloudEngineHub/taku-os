@@ -486,11 +486,11 @@ A definitive `notSent` receipt allows the next explicit attempt to use a new ID.
 
 A panel is one native `PanelRecord` keyed by a stable `panelId`, not a `threadId/key` record. Chat, the Home list and the desktop read the same directory: `panels/pin` resolves the source natively, `panels/continue` publishes the trusted target for the next turn, and Unpin removes the panel from both surfaces without cancelling a task or a rule. The UI reports failed actions and live-connection state, and offers retry.
 
-On the desktop, long-press the panel card to open its **Unpin** menu; Unpin is not a persistent card button. Cancel closes the menu without changing the directory. Confirming Unpin uses the same native operation as chat and Agent callers. Each desktop root coalesces overlapping directory and foreground invalidations into one running read and one pending reread, so mounting adjacent pages does not flood the gateway. A failed matter read shows the page's retry action.
+The desktop draws a panel natively, without React Native. Each page coalesces overlapping directory and foreground invalidations into one running read and one pending reread, so mounting adjacent pages does not flood the gateway. A failed read shows the page's retry action. The page has no Unpin control: panels are unpinned from the chat's Panels list or by Agent callers.
 
 ### Opening a panel conversation
 
-`TakuPanel`'s **Continue editing** and `TakuAgent.openPanelConversation(panelId)` start the exported
+A desktop panel's **Continue editing** and `TakuAgent.openPanelConversation(panelId)` start the exported
 conversation Activity with the panel's standard extras, so an ordinary application UID can navigate
 the same way:
 
@@ -520,7 +520,8 @@ Agents can inspect the same native primary snapshot through the standard Android
 - `src/hooks/`: ordered session subscriptions, task/status polling, selected conversation, durable drafts and submission receipts.
 - `src/native/`: typed gateway client, native Markdown renderer and the edge-blur view.
 - `src/chat/`: Figma tokens, icons and copy for the chat (2-1) and the Taku Home page (2-5: the Panels directory, chat history, settings and tools), mounted by the chat's Home button. The chat passes the threads and actions through `TakuHomeProps`.
-- `src/panels/`: the Panel wire client and product surfaces. `client.ts` calls `panels` and `cardView` on the Assistant gateway and checks the `taku.panels/1` contract; `PanelCatalogView.tsx` is the Home list; `PanelRoot.tsx` is the `TakuPanel` root the desktop mounts with only `{panelId}`; `matterDemand.ts` is the one ref-counted owner of native matter leases across chat and desktop; `cardViewSync.ts` writes shared inputs back with revision-conflict rebasing; `host.ts` reads Taku Home's directory invalidation and pager navigation. The desktop page chrome, pager keys and navigation stay Kotlin/Compose in modules/taku-home, which mounts `TakuPanel` through the shared ReactHost.
+- `src/panels/`: the Panel wire client and product surfaces. `client.ts` calls `panels` and `cardView` on the Assistant gateway and checks the `taku.panels/1` contract; `PanelCatalogView.tsx` is the Home list; `matterDemand.ts` is the one ref-counted owner of the chat's native matter leases; `cardViewSync.ts` writes shared inputs back with revision-conflict rebasing; `host.ts` reads Taku Home's directory invalidation. Desktop Panel pages are Kotlin/Compose in modules/taku-home.
+- `modules/taku-shared/`: Android code that `taku-agent` and `taku-home` both use: the NSH host view, the touch check for card actions, matter events and the way back to a panel's conversation. It has no Expo or React Native dependency.
 - `modules/taku-agent/`: local Expo module for Android IPC, navigation intents, the window backdrop and `EdgeBlurView`.
 - `plugins/`: repeatable Android manifest, theme, branding and build configuration.
 

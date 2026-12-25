@@ -1,7 +1,8 @@
 # Taku Home (`modules/taku-home`)
 
-Native Kotlin + Jetpack Compose home screen inside the `org.agentos.agent` app, so the
-same process hosts the React Native runtime that renders AI-generated card bodies.
+Native Kotlin + Jetpack Compose home screen inside the `org.agentos.agent` app. AI-generated
+card bodies and Panel pages are NSH projects in a native host view; only My projects is
+drawn by the app's React Native runtime.
 Design source: Figma “Taku Mobile OS”, frames 0, 0-0 … 0-5 and 4-1.
 
 | Piece | File |
@@ -20,9 +21,10 @@ Design source: Figma “Taku Mobile OS”, frames 0, 0-0 … 0-5 and 4-1.
 | Card model, sources, repository, intents | `feed/*.kt` |
 | Agent access | `feed/HomeFeedProvider.kt` |
 | New-card generation and headless runtime | `feed/FeedGeneration.kt` |
-| JS bridge for `TakuFeedCard` | `TakuHomeModule.kt` |
-| React Native card root (`taku-nsh-1` projects) | `../../src/feed/` |
-| Dynamic native Panel pages and shared GenUI root | `panels/PanelPageUi.kt`, `../../src/panels/PanelRoot.tsx` |
+| Card bodies (`taku-nsh-1` projects) | `ui/FeedCardBody.kt`, `ui/NshProjectBody.kt` |
+| NSH host view shared with Chat, touch check for card actions | `../taku-shared/` |
+| Panel pages: reads, live matter, drawing | `panels/PanelPageUi.kt`, `panels/PanelReader.kt`, `panels/PanelContent.kt` |
+| JS bridge | `TakuHomeModule.kt` |
 | Design system: tokens, theme, components | `design/` (see `design/README.md`) |
 | Card/bridge contract | `CONTRACT.md` |
 | Host description / real JSON file caller | `scripts/generate-feed-card.mjs` |
@@ -50,9 +52,9 @@ while an icon is dragged past the last app page, and an app page other than 0 di
   Android's normal viewport without a second zoom or circular mask. Non-adaptive icons fit
   their original aspect ratio; transparent areas remain over the glass.
 * **Panel pages** follow all app pages and come from the Assistant's authoritative
-  `PanelRegistry`. There are no default Kyoto, Home or Work panels. Compose hosts the
-  page and its lifecycle; the `TakuPanel` React Native root accepts only `panelId`,
-  resolves the current Matter, and uses the same GenUI and card state as chat.
+  `PanelRegistry`. There are no default Kyoto, Home or Work panels. Compose draws the
+  page: it resolves the panel's project or current Matter from `panelId` and mounts the
+  project in the host view the Feed and chat use.
   The public `content://org.agentos.assistant.open-access` `panels/open` command opens
   Home at that exact ID. Rename, move, unpin and continue use the same native validation
   as the GUI. See the [Panel contract](../../../../docs/panel-rebuild-spec.md) and the
@@ -100,7 +102,7 @@ while an icon is dragged past the last app page, and an app page other than 0 di
 ## Data pipeline
 
 Memory / Agent `feed/publish` → `FeedCard` (`taku.feed-card/1`) → `FeedRepository`
-→ Compose shell + React Native body. A recommendation service becomes another
+→ Compose shell + NSH body. A recommendation service becomes another
 `FeedSource` returning the same `FeedCard`s; nothing in the UI changes. Agent cards
 enter through `feed/generate` to create a new card or `feed/publish` to upsert a caller-owned ID, and are ranked with the rest.
 Recommendation producers: see [Pushing proactive recommendations into the Feed](../../../../docs/feed-recommendation-api.en.md)

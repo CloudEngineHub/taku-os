@@ -11,8 +11,8 @@ future recommendation source      ─┘                                   ▲
 
 The native shell (Kotlin + Compose, `org.agentos.agent.home`) owns the page, the
 glass card surface, ordering, paging, pinning, removal, long-press, blur and
-animation. The card **body** is AI-generatable UI and is rendered by React Native
-with `@json-render` from `ui.spec`. Pinned pills are rendered natively from `pin`.
+animation. The card **body** is AI-generatable UI: the NSH project named by
+`ui.project` (see "Card bodies"). Pinned pills are rendered natively from `pin`.
 
 Production registers no in-process sample source. An empty Feed shows an **Ask Taku**
 invitation after loading succeeds, provided both the card list and pinned row are empty.
@@ -112,14 +112,18 @@ The developer web gallery may still serve bundled assets from its configured loc
 The native `source.icon` and `pin.icon.src` metadata retain their separate envelope rules;
 these card-body rules do not add network-image rendering to native pin pills.
 
-## React Native side
+## Card bodies
 
-* Root component registered with `AppRegistry`: **`TakuFeedCard`**, initial props `{cardId: string}`.
-* The root renders the card body on a **transparent** background; the native shell draws the glass
-  surface and padding. Width is the surface's inner width (356dp full, 158dp half; control: 372dp).
-* The root wraps content in a `View` with `onLayout` and reports its height via `reportCardHeight`.
-* The body is drawn by the NSH render host. Its `host.call("taku.action", {actionId, values?})` runs one of the
-  card's declared actions through `feed/action` of the Home provider, which records it as the user's.
+* Home draws a card body itself: `ui/FeedCardBody.kt` mounts the card's `taku-nsh-1` project in the NSH host view
+  (`NshGenUiHostView` in `modules/taku-shared`), which Chat and the Panel pages use too. No React Native is involved.
+* The body has a **transparent** background; the native shell draws the glass surface and padding. Width is the
+  surface's inner width (356dp full, 158dp half; control: 372dp).
+* The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`
+  body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.
+* The card's `summary` stands in until the project is mounted, and replaces it when the project cannot be shown.
+* `host.call("taku.action", {actionId, values?})` runs one of the card's declared actions through `feed/action` of the
+  Home provider, which records it as the user's. The host runs it only within 5 seconds of a touch on the card, one
+  action per touch; any other call answers `USER_GESTURE_REQUIRED`.
 * A stored card of the retired `taku-feed-1` format shows its `summary` until it expires. `feed/publish` refuses that
   format with `LEGACY_FORMAT_RETIRED`, for every publisher.
 
@@ -127,33 +131,31 @@ these card-body rules do not add network-image rendering to native pin pills.
 
 | Member | Kind | Notes |
 |---|---|---|
-| `getCard(cardId)` | sync → `string \| null` | FeedCard JSON. |
 | `readAssetText(path)` | sync → `string \| null` | UTF-8 text of an APK asset under `feed/` (SVG). |
-| `reportCardHeight(cardId, heightDp)` | sync | Native sizes the surface to this height. |
-| `onCardChanged` | event `{cardId}` | Re-read with `getCard`. |
 | `beginFeedGeneration(attemptId)` | sync → `boolean` | Internal headless-task claim for the exact active ReactContext. |
 | `completeFeedGeneration(attemptId, receiptJson)` | sync → `boolean` | Internal one-shot preparation receipt; never publishes. |
-| `panelNavigation()` | sync → `string` | Raw `{available: string[], visible: string[], selectedPanelId: string \| null}`. Never throws; before the first projection, with HomeActivity stopped or with a foreign Assistant contract it is `{"available":[],"visible":[],"selectedPanelId":null}`. |
 | `onPanelsChanged` | event `{listRevision}` | A committed Panel directory change, cross-process included. An invalidation token: reread every page, never infer a delta. |
-| `onPanelNavigation` | event `{available,visible,selectedPanelId}` | Emitted on every settled selection or mounted-page change. |
 
 `openPanel` is gone. Opening a panel uses the Assistant operation
 `callAgent('panels', {operation:'open', args:{panelId}})`.
 
 ## Panel pages
 
-Desktop panel pages are not feed cards. Compose mounts the RN root **`TakuPanel`** with props
-`{panelId}` only; the root resolves the matter through the Assistant (`panels/get` +
-`readMatter`) and renders the same `GenUiCard` the chat renders. Compose owns the page title,
+Desktop panel pages are not feed cards, and are drawn natively (`panels/PanelPageUi.kt`). A page reads
+its panel through the Assistant (`panels/get`), then shows the panel's NSH project
+(`genui/views/get`, `panel:<panelId>`) in the same host view the Feed uses. A panel pinned from a
+chat card shows its matter (`readMatter`) instead: the project compiled for that card, or its
+readable text, with the reply's progress and the state of its sources. Compose owns the page title,
 order, pager keys (`panelId`) and lifecycle; it mounts the selected page plus at most one page
-either side. A page that is mounted but not selected holds no matter subscription: the shared
-coordinator in `src/panels/matterDemand.ts` subscribes only when
-`visible.includes(panelId) && selectedPanelId === panelId`, under two leases of at most 32
-matters. Continue calls `TakuAgent.openPanelConversation(panelId)` and sends nothing itself.
+either side. Only the selected page holds a matter lease, and only while Home is started.
+Continue editing resolves the panel's conversation natively and sends nothing itself.
 `content://org.agentos.agent.panel-navigation` (method `navigation`) projects the same pager
 state for shell callers; unknown methods answer `{ok:false,code:"UNKNOWN_METHOD",message}`.
 
-Long-pressing the desktop card opens the Unpin menu. Normal input, selection and action taps keep their existing behavior. The menu uses the shared card's native Unpin operation and displays its errors. A root runs one read at a time and coalesces invalidations received during that read into the latest pending read. Starting directory observation is idempotent. The initial directory replay is retained: it can include a commit that arrived while the root was starting, and the root coalesces it with its initial read.
+A page runs one read at a time and coalesces invalidations received during that read into one more.
+Starting directory observation is idempotent. A failed read shows the reason and **Try again**. A
+project that fails after it was read leaves its text and its own **Try again**. The page has no Unpin
+control; panels are unpinned from the chat's Panels list or through `panels/unpin`.
 
 ## My projects
 
@@ -560,15 +562,11 @@ outcome; read `feed/list` before choosing to resend. This is a create operation 
 automatic retry or deduplication across process death. Android callers must invoke it
 off the main thread.
 
-## React Native notes
+## Other notes
 
-Implementation: `src/feed/` (`FeedCardRoot.tsx` = `TakuFeedCard`, `native.ts` = `TakuHome` wrapper) and
-`src/components/NshGenUiSurface.tsx`, which embeds the NSH render host. A card without a usable project,
-and a stored card of the retired `taku-feed-1` format, shows its `summary` (never a blank card).
-`feedVisual.tsx`, `feedTokens.ts` and `feedIcons.ts` are the drawing parts that Chat and Panel cards share.
+`src/feed/native.ts` wraps the `TakuHome` module. `feedVisual.tsx`, `feedTokens.ts` and `feedIcons.ts` are
+the drawing parts of the chat's cards and the web gallery.
 
-* **Sizes**: a `half` body renders square (`aspectRatio: 1`, so 158×158); `control` bodies are 56dp tall
-  inside the 4dp padded 64dp track.
 * **Pin glyphs** used by the sample: `sun`, `moon`, `car`, `lock`, `list` (`PixelGlyphs.kt` must define them).
 * **Ask Taku handoff**. The Feed creates a conversation and saves the prompt as its editable draft.
   The Feed opens `org.agentos.agent/.MainActivity` with the saved `threadId` after the commit.
