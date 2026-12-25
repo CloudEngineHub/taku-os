@@ -52,6 +52,45 @@ export class FeedGenerationError extends Error {
   }
 }
 
+export type BuildAnswer = {
+  state?: string;
+  projectId?: string;
+  projectRevision?: number;
+  artifactKey?: string;
+  presentationRef?: string;
+  diagnostics?: {code?: string; message?: string} | null;
+};
+
+const BUILD_ATTEMPTS = 3;
+const BUSY_WAIT_MS = 1500;
+
+/**
+ * The project a build gave out. The phone compiles one project at a time, so a busy compiler is asked
+ * again for the same build; any other failure keeps its own code, which tells the caller whether a new
+ * design could do better.
+ */
+export async function compiledProject(
+  submit: () => Promise<BuildAnswer | null | undefined>,
+  wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
+): Promise<{presentationRef?: string; projectId: string; projectRevision: number; artifactKey: string}> {
+  for (let attempt = 1; ; attempt++) {
+    const build = await submit();
+    if (build?.state === 'compiled' && build.projectId && build.artifactKey && build.projectRevision) {
+      const {presentationRef, projectId, projectRevision, artifactKey} = build;
+      return {presentationRef, projectId, projectRevision, artifactKey};
+    }
+    const code = build?.diagnostics?.code;
+    if (code === 'COMPILER_BUSY' && attempt < BUILD_ATTEMPTS) {
+      await wait(BUSY_WAIT_MS * attempt);
+      continue;
+    }
+    throw new FeedGenerationError(
+      code && SAFE_CODE.test(code) ? code : 'COMPILE_FAILED',
+      build?.diagnostics?.message || 'On-device NSH compilation failed for feed/generate.',
+    );
+  }
+}
+
 export function feedGenerationFailure(error: unknown): FeedGenerationFailure {
   if (error instanceof FeedGenerationError) return {ok: false, code: error.code, message: error.message};
   if (isObject(error) && typeof error.code === 'string' && SAFE_CODE.test(error.code)) {

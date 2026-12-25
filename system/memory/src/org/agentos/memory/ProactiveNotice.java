@@ -153,8 +153,8 @@ final class ProactiveNotice {
    forget(s,card);
   }catch(Exception failure){s.failed("Withdrawing cancelled reminder",failure);}
  }
- /** Refusals worth one more try: the model's JSON or body did not pass, or another generation was running. */
- static final java.util.Set<String> RETRY=java.util.Set.of("INVALID_MODEL_OUTPUT","INVALID_SPEC","BUSY");
+ /** Refusals worth one more try: the model's JSON or body did not pass, its source did not compile, or another generation was running. */
+ static final java.util.Set<String> RETRY=java.util.Set.of("INVALID_MODEL_OUTPUT","INVALID_SPEC","COMPILE_FAILED","BUSY");
  /**
   * Asks the home feed's AI for the card and checks it, at most twice; returns its id, or null to use the fixed layout
   * (nothing of a described card is left on the feed then). A call the home feed never answered is not retried: it may still

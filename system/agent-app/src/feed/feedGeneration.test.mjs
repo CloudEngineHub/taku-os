@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FeedGenerationError, NSH_FEED_CATALOG, prepareFeedGeneration} from './feedGeneration.ts';
+import {compiledProject, FeedGenerationError, NSH_FEED_CATALOG, prepareFeedGeneration} from './feedGeneration.ts';
 
 const context = {id: 'agent-generated:12345678-1234-4234-8234-123456789abc', createdAt: 1793836800000};
 const model = 'configured-model/actual-release';
@@ -115,4 +115,30 @@ test('parsed taku-nsh-1 card passes through without invoking model', async () =>
   };
   const prepared = await prepareFeedGeneration({kind: 'card', card}, context, async () => assert.fail('must not call model'));
   assert.equal(prepared.card, card);
+});
+
+const built = {state: 'compiled', presentationRef: 'feed:a', projectId: 'proj-a', projectRevision: 1, artifactKey: 'art-a'};
+const refused = (code) => ({state: 'failed', diagnostics: {code, message: code}});
+
+test('a busy compiler is asked again for the same build', async () => {
+  const answers = [refused('COMPILER_BUSY'), refused('COMPILER_BUSY'), built];
+  const waits = [];
+  const project = await compiledProject(async () => answers.shift(), async (ms) => { waits.push(ms); });
+  assert.deepEqual(project, {presentationRef: 'feed:a', projectId: 'proj-a', projectRevision: 1, artifactKey: 'art-a'});
+  assert.deepEqual(waits, [1500, 3000]);
+});
+
+test('a build that gives no project fails with the reason the compiler gave', async () => {
+  for (const [answer, code, calls] of [
+    [refused('COMPILER_BUSY'), 'COMPILER_BUSY', 3],
+    [refused('COMPILE_FAILED'), 'COMPILE_FAILED', 1],
+    [refused('OUTPUT_TOO_LARGE'), 'OUTPUT_TOO_LARGE', 1],
+    [refused('not a code'), 'COMPILE_FAILED', 1],
+    [{...built, artifactKey: ''}, 'COMPILE_FAILED', 1],
+    [null, 'COMPILE_FAILED', 1],
+  ]) {
+    let asked = 0;
+    await assert.rejects(compiledProject(async () => { asked += 1; return answer; }, async () => {}), rejectWith(code));
+    assert.equal(asked, calls, code);
+  }
 });
