@@ -5,12 +5,15 @@ import org.json.*;
 import java.time.*;
 import java.util.*;
 
-/**
- * The receipt of a dining event saved in Google Calendar, drawn by the built-in {@code
- * dining-calendar} NSH project; both native Home and Agents read this exact card.
- */
+/** The receipt of a dining event saved in Google Calendar; native Home and Agents read this card. */
 final class DiningBookingCalendarCard {
     private static final String[] WEEKDAYS = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+
+    /** What the card's body is for; Home has Taku Assistant design it. */
+    private static final String BODY =
+            "The receipt of a restaurant booking just saved in the user's calendar. days is the"
+                    + " event's week, Sunday first, under month: draw it as a row of seven days and"
+                    + " mark the selected one. restaurant, time and address describe the event.";
 
     private DiningBookingCalendarCard() {}
 
@@ -62,17 +65,11 @@ final class DiningBookingCalendarCard {
                         "ui",
                         new JSONObject()
                                 .put("catalog", "taku-nsh-1")
-                                .put(
-                                        "project",
-                                        new JSONObject()
-                                                .put("presentationRef", "feed:" + id)
-                                                .put("projectId", "taku.dining.calendar")
-                                                .put("projectRevision", 1)
-                                                .put("artifactKey", "taku-dining-calendar-v1")
-                                                .put("params", params(meal))));
+                                .put("brief", BODY)
+                                .put("params", params(meal)));
     }
 
-    /** What the project draws: the event's week, Sunday first, and the event itself. */
+    /** What the body draws: the event's week, Sunday first, and the event itself. */
     private static JSONObject params(JSONObject meal) throws Exception {
         LocalDate date =
                 LocalDate.of(meal.getInt("year"), meal.getInt("month"), meal.getInt("day"));
