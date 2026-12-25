@@ -165,7 +165,7 @@ function App() {
         {/* Signal-driven custom Canvas timeline bar */}
         <Canvas
           style={{ height: 28, borderRadius: 10 }}
-          draw={(cx: { fillStyle: string; fillRect: (x: number, y: number, w: number, h: number) => void }, { width, height }: { width: number; height: number }) => {
+          draw={(cx, { width, height }) => {
             let x = 0;
             const total = Math.max(1, totalMinutes());
             for (const item of tasks()) {

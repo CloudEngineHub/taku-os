@@ -131,12 +131,11 @@ function App() {
       );
     }
     if (projectId.includes("car") || projectId.includes("tesla")) {
-      const pct = projectId.includes("tesla") ? 0.31 : 0.82;
-      const pctLabel = projectId.includes("tesla") ? "31%" : "82%";
+      const pct = projectId.includes("tesla") ? 31 : 82;
       return (
         <View style={{ gap: 10 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ fontSize: 24, fontWeight: "700", color: TakuTokens.colors.textPrimary }}>{pctLabel}</Text>
+            <Text style={{ fontSize: 24, fontWeight: "700", color: TakuTokens.colors.textPrimary }}>{`${pct}%`}</Text>
             <TakuBadge label={projectId.includes("tesla") ? "Low battery" : "Parked"} tone={projectId.includes("tesla") ? "destructive" : "positive"} />
           </View>
           <TakuProgress value={pct} />
@@ -154,10 +153,11 @@ function App() {
             <Text style={{ fontSize: 12, color: TakuTokens.colors.textSecondary }}>{summary()}</Text>
           </View>
           <TakuSwitch
-            value={locked()}
-            onChange={(next: boolean) => {
-              locked.set(next);
-              if (next) fire("lock", "Lock requested");
+            accessibilityLabel="Lock my house"
+            checked={locked()}
+            onChange={({ checked }) => {
+              locked.set(checked);
+              if (checked) fire("lock", "Lock requested");
               else publishState();
             }}
           />
@@ -171,7 +171,6 @@ function App() {
             const checked = Boolean(doneMap()[item]);
             return (
               <TakuChip
-                key={item}
                 label={checked ? `✓ ${item}` : item}
                 selected={checked}
                 onPress={() => {
@@ -194,7 +193,6 @@ function App() {
           <View style={{ flexDirection: "row", gap: 6 }}>
             {(["tall", "grande", "venti"] as const).map((sz) => (
               <TakuChip
-                key={sz}
                 label={sz[0].toUpperCase() + sz.slice(1)}
                 selected={drinkSize() === sz}
                 onPress={() => {

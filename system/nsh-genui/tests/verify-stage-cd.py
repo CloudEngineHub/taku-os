@@ -2,7 +2,7 @@
 """Stage C & D end-to-end on-device acceptance test via content://org.agentos.assistant.open-access.
 
 Exercises:
-  1. genui/capabilities (nsh 0.10.1, taku-ui 1.0.0, optional modules, limits)
+  1. genui/capabilities (nsh and taku-ui versions, optional modules, limits)
   2. Conversation 1: compile reusable Scoreboard (Lakers vs Warriors), open via genui/builds/open,
      verify real rendered frame via genui/views/get (marks mountVerified=true)
   3. Conversation 2: discover Scoreboard via genui/projects/find, reuse via {projectId, projectRevision}

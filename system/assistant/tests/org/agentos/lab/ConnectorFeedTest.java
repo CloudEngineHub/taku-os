@@ -391,10 +391,11 @@ public final class ConnectorFeedTest {
         String source = """
                 import { host, mount, Text } from "nsh";
                 import { TakuButton, TakuSurface } from "taku-ui";
+                const params = host.params as { title: string; actions: { done: { label: string } } };
                 const App = () => (
                   <TakuSurface>
-                    <Text>{host.params.title}</Text>
-                    <TakuButton label={host.params.actions.done.label} onPress={() => host.call("taku.action", { actionId: "done" })} />
+                    <Text>{params.title}</Text>
+                    <TakuButton label={params.actions.done.label} onPress={() => host.call("taku.action", { actionId: "done" })} />
                   </TakuSurface>
                 );
                 mount(App);

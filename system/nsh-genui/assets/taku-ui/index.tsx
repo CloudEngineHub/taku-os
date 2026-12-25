@@ -1,61 +1,79 @@
 /**
- * taku-ui v1.0.0 — TakuOS foundation component library for NSH TSX projects.
+ * taku-ui: the Taku design system for NSH projects compiled on the phone.
  *
- * Built on `nsh` and `nsh/base` so native focus, keyboard handling, disabled states,
- * and TalkBack accessibility semantics stay intact while applying TakuOS design tokens.
+ * Every color, length and text size is a token of tokens.json, which the render host sets as the
+ * theme, so a card follows the appearance of the surface around it. Behavior, focus and screen
+ * reader semantics come from `nsh/base`.
  */
-import { Text, View } from "nsh";
+import { context, host, Text, token, View } from "nsh";
+import type { JSX } from "nsh";
 import { Button, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
+import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
+import manifest from "./package.json";
 
-export const TAKU_UI_VERSION = "1.0.0";
+export const TAKU_UI_VERSION: string = manifest.version;
 
+/** Token values for a `style`, a Canvas or a chart. Read them where they are used: they follow light and dark. */
 export const TakuTokens = {
   colors: {
-    canvas: "#E3E3E3",
-    surfaceDefault: "#FFFFFF",
-    surfaceSecondary: "#F1F1F3",
-    foreground: "#1B1B1B",
-    textPrimary: "#1B1B1B",
-    textSecondary: "#5C5C5E",
-    textTertiary: "#828287",
-    brand: "#FF5A1F",
-    brandSoft: "#FF713E",
-    positive: "#64CE74",
-    destructive: "#CF343E",
-    strokeHairline: "#D6D6D8",
-    onInverse: "#FFFFFF",
+    get canvas(): string { return token("background"); },
+    get surfaceDefault(): string { return token("card"); },
+    get surfaceSecondary(): string { return token("muted"); },
+    get foreground(): string { return token("labels-solid"); },
+    get textPrimary(): string { return token("foreground"); },
+    get textSecondary(): string { return token("labels-secondary"); },
+    get textTertiary(): string { return token("muted-foreground"); },
+    get brand(): string { return token("accents-brand"); },
+    get positive(): string { return token("status-positive"); },
+    get destructive(): string { return token("labels-destructive"); },
+    get strokeHairline(): string { return token("border"); },
+    get onInverse(): string { return token("primary-foreground"); },
   },
   radius: {
-    sm: 8,
-    md: 12,
-    lg: 16,
-    xl: 20,
-    pill: 999,
+    get sm(): number { return token("radius-sm"); },
+    get md(): number { return token("radius-md"); },
+    get lg(): number { return token("radius-lg"); },
+    get xl(): number { return token("radius-xl"); },
+    get pill(): number { return token("radius-full"); },
   },
   spacing: {
-    xs: 4,
-    sm: 8,
-    md: 12,
-    lg: 16,
-    xl: 20,
-    xxl: 24,
+    get xs(): number { return token("space-tight"); },
+    get sm(): number { return token("space-small"); },
+    get md(): number { return token("space-regular"); },
+    get lg(): number { return token("space-standard"); },
+    get xl(): number { return token("space-relaxed"); },
+    get xxl(): number { return token("space-section"); },
   },
-} as const;
+};
+
+const FOCUS_RING = "focus-visible:ring-(length:--space-extra-tight) focus-visible:ring-ring";
+
+/** Extends a control lower than the touch target to it, without changing its look. */
+const touchSlop = (height: number) => {
+  const slop = Math.max(0, (token("size-touch-target") - height) / 2);
+  return { top: slop, bottom: slop };
+};
+
+const shownIn = (...surfaces: string[]) => surfaces.includes(String(host.params.surface));
+/** True below a card's own frame, where another frame would be a box in a box. */
+const InsideCard = context(false);
 
 export interface TakuSurfaceProps {
-  children?: unknown;
+  children?: JSX.Element;
+  /** Around the content. By default none in the Feed, whose card already has it. */
   padding?: number;
   gap?: number;
   class?: string;
 }
 
-export function TakuSurface(props: TakuSurfaceProps) {
+/** The root of a project. It paints a background only on a screen of its own; elsewhere the host's shows. */
+export function TakuSurface(props: TakuSurfaceProps): JSX.Element {
   return (
     <View
-      class={props.class ?? "flex-1 bg-background"}
+      class={`flex-1 ${shownIn("chat", "panels", "feed", "inline") ? "" : "bg-background"} ${props.class ?? ""}`}
       style={{
-        padding: props.padding ?? TakuTokens.spacing.lg,
-        gap: props.gap ?? TakuTokens.spacing.md,
+        padding: props.padding ?? token(shownIn("feed") ? "space-none" : "space-standard"),
+        gap: props.gap ?? token("space-regular"),
       }}
     >
       {props.children}
@@ -64,92 +82,94 @@ export function TakuSurface(props: TakuSurfaceProps) {
 }
 
 export interface TakuCardProps {
-  children?: unknown;
+  children?: JSX.Element;
   title?: string;
   subtitle?: string;
-  trailing?: unknown;
+  /** At the end of the title row: a badge or one compact control. */
+  trailing?: JSX.Element;
   padding?: number;
   gap?: number;
-  elevated?: boolean;
   class?: string;
 }
 
-export function TakuCard(props: TakuCardProps) {
+/** One card. In the Feed, and inside another card, it keeps its content and draws no second frame. */
+export function TakuCard(props: TakuCardProps): JSX.Element {
+  const framed = !InsideCard() && !shownIn("feed");
   return (
-    <View
-      class={props.class ?? "bg-card border border-border"}
-      style={{
-        borderRadius: TakuTokens.radius.lg,
-        padding: props.padding ?? TakuTokens.spacing.lg,
-        gap: props.gap ?? TakuTokens.spacing.sm,
-      }}
-    >
-      {(props.title || props.subtitle || props.trailing) && (
-        <View class="flex-row items-center justify-between gap-2">
-          <View class="flex-1 gap-1">
-            {props.title && (
-              <Text style={{ fontSize: 16, fontWeight: "600", color: TakuTokens.colors.textPrimary }}>
-                {props.title}
-              </Text>
-            )}
-            {props.subtitle && (
-              <Text style={{ fontSize: 13, color: TakuTokens.colors.textSecondary }}>
-                {props.subtitle}
-              </Text>
-            )}
+    <InsideCard.Provider value={true}>
+      <View
+        class={`${framed ? "rounded-(--radius-cards-and-menus) bg-card" : ""} ${props.class ?? ""}`}
+        style={{
+          padding: props.padding ?? token(framed ? "space-standard" : "space-none"),
+          gap: props.gap ?? token("space-regular"),
+        }}
+      >
+        <If when={props.title || props.subtitle || props.trailing}>
+          <View class="flex-row items-center justify-between gap-(--space-regular)">
+            <View class="flex-1 gap-(--space-extra-tight)">
+              <If when={props.title}>
+                <Text role="header" class="text-base font-semibold text-foreground">{props.title}</Text>
+              </If>
+              <If when={props.subtitle}>
+                <Text class="text-sm text-muted-foreground">{props.subtitle}</Text>
+              </If>
+            </View>
+            {props.trailing}
           </View>
-          {props.trailing}
-        </View>
-      )}
-      {props.children}
-    </View>
+        </If>
+        {props.children}
+      </View>
+    </InsideCard.Provider>
   );
 }
 
+/** `brand` is the one action a card is for; `primary` the plain commit; the others stay quiet. */
 export type TakuButtonVariant = "primary" | "brand" | "secondary" | "ghost" | "destructive";
+const BUTTON_FILL: Record<TakuButtonVariant, string> = {
+  primary: "bg-primary disabled:bg-fills-tag-background",
+  brand: "bg-accent disabled:bg-fills-tag-background",
+  secondary: "bg-secondary disabled:bg-fills-tag-background",
+  ghost: "",
+  destructive: "bg-destructive disabled:bg-fills-tag-background",
+};
+const BUTTON_LABEL: Record<TakuButtonVariant, string> = {
+  primary: "text-primary-foreground",
+  brand: "text-accent-foreground",
+  secondary: "text-secondary-foreground",
+  ghost: "text-foreground",
+  destructive: "text-destructive-foreground",
+};
 
 export interface TakuButtonProps {
+  /** What happens, in one to three words: "Reply", "Pay $12". */
   label: string;
   onPress?: () => void;
   variant?: TakuButtonVariant;
   disabled?: boolean;
+  /** Its action is running: it takes no presses and screen readers say it is busy. Say so in `label` ("Sending…"). */
+  loading?: boolean;
+  /** 32 high instead of 40; it still takes presses over the full touch target. */
   compact?: boolean;
   accessibilityLabel?: string;
 }
 
-export function TakuButton(props: TakuButtonProps) {
-  const variant = props.variant ?? "primary";
-  const bg =
-    variant === "brand"
-      ? TakuTokens.colors.brand
-      : variant === "destructive"
-        ? TakuTokens.colors.destructive
-        : variant === "secondary"
-          ? TakuTokens.colors.surfaceSecondary
-          : variant === "ghost"
-            ? "transparent"
-            : TakuTokens.colors.foreground;
-  const fg =
-    variant === "secondary" || variant === "ghost"
-      ? TakuTokens.colors.textPrimary
-      : TakuTokens.colors.onInverse;
-  const padV = props.compact ? 8 : 11;
-  const padH = props.compact ? 12 : 16;
-
+export function TakuButton(props: TakuButtonProps): JSX.Element {
+  const variant = () => props.variant ?? "primary";
+  const height = () => token(props.compact ? "size-button-compact" : "size-button-default");
   return (
     <Button
-      disabled={props.disabled}
-      onPress={props.onPress}
+      disabled={props.disabled || props.loading}
+      busy={props.loading}
+      onPress={() => props.onPress?.()}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      class="items-center justify-center active:opacity-70 disabled:opacity-40"
-      style={{
-        backgroundColor: bg,
-        borderRadius: TakuTokens.radius.md,
-        paddingVertical: padV,
-        paddingHorizontal: padH,
-      }}
+      hitSlop={touchSlop(height())}
+      class={`group flex-row items-center justify-center rounded-full px-(--space-regular) ${FOCUS_RING} ${BUTTON_FILL[variant()]}`}
+      style={{ minHeight: height() }}
+      activeStyle={{ opacity: token("opacity-pressed") }}
     >
-      <Text style={{ color: fg, fontSize: props.compact ? 13 : 14, fontWeight: "600" }}>
+      <Text
+        class={`truncate font-medium ${props.compact ? "text-sm" : "text-base"} ${BUTTON_LABEL[variant()]} group-disabled:text-labels-placeholder`}
+      >
         {props.label}
       </Text>
     </Button>
@@ -164,27 +184,20 @@ export interface TakuChipProps {
   accessibilityLabel?: string;
 }
 
-export function TakuChip(props: TakuChipProps) {
-  const active = Boolean(props.selected);
+/** One choice of a few, or a filter. Not a label: a chip answers a press. */
+export function TakuChip(props: TakuChipProps): JSX.Element {
   return (
     <Button
+      selected={props.selected}
       disabled={props.disabled}
-      onPress={props.onPress}
+      onPress={() => props.onPress?.()}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      class="items-center justify-center active:opacity-75 disabled:opacity-40"
-      style={{
-        backgroundColor: active ? TakuTokens.colors.foreground : TakuTokens.colors.surfaceSecondary,
-        borderRadius: TakuTokens.radius.pill,
-        paddingVertical: 6,
-        paddingHorizontal: 12,
-      }}
+      hitSlop={touchSlop(token("size-button-compact"))}
+      class={`group min-h-(--size-button-compact) flex-row items-center justify-center rounded-full bg-secondary px-(--space-regular) selected:bg-primary disabled:bg-fills-tag-background ${FOCUS_RING}`}
+      activeStyle={{ opacity: token("opacity-pressed") }}
     >
       <Text
-        style={{
-          color: active ? TakuTokens.colors.onInverse : TakuTokens.colors.textPrimary,
-          fontSize: 12,
-          fontWeight: "500",
-        }}
+        class="truncate text-sm font-medium text-secondary-foreground group-selected:text-primary-foreground group-disabled:text-labels-placeholder"
       >
         {props.label}
       </Text>
@@ -192,41 +205,30 @@ export function TakuChip(props: TakuChipProps) {
   );
 }
 
-export type TakuBadgeTone = "neutral" | "brand" | "positive" | "destructive";
+export type TakuBadgeTone = "neutral" | "brand" | "positive" | "warning" | "destructive";
+const BADGE_DOT: Record<Exclude<TakuBadgeTone, "neutral">, string> = {
+  brand: "bg-accents-brand",
+  positive: "bg-status-positive",
+  warning: "bg-status-warning",
+  destructive: "bg-status-critical",
+};
 
 export interface TakuBadgeProps {
   label: string;
   tone?: TakuBadgeTone;
 }
 
-export function TakuBadge(props: TakuBadgeProps) {
-  const tone = props.tone ?? "neutral";
-  const bg =
-    tone === "brand"
-      ? "#FFF0EA"
-      : tone === "positive"
-        ? "#E9F9EC"
-        : tone === "destructive"
-          ? "#FDECEF"
-          : TakuTokens.colors.surfaceSecondary;
-  const fg =
-    tone === "brand"
-      ? TakuTokens.colors.brand
-      : tone === "positive"
-        ? "#1D7F34"
-        : tone === "destructive"
-          ? TakuTokens.colors.destructive
-          : TakuTokens.colors.textSecondary;
+/** A state worth noticing: late, failed, low. The words say it; the dot's color only repeats it. */
+export function TakuBadge(props: TakuBadgeProps): JSX.Element {
+  const dot = () => (props.tone && props.tone !== "neutral" ? BADGE_DOT[props.tone] : null);
   return (
-    <View
-      style={{
-        backgroundColor: bg,
-        borderRadius: TakuTokens.radius.pill,
-        paddingVertical: 3,
-        paddingHorizontal: 9,
-      }}
-    >
-      <Text style={{ color: fg, fontSize: 11, fontWeight: "600" }}>{props.label}</Text>
+    <View class="flex-row">
+      <View class="flex-row items-center gap-(--space-tight) rounded-full bg-secondary px-(--space-small) py-(--space-extra-tight)">
+        <If when={dot()}>
+          <View class={`size-(--size-status-dot) rounded-full ${dot()}`} />
+        </If>
+        <Text class="truncate text-xs font-medium text-labels-secondary">{props.label}</Text>
+      </View>
     </View>
   );
 }
@@ -235,27 +237,33 @@ export interface TakuInputProps {
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
+  /** An example value; `label` names the field. */
   placeholder?: string;
   label?: string;
+  /** What is wrong and how to fix it. */
+  error?: string;
   disabled?: boolean;
 }
 
-export function TakuInput(props: TakuInputProps) {
+export function TakuInput(props: TakuInputProps): JSX.Element {
   return (
-    <View class="gap-1">
-      {props.label && (
-        <Text style={{ fontSize: 12, fontWeight: "500", color: TakuTokens.colors.textSecondary }}>
-          {props.label}
-        </Text>
-      )}
+    <View class="gap-(--space-small)" style={{ opacity: props.disabled ? token("opacity-disabled") : 1 }}>
+      <If when={props.label}>
+        <Text class="text-xs text-labels-secondary">{props.label}</Text>
+      </If>
       <Input
         value={props.value}
         disabled={props.disabled}
-        onChange={({ value }: { value: string }) => props.onChange(value)}
-        onSubmit={props.onSubmit}
+        onChange={({ value }) => props.onChange(value)}
+        onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder}
-        class="rounded-(--radius) border border-input bg-card px-3 py-2 text-foreground disabled:opacity-50"
+        accessibilityLabel={props.label ?? props.placeholder}
+        accessibilityState={{ invalid: Boolean(props.error) }}
+        class="min-h-(--size-field-height) rounded-full bg-input px-(--space-standard) py-(--space-regular) text-base text-foreground caret-ring placeholder:text-labels-placeholder"
       />
+      <If when={props.error}>
+        <Text accessibilityLiveRegion="polite" class="text-xs text-labels-destructive">{props.error}</Text>
+      </If>
     </View>
   );
 }
@@ -271,142 +279,208 @@ export interface TakuTabsProps {
   onChange: (id: string) => void;
 }
 
-export function TakuTabs(props: TakuTabsProps) {
+/** Two to four views of the same thing. */
+export function TakuTabs(props: TakuTabsProps): JSX.Element {
   return (
-    <Tabs value={props.value} onChange={({ value }: { value: string }) => props.onChange(value)}>
-      <View
-        class="flex-row gap-1"
-        style={{
-          backgroundColor: TakuTokens.colors.surfaceSecondary,
-          borderRadius: TakuTokens.radius.md,
-          padding: 4,
-        }}
-      >
-        {props.items.map((item) => {
-          const active = item.id === props.value;
-          return (
-            <Tab
-              value={item.id}
-              class="flex-1 items-center justify-center"
-              style={{
-                backgroundColor: active ? TakuTokens.colors.surfaceDefault : "transparent",
-                borderRadius: TakuTokens.radius.sm,
-                paddingVertical: 7,
-                paddingHorizontal: 10,
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: active ? "600" : "500",
-                  color: active ? TakuTokens.colors.textPrimary : TakuTokens.colors.textSecondary,
-                }}
-              >
-                {item.label}
-              </Text>
-            </Tab>
-          );
-        })}
-      </View>
+    <Tabs
+      class="flex-row rounded-full bg-secondary p-(--space-tight)"
+      indicatorClass="inset-y-(--space-tight) rounded-full bg-backgrounds-primary"
+    >
+      <Each of={props.items} key={(item) => item.id}>
+        {(item) => (
+          <Tab
+            selected={item().id === props.value}
+            onPress={() => {
+              if (item().id !== props.value) props.onChange(item().id);
+            }}
+            hitSlop={touchSlop(token("size-button-compact"))}
+            class={`group min-h-(--size-button-compact) flex-1 items-center justify-center rounded-full px-(--space-small) ${FOCUS_RING}`}
+            activeStyle={{ opacity: token("opacity-pressed") }}
+          >
+            <Text class="truncate text-sm font-medium text-muted-foreground group-selected:text-foreground">
+              {item().label}
+            </Text>
+          </Tab>
+        )}
+      </Each>
     </Tabs>
   );
 }
 
 export interface TakuDialogProps {
   open: boolean;
+  /** The decision: "Delete this plan?". */
   title: string;
+  /** Only a consequence the title does not say. */
   body?: string;
+  /** The result, as a verb: "Delete". Without it the dialog only closes. */
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  /** The confirmed action is running. */
+  loading?: boolean;
   onConfirm?: () => void;
   onClose?: () => void;
-  children?: unknown;
+  children?: JSX.Element;
 }
 
-export function TakuDialog(props: TakuDialogProps) {
+export function TakuDialog(props: TakuDialogProps): JSX.Element {
   return (
-    <Dialog open={props.open} onClose={props.onClose}>
-      <View
-        class="bg-card border border-border"
-        style={{
-          borderRadius: TakuTokens.radius.xl,
-          padding: TakuTokens.spacing.xl,
-          gap: TakuTokens.spacing.md,
-        }}
-      >
-        <Text style={{ fontSize: 18, fontWeight: "600", color: TakuTokens.colors.textPrimary }}>
-          {props.title}
-        </Text>
-        {props.body && (
-          <Text style={{ fontSize: 14, color: TakuTokens.colors.textSecondary }}>
-            {props.body}
-          </Text>
-        )}
-        {props.children}
-        <View class="flex-row justify-end gap-2">
-          {props.onClose && (
-            <TakuButton label={props.cancelLabel ?? "Cancel"} variant="secondary" compact onPress={props.onClose} />
-          )}
-          {props.onConfirm && (
+    <Dialog
+      open={props.open}
+      animation="fade"
+      role={props.destructive ? "alertdialog" : "dialog"}
+      accessibilityLabel={props.title}
+      accessibilityDescription={props.body}
+      onOpenChange={({ open }) => {
+        if (!open) props.onClose?.();
+      }}
+      backdropClass="bg-overlays-scrim"
+      class="m-auto w-(--size-dialog-width) max-w-full gap-(--space-standard) rounded-(--radius-sheets) bg-popover p-(--space-standard)"
+    >
+      <Text role="header" class="text-center text-base font-medium text-popover-foreground">{props.title}</Text>
+      <If when={props.body}>
+        <Text class="text-base text-labels-secondary">{props.body}</Text>
+      </If>
+      {props.children}
+      <View class="flex-row gap-(--space-small)">
+        <If when={props.onClose}>
+          <View class="flex-1">
+            <TakuButton label={props.cancelLabel ?? "Cancel"} variant="secondary" onPress={() => props.onClose?.()} />
+          </View>
+        </If>
+        <If when={props.confirmLabel}>
+          <View class="flex-1">
             <TakuButton
-              label={props.confirmLabel ?? "Confirm"}
+              label={props.confirmLabel ?? ""}
               variant={props.destructive ? "destructive" : "primary"}
-              compact
-              onPress={props.onConfirm}
+              loading={props.loading}
+              onPress={() => props.onConfirm?.()}
             />
-          )}
-        </View>
+          </View>
+        </If>
       </View>
     </Dialog>
   );
 }
 
-export function TakuSectionHeader(props: { title: string; detail?: string }) {
+export interface TakuSectionHeaderProps {
+  title: string;
+  detail?: string;
+}
+
+export function TakuSectionHeader(props: TakuSectionHeaderProps): JSX.Element {
   return (
-    <View class="flex-row items-baseline justify-between gap-2">
-      <Text style={{ fontSize: 13, fontWeight: "600", color: TakuTokens.colors.textSecondary }}>
-        {props.title}
-      </Text>
-      {props.detail && (
-        <Text style={{ fontSize: 12, color: TakuTokens.colors.textTertiary }}>{props.detail}</Text>
-      )}
+    <View class="flex-row items-baseline justify-between gap-(--space-small)">
+      <Text role="header" class="text-sm font-medium text-labels-secondary">{props.title}</Text>
+      <If when={props.detail}>
+        <Text class="text-xs text-muted-foreground">{props.detail}</Text>
+      </If>
     </View>
   );
 }
 
-export function TakuKeyValue(props: { label: string; value: string; accent?: boolean }) {
+export interface TakuKeyValueProps {
+  label: string;
+  value: string;
+  /** The one row the reader came for: a heavier value, not a colored one. */
+  accent?: boolean;
+}
+
+export function TakuKeyValue(props: TakuKeyValueProps): JSX.Element {
   return (
-    <View class="flex-row items-center justify-between gap-3">
-      <Text style={{ fontSize: 13, color: TakuTokens.colors.textSecondary }}>{props.label}</Text>
-      <Text
-        style={{
-          fontSize: 14,
-          fontWeight: "600",
-          color: props.accent ? TakuTokens.colors.brand : TakuTokens.colors.textPrimary,
-        }}
-      >
-        {props.value}
-      </Text>
+    <View class="flex-row items-baseline justify-between gap-(--space-standard)">
+      <Text class="text-sm text-muted-foreground">{props.label}</Text>
+      <Text class={`shrink text-right text-sm text-foreground ${props.accent ? "font-semibold" : ""}`}>{props.value}</Text>
     </View>
   );
 }
 
-export function TakuDivider() {
-  return <View style={{ height: 1, backgroundColor: TakuTokens.colors.strokeHairline }} />;
+/** Between groups that space alone does not separate. */
+export function TakuDivider(): JSX.Element {
+  return <View class="h-(--size-divider) bg-border" />;
 }
 
-export function TakuEmptyState(props: { title: string; message?: string }) {
+export interface TakuEmptyStateProps {
+  title: string;
+  message?: string;
+}
+
+export function TakuEmptyState(props: TakuEmptyStateProps): JSX.Element {
   return (
-    <View class="items-center justify-center gap-1" style={{ paddingVertical: 24, paddingHorizontal: 16 }}>
-      <Text style={{ fontSize: 15, fontWeight: "600", color: TakuTokens.colors.textPrimary }}>
-        {props.title}
-      </Text>
-      {props.message && (
-        <Text style={{ fontSize: 13, color: TakuTokens.colors.textSecondary }}>{props.message}</Text>
-      )}
+    <View class="items-center gap-(--space-tight) py-(--space-section)">
+      <Text class="text-center text-base font-medium text-foreground">{props.title}</Text>
+      <If when={props.message}>
+        <Text class="text-center text-sm text-muted-foreground">{props.message}</Text>
+      </If>
     </View>
   );
 }
 
-export { Switch as TakuSwitch, Slider as TakuSlider, Progress as TakuProgress };
+export interface TakuSwitchProps extends Pick<SwitchProps, "checked" | "disabled" | "onChange" | "accessibilityLabel"> {
+  /** Before the switch, on one row that answers a press anywhere. Without it, give `accessibilityLabel`. */
+  label?: string;
+}
+
+/** A setting that takes effect at once: `checked`, and `onChange={({ checked }) => ...}`. */
+export function TakuSwitch(props: TakuSwitchProps): JSX.Element {
+  return (
+    <Switch
+      checked={props.checked}
+      disabled={props.disabled}
+      onChange={(event) => props.onChange?.(event)}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      hitSlop={touchSlop(token(props.label ? "size-touch-target" : "size-toggle-medium-height"))}
+      class={`${props.label ? "min-h-(--size-touch-target) flex-row-reverse items-center justify-between gap-(--space-regular)" : ""} rounded-full ${FOCUS_RING}`}
+      disabledStyle={{ opacity: token("opacity-toggle-disabled") }}
+      trackClass="h-(--size-toggle-medium-height) w-(--size-toggle-medium-width) rounded-full bg-separators-default p-(--space-tight) transition-colors checked:bg-accents-brand motion-reduce:transition-none"
+      thumbClass="size-(--size-toggle-medium-thumb) rounded-full bg-backgrounds-primary transition-transform checked:translate-x-(--size-toggle-medium-thumb) checked:bg-labels-solid motion-reduce:transition-none"
+    >
+      <If when={props.label}>
+        <Text class="shrink text-base text-foreground">{props.label}</Text>
+      </If>
+    </Switch>
+  );
+}
+
+export interface TakuSliderProps extends Pick<SliderProps, "min" | "max" | "step" | "disabled" | "accessibilityLabel"> {
+  value: number;
+  /** Many times during a drag. */
+  onChange?: (event: { value: number }) => void;
+  /** Once, where the user let go: save here. */
+  onChangeEnd?: (event: { value: number }) => void;
+}
+
+export function TakuSlider(props: TakuSliderProps): JSX.Element {
+  return (
+    <Slider
+      value={props.value}
+      min={props.min}
+      max={props.max}
+      step={props.step}
+      disabled={props.disabled}
+      accessibilityLabel={props.accessibilityLabel}
+      onChange={({ value }) => props.onChange?.({ value: Number(value) })}
+      onChangeEnd={({ value }) => props.onChangeEnd?.({ value: Number(value) })}
+      disabledStyle={{ opacity: token("opacity-disabled") }}
+      trackClass="h-(--size-touch-target) justify-center"
+      indicatorClass="h-(--space-tight) rounded-full bg-secondary"
+      rangeClass="rounded-full bg-primary"
+      thumbClass={`size-(--space-relaxed) rounded-full bg-primary ${FOCUS_RING}`}
+    />
+  );
+}
+
+export type TakuProgressProps = Pick<ProgressProps, "value" | "accessibilityLabel">;
+
+/** How far something is, from 0 to 100. */
+export function TakuProgress(props: TakuProgressProps): JSX.Element {
+  return (
+    <Progress
+      value={props.value}
+      accessibilityLabel={props.accessibilityLabel}
+      trackClass="h-(--space-tight) overflow-hidden rounded-full bg-secondary"
+      indicatorClass="h-full rounded-full bg-primary"
+    />
+  );
+}

@@ -1,13 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Host checks of the on-device GenUI module: compiles all of it against the pinned NSH runtime and runs
-# its host tests.
+# its host tests. With NSH_CLI set it also type checks and runs taku-ui and every TSX project.
 #   NSH_EMBED_ZIP  nsh-embed-android.zip, if not at the path in image/runtime-assets.lock.json
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/android-env.sh
 source scripts/compile-jvm.sh
 module=system/nsh-genui
+python3 -B "$module/tests/test_contract.py"
 
 JSON_JAR="${TAKU_TEST_JSON_JAR:-$PWD/out/connectors-host/json-20240303.jar}"
 [ -f "$JSON_JAR" ] || { echo "Missing org.json at $JSON_JAR: run system/assistant/test-connectors-host.sh or set TAKU_TEST_JSON_JAR." >&2; exit 1; }
@@ -46,3 +47,4 @@ compile_jvm "$work/classes" "$ANDROID_JAR:$work/nsh.jar" \
   system/agent-app/contract/genui/org/agentos/genui/*.kt
 "$JDK/bin/javac" --release 17 -cp "$JSON_JAR:$work/classes:$KOTLIN_LIB/kotlin-stdlib.jar" -d "$work/tests" $(find "$module/tests/host" -name '*.java')
 "$JDK/bin/java" -cp "$work/tests:$work/classes:$JSON_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.nshgenui.CompiledArtifactsTest
+if [ -n "${NSH_CLI:-}" ]; then python3 -B "$module/tests/check-tsx.py"; fi

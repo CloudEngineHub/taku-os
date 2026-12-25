@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""taku-ui is one thing in several files: its package, source, declarations, guide, theme, and the
+versions the compiler and the cache keys use. These tests fail when one of them moves alone."""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+MODULE = ROOT / 'system/nsh-genui'
+LIBRARY = MODULE / 'assets/taku-ui'
+KOTLIN = MODULE / 'src/org/agentos/nshgenui'
+TOOLCHAIN = ROOT / 'system/agent-app/contract/genui/org/agentos/genui/GenUiToolchain.kt'
+COORDINATOR = ROOT / 'system/assistant/src/org/agentos/assistant/GenUiCoordinator.kt'
+
+
+def read(path):
+    return path.read_text(encoding='utf-8')
+
+
+def constant(name):
+    return re.search(r'const val %s = "([^"]+)"' % name, read(TOOLCHAIN)).group(1)
+
+
+def exports(source):
+    return set(re.findall(r'^export (?:declare )?(?:const|function|interface|type) (\w+)', source, re.M))
+
+
+class VersionTest(unittest.TestCase):
+    def test_the_toolchain_names_the_library_and_the_bundler_that_ship(self):
+        self.assertEqual(json.loads(read(LIBRARY / 'package.json'))['version'], constant('TAKU_UI_VERSION'))
+        bundler = re.findall(r'longbridge/nsh", tag = "v([^"]+)"', read(MODULE / 'compiler-jni/Cargo.toml'))
+        self.assertEqual(set(bundler), {constant('NSH_VERSION')})
+        lock = json.dumps(json.loads(read(ROOT / 'image/runtime-assets.lock.json')))
+        self.assertIn('longbridge/nsh/releases/download/v%s/nsh-embed-android.zip' % constant('NSH_VERSION'), lock)
+
+    def test_no_other_file_writes_a_version(self):
+        """A second constant keeps old bundles in use; a version in a prompt goes stale."""
+        sources = [path for folder, pattern in ((KOTLIN, '**/*.kt'), (MODULE, '*.md'), (MODULE, '*.sh'), (LIBRARY, '*.md'), (LIBRARY, '*.tsx'),
+                   (MODULE / 'tests', '*.py'), (ROOT / 'system/assistant/broker/org/agentos/lab', '*.java')) for path in folder.glob(pattern)]
+        for path in [COORDINATOR, *sources]:
+            for number, line in enumerate(read(path).splitlines(), 1):
+                self.assertNotRegex(line, r'(?i)taku-?_?ui\b.{0,24}\b\d+\.\d+\.\d+|(?:TAKU_UI|NSH)_VERSION\s*=\s*"\d', '%s:%d' % (path.relative_to(ROOT), number))
+
+    def test_every_cache_check_uses_the_toolchain(self):
+        self.assertIn('takeIf(GenUiToolchain::compiled)', read(KOTLIN / 'CompiledArtifacts.kt'))
+        self.assertIn('GenUiToolchain.stamp(JSONObject())', read(KOTLIN / 'CompilerProvider.kt'))
+        coordinator = read(COORDINATOR)
+        for use in ('.put("takuUi", GenUiToolchain.TAKU_UI_VERSION)', '.put("nsh", GenUiToolchain.NSH_VERSION)', 'filterNot(GenUiToolchain::compiled)'):
+            self.assertIn(use, coordinator)
+        for path in KOTLIN.glob('**/*.kt'):
+            if path.name != 'CompiledArtifacts.kt':
+                self.assertNotIn('"genui-artifacts"', read(path), '%s finds bundles without the version check' % path.name)
+
+
+class LibraryTest(unittest.TestCase):
+    source = read(LIBRARY / 'index.tsx')
+    theme = json.loads(read(LIBRARY / 'tokens.json'))['cssVars']
+
+    def test_declarations_and_guide_name_what_the_source_exports(self):
+        """check-tsx.py compares the declarations in full; this needs no NSH."""
+        self.assertEqual(exports(read(LIBRARY / 'index.d.ts')), exports(self.source))
+        components = set(re.findall(r'^export function (Taku\w+)', self.source, re.M))
+        table = read(LIBRARY / 'README.md').split('## Styling')[0]
+        self.assertEqual({name for row in re.findall(r'^\| (`Taku.*?) \|', table, re.M) for name in re.findall(r'`(Taku\w+)`', row)}, components)
+
+    def test_the_compiler_gives_a_project_what_the_library_imports(self):
+        given = set(re.findall(r'"([^"]+)"', re.search(r'TAKU_UI_FILES = listOf\((.*?)\)', read(KOTLIN / 'CompilerProvider.kt')).group(1)))
+        self.assertEqual(given, {'index.tsx', 'tokens.json', *re.findall(r'from "\./([^"]+)"', self.source)})
+
+    def test_no_color_or_length_is_written_in_the_library(self):
+        self.assertNotRegex(self.source, r'#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(')
+        self.assertNotRegex(self.source, r'[\s"`:](?:-?[pm][trblxy]?|gap|[wh]|size|min-[wh]|max-[wh]|inset|top|left|right|bottom|rounded|border|text|leading|tracking)-(?:\d|\[)', 'a length of its own instead of a token')
+        self.assertNotRegex(self.source, r'(?:padding|margin|gap|width|height|radius|fontSize|lineHeight)\w*: *\d')
+
+    def test_every_token_the_library_names_is_in_the_theme(self):
+        lengths, light = set(self.theme['theme']), set(self.theme['light'])
+        self.assertEqual(light, set(self.theme['dark']))
+        named = set(re.findall(r'\(--([\w-]+)\)|\(length:--([\w-]+)\)', self.source))
+        named = {a or b for a, b in named} | set(re.findall(r'token\((?:[^()"]*\? *)?"([\w-]+)"(?: *: *"[\w-]+")?', self.source)) \
+            | set(re.findall(r'token\([^)]*: *"([\w-]+)"', self.source))
+        self.assertGreater(len(named), 20)
+        self.assertEqual(named - lengths - light, set())
+        utilities = {'text-xs', 'text-sm', 'text-base', 'text-center', 'text-right'}
+        colors = {full for full in re.findall(r'\b(?:bg|text|border|ring|caret)-[a-z][\w-]*', self.source)} - utilities
+        self.assertEqual({full for full in colors if full.split('-', 1)[1] not in light}, set())
+
+
+if __name__ == '__main__':
+    unittest.main()

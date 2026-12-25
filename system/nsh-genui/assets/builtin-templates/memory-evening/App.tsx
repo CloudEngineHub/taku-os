@@ -104,7 +104,6 @@ function App() {
         <View style={{ gap: 8 }}>
           {currentSlice().map((line, idx) => (
             <View
-              key={`${page()}-${idx}`}
               style={{
                 flexDirection: "row",
                 alignItems: "flex-start",

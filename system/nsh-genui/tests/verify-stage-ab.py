@@ -2,7 +2,7 @@
 """Stage A & B on-device acceptance test for TakuNshGenUi (org.agentos.nshgenui).
 
 Verifies on an ARM64 Android emulator/device:
-  1. Capabilities discovery (nshVersion 0.10.1, bundle feature, split=false, optional modules, taku-ui 1.0.0)
+  1. Capabilities discovery (nsh and taku-ui versions, bundle feature, split=false, optional modules)
   2. Network permissions stripped from installed APK
   3. On-device compilation of multi-file TSX + project-local import() + SVG asset + taku-ui
   4. Artifact caching / reuse (second compile of same artifactKey returns reused=true)
@@ -106,7 +106,7 @@ def main():
     assert caps["bundlerFeature"] == "bundle", caps
     assert caps["split"] is False, caps
     assert "plot" in caps["optionalModules"] and "editor" in caps["optionalModules"], caps
-    assert caps["takuUi"][0]["version"] == "1.0.0", caps
+    assert caps["takuUi"][0]["version"] == json.loads((REPO / "system/nsh-genui/assets/taku-ui/package.json").read_text())["version"], caps
     print(f"2. Capabilities verified: nsh={caps['nshVersion']}, uiSets={caps['uiSets']}, takuUi=v{caps['takuUi'][0]['version']}")
 
     # 3. Stage A: Compile multi-file + dynamic import() + SVG asset + taku-ui ON-DEVICE

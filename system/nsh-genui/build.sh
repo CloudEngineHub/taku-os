@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Standalone development build for the isolated non-privileged TakuNshGenUi APK.
 # Packages:
-#  - pinned nsh v0.10.1 runtime (classes.jar + arm64-v8a/libnsh.so)
+#  - pinned nsh runtime (classes.jar + arm64-v8a/libnsh.so)
 #  - cross-compiled ARM64 Rust JNI bundler (arm64-v8a/libtaku_nsh_compiler.so)
-#  - fixed on-device taku-ui v1.0.0 assets
+#  - fixed on-device taku-ui assets
 #  - strips all network permissions (verified by aapt2 dump permissions)
 set -euo pipefail
 
