@@ -33,7 +33,7 @@ final class FeedCards {
  static double rank(double kind,long now){return kind+now*1e-14;}
  /** The built-in NSH projects (system/nsh-genui/assets/builtin-templates) that draw memory's cards. Each kind of card names its own. */
  enum Template{
-  EVENING("taku.memory.evening","taku-memory-evening-v1"),MESSAGE("taku.memory.message","taku-memory-message-v1");
+  EVENING("taku.memory.evening","taku-memory-evening-v1"),MESSAGE("taku.memory.message","taku-memory-message-v2");
   final String projectId,artifactKey;
   Template(String projectId,String artifactKey){this.projectId=projectId;this.artifactKey=artifactKey;}
  }

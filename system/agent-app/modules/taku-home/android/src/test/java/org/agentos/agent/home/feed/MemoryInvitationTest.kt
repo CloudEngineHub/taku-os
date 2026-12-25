@@ -18,7 +18,7 @@ class MemoryInvitationTest {
   """)
 
   private fun ui(params: String, state: String? = null) = JSONObject("""
-    {"catalog":"taku-nsh-1","project":{"projectId":"taku.memory.message","projectRevision":1,"artifactKey":"taku-memory-message-v1","params":$params}}
+    {"catalog":"taku-nsh-1","project":{"projectId":"taku.memory.message","projectRevision":1,"artifactKey":"taku-memory-message-v2","params":$params}}
   """).apply { if (state != null) put("state", JSONObject(state)) }
 
   private fun rejects(input: JSONObject, retained: Set<String> = setOf(id)) {

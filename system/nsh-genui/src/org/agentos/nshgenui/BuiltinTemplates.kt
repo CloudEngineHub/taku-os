@@ -12,13 +12,16 @@ import java.nio.charset.StandardCharsets
  * mount genuine native NSH views without a separate network or host build step.
  */
 internal object BuiltinTemplates {
+    // A compiled template is kept under its key, so a template that changes takes a new key. Cards
+    // already published name the earlier one, which stays readable.
+    private val MEMORY_MESSAGE_TEMPLATES = setOf("taku-memory-message-v1", "taku-memory-message-v2")
     private const val DINING_TEMPLATE = "taku-dining-reservation-v1"
     private const val DINING_CALENDAR_TEMPLATE = "taku-dining-calendar-v1"
     private val SAMPLE_KEY_RE = Regex("^taku-sample-[a-z0-9-]+-v1$")
 
     fun templateAssetDir(artifactKey: String): String? = when {
         artifactKey == "taku-memory-evening-v1" -> "builtin-templates/memory-evening"
-        artifactKey == "taku-memory-message-v1" -> "builtin-templates/memory-message"
+        artifactKey in MEMORY_MESSAGE_TEMPLATES -> "builtin-templates/memory-message"
         artifactKey == DINING_TEMPLATE -> "builtin-templates/dining-reservation"
         artifactKey == DINING_CALENDAR_TEMPLATE -> "builtin-templates/dining-calendar"
         SAMPLE_KEY_RE.matches(artifactKey) -> "builtin-templates/feed-sample-card"
@@ -27,7 +30,7 @@ internal object BuiltinTemplates {
 
     fun projectIdFor(artifactKey: String): String = when {
         artifactKey == "taku-memory-evening-v1" -> "taku.memory.evening"
-        artifactKey == "taku-memory-message-v1" -> "taku.memory.message"
+        artifactKey in MEMORY_MESSAGE_TEMPLATES -> "taku.memory.message"
         artifactKey == DINING_TEMPLATE -> "taku.dining.reservation"
         artifactKey == DINING_CALENDAR_TEMPLATE -> "taku.dining.calendar"
         SAMPLE_KEY_RE.matches(artifactKey) ->

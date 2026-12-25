@@ -140,7 +140,7 @@ The phone's NSH render host draws the body. Adapt to the host width; half-width 
 | `dismiss` | Hides the card, matching user removal |
 | `none` | Records the action and returns `effect:"none"` |
 
-Actions execute on a user interaction or a `feed/action` call. `values` can carry the choices made in the body. After sending the reservation to the original WhatsApp group, the user can confirm on the OpenTable reservation card. Agents can call `feed/action` with `actionId:"confirm-dining-share"` and no values to open the user prompt. Use the reply's `eventCursor` to match the decision event's `requestedCursor`.
+Actions execute on a user interaction or a `feed/action` call. `values` can carry the choices made in the body. After sending the reservation to the original WhatsApp group, the user can confirm from the OpenTable reservation card, whose button opens Home's prompt. Agents can call `feed/action` with `actionId:"confirm-dining-share"` and no values to open the user prompt. Use the reply's `eventCursor` to match the decision event's `requestedCursor`.
 
 ## Updates, withdrawal, and feedback
 

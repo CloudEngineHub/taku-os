@@ -101,7 +101,7 @@ def main():
             },
         ),
         (
-            "taku-memory-message-v1",
+            "taku-memory-message-v2",
             "taku.memory.message",
             {
                 "sender": "Maya",

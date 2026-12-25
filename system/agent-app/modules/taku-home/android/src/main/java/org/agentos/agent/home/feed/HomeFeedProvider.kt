@@ -63,7 +63,8 @@ class HomeFeedProvider : ContentProvider() {
           if (ids.any { it.startsWith(MemoryFeed.PREFIX) }) repo.awaitInvitations()
           repo.reorderPins(ids, ORIGIN)
         }
-        "feed/publish" -> repo.publishCard(p.optJSONObject("card") ?: throw FeedException("INVALID_ARGUMENT", "card is required"), ORIGIN)
+        "feed/publish" -> repo.publishCard(p.optJSONObject("card") ?: throw FeedException("INVALID_ARGUMENT", "card is required"), ORIGIN,
+          if (p.has("unlessRemovedSince")) p.getLong("unlessRemovedSince") else null)
         "feed/retract" -> repo.retract(id(p), ORIGIN)
         "feed/action" -> runBlocking {
           val values = if (!p.has("values")) JSONObject() else p.optJSONObject("values")

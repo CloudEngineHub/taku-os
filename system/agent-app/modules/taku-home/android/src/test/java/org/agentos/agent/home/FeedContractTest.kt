@@ -135,6 +135,10 @@ class FeedContractTest {
     val request = FeedEvent.accepted(FeedOrigin.AGENT, card.id, action, FeedSelectionValues.EMPTY, askAbout = false)
     assertEquals("agent", request.indexString("origin"))
     assertEquals("requested", request.indexString("phase"))
+    // The card's body can call its own confirm action without a tap, so it only asks for the dialog.
+    val relayed = FeedEvent.accepted(FeedOrigin.CARD, card.id, action, FeedSelectionValues.EMPTY, askAbout = false)
+    assertEquals("requested", relayed.indexString("phase"))
+    assertNull(relayed.indexString("requestedCursor"))
     val requested = FeedCursor(UUID.randomUUID(), 1)
     val approved = FeedEvent.diningShareResponse(card.id, requested, confirmed = true)
     assertEquals("gui", approved.indexString("origin"))

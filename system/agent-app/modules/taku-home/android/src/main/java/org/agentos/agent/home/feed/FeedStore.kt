@@ -21,6 +21,18 @@ internal data class FeedPreferences(
   /** Published cards are durable and unbounded; never evict a user's dismissal by age/count. */
   fun removing(id: String) = copy(removed = removed + id, pins = pins.filterNot { it == id })
 
+  /**
+   * [card] published in place of [current]. That brings a removed card back, unless its publisher does
+   * not know of the removal yet: [unlessRemovedSince] is the `revision` of the oldest publication
+   * whose removal would be news to it.
+   */
+  fun publishing(card: FeedCard, current: FeedCard?, unlessRemovedSince: Long?): FeedPreferences {
+    if (card.id in removed && unlessRemovedSince != null && (current?.revision ?: 0L) >= unlessRemovedSince) {
+      throw FeedException("CARD_REMOVED", "the user removed ${card.id} after revision $unlessRemovedSince was published")
+    }
+    return copy(removed = removed - card.id, pins = if (card.pinnedByDefault && card.id !in pins) listOf(card.id) + pins else pins)
+  }
+
   fun json() = JSONObject().put("removed", JSONArray(removed.toList())).put("pins", JSONArray(pins))
     .put("defaultsApplied", defaultsApplied)
 
@@ -170,7 +182,7 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
       return readableDatabase.rawQuery(query, args).use { cursor ->
         if (!cursor.moveToFirst() || cursor.getLong(0) != requested.sequence) return false
         val request = JSONObject(String(cursor.getBlob(1), Charsets.UTF_8))
-        if (request.optString("origin") != "agent" || request.optString("phase") != "requested") return false
+        if (request.optString("phase") != "requested") return false
         val id = requested.toString()
         while (cursor.moveToNext()) {
           val response = JSONObject(String(cursor.getBlob(1), Charsets.UTF_8))

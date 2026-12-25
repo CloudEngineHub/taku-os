@@ -2,6 +2,7 @@ package org.agentos.agent.home.feed
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,6 +35,27 @@ class FeedPresentationTest {
     val restored = projectFeedCards(listOf(card), removed.copy(removed = emptySet()), leaving)
     assertEquals(listOf(card), restored.cards)
     assertTrue(restored.leaving.isEmpty())
+  }
+
+  @Test fun aRemovalItsPublisherHasNotReadIsNotUndoneByPublishingAgain() {
+    fun publication(revision: Long) = card("note").apply { json.put("revision", revision) }
+    val removed = FeedPreferences().removing("note")
+    fun refused(current: FeedCard?, since: Long?) = try {
+      assertTrue(removed.publishing(publication(9), current, since).removed.isEmpty())
+      false
+    } catch (e: FeedException) {
+      assertEquals("CARD_REMOVED", e.code)
+      true
+    }
+    assertTrue(refused(publication(4), since = 4))
+    // A later publication reached the Feed without its publisher learning so, and was removed there.
+    assertTrue(refused(publication(5), since = 4))
+    // The publisher knows of the removal, or numbers nothing: publishing brings the card back.
+    assertFalse(refused(publication(4), since = 9))
+    assertFalse(refused(publication(4), since = null))
+    assertFalse(refused(null, since = 4))
+    val present = FeedPreferences(pins = listOf("note"))
+    assertEquals(present, present.publishing(publication(5), publication(4), 4))
   }
 
   @Test fun republishedPinnedAndRetractedCardsCannotRemainInTheRemovalAnimation() {

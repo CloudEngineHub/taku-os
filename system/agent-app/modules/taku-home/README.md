@@ -195,14 +195,14 @@ content call --uri $U --method feed/reset --arg '{}'
 | `feed/reorder-pins` | `ids` = permutation of the `pins` shown by `feed/list` (stored pins that do not resolve right now, e.g. a source page not loaded yet, keep their place) | `pins` |
 | `feed/action` | `id`, `actionId`, optional `values` (state path → JSON value) | `eventCursor`, `effect` (`ask-taku`, `open-app`, `open-url`, `dismiss`, `none`), and details |
 | `feed/ask-taku` | `id` | `eventCursor`; opens the conversation with the card as an editable draft |
-| `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`) | `id`, `replaced` |
+| `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`), optional `unlessRemovedSince` (a `card.revision`) | `id`, `replaced` |
 | `feed/generate` | exactly one of `prompt` (description) or `card` (full parsed `taku.feed-card/1`) | fresh `id`, `replaced:false`, actual `model` for description success |
 | `feed/retract` | `id` of an Agent card | `retracted` |
 | `feed/reset` | – | clears pins, removals, and Agent cards, reloads sources, preserves event history |
 
 Errors (`ok:false`, `code`): `NOT_FOUND` (card not loaded – call `feed/list` or
 `feed/load-more`), `INVALID_ARGUMENT`, `INVALID_CARD` (message names the field),
-`CARD_TOO_LARGE` (256 KiB), `CARD_REMOVED` (restore before pinning),
+`CARD_TOO_LARGE` (256 KiB), `CARD_REMOVED` (restore before pinning; or the user removed the card at or after `unlessRemovedSince`),
 `INVALID_ORDER`, `ID_CONFLICT` (id belongs to another source), `NOT_AGENT_CARD`,
 `UNKNOWN_ACTION`, `APP_NOT_INSTALLED`, `NO_ACTIVITY`, `STATE_READ_FAILED`,
 `STATE_WRITE_FAILED`, `EVENT_TOO_LARGE`, `TIMEOUT`, `UNKNOWN_METHOD`.

@@ -32,7 +32,7 @@ public final class FeedCardsHostTests {
         }
         for (String id : List.of("memory.nudge.8", "memory.nudge.evening-plans")) {
             JSONObject chat = project(FeedCards.message(context, id, "Maya", "Dinner this evening?", "You are at the theatre.",
-                    FeedCards.MessageKind.CONFLICT, "com.whatsapp", now), "taku.memory.message", "taku-memory-message-v1");
+                    FeedCards.MessageKind.CONFLICT, "com.whatsapp", now), "taku.memory.message", "taku-memory-message-v2");
             check(chat.getString("sender").equals("Maya") && chat.getString("kind").equals("CONFLICT")
                     && List.copyOf(chat.getJSONObject("actions").keySet()).containsAll(List.of("open", "go")), "the message reaches its template: " + chat);
         }

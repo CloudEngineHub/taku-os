@@ -389,15 +389,15 @@ class FeedRepository internal constructor(
     return JSONObject().put("pins", JSONArray(ids))
   }
 
-  fun publishCard(cardJson: JSONObject, origin: FeedOrigin): JSONObject {
+  /** [unlessRemovedSince]: see [FeedPreferences.publishing]. */
+  fun publishCard(cardJson: JSONObject, origin: FeedOrigin, unlessRemovedSince: Long? = null): JSONObject {
     val card = FeedCard.parse(cardJson, forcedSource = "agent")
     if (card.id.startsWith(MemoryFeed.PREFIX)) throw FeedException("ID_CONFLICT", "Reserved Memory invitation")
     val replaced: Boolean
     synchronized(lock) {
       if (loaded.containsKey(card.id)) throw FeedException("ID_CONFLICT", "${card.id} belongs to source ${loaded[card.id]?.sourceId}")
       replaced = card.id in published
-      val pins = if (card.pinnedByDefault && card.id !in preferences.pins) listOf(card.id) + preferences.pins else preferences.pins
-      val next = preferences.copy(removed = LinkedHashSet(preferences.removed).apply { remove(card.id) }, pins = pins)
+      val next = preferences.publishing(card, published[card.id], unlessRemovedSince)
       commit(FeedEvent.mutation(origin, FeedOperation.PUBLISH, card.id), next, FeedCardWrite.Put(card))
       published[card.id] = card
       leaving.remove(card.id)

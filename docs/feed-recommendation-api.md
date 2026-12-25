@@ -140,7 +140,7 @@ feed feed/retract '{"id":"rec.docs.feed-example"}'
 | `dismiss` | 隐藏卡片，与用户删除相同 |
 | `none` | 记录操作，返回 `effect:"none"` |
 
-动作在用户点击或调用 `feed/action` 时执行。`values` 可随动作传出正文中的选择。OpenTable 订位卡片由 Home 增加 `confirm-dining-share` 动作，用户发回原 WhatsApp 群后可从卡片确认。Agent 也可以不带 `values` 调用该动作，打开供用户确认的弹窗。使用返回的 `eventCursor` 匹配用户决定事件的 `requestedCursor`。
+动作在用户点击或调用 `feed/action` 时执行。`values` 可随动作传出正文中的选择。OpenTable 订位卡片由 Home 增加 `confirm-dining-share` 动作，用户发回原 WhatsApp 群后，点卡片按钮会打开 Home 的确认弹窗。Agent 也可以不带 `values` 调用该动作，打开同一个弹窗。使用返回的 `eventCursor` 匹配用户决定事件的 `requestedCursor`。
 
 ## 更新、撤回和反馈
 

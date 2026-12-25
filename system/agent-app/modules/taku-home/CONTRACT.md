@@ -83,7 +83,7 @@ pins/removals and preserves published cards and their management state.
 | `open-url` | `url` (https) | Opens the URL. |
 | `share-text` | `package` (`com.whatsapp`), `text` | Opens WhatsApp's text share picker. The user chooses a recipient and sends from WhatsApp. |
 | `reply-email` | `app` (`gmail`), `threadId`, `to`, `subject`, `text` | Only on automatic reminders cards (`source.id` `agent`, ID `rec.connector.…`). Opens Taku's reply sheet: `to` and `subject` shown, Cc and `text` (the suggested reply) editable. Nothing is sent until the user taps Send; the system assistant then replies in the thread with the recipient the card was published with (`connectors` `reply`) and takes the card down. From an Agent's `feed/action` too, it only opens the sheet. |
-| `confirm-dining-share` | none | Home adds this action to OpenTable dining reservation cards. After sending to the original group, the user can confirm from the card or in a prompt opened by `feed/action`. |
+| `confirm-dining-share` | none | Home adds this action to OpenTable dining reservation cards. After sending to the original group, the user confirms in Home's own prompt, which the card's button and `feed/action` open. |
 | `dismiss` | – | Removes the card (same path as long-press → Remove, including the dust animation). |
 | `none` | – | Accepted and recorded; used by sample cards whose real integration does not exist yet. |
 
@@ -223,7 +223,10 @@ See `README.md` for parameters and errors.
 
 Dismissals have no count-based eviction limit: removing later cards cannot reveal
 earlier dismissed cards. `feed/restore`, replacement `feed/publish`, and `feed/reset`
-clear the relevant dismissal. A restored or replaced card is no longer a leaving
+clear the relevant dismissal. A publisher that numbers its publications (`card.revision`)
+passes `unlessRemovedSince`, the oldest revision whose removal it would not know of yet;
+if the user removed that publication or a later one, `feed/publish` answers `CARD_REMOVED`
+and changes nothing. A restored or replaced card is no longer a leaving
 animation item, and appears at most once in the GUI and `feed/list` snapshot.
 
 `feed/list` returns `eventCursor` with the Feed snapshot, captured under the same
@@ -312,7 +315,7 @@ are rejected before opening a pipe.
 | `follow` | Optional, default `0`. Only `0` and `1` are valid. `0` ends after the captured history window. `1` replays history, then waits for later commits. |
 | `cardId` | Repeatable, at most 128 IDs. Each ID matches `^[A-Za-z0-9._:-]{1,96}$`. IDs within this parameter combine with OR. |
 | `cardIdPrefix` | Optional, mutually exclusive with `cardId`. A nonempty prefix of at most 96 valid ID characters. Matches literally and case-sensitively, including underscores. |
-| `origin` | Optional, `gui` or `agent`. Describes the operation's entry point, not the publisher or a tenant. |
+| `origin` | Optional, `gui` or `agent`. Describes the operation's entry point, not the publisher or a tenant. `gui` includes what a card's body asked for (`via:"card"`). |
 | `op` | Optional, `action`, `publish`, `generate`, `remove`, `restore`, `pin`, `unpin`, `reorder-pins`, `retract`, or `reset`. |
 
 Different filter dimensions combine with AND. An absent filter accepts all values
@@ -356,10 +359,13 @@ second action event with `phase="dispatched"`, `acceptedCursor` and
 `intent:{package,textSha256}`. The digest is lowercase SHA-256 over UTF-8 shared
 text. The dispatch event records Android accepting the picker launch. WhatsApp
 does not report recipient selection or message delivery through this Intent.
-The `confirm-dining-share` button records a local GUI acceptance. Call
-`feed/action {"id":"…","actionId":"confirm-dining-share"}` to ask the user
-from the Agent API. The action takes no values. The reply includes
-`requiresUserConfirmation:true` and the `eventCursor` of the Agent event
+An action that a card's body asked for (`taku.action`) has `origin:"gui"` and `via:"card"`:
+it is use of the card, but the body is its publisher's code and can ask without a tap, so
+it never stands for the user's confirmation.
+The `confirm-dining-share` button and
+`feed/action {"id":"…","actionId":"confirm-dining-share"}` from the Agent API both ask the
+user in Home's own prompt. The action takes no values. The reply includes
+`requiresUserConfirmation:true` and the `eventCursor` of the event
 with `phase:"requested"`. A response in the prompt emits a GUI event with
 `phase:"accepted"` or `"declined"` and the original `requestedCursor`.
 An obsolete reservation card returns `CARD_CHANGED` or `NOT_FOUND`.

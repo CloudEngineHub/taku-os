@@ -33,7 +33,7 @@ class HomeChecks : Instrumentation() {
     {"schema":"taku.feed-card/1","id":"$key","source":{"id":"agent","app":"Memory","package":"org.agentos.memory"},
      "rank":1.31,"createdAt":1,"expiresAt":$expires,"summary":"Meeting",
      "pin":{"label":"Meeting","icon":{"kind":"pixel","glyph":"chat"}},
-     "ui":{"catalog":"taku-nsh-1","project":{"projectId":"taku.memory.message","projectRevision":1,"artifactKey":"taku-memory-message-v1",
+     "ui":{"catalog":"taku-nsh-1","project":{"projectId":"taku.memory.message","projectRevision":1,"artifactKey":"taku-memory-message-v2",
       "params":{"state":{"decisions":[{"decisionId":"d-test","decisionRevision":1}]}}}},
      "actions":{}}
   """)

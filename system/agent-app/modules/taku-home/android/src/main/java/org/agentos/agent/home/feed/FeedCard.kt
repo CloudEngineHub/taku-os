@@ -96,6 +96,9 @@ data class FeedCard(
 ) {
   fun expired(now: Long) = expiresAt != null && expiresAt <= now
 
+  /** The publication this is, for publishers that number them (automatic reminders). */
+  val revision: Long? get() = (json.opt("revision") as? Number)?.toLong()
+
   /**
    * The publisher's own data on the card, which the body also receives: `ui.project.params.state`.
    * Cards stored before bodies were NSH projects, and publishers that never moved it, have `ui.state`.
