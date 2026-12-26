@@ -26,17 +26,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +54,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 
@@ -59,7 +65,7 @@ import kotlin.math.roundToInt
  * Unpin / Ask Taku.
  */
 @Composable
-fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, screenHeight: Float, topInset: Float) {
+fun CardMenu(target: MenuTarget, controller: HomeController, backdrop: Backdrop?, scrim: Float, screenHeight: Float, topInset: Float) {
   val density = LocalDensity.current
   // The menu shows and acts on the card as the Feed has it now: it follows a new publication and
   // closes once the card has left the row or list it was opened from.
@@ -88,7 +94,7 @@ fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, scree
       Box(Modifier.offset { IntOffset(0, top.roundToInt()) }.padding(horizontal = TakuSpacing.gutter).fillMaxWidth()
         .graphicsLayer { alpha = appear; scaleX = 0.96f + 0.04f * appear; scaleY = scaleX }) {
         Column(verticalArrangement = Arrangement.spacedBy(TakuSpacing.sm)) {
-          PinnedCardPreview(card, feed.heights[card.id]) { controller.repo.setHeight(card.id, it) }
+          PinnedCardPreview(card, feed.heights[card.id], backdrop) { controller.repo.setHeight(card.id, it) }
           Row(horizontalArrangement = Arrangement.spacedBy(TakuSpacing.sm), modifier = Modifier.fillMaxWidth()) {
             TakuButton(primary.label, primary.onClick, Modifier.staggeredAppear(appear, 0), primary.style)
             Spacer(Modifier.weight(1f))
@@ -101,18 +107,23 @@ fun CardMenu(target: MenuTarget, controller: HomeController, scrim: Float, scree
 }
 
 @Composable
-private fun PinnedCardPreview(card: FeedCard, height: Float?, onHeight: (Float) -> Unit) {
+private fun PinnedCardPreview(card: FeedCard, height: Float?, backdrop: Backdrop?, onHeight: (Float) -> Unit) {
+  var area by remember { mutableStateOf(Rect.Zero) }
   val control = card.surface == CardSurface.CONTROL
   val pad = if (control) TakuSpacing.xs else TakuSpacing.md
+  val fill = TakuTheme.colors.surfaceCard
+  val hasProject = remember(card) { card.project != null }
+  val ground = if (hasProject) projectGround(fill, backdrop) { area } else fill
   Box(
     Modifier
       .fillMaxWidth()
+      .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()) }
       .height(if (control) TakuSize.pill else ((height ?: card.initialBodyHeight()).dp + pad * 2))
       .clip(if (control) CircleShape else RoundedCornerShape(TakuRadius.card))
-      .background(TakuTheme.colors.surfaceCard)
+      .background(ground)
       .clickable(remember { MutableInteractionSource() }, indication = null) { }
       .padding(pad),
   ) {
-    CardBody(card, height, onHeight)
+    CardBody(card, height, ground, onHeight)
   }
 }

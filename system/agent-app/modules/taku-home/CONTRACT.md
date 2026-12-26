@@ -120,8 +120,9 @@ these card-body rules do not add network-image rendering to native pin pills.
 
 * Home draws a card body itself: `ui/FeedCardBody.kt` mounts the card's `taku-nsh-1` project in the NSH host view
   (`NshGenUiHostView` in `modules/taku-shared`), which Chat and the Panel pages use too. No React Native is involved.
-* The body has a **transparent** background; the native shell draws the glass surface and padding. Width is the
-  surface's inner width (356dp full, 158dp half; control: 372dp).
+* The body draws no background of its own; the native shell draws the surface and padding. Because the body's window
+  lies below Home's, the shell and the render host both paint one opaque color, the glass over the mean of the
+  wallpaper behind the card (`projectGround`). Width is the surface's inner width (356dp full, 158dp half; control: 372dp).
 * The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`
   body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.
 * The card's `summary` stands in until the project has drawn, and replaces it when the project cannot be shown.

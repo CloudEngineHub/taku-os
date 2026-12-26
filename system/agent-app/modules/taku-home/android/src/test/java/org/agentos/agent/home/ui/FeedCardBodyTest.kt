@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -55,7 +56,7 @@ class FeedCardBodyTest {
   private fun show(next: FeedCard?) {
     card = next
     controller.get().setContent {
-      TakuTheme { card?.let { Box(Modifier.width(300.dp).height((height ?: it.initialBodyHeight()).dp)) { CardBody(it, height, { h -> height = h }) } } }
+      TakuTheme { card?.let { Box(Modifier.width(300.dp).height((height ?: it.initialBodyHeight()).dp)) { CardBody(it, height, Color.White, { h -> height = h }) } } }
     }
     settle()
   }
@@ -171,7 +172,7 @@ class FeedCardBodyTest {
       TakuTheme {
         LazyColumn(state = list, modifier = Modifier.width(300.dp).height(300.dp)) {
           items(30, key = { it }, contentType = { "card" }) { index ->
-            Box(Modifier.height(100.dp)) { CardBody(nsh("note-$index"), 100f, {}) }
+            Box(Modifier.height(100.dp)) { CardBody(nsh("note-$index"), 100f, Color.White, {}) }
           }
         }
       }

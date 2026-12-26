@@ -5,8 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.IntOffset
@@ -31,6 +34,20 @@ class Backdrop(val sharp: ImageBitmap, val blurred: ImageBitmap, val screen: Int
       srcSize = IntSize((size.width * sx).roundToInt().coerceAtLeast(1), (size.height * sy).roundToInt().coerceAtLeast(1)),
       dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
     )
+  }
+
+  /** The mean color of the blurred wallpaper under [area] of the screen. */
+  fun blurredAverage(area: Rect): Color {
+    val sx = blurred.width / screen.width.toFloat()
+    val sy = blurred.height / screen.height.toFloat()
+    val left = (area.left * sx).roundToInt().coerceIn(0, blurred.width - 1)
+    val top = (area.top * sy).roundToInt().coerceIn(0, blurred.height - 1)
+    val width = (area.right * sx).roundToInt().coerceIn(left + 1, blurred.width) - left
+    val height = (area.bottom * sy).roundToInt().coerceIn(top + 1, blurred.height) - top
+    val pixels = IntArray(width * height)
+    blurred.asAndroidBitmap().getPixels(pixels, 0, width, left, top, width, height)
+    fun mean(shift: Int) = (pixels.sumOf { (it shr shift and 0xFF).toLong() } / pixels.size).toInt()
+    return Color(mean(16), mean(8), mean(0))
   }
 
   companion object {

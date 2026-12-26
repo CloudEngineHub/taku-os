@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -44,10 +45,11 @@ import org.agentos.agent.shared.nsh.NshSurface
  * when the project cannot be shown, and for a card without one. A body the Agent designed has no buttons
  * and cannot act; the card's own stand below it whatever becomes of it. The height in dp of all of it goes
  * to [onHeight], which sizes the frame around it. [height] is what it last reported, also before it
- * scrolled away or was published again, so the card keeps its place in the list.
+ * scrolled away or was published again, so the card keeps its place in the list. [ground] is what the
+ * frame draws behind the body, opaque for a project: see [projectGround].
  */
 @Composable
-internal fun CardBody(card: FeedCard, height: Float?, onHeight: (Float) -> Unit, modifier: Modifier = Modifier) {
+internal fun CardBody(card: FeedCard, height: Float?, ground: Color, onHeight: (Float) -> Unit, modifier: Modifier = Modifier) {
   val project = remember(card) { card.project }
   if (project == null) return CardSummary(card, settled = true, onHeight, modifier)
   val context = LocalContext.current
@@ -57,7 +59,7 @@ internal fun CardBody(card: FeedCard, height: Float?, onHeight: (Float) -> Unit,
   NshProjectBody(
     project = project,
     surface = NshSurface.FEED,
-    behind = cardFill(card.surface),
+    behind = ground,
     actions = remember(context, card.id, card.publication, designed) { if (designed) null else FeedCardActions(context, card.id, card.publication) },
     onContentHeight = { measured -> NshBodyHeight.FEED.next(body, measured)?.let { onHeight(it + buttons) } },
     modifier = modifier.fillMaxSize(),

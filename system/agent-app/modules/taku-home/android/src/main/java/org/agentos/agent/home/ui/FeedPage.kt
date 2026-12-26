@@ -30,6 +30,7 @@ import org.agentos.agent.home.ui.onboarding.entrance
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +43,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -63,6 +64,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import org.agentos.agent.home.feed.CardSpan
@@ -260,8 +262,22 @@ internal fun cardFill(surface: CardSurface): Color = when (surface) {
 }
 
 /**
+ * The color a card on [area] of the screen stands on when its body is an NSH project. The project's
+ * surface lies below the window and shows through a hole in it, which also takes away the wallpaper
+ * and [fill] drawn there; below them is only black. So the project paints an opaque ground itself, and
+ * the frame around it paints the same single color instead of the wallpaper's gradient.
+ */
+@Composable
+internal fun projectGround(fill: Color, backdrop: Backdrop?, area: () -> Rect): Color {
+  val canvas = TakuTheme.colors.canvas
+  val ground by remember(fill, backdrop, canvas) { derivedStateOf { fill.compositeOver(backdrop?.blurredAverage(area()) ?: canvas) } }
+  return ground
+}
+
+/**
  * The native card frame shared by the feed and the panel pages: glass surface (blurred
  * wallpaper + Surface/900, radius 24, padding 12; the fully-rounded Surface/600 control track;
+ * one color of both around an NSH project, see [projectGround];
  * or no glass for a media card whose body draws a photo) hosting the card's [CardBody].
  * Everything is recorded into [layer] (menus and dissolves redraw it).
  */
@@ -273,14 +289,16 @@ fun CardFrame(
   /** Observes a tap without consuming it; the body still handles the tap. */
   onTap: (() -> Unit)? = null,
 ) {
-  var origin by remember { mutableStateOf(Offset.Zero) }
+  var area by remember { mutableStateOf(Rect.Zero) }
   val control = card.surface == CardSurface.CONTROL
   val shape = if (control) CircleShape else RoundedCornerShape(TakuRadius.card)
   val fill = cardFill(card.surface)
+  val hasProject = remember(card) { card.project != null }
+  val ground = if (hasProject) projectGround(fill, backdrop) { area } else fill
   Box(
     modifier
       .then(sizing)
-      .onGloballyPositioned { origin = it.positionInRoot(); onPlaced(it.boundsInRoot()) }
+      .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()); onPlaced(it.boundsInRoot()) }
       .graphicsLayer { alpha = if (leaving) 0f else 1f }
       .drawWithContent {
         layer.record { this@drawWithContent.drawContent() }
@@ -289,13 +307,13 @@ fun CardFrame(
       .clip(shape)
       .drawBehind {
         if (fill == Color.Transparent) return@drawBehind
-        if (backdrop != null) with(backdrop) { drawBlurredAt(origin) }
-        drawRect(fill)
+        if (backdrop != null && !hasProject) with(backdrop) { drawBlurredAt(area.topLeft) }
+        drawRect(ground)
       }
       .then(if (onLongPress != null) Modifier.longPressOver(enabled = !leaving, onTap = onTap) { onLongPress() } else Modifier)
       .semantics { contentDescription = "${card.app}: ${card.summary}" }
       .padding(cardPadding(card.surface)),
   ) {
-    CardBody(card, bodyHeight, onBodyHeight)
+    CardBody(card, bodyHeight, ground, onBodyHeight)
   }
 }

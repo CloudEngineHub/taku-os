@@ -1,6 +1,7 @@
 package org.agentos.agent.home.ui
 
 import android.content.ComponentName
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
@@ -21,13 +22,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import org.agentos.agent.home.design.Backdrop
 import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.feed.FeedException
 import org.agentos.agent.home.feed.FeedOrigin
@@ -38,6 +43,7 @@ import org.agentos.agent.home.feed.SettlingGateway
 import org.agentos.agent.shared.nsh.NshCardActions
 import org.agentos.agent.shared.nsh.FeedCardActions
 import org.agentos.agent.shared.nsh.NshGenUiHostView
+import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract
 import org.agentos.genui.MountIdentity
 import org.json.JSONObject
@@ -116,7 +122,7 @@ class CardRepublishTest {
 
   private fun showInFeed() = show {
     repo.state.collectAsState().value.pins.firstOrNull()?.let { card ->
-      Box(Modifier.width(300.dp).height(280.dp)) { CardBody(card, 280f, {}) }
+      Box(Modifier.width(300.dp).height(280.dp)) { CardBody(card, 280f, Color.White, {}) }
     }
   }
 
@@ -164,9 +170,32 @@ class CardRepublishTest {
     assertEquals(1, sent.count { it.first == InlineRenderContract.MSG_MOUNT })
   }
 
+  /** The surface covers a hole in the window, so a translucent ground would be mixed with the black below it. */
+  @Test fun aProjectStandsOnTheFramesOpaqueColorOverTheWallpaper() {
+    val wallpaper = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF6080A0.toInt()) }.asImageBitmap()
+    val backdrop = Backdrop(wallpaper, wallpaper, IntSize(320, 470))
+    // Surface/900, white at 0xEB, over the wallpaper.
+    val expected = 0xFFF3F5F8.toInt()
+    show {
+      repo.state.collectAsState().value.pins.firstOrNull()?.let { card ->
+        CardFrame(card, 280f, {}, backdrop, cardSizing(card, 280f, squareHalf = true))
+      }
+    }
+    assertEquals(expected, sentGrounds().last())
+
+    sent.clear()
+    controller.openMenu("note", fromPin = true)
+    show { controller.menu?.let { CardMenu(it, controller, backdrop, 1f, 800f, 0f) } }
+    assertEquals(expected, sentGrounds().last())
+  }
+
+  private fun sentGrounds() = sent
+    .filter { it.first == InlineRenderContract.MSG_MOUNT || it.first == InlineRenderContract.MSG_GROUND }
+    .map { CardGround.from(it.second).argb }
+
   @Test fun thePinnedPreviewMountsTheNewPublication() {
     controller.openMenu("note", fromPin = true)
-    show { controller.menu?.let { CardMenu(it, controller, 1f, 800f, 0f) } }
+    show { controller.menu?.let { CardMenu(it, controller, null, 1f, 800f, 0f) } }
     publishAgain()
     assertTrue(host().actions!!.run("call", "{}").ok)
   }
