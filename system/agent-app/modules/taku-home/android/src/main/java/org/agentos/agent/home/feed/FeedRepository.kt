@@ -143,16 +143,18 @@ class FeedRepository internal constructor(
   /**
    * Taku Assistant compiled a body for [asked]. It goes on the card only if that is still the very same
    * publication; the card may have left or been published again since, and what replaced it asks for itself.
+   * False when it does not.
    */
-  private fun attachBody(asked: FeedCard, answer: JSONObject) {
+  private fun attachBody(asked: FeedCard, answer: JSONObject): Boolean {
     val project = answer.getJSONObject("project").put("accountGeneration", answer.getLong("accountGeneration"))
     synchronized(lock) {
-      val card = published[asked.id] ?: loaded[asked.id] ?: return
-      if (card.publication != asked.publication || answer.optString("publication") != card.publication || card.body != null) return
-      if (FeedDesign.of(card)?.fits(project) != true) return
+      val card = published[asked.id] ?: loaded[asked.id] ?: return false
+      if (card.publication != asked.publication || answer.optString("publication") != card.publication || card.body != null) return false
+      if (FeedDesign.of(card)?.fits(project) != true) return false
       replaceBody(card, project)?.let(::adopt)
     }
     publish()
+    return true
   }
 
   // Under lock.
@@ -335,11 +337,16 @@ class FeedRepository internal constructor(
       .put("eventCursor", FeedCursor(store.epoch, eventHead).toString())
   }
 
-  /** Every card the Feed holds, removed ones included, and the projects they name: none of these may be deleted. */
+  /**
+   * Every card the Feed holds, removed ones included, and the projects they name: none of these may be
+   * deleted. `eventCursor` says as of when, so that whoever deletes the others can see whether a card was
+   * published since.
+   */
   fun projects(): JSONObject = synchronized(lock) {
     val held = published.values + loaded.values
     JSONObject().put("cardIds", JSONArray(held.map { it.id }.distinct()))
       .put("projects", JSONArray(held.mapNotNull { it.body }.map { body -> JSONObject(body, arrayOf("projectId", "projectRevision", "artifactKey", "buildId")) }))
+      .put("eventCursor", FeedCursor(store.epoch, eventHead).toString())
   }
 
   private fun summary(card: FeedCard) = JSONObject()

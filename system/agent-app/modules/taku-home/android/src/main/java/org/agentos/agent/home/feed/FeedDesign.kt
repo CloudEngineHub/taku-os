@@ -22,7 +22,8 @@ internal data class FeedDesign(val brief: String, private val data: String) {
     /** Null on a card whose publisher brought the body itself, or wants none. */
     fun of(card: FeedCard): FeedDesign? {
       val ui = card.json.getJSONObject("ui")
-      val brief = ui.optString("brief").ifBlank { return null }
+      // Taku Assistant trims it too: white space around it is no part of the purpose, nor of the design's name.
+      val brief = ui.optString("brief").trim().ifEmpty { return null }
       val params = JSONObject((ui.optJSONObject("params") ?: JSONObject()).toString()).apply { remove(STATE) }
       return FeedDesign(brief, shape(params).toString())
     }

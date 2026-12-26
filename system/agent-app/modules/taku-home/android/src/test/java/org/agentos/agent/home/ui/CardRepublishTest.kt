@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.SystemClock
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -29,10 +34,12 @@ import org.agentos.agent.home.feed.FeedOrigin
 import org.agentos.agent.home.feed.FeedRepository
 import org.agentos.agent.home.feed.HomeFeedProvider
 import org.agentos.agent.home.feed.SeenCard
+import org.agentos.agent.home.feed.SettlingGateway
 import org.agentos.agent.shared.nsh.NshCardActions
 import org.agentos.agent.shared.nsh.FeedCardActions
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.genui.InlineRenderContract
+import org.agentos.genui.MountIdentity
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -69,8 +76,19 @@ class CardRepublishTest {
   private val repo = FeedRepository(activity.get(), emptyList()) { JSONObject("""{"cards":[]}""") }
   private val controller = HomeController(activity.get(), repo, ReactCardPool(activity.get()), scope)
   private val sent = mutableListOf<Pair<Int, Bundle>>()
+  /** When set, the render service has no bundle of any project. */
+  private var bundleGone = false
   private val renderService = Messenger(object : Handler(Looper.getMainLooper()) {
-    override fun handleMessage(msg: Message) { sent += msg.what to Bundle(msg.data) }
+    override fun handleMessage(msg: Message) {
+      sent += msg.what to Bundle(msg.data)
+      if (bundleGone && msg.what == InlineRenderContract.MSG_MOUNT) msg.replyTo.send(Message.obtain(null, InlineRenderContract.MSG_MOUNT_REPLY).apply {
+        data = Bundle().apply {
+          MountIdentity.from(sent.last().second)!!.writeTo(this)
+          putBoolean("ok", false)
+          putString("code", InlineRenderContract.ARTIFACT_NOT_FOUND)
+        }
+      })
+    }
   })
 
   private fun publish(revision: Int, text: String, action: String) = repo.publishCard(JSONObject("""
@@ -128,6 +146,22 @@ class CardRepublishTest {
     settle()
     assertEquals(listOf("Pay Ada", "Call Grace"), mountedTexts())
     return seen
+  }
+
+  private fun texts() = views().filterIsInstance<RootForTest>().flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
+    .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }.distinct()
+
+  /** A card of an earlier release: neither its bundle nor its source is left, so its buttons must not wait for them. */
+  @Test fun aCardNobodyCanCompileAgainShowsItsButtonsWithoutWaiting() {
+    Robolectric.setupContentProvider(SettlingGateway::class.java, "org.agentos.assistant.agent-gateway")
+    bundleGone = true
+    showInFeed()
+    val deadline = System.currentTimeMillis() + 5_000
+    val started = SystemClock.uptimeMillis()
+    while ("Done" !in texts() && System.currentTimeMillis() < deadline) { Thread.sleep(5); shadowOf(Looper.getMainLooper()).idle() }
+    assertEquals(listOf("Pay Ada", "Done"), texts())
+    assertTrue("${SystemClock.uptimeMillis() - started} ms", SystemClock.uptimeMillis() - started < 2_000)
+    assertEquals(1, sent.count { it.first == InlineRenderContract.MSG_MOUNT })
   }
 
   @Test fun thePinnedPreviewMountsTheNewPublication() {

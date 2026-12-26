@@ -140,9 +140,13 @@ these card-body rules do not add network-image rendering to native pin pills.
 * A card without its body is the record that one is still to be made. Taku Assistant counts what is spent (see
   [agent-gateway.md](../../../assistant/agent-gateway.md)) and answers when to ask again. A design that is spent keeps its
   summary and buttons; another `brief` or another shape of the data is another design.
-* Publishing the same ID again keeps the body when the brief and the shape of the data are the same.
+* Publishing the same ID again keeps the body when the brief, without the white space around it, and the shape of the
+  data are the same.
 * Memory's cards (`source.package: "org.agentos.memory"`) are designed only while `ui.designGeneration` is the current
   generation of Memory's `feedDescribe` switch. Home reads it before it asks for a design and before it attaches one.
+* While the render host answers nobody and may not be restarted yet, nothing is mounted and nothing is held against a
+  project: the summary stands in until the host is back.
+* A project whose bundle is gone and that nobody can compile again gives way to the summary and buttons at once.
 * A project that does not draw is mounted again on its own, one card of the screen at a time, before anything is held
   against it. Only a second failure of that kind, or an error of the project itself, refuses it. A refused body gives way
   to the last one of the **same design** that drew, or to the summary. A project that drew and stops later only leaves its
@@ -257,7 +261,8 @@ returns `Bundle[{result=<json>}]` with `ok`. Methods: `feed/list`, `feed/get`, `
 `feed/restore`, `feed/pin`, `feed/unpin`, `feed/reorder-pins`, `feed/action`, `feed/ask-taku`,
 `feed/publish`, `feed/retract`, `feed/load-more`, `feed/reset`, `feed/generate`, `feed/projects`.
 `feed/projects` returns the `cardIds` Home still holds and the `projects` on them
-(`{projectId, projectRevision, artifactKey, buildId}`), which Taku Assistant's daily cleanup keeps.
+(`{projectId, projectRevision, artifactKey, buildId}`), which Taku Assistant's daily cleanup keeps, and the
+`eventCursor` they are as of (see `feed/list`). The cleanup deletes nothing when that has moved on by the time it would.
 See `README.md` for parameters and errors.
 
 Dismissals have no count-based eviction limit: removing later cards cannot reveal

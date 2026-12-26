@@ -33,9 +33,10 @@ internal object HostRestart {
     fun mayRestart(instance: String, mountAnswered: Boolean, sinceLastMs: Long, responds: () -> Boolean): String? = when {
         instance != instanceId -> "HOST_REPLACED"
         mountAnswered -> "MOUNT_ANSWERED"
+        // Asked before the cooldown, so that a caller can tell a host that is well from one that only may not end yet.
+        responds() -> "HOST_RESPONSIVE"
         // Also in the future, after the clock was set back; then the next restart waits for as long again.
         sinceLastMs in 0 until COOLDOWN_MS -> "RESTARTED_LATELY"
-        responds() -> "HOST_RESPONSIVE"
         else -> null
     }
 

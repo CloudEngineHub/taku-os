@@ -24,7 +24,8 @@ internal class FeedComposer(
   private val waiting: () -> List<FeedCard>,
   private val permitted: suspend (FeedCard) -> Boolean,
   private val compose: (JSONObject) -> JSONObject,
-  private val attach: (FeedCard, JSONObject) -> Unit,
+  /** False when the card did not take the body. */
+  private val attach: (FeedCard, JSONObject) -> Boolean,
   private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
   /** Where one publication of a card stands. [spent]: its design cannot be used and is not asked for again. */
@@ -77,7 +78,8 @@ internal class FeedComposer(
     }
     when (outcome.optString("outcome")) {
       "compiled" -> try {
-        attach(card, outcome)
+        // The card may still wait for one: asked again at once, it would keep every card after it from its turn.
+        if (!attach(card, outcome)) return hold(tried, card.id, "BODY_NOT_TAKEN")
       } catch (failure: FeedException) {
         return hold(tried, card.id, failure.code)
       }

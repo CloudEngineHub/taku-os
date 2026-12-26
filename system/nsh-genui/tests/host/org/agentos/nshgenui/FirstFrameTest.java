@@ -62,7 +62,8 @@ public final class FirstFrameTest {
         check("HOST_RESPONSIVE".equals(HostRestart.INSTANCE.mayRestart(self, false, longAgo, well)), "one slow card does not end the others or the dedicated screen");
         check("HOST_REPLACED".equals(HostRestart.INSTANCE.mayRestart("an earlier process", false, longAgo, unasked)), "a late request ends nobody else");
         check("MOUNT_ANSWERED".equals(HostRestart.INSTANCE.mayRestart(self, true, longAgo, unasked)), "the mount was not left waiting");
-        check("RESTARTED_LATELY".equals(HostRestart.INSTANCE.mayRestart(self, false, longAgo - 1, unasked)), "once, and then not for a while");
+        check("RESTARTED_LATELY".equals(HostRestart.INSTANCE.mayRestart(self, false, longAgo - 1, hangs)), "once, and then not for a while");
+        check("HOST_RESPONSIVE".equals(HostRestart.INSTANCE.mayRestart(self, false, longAgo - 1, well)), "a host that is well says so then too");
     }
 
     public static void main(String[] args) {

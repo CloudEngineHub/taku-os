@@ -160,6 +160,45 @@ class FeedComposerTest {
     assertTrue(gateway.receipts.none { it.getString("buildId") == "bld-1" })
   }
 
+  @Test fun whiteSpaceAroundTheBriefIsNoOtherDesign() {
+    val feed = feed()
+    feed.publishCard(card(brief = "A saved event."), FeedOrigin.AGENT)
+    until("designed") { feed.key() == "art-1" }
+    feed.publishCard(card(say = "Dinner at Odette", brief = "\\n A saved event. \\n"), FeedOrigin.AGENT)
+    pause()
+    assertEquals("art-1", feed.key())
+    assertEquals(1, asked.size)
+    feed.publishCard(card("dining.calendar.2", brief = "A saved event.\\n"), FeedOrigin.AGENT)
+    until("asked") { asked.size == 2 }
+    for (field in listOf("brief", "design")) assertEquals(field, asked[0].getString(field), asked[1].getString(field))
+  }
+
+  @Test fun aBodyTheCardDoesNotTakeDoesNotKeepTheOthersWaiting() {
+    val feed = feed()
+    val other = "dining.calendar.2"
+    answer = { request -> compiled(request).apply { if (request.getString("cardId") == id) getJSONObject("project").put("design", "of something else") } }
+    feed.publishCard(card().put("rank", 2.0), FeedOrigin.AGENT)
+    until("asked") { asked.size == 1 }
+    feed.publishCard(card(other).put("rank", 1.0), FeedOrigin.AGENT)
+    until("the card after it has its turn") { feed.card(other)?.project != null }
+    pause()
+    assertEquals("asked once, and again only after a while", 1, asked.count { it.getString("cardId") == id })
+    assertNull(feed.key())
+    answer = ::compiled
+    feed.onHomeResume()
+    until("the next one fits") { feed.key() != null }
+  }
+
+  @Test fun theFeedSaysAsOfWhenItHoldsItsProjects() {
+    val feed = feed()
+    val before = feed.projects().getString("eventCursor")
+    assertEquals(before, feed.projects().getString("eventCursor"))
+    feed.publishCard(plain(), FeedOrigin.AGENT)
+    val after = feed.projects().getString("eventCursor")
+    assertNotEquals(before, after)
+    assertEquals("the name of what was published last", feed.card(id)!!.publication, after)
+  }
+
   @Test fun aRefusedBodyGivesWayOnlyToOneOfTheSameDesign() {
     val feed = feed()
     val receipts = NshReceipts.get(RuntimeEnvironment.getApplication())

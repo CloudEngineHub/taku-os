@@ -2,6 +2,7 @@ package org.agentos.agent.shared.nsh
 
 import android.content.Context
 import org.agentos.agent.shared.nsh.NshMountLedger.Verdict
+import org.agentos.agent.shared.nsh.NshRenderHost.Health
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,10 +68,54 @@ class NshMountLedgerTest {
     }
     assertTrue(ledger.admits(b))
     ledger.sent(b, "b9")
-    ledger.hostRestarting()
+    ledger.hostSaid(Health.ENDING, ledger.hostGeneration)
     assertEquals(Verdict.AGAIN, ledger.failed(b, "b9"))
     ledger.sent(b, "b10")
     assertEquals("a restart for another mount's sake was no failure", Verdict.AGAIN, ledger.failed(b, "b10"))
+  }
+
+  /** The mount [id] of [project] is left waiting by a render host that turns out to be as [health] says. */
+  private fun leftWaiting(project: NshProject, id: String, health: Health): Verdict {
+    ledger.sent(project, id)
+    return ledger.unanswered(project, id).also { ledger.hostSaid(health, ledger.hostGeneration) }
+  }
+
+  @Test fun aHostThatHangsIsHeldOnlyAgainstWhatWasCheckedAloneInAHostThatWasWell() {
+    // Never heard of the host: something else may have been hanging it all along.
+    assertEquals(Verdict.AGAIN, leftWaiting(a, "a1", Health.UNRESPONSIVE))
+    assertFalse(ledger.hostTakesMounts)
+    ledger.hostSaid(Health.ENDING, ledger.hostGeneration)
+    assertFalse("nothing is given to a process that ends", ledger.hostTakesMounts)
+    ledger.hostHeard()
+    assertFalse("whatever it still says", ledger.hostTakesMounts)
+    ledger.hostGone()
+
+    // A new process each time, with nothing in it but the suspect.
+    assertEquals("the first time it is seen to do it", Verdict.AGAIN, leftWaiting(a, "a2", Health.UNRESPONSIVE))
+    for (round in 1..5) assertEquals("no ordinary card has a part in it", Verdict.AGAIN, leftWaiting(b, "b$round", Health.UNRESPONSIVE))
+    ledger.hostSaid(Health.ENDING, ledger.hostGeneration)
+    ledger.hostGone()
+    assertEquals("the second time", Verdict.REFUSED, leftWaiting(a, "a3", Health.UNRESPONSIVE))
+    assertFalse(ledger.refused(b))
+    ledger.hostGone()
+    assertTrue(ledger.admits(b))
+    ledger.sent(b, "b9")
+    ledger.drawn(b, "b9")
+    assertFalse(ledger.refused(b))
+  }
+
+  @Test fun whatWasSaidOfAnEarlierHostDoesNotHoldBackTheNext() {
+    val asked = ledger.hostGeneration
+    ledger.hostGone()
+    ledger.hostSaid(Health.ENDING, asked)
+    assertTrue(ledger.hostTakesMounts)
+    ledger.hostSaid(Health.UNRESPONSIVE, ledger.hostGeneration)
+    assertFalse("just asked", ledger.hostCheckDue())
+    now += 10_000L
+    assertTrue(ledger.hostCheckDue())
+    assertFalse("one view asks for all", ledger.hostCheckDue())
+    ledger.hostHeard()
+    assertTrue("an answer is as good", ledger.hostTakesMounts)
   }
 
   @Test fun aMountCutShortByThisAppsOwnEndIsCheckedAlone() {

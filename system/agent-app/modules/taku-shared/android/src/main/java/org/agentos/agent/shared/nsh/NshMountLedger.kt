@@ -14,6 +14,10 @@ import java.util.UUID
  * it. A refused build is not mounted again, in this process or the next; another build or publication
  * starts afresh.
  *
+ * It also knows how that render host is. While the host answers nobody, nothing is mounted, and a mount
+ * that is left unanswered says something about its build only if the host was well right before and had
+ * nothing else to do.
+ *
  * Used on the main thread. An attempt is written down before the render host is asked, because that may
  * be the last thing this process does.
  */
@@ -30,7 +34,7 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
     KNOWN,
   }
 
-  private class Flight(val key: String, val alone: Boolean) {
+  private class Flight(val key: String, val alone: Boolean, val hostWasWell: Boolean) {
     /** Another build was being mounted at some moment of this mount. */
     var shared = false
     /** The render host is restarted for another mount's sake. */
@@ -40,11 +44,69 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
   /** How often a build ended after it had drawn, and when it may be mounted again. */
   private class Rest(var ends: Int, var until: Long)
 
+  private enum class Host {
+    /** It has answered since anything last went wrong, or is a new process. */
+    WELL,
+    /** Nothing says that it is well. */
+    UNPROVEN, ENDING, UNRESPONSIVE,
+  }
+
+  /** A bundle nobody can compile again: what the render host said of it, and until when that is not asked again. */
+  private class Lost(val code: String, val until: Long)
+
   private val session = UUID.randomUUID().toString()
   private val flights = LinkedHashMap<String, Flight>()
   private val rests = HashMap<String, Rest>()
+  private val lost = HashMap<String, Lost>()
+  private var host = Host.UNPROVEN
+  private var nextHostCheck = 0L
+  /** Counts the render host's processes, so that what is said of one is not taken for the next. */
+  var hostGeneration = 0
+    private set
 
   fun refused(project: NshProject) = phase(entry(project)) == Phase.REFUSED
+
+  /** Taku Assistant has nothing to compile [project] from, whose bundle the render host refused with [code]. */
+  fun lose(project: NshProject, code: String) {
+    val now = clock()
+    lost.values.removeIf { it.until <= now }
+    lost[project.attemptKey] = Lost(code, now + LOST_MS)
+  }
+
+  /** Why there is no use in mounting [project], as far as is known. An update of Taku Assistant can change that, so not for good. */
+  fun lost(project: NshProject): String? = lost[project.attemptKey]?.takeIf { it.until > clock() }?.code
+
+  /** Whether the render host takes mounts, or may. */
+  val hostTakesMounts: Boolean get() = host == Host.WELL || host == Host.UNPROVEN
+
+  val hostUnresponsive: Boolean get() = host == Host.UNRESPONSIVE
+
+  /** Whether it is time to ask how the render host is; true for one view at a time. */
+  fun hostCheckDue(): Boolean = (clock() >= nextHostCheck).also { due -> if (due) nextHostCheck = clock() + HOST_CHECK_MS }
+
+  /** The render host's main thread has just answered something. */
+  fun hostHeard() {
+    if (host != Host.ENDING) host = Host.WELL
+  }
+
+  /** What the render host said when it was asked in [generation]. */
+  fun hostSaid(health: NshRenderHost.Health, generation: Int) {
+    if (generation != hostGeneration) return
+    host = when (health) {
+      NshRenderHost.Health.WELL -> Host.WELL
+      NshRenderHost.Health.ENDING -> Host.ENDING
+      NshRenderHost.Health.UNRESPONSIVE -> Host.UNRESPONSIVE
+    }
+    nextHostCheck = clock() + if (host == Host.ENDING) HOST_END_MS else HOST_CHECK_MS
+    // What is being mounted there now fails for that reason alone.
+    if (host == Host.ENDING) flights.values.forEach { it.excused = true }
+  }
+
+  /** The render host's process has ended, and the next one starts afresh. */
+  fun hostGone() {
+    hostGeneration++
+    host = Host.WELL
+  }
 
   /** How long the view of [project] still rests after builds ended under it. */
   fun rest(project: NshProject): Long = rests[project.attemptKey]?.let { it.until - clock() }?.coerceAtLeast(0L) ?: 0L
@@ -54,7 +116,7 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
 
   fun sent(project: NshProject, mountId: String) {
     val entry = entry(project)
-    val flight = Flight(project.attemptKey, alone = suspect(entry))
+    val flight = Flight(project.attemptKey, alone = suspect(entry), hostWasWell = host == Host.WELL)
     if (flights.isNotEmpty()) {
       flight.shared = true
       flights.values.forEach { it.shared = true }
@@ -69,6 +131,7 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
   }
 
   fun drawn(project: NshProject, mountId: String) {
+    lost.remove(project.attemptKey)
     if (flights.remove(mountId) != null) write(project.attemptKey, JSONObject().put(PHASE, Phase.DRAWN.name))
   }
 
@@ -82,10 +145,25 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
   /** The mount ended without the build saying why: the render host died, or nothing was drawn in time. */
   fun failed(project: NshProject, mountId: String): Verdict {
     val flight = flights.remove(mountId) ?: return Verdict.KNOWN
-    val entry = entry(project)
-    if (phase(entry) == Phase.DRAWN) return rested(project)
+    if (host == Host.WELL) host = Host.UNPROVEN
+    if (phase(entry(project)) == Phase.DRAWN) return rested(project)
     if (flight.excused) return Verdict.AGAIN
-    val strikes = entry.optInt(STRIKES) + if (flight.shared) 0 else 1
+    return suspected(project, mountId, strike = !flight.shared)
+  }
+
+  /**
+   * The mount was not answered, and the render host answers nothing at all. Any build may have done that,
+   * also one that drew long ago; it is this one's doing only if it was checked alone in a host that was well.
+   */
+  fun unanswered(project: NshProject, mountId: String): Verdict {
+    val flight = flights.remove(mountId) ?: return Verdict.KNOWN
+    if (flight.excused || phase(entry(project)) == Phase.DRAWN) return Verdict.AGAIN
+    return suspected(project, mountId, strike = flight.alone && flight.hostWasWell)
+  }
+
+  private fun suspected(project: NshProject, mountId: String, strike: Boolean): Verdict {
+    val entry = entry(project)
+    val strikes = entry.optInt(STRIKES) + if (strike) 1 else 0
     if (strikes >= MAX_STRIKES) return refused(project, mountId)
     write(project.attemptKey, entry.put(STRIKES, strikes).put(SUSPECT, true))
     return Verdict.AGAIN
@@ -108,9 +186,6 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
     rests[project.attemptKey] = rest
     return Verdict.REST
   }
-
-  /** The render host is about to be ended on purpose; what is being mounted there now fails for that reason alone. */
-  fun hostRestarting() = flights.values.forEach { it.excused = true }
 
   private fun phase(entry: JSONObject) = entry.optString(PHASE).ifEmpty { null }?.let(Phase::valueOf)
 
@@ -142,6 +217,10 @@ internal class NshMountLedger(private val store: SharedPreferences, private val 
     private val RESTS_MS = longArrayOf(1_000L, 10_000L, 60_000L, 300_000L)
     /** A build that stayed up this long after its rest starts over. */
     private const val CALM_MS = 600_000L
+    private const val LOST_MS = 600_000L
+    private const val HOST_CHECK_MS = 10_000L
+    /** Time for a render host that said it would end to do so. */
+    private const val HOST_END_MS = 5_000L
 
     /** The one of the running app, with that app. */
     private var instance: Pair<Context, NshMountLedger>? = null

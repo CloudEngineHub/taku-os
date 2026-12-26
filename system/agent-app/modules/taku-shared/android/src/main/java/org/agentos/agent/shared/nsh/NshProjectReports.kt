@@ -17,14 +17,25 @@ internal class NshProjectReports(private val resolver: ContentResolver) {
     class Rejected(val code: String) : Reply
   }
 
-  /**
-   * The bundle is outdated, or [missing] from the render host; Taku Assistant decides whether there is
-   * anything to compile. False when it did not take the request, as when its gateway is busy.
-   */
-  fun outdated(project: NshProject, missing: Boolean): Boolean {
+  /** What a surface can expect of a bundle it was refused. */
+  enum class Recompilation {
+    /** Taku Assistant did not take the request, as when its gateway is busy: it has to be made again. */
+    UNASKED,
+    /** The bundle is there by now or will be shortly. */
+    COMING,
+    /** Nobody can compile the project: its source is gone, or this version refused it. */
+    IMPOSSIBLE,
+  }
+
+  /** The bundle is outdated, or [missing] from the render host; Taku Assistant decides whether there is anything to compile. */
+  fun outdated(project: NshProject, missing: Boolean): Recompilation {
     val input = JSONObject().put("projectId", project.projectId).put("projectRevision", project.projectRevision).put("artifactKey", project.artifactKey)
     if (missing) input.put("missing", true)
-    return ask("genui/projects/recompile", input) is Reply.Taken
+    return when (val reply = ask("genui/projects/recompile", input)) {
+      null -> Recompilation.UNASKED
+      is Reply.Rejected -> Recompilation.IMPOSSIBLE
+      is Reply.Taken -> if (reply.result.optBoolean("recompiling") || reply.result.optBoolean("compiled")) Recompilation.COMING else Recompilation.IMPOSSIBLE
+    }
   }
 
   fun settle(receipt: JSONObject): Reply? = ask("genui/views/settle", receipt)
