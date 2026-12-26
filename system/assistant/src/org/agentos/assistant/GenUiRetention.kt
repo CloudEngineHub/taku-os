@@ -28,12 +28,16 @@ internal object GenUiRetention {
     private const val REQUESTS = "_requests"
     val UNDER_WAY = setOf("queued", "compiling")
 
-    /** What the Home Feed holds, visible or not: the IDs of its cards and the projects they name. */
-    class HomeCards(val ids: Set<String>, val projects: List<JSONObject>) {
+    /**
+     * What the Home Feed holds, visible or not: the IDs of its cards and the projects they name, as of
+     * [eventCursor]. Every later publication moves that on.
+     */
+    class HomeCards(val ids: Set<String>, val projects: List<JSONObject>, val eventCursor: String) {
         companion object {
             fun parse(json: JSONObject) = HomeCards(
                 json.getJSONArray("cardIds").let { ids -> (0 until ids.length()).mapTo(HashSet()) { ids.getString(it) } },
                 json.getJSONArray("projects").objects(),
+                json.getString("eventCursor"),
             )
         }
     }

@@ -224,6 +224,17 @@ public final class CandidateProjectsTest {
         }
     }
 
+    private static void aSurfaceIsToldWhetherWaitingHelps() throws Exception {
+        try (Phone phone = new Phone()) {
+            JSONObject build = phone.submit(REF, "card"), named = new JSONObject();
+            for (String field : List.of("projectId", "projectRevision", "artifactKey")) named.put(field, build.get(field));
+            check(phone.coordinator.call("genui/projects/recompile", named, OWNER).similar(new JSONObject().put("recompiling", false).put("compiled", true)), "compiled since it was mounted: it can be mounted again");
+            check(phone.coordinator.call("genui/projects/recompile", new JSONObject(named.toString()).put("missing", true), OWNER).getBoolean("recompiling"), "a bundle that was lost is made again");
+            check(phone.coordinator.call("genui/projects/recompile", named.put("artifactKey", "art-gone").put("missing", true), OWNER)
+                    .similar(new JSONObject().put("recompiling", false).put("compiled", false)), "one nobody has the source of never will be");
+        }
+    }
+
     private static void onlyTheOwnerSettles() throws Exception {
         try (Phone phone = new Phone()) {
             JSONObject build = phone.submit(REF, "card");
@@ -250,6 +261,7 @@ public final class CandidateProjectsTest {
         aReceiptCountsOnceAndOnlyForItsBuild();
         aRequestIsHeldToItsContent();
         aBuildCutShortByARestartCanBeMadeAgain();
+        aSurfaceIsToldWhetherWaitingHelps();
         onlyTheOwnerSettles();
         System.out.println("CandidateProjectsTest passed");
     }

@@ -24,10 +24,15 @@ public final class UnusedProjectsTest {
     private static final class Providers extends ContentResolver {
         String home, views = "{\"ok\":true,\"result\":{\"views\":[]}}";
         JSONObject pruned;
+        /** What the Feed holds by the time the render host has answered. */
+        String homeAfterwards;
 
         @Override public String answer(String authority, String method, String argument) {
             if (method.equals("feed/projects")) return home;
-            if (method.equals("view/list")) return views;
+            if (method.equals("view/list")) {
+                if (homeAfterwards != null) home = homeAfterwards;
+                return views;
+            }
             check(authority.equals("org.agentos.nshgenui.compiler") && method.equals("pruneArtifacts"), authority + " " + method);
             pruned = new JSONObject(argument);
             return new JSONObject().put("ok", true).put("result", new JSONObject().put("removedCount", 1)).toString();
@@ -46,10 +51,40 @@ public final class UnusedProjectsTest {
 
     private static Set<String> stored(Path root, String file) throws Exception { return new TreeSet<>(new JSONObject(Files.readString(root.resolve("nsh-genui/" + file))).keySet()); }
 
+    private static String home(String cursor, JSONObject... projects) {
+        JSONObject held = new JSONObject().put("cardIds", new JSONArray()).put("projects", new JSONArray(projects));
+        if (cursor != null) held.put("eventCursor", cursor);
+        return new JSONObject().put("ok", true).put("result", held).toString();
+    }
+
+    /** Home publishes a card with an old project after it was asked what it holds. */
+    private static void aCardPublishedMeanwhileKeepsItsProject(Path root) throws Exception {
+        Files.writeString(Files.createDirectories(root.resolve("nsh-genui")).resolve("projects.json"), new JSONObject().put("old@1", project("old", OLD)).toString());
+        Providers providers = new Providers();
+        GenUiCoordinator coordinator = new GenUiCoordinator(new Context(root.toFile(), providers), (delay, work) -> Unit.INSTANCE);
+        providers.home = home(null);
+        coordinator.tidy(NOW);
+        check(providers.pruned == null && stored(root, "projects.json").contains("old@1"), "a Home that does not say as of when is not enough");
+        providers.home = home("e:7");
+        for (String afterwards : new String[] {home("e:8", project("old", 0)), "{\"ok\":false,\"code\":\"FEED_UNAVAILABLE\"}"}) {
+            providers.home = home("e:7");
+            providers.homeAfterwards = afterwards;
+            coordinator.tidy(NOW);
+            check(providers.pruned == null && stored(root, "projects.json").contains("old@1"), "source and bundle stay: " + afterwards);
+        }
+        providers.home = providers.homeAfterwards = home("e:8", project("old", 0));
+        coordinator.tidy(NOW);
+        check(providers.kept().contains("art-old") && stored(root, "projects.json").contains("old@1"), "the next round finds it on the card");
+        providers.home = providers.homeAfterwards = home("e:9");
+        coordinator.tidy(NOW);
+        check(providers.kept().isEmpty() && stored(root, "projects.json").isEmpty(), "and it goes once the card has");
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("taku-unused-projects");
         try {
             run(root);
+            aCardPublishedMeanwhileKeepsItsProject(root.resolve("another"));
         } finally {
             try (Stream<Path> files = Files.walk(root)) {
                 for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
@@ -94,7 +129,7 @@ public final class UnusedProjectsTest {
 
         // An automatic reminders card has no project record named by a binding; the Feed names its project.
         providers.home = new JSONObject().put("ok", true).put("result", new JSONObject().put("cardIds", new JSONArray().put("held").put("rec.connector.gmail.a"))
-                .put("projects", new JSONArray().put(project("card", 0)).put(project("reminder", 0)))).toString();
+                .put("projects", new JSONArray().put(project("card", 0)).put(project("reminder", 0))).put("eventCursor", "e:7")).toString();
         String shown = new JSONObject().put("ok", true).put("result", new JSONObject().put("views", new JSONArray().put(project("on-screen", 0)))).toString();
         providers.views = "{\"ok\":false,\"code\":\"RENDER_HOST_UNAVAILABLE\"}";
         coordinator.tidy(NOW);

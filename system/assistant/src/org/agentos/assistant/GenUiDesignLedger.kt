@@ -51,28 +51,49 @@ internal class GenUiDesignLedger(
         return stored.getLong(GENERATION)
     }
 
-    /** Decides the next step and reserves it. A [Step.Ask] is already counted when this returns; without [mayAsk] there is none. */
-    fun begin(request: Request, now: Long, mayAsk: Boolean = true): Step {
+    /**
+     * Decides the next step and reserves it. A [Step.Ask] is already counted when this returns; without
+     * [mayAsk] or [mayCompile] there is no such step, and nothing is reserved for it. Whoever is given a
+     * step settles its attempt, or gives it up with [abandoned].
+     */
+    fun begin(request: Request, now: Long, mayAsk: Boolean = true, mayCompile: Boolean = true): Step {
         val generation = accountGeneration(request.account)
-        val entry = designs.optJSONObject(request.designKey) ?: JSONObject().put("owner", request.owner).put("cardId", request.cardId).put("design", request.design)
+        val entry = designs.optJSONObject(request.designKey) ?: JSONObject().put("owner", request.owner).put("cardId", request.cardId)
             .put(STATE, ASKABLE).put(MODEL_CALLS, 0).also { designs.put(request.designKey, it) }
         val published = entry.optString(PUBLICATION) != request.publication
-        entry.put(PUBLICATION, request.publication).put(USED_AT, now)
+        // Home checks the build against its present name for the design, which may have changed with Home.
+        entry.put(PUBLICATION, request.publication).put("design", request.design).put(USED_AT, now)
         val step = when (entry.getString(STATE)) {
             COMPILED, ADOPTED -> {
                 entry.put(ACCOUNT_GENERATION, generation)
                 Step.Ready(JSONObject(entry.toString()))
             }
-            SOURCE_READY -> compileStep(entry, published, generation, now)
+            SOURCE_READY -> compileStep(entry, published, generation, now, mayCompile)
             ASKING -> Step.Wait(RUNNING_MS, "BUSY")
             ASKABLE -> askStep(entry, request.cardId, generation, now, mayAsk)
             else -> Step.Exhausted(entry.optString(LAST_CODE))
         }
-        save(stored)
+        try {
+            save(stored)
+        } catch (unsaved: Exception) {
+            // Nobody takes a step that was not written down.
+            when (step) {
+                is Step.Ask -> giveBack(entry, step.attemptId, now)
+                is Step.Compile -> running -= step.attemptId
+                else -> Unit
+            }
+            throw unsaved
+        }
         return step
     }
 
-    private fun compileStep(entry: JSONObject, published: Boolean, generation: Long, now: Long): Step {
+    private fun giveBack(entry: JSONObject, attemptId: String, now: Long) {
+        running -= attemptId
+        uncount(entry, attemptId)
+        unanswered(entry, "STORAGE_UNAVAILABLE", now)
+    }
+
+    private fun compileStep(entry: JSONObject, published: Boolean, generation: Long, now: Long, mayCompile: Boolean): Step {
         if (entry.optString(ATTEMPT) in running) return Step.Wait(RUNNING_MS, "BUSY")
         val round = "$session ${GenUiToolchain.NSH_VERSION} ${GenUiToolchain.TAKU_UI_VERSION}"
         if (entry.optString(COMPILE_ROUND) != round || (published && entry.optInt(COMPILE_TRIES) > RetriedWork.WAITS_MS.size)) {
@@ -80,7 +101,7 @@ internal class GenUiDesignLedger(
         }
         if (entry.optInt(COMPILE_TRIES) > RetriedWork.WAITS_MS.size) return Step.Wait(PARKED_MS, entry.optString(LAST_CODE))
         val wait = remaining(entry, now)
-        if (wait > 0) return Step.Wait(wait, entry.optString(LAST_CODE))
+        if (wait > 0 || !mayCompile) return Step.Wait(wait, entry.optString(LAST_CODE).ifEmpty { "BUSY" })
         return Step.Compile(start(entry, generation), JSONObject(entry.getJSONObject(SOURCE).toString()))
     }
 
@@ -113,12 +134,19 @@ internal class GenUiDesignLedger(
     fun askFailed(designKey: String, attemptId: String, code: String, dispatched: Boolean, now: Long) {
         running -= attemptId
         val entry = designs.optJSONObject(designKey)?.takeIf { it.optString(ATTEMPT) == attemptId && it.optString(STATE) == ASKING } ?: return
-        if (!dispatched) {
-            entry.put(MODEL_CALLS, entry.getInt(MODEL_CALLS) - 1)
-            for (i in calls.length() - 1 downTo 0) if (calls.getJSONObject(i).optString("attemptId") == attemptId) calls.remove(i)
-        }
+        if (!dispatched) uncount(entry, attemptId)
         unanswered(entry, code, now)
         save(stored)
+    }
+
+    private fun uncount(entry: JSONObject, attemptId: String) {
+        entry.put(MODEL_CALLS, entry.getInt(MODEL_CALLS) - 1)
+        for (i in calls.length() - 1 downTo 0) if (calls.getJSONObject(i).optString("attemptId") == attemptId) calls.remove(i)
+    }
+
+    /** Whoever was given [attemptId] is done with it. Nothing changes if it was settled; a model call without a word stays counted. */
+    fun abandoned(designKey: String, attemptId: String, now: Long) {
+        if (attemptId in running) askFailed(designKey, attemptId, "INTERRUPTED", dispatched = true, now)
     }
 
     private fun unanswered(entry: JSONObject, code: String, now: Long) {
@@ -170,7 +198,7 @@ internal class GenUiDesignLedger(
         running -= attemptId
         val entry = designs.optJSONObject(designKey)?.takeIf { it.optString(ATTEMPT) == attemptId } ?: return null
         if (entry.optLong(ACCOUNT_GENERATION) == accountGeneration(account)) return entry
-        if (entry.optString(STATE) == ASKING) askAgain(entry, "ACCOUNT_CHANGED", "")
+        if (entry.optString(STATE) == ASKING) askAgain(entry, "ACCOUNT_CHANGED", "") else entry.put(LAST_CODE, "ACCOUNT_CHANGED")
         save(stored)
         return null
     }

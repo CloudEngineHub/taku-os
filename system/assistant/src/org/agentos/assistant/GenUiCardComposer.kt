@@ -42,15 +42,18 @@ internal class GenUiCardComposer(
         if (prompt.length > MAX_PROMPT) throw IOException("INVALID_ARGUMENT")
         val designKey = "dsn-" + digest("$ownerKey\n$cardId\n$prompt").take(32)
 
+        // Only the first two questions reserve a step, and each of those is taken right here.
         val request = { GenUiDesignLedger.Request(designKey, design, ownerKey, cardId, publication, account()) }
-        var step = next(request(), mayAsk = true)
+        var step = next(request(), mayAsk = true, mayCompile = true)
         if (step is GenUiDesignLedger.Step.Ask) {
-            design(designKey, step, prompt)
-            step = next(request(), mayAsk = false)
+            val asked = step
+            taking(designKey, asked.attemptId) { design(designKey, asked, prompt) }
+            step = next(request(), mayAsk = false, mayCompile = true)
         }
         if (step is GenUiDesignLedger.Step.Compile) {
-            build(ownerKey, designKey, "feed:$cardId", "card-" + digest(designKey).take(24), step)
-            step = next(request(), mayAsk = false)
+            val written = step
+            taking(designKey, written.attemptId) { build(ownerKey, designKey, "feed:$cardId", "card-" + digest(designKey).take(24), written) }
+            step = next(request(), mayAsk = false, mayCompile = false)
         }
         return when (step) {
             is GenUiDesignLedger.Step.Ready -> compiled("feed:$cardId", step.entry)
@@ -60,7 +63,16 @@ internal class GenUiCardComposer(
         }
     }
 
-    private fun next(request: GenUiDesignLedger.Request, mayAsk: Boolean) = synchronized(lock) { ledger.begin(request, clock(), mayAsk) }
+    private fun next(request: GenUiDesignLedger.Request, mayAsk: Boolean, mayCompile: Boolean) = synchronized(lock) { ledger.begin(request, clock(), mayAsk, mayCompile) }
+
+    /** Takes a reserved step. However [work] ends, the attempt is over: one left behind would keep the design busy for good. */
+    private fun taking(designKey: String, attemptId: String, work: () -> Unit) {
+        try {
+            work()
+        } finally {
+            synchronized(lock) { ledger.abandoned(designKey, attemptId, clock()) }
+        }
+    }
 
     private fun design(designKey: String, step: GenUiDesignLedger.Step.Ask, prompt: String) {
         val complaint = if (step.complaint.isEmpty()) "" else "\nYour last project was refused: ${step.complaint}\nReturn the whole corrected project."

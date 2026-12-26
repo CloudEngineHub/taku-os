@@ -36,13 +36,21 @@ public final class ComposedCardsTest {
         int asked;
         /** When set, a compilation says it has begun and waits to go on. */
         CountDownLatch begun, goOn;
+        /** Runs while a source is compiled, and while Home stores a card that is published. */
+        Runnable compiling = () -> {}, publishing = () -> {};
+        int published = 4;
 
         @Override public String answer(String authority, String method, String argument) {
             if (method.equals("feed/projects")) return home;
             if (method.equals("view/list")) return views;
             if (method.equals("pruneArtifacts")) pruned = new JSONObject(argument);
+            if (method.equals("feed/publish")) {
+                publishing.run();
+                return new JSONObject().put("ok", true).put("result", new JSONObject().put("publication", "e:" + ++published)).toString();
+            }
             if (!method.equals("bundle")) return new JSONObject().put("ok", true).put("result", new JSONObject()).toString();
             asked++;
+            compiling.run();
             if (begun != null) {
                 begun.countDown();
                 try {
@@ -91,6 +99,14 @@ public final class ComposedCardsTest {
             } catch (IOException refused) {
                 return refused.getMessage();
             }
+        }
+
+        /** A project of the caller's own, published on the card right away; answered like a composed one. */
+        JSONObject publish(String source) throws Exception {
+            JSONObject built = coordinator.call("genui/builds/submit", new JSONObject().put("requestId", "r-" + source).put("presentationRef", REF)
+                    .put("expectedProjectRevision", view().getLong("projectRevision")).put("project", new JSONObject().put("projectId", "own").put("files", new JSONObject().put("App.tsx", source))), OWNER);
+            check(built.getString("state").equals("compiled") && built.getString("feedCardId").equals(CARD), "published: " + built);
+            return new JSONObject().put("project", built).put("publication", "e:" + compiler.published).put("accountGeneration", 0);
         }
 
         JSONObject view() throws Exception { return coordinator.call("genui/views/get", new JSONObject().put("presentationRef", REF), OWNER); }
@@ -257,6 +273,159 @@ public final class ComposedCardsTest {
         }
     }
 
+    private static void aLateAdoptionDoesNotReplaceWhatWasPublishedSince() throws Exception {
+        try (Phone phone = new Phone()) {
+            JSONObject designed = phone.compose(request(CARD, "e:4"));
+            String[] meanwhile = new String[1];
+            phone.compiler.publishing = () -> {
+                try {
+                    meanwhile[0] = phone.settle(designed, "adopted").getString("state");
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            };
+            JSONObject own = phone.publish("mount(Own);");
+            check(meanwhile[0].equals("retry"), "nothing is decided before Home has named the publication: " + meanwhile[0]);
+            check(phone.settle(designed, "adopted").getString("state").equals("superseded") && phone.view().getString("artifactKey").equals(key(own)), "the card that was published later stays bound");
+            check(phone.settle(designed, "drawn").getString("state").equals("superseded"), "and the frame of the one before it holds nothing up");
+            JSONObject drawn = phone.settle(own, "drawn");
+            check(drawn.getString("state").equals("applied") && drawn.getBoolean("confirmed") && phone.view().getBoolean("confirmed"), "its own first frame counts: " + drawn);
+            check(phone.settle(designed, "e:10", "adopted").getString("state").equals("applied") && phone.view().getString("artifactKey").equals(key(designed)), "ten comes after five");
+        }
+        try (Phone phone = new Phone()) {
+            JSONObject designed = phone.compose(request(CARD, "e:4")), own = phone.publish("mount(Own);");
+            phone.settle(own, "refused");
+            phone.coordinator = phone.start();
+            check(phone.settle(designed, "adopted").getString("state").equals("superseded") && phone.view().getString("artifactKey").isEmpty(), "also when the later one has been refused by then");
+        }
+    }
+
+    private static void newDataThatEndsADesignHasItMadeAgain() throws Exception {
+        try (Phone phone = new Phone()) {
+            JSONObject made = phone.compose(request());
+            phone.settle(made, "adopted");
+            phone.settle(made, "drawn");
+            JSONObject again = phone.compose(request(CARD, "e:2"));
+            check(key(again).equals(key(made)) && phone.settle(again, "adopted").getBoolean("confirmed"), "the design is used for the new data");
+            JSONObject refused = phone.settle(again, "refused");
+            check(refused.getString("state").equals("applied") && refused.isNull("project") && phone.view().getString("artifactKey").isEmpty(), "that it drew with other data does not help: " + refused);
+            JSONObject corrected = phone.compose(request(CARD, "e:2"));
+            check(!key(corrected).equals(key(made)) && phone.prompts.size() == 2 && phone.prompts.get(1).getString("instructions").contains("ended before it drew"), "it is designed again, knowing why");
+            for (int i = 0; i < 2; i++) {
+                corrected = phone.compose(request(CARD, "e:2"));
+                phone.settle(corrected, "adopted");
+                phone.settle(corrected, "refused");
+            }
+            check(phone.outcome(request(CARD, "e:2")).startsWith("exhausted") && phone.prompts.size() == 3, "and that ends");
+        }
+        try (Phone phone = new Phone()) {
+            JSONObject made = phone.compose(request());
+            phone.settle(made, "adopted");
+            phone.settle(made, "drawn");
+            check(phone.settle(made, "refused").getBoolean("confirmed"), "an error after the first frame of the same publication takes nothing away");
+        }
+    }
+
+    private static void aDesignIsAnsweredUnderTheNameItWasAskedBy() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.compose(request());
+            JSONObject again = phone.compose(request().put("brief", "\n A reminder about a new message. \n").put("design", "fp-2"));
+            check(phone.prompts.size() == 1 && again.getJSONObject("project").getString("design").equals("fp-2"), "white space makes no other design: " + again);
+        }
+    }
+
+    private static void anAccountSwitchedDuringACompilationLeavesNothingRunning() throws Exception {
+        for (String next : List.of("two", "one")) {
+            try (Phone phone = new Phone()) {
+                phone.compiler.compiling = () -> phone.account = "two";
+                check(phone.outcome(request()).equals("waiting ACCOUNT_CHANGED"), "said plainly");
+                phone.compiler.compiling = () -> {};
+                phone.account = next;
+                JSONObject made = phone.compose(request());
+                check(made.getString("outcome").equals("compiled") && phone.prompts.size() == 1, "nothing is left busy for " + next + ": " + made);
+                check(phone.settle(made, "adopted").getString("state").equals("applied"), "and it can be adopted");
+            }
+        }
+    }
+
+    private static void aStepThatEndsWithoutAWordIsOver() throws Exception {
+        try (Phone phone = new Phone()) {
+            Function1<JSONObject, JSONObject> working = phone.model;
+            phone.model = request -> sneak(new AssertionError("lost"));
+            try {
+                phone.compose(request());
+                throw new IllegalStateException("composed");
+            } catch (AssertionError lost) {
+                check(lost.getMessage().equals("lost"), lost.toString());
+            }
+            phone.model = working;
+            phone.now += 10 * SECOND;
+            phone.compiler.compiling = () -> { throw new AssertionError("lost"); };
+            try {
+                phone.compose(request());
+                throw new IllegalStateException("composed");
+            } catch (AssertionError lost) {
+                check(lost.getMessage().equals("lost"), lost.toString());
+            }
+            phone.compiler.compiling = () -> {};
+            check(phone.outcome(request()).startsWith("compiled") && phone.prompts.size() == 2, "neither call stays busy");
+        }
+        try (Phone phone = new Phone()) {
+            // The ledger cannot be written: where its next version goes there is a directory.
+            Path blocked = phone.root.resolve("nsh-genui/designs.json.tmp");
+            phone.compose(request("other", "e:1"));
+            Files.createDirectories(blocked);
+            check(phone.refusal(request()).contains("designs.json.tmp") && phone.prompts.size() == 1, "a call that was not written down is not made");
+            Files.delete(blocked);
+            phone.now += 10 * SECOND;
+            for (int i = 0; i < 3; i++) {
+                JSONObject made = phone.compose(request());
+                check(made.getString("outcome").equals("compiled"), "nor counted: " + made);
+                phone.settle(made, "adopted");
+                phone.settle(made, "refused");
+            }
+        }
+    }
+
+    private static void buildsOfOneProjectAtOnceKeepTheirOwnSources() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.compiler.begun = new CountDownLatch(2);
+            phone.compiler.goOn = new CountDownLatch(1);
+            JSONObject[] built = new JSONObject[2];
+            Thread[] submits = new Thread[2];
+            for (int i = 0; i < 2; i++) {
+                int n = i;
+                submits[n] = new Thread(() -> {
+                    try {
+                        built[n] = phone.coordinator.call("genui/builds/submit", new JSONObject().put("requestId", "r" + n).put("presentationRef", "chat:t:" + n).put("expectedProjectRevision", 0)
+                                .put("project", new JSONObject().put("projectId", "plan").put("files", new JSONObject().put("App.tsx", "mount(Plan" + n + ");"))), OWNER);
+                    } catch (Exception e) {
+                        throw new AssertionError(e);
+                    }
+                });
+                submits[n].start();
+            }
+            phone.compiler.begun.await();
+            String refused = "";
+            try {
+                phone.compiler.begun = null;
+                JSONObject taken = phone.coordinator.call("genui/builds/submit", new JSONObject().put("requestId", "r9").put("presentationRef", "chat:u:9").put("expectedProjectRevision", 0).put("skipAutoPublish", true)
+                        .put("project", new JSONObject().put("projectId", "plan").put("files", new JSONObject().put("App.tsx", "mount(Other);"))), "u10");
+                refused = taken.getString("projectId");
+            } finally {
+                phone.compiler.goOn.countDown();
+            }
+            check(refused.startsWith("proj-"), "another owner does not join a project that is still being made: " + refused);
+            for (Thread submit : submits) submit.join();
+            check(java.util.Set.of(built[0].getLong("projectRevision"), built[1].getLong("projectRevision")).equals(java.util.Set.of(1L, 2L)), "a revision each: " + built[0] + built[1]);
+            JSONObject stored = new JSONObject(Files.readString(phone.root.resolve("nsh-genui/projects.json")));
+            for (int n = 0; n < 2; n++) {
+                JSONObject project = stored.getJSONObject("plan@" + built[n].getLong("projectRevision"));
+                check(project.getJSONObject("files").getString("App.tsx").equals("mount(Plan" + n + ");") && project.getString("artifactKey").equals(built[n].getString("artifactKey")), "and its own source and bundle: " + project);
+            }
+        }
+    }
+
     private static void aStableVersionServesOnlyItsOwnDesign() throws Exception {
         try (Phone phone = new Phone()) {
             JSONObject good = phone.compose(request());
@@ -278,7 +447,7 @@ public final class ComposedCardsTest {
             Files.writeString(phone.root.resolve("nsh-genui/bindings.json"), "{}");
             phone.now += 30 * DAY;
             phone.coordinator = phone.start();
-            phone.compiler.home = "{\"ok\":true,\"result\":{\"cardIds\":[],\"projects\":[]}}";
+            phone.compiler.home = "{\"ok\":true,\"result\":{\"cardIds\":[],\"projects\":[],\"eventCursor\":\"e:1\"}}";
             phone.compiler.begun = new CountDownLatch(1);
             phone.compiler.goOn = new CountDownLatch(1);
             JSONObject[] out = new JSONObject[1];
@@ -324,6 +493,12 @@ public final class ComposedCardsTest {
         callsAreBoundedForACardAndForThePhone();
         onlyAnUnsentRequestIsFree();
         aLateDesignChangesNothing();
+        aLateAdoptionDoesNotReplaceWhatWasPublishedSince();
+        newDataThatEndsADesignHasItMadeAgain();
+        aDesignIsAnsweredUnderTheNameItWasAskedBy();
+        anAccountSwitchedDuringACompilationLeavesNothingRunning();
+        aStepThatEndsWithoutAWordIsOver();
+        buildsOfOneProjectAtOnceKeepTheirOwnSources();
         aStableVersionServesOnlyItsOwnDesign();
         tidyingSparesABuildUnderWay();
         whatIsNotAskedFor();

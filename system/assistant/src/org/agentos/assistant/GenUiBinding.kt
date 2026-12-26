@@ -12,6 +12,10 @@ internal object GenUiBinding {
     private const val CONFIRMED = "confirmed"
     private const val STABLE = "stable"
 
+    /** The publication the project drew as. New data can end a script that drew with the old. */
+    private const val DRAWN_AS = "drawnPublication"
+    /** The latest publication known of this presentation. It outlasts the version that was shown as it. */
+    private const val NEWEST = "newestPublication"
     private const val SETTLED = "settled"
     private const val MAX_SETTLED = 16
 
@@ -21,6 +25,9 @@ internal object GenUiBinding {
     )
     private val PROJECT = arrayOf("projectId", "projectRevision", "artifactKey")
     private val REFERENCE = arrayOf(*PROJECT, "buildId")
+    /** What belongs to the presentation, whichever version it shows. */
+    private val LASTING = arrayOf(NEWEST, SETTLED)
+    private val PUBLICATION_NAME = Regex("^(.+:i?)([0-9]{1,18})$")
 
     /** Whether there is a project at all: a first one that was refused leaves only the text. */
     fun shows(binding: JSONObject) = binding.optString("artifactKey").isNotEmpty()
@@ -35,6 +42,33 @@ internal object GenUiBinding {
 
     /** Whether [project] was shown as the publication bound here, where publications are told apart. */
     fun published(binding: JSONObject, project: JSONObject) = binding.optString("publication").ifEmpty { null }?.equals(project.optString("publication")) ?: true
+
+    /** Whether the project drew as the publication bound here. Without publications a first frame counts for good. */
+    fun drew(binding: JSONObject): Boolean {
+        val publication = binding.optString("publication")
+        return confirmed(binding) && (publication.isEmpty() || binding.optString(DRAWN_AS) == publication)
+    }
+
+    /** Whether something was published here after [publication], so that a receipt for it comes too late. */
+    fun overtaken(binding: JSONObject, publication: String) = precedes(publication, binding.optString(NEWEST).ifEmpty { binding.optString("publication") })
+
+    /** Home counts publications up within one series; two of different series are not ordered. */
+    private fun precedes(one: String, other: String): Boolean {
+        val (series, number) = PUBLICATION_NAME.matchEntire(one)?.destructured ?: return false
+        val (otherSeries, otherNumber) = PUBLICATION_NAME.matchEntire(other)?.destructured ?: return false
+        return series == otherSeries && number.toLong() < otherNumber.toLong()
+    }
+
+    /** Home shows [binding] as [publication]. */
+    fun publish(binding: JSONObject, publication: String) {
+        binding.put("publication", publication)
+        notePublication(binding, publication)
+    }
+
+    /** Home published something here as [publication], which need not be what is bound by now. */
+    fun notePublication(binding: JSONObject, publication: String) {
+        if (!overtaken(binding, publication)) binding.put(NEWEST, publication)
+    }
 
     private fun same(fields: Array<String>, one: JSONObject, other: JSONObject) = fields.all { one.opt(it)?.toString() == other.opt(it)?.toString() }
 
@@ -52,12 +86,12 @@ internal object GenUiBinding {
         if (previous == null) return next.put(CONFIRMED, false)
         val same = shows(previous) && same(PROJECT, previous, candidate) && confirmed(previous)
         val stable = if (confirmed(previous) && !same) version(previous) else stable(previous)
-        previous.optJSONArray(SETTLED)?.let { next.put(SETTLED, it) }
+        for (field in LASTING) if (previous.has(field)) next.put(field, previous.get(field))
         return next.put(CONFIRMED, same).apply { if (stable != null && !same) put(STABLE, stable) }
     }
 
     fun confirm(binding: JSONObject) {
-        binding.put(CONFIRMED, true)
+        binding.put(CONFIRMED, true).put(DRAWN_AS, binding.optString("publication"))
         binding.remove(STABLE)
         binding.remove("refused")
     }
@@ -70,7 +104,7 @@ internal object GenUiBinding {
         val refused = JSONObject(failure.toString())
         for (field in REFERENCE) refused.put(field, binding.opt(field))
         val restored = JSONObject()
-        for (field in arrayOf("presentationRef", "ownerKey", "dataRevision", SETTLED)) if (binding.has(field)) restored.put(field, binding.get(field))
+        for (field in arrayOf("presentationRef", "ownerKey", "dataRevision", *LASTING)) if (binding.has(field)) restored.put(field, binding.get(field))
         val stable = stable(binding)?.takeIf { version ->
             !binding.optString("presentationRef").startsWith("feed:") ||
                 binding.optString("design").isNotEmpty() && binding.optString("design") == version.optString("design")
