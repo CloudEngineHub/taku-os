@@ -99,6 +99,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val limit = input.optInt("limit", 20).coerceIn(1, 50)
 
         val matches = ArrayList<JSONObject>()
+        val arr = JSONArray()
         synchronized(lock) {
             val keys = projects.keys()
             while (keys.hasNext()) {
@@ -115,19 +116,19 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                     append(rev.optJSONArray("operationContract")?.toString().orEmpty())
                 }.lowercase(Locale.ROOT)
                 if (query.isNotEmpty() && !haystack.contains(query)) continue
-                matches.add(projectSummary(rev))
+                matches.add(rev)
             }
+            matches.sortByDescending { it.optLong("createdAt", 0L) }
+            val page = matches.drop(offset).take(limit)
+            page.forEach { arr.put(projectSummary(it)) }
+            if (page.count(GenUiRetention::revive) > 0) saveJson(projectsFile, projects)
         }
-        matches.sortByDescending { it.optLong("createdAt", 0L) }
-        val page = matches.drop(offset).take(limit)
-        val arr = JSONArray()
-        page.forEach { arr.put(it) }
         val out = JSONObject()
             .put("presentationRef", presentationRef)
             .put("projects", arr)
             .put("totalCount", matches.size)
-        if (offset + page.size < matches.size) {
-            out.put("nextCursor", (offset + page.size).toString())
+        if (offset + arr.length() < matches.size) {
+            out.put("nextCursor", (offset + arr.length()).toString())
         }
         return out
     }
@@ -136,12 +137,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val projectId = input.optString("projectId").trim()
         val projectRevision = input.optLong("projectRevision", -1L)
         if (projectId.isEmpty() || projectRevision <= 0L) throw IOException("INVALID_ARGUMENT")
-        val rev = synchronized(lock) {
-            val found = projects.optJSONObject(projectKey(projectId, projectRevision))
-                ?: throw IOException("PROJECT_NOT_FOUND")
-            if (found.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-            JSONObject(found.toString())
-        }
+        val rev = synchronized(lock) { JSONObject(requestedProject(ownerKey, projectId, projectRevision).toString()) }
         return JSONObject()
             .put("projectId", rev.getString("projectId"))
             .put("projectRevision", rev.getLong("projectRevision"))
@@ -160,6 +156,14 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             .put("artifactKey", rev.optString("artifactKey"))
     }
 
+    /** Under [lock]: the caller's stored project. Whoever asks for one may go on to show it, so it is not about to go any more. */
+    private fun requestedProject(ownerKey: String, projectId: String, projectRevision: Long): JSONObject {
+        val stored = projects.optJSONObject(projectKey(projectId, projectRevision)) ?: throw IOException("PROJECT_NOT_FOUND")
+        if (stored.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+        if (GenUiRetention.revive(stored)) saveJson(projectsFile, projects)
+        return stored
+    }
+
     /**
      * A surface was told that the bundle of this project is outdated. It names the project itself, since
      * a Home Feed card may have no binding. One that is unknown here, not the caller's, or under another
@@ -173,10 +177,11 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val key = projectKey(projectId, projectRevision)
         val known = synchronized(lock) {
             val project = projects.optJSONObject(key)?.takeIf { it.optString("ownerKey") == ownerKey && it.optString("artifactKey") == artifactKey }
-            // The render host lost the bundle, whatever the record says of it.
-            if (project != null && input.optBoolean("missing", false) && GenUiToolchain.compiled(project)) {
-                GenUiToolchain.unstamp(project)
-                saveJson(projectsFile, projects)
+            if (project != null) {
+                // The render host lost the bundle, whatever the record says of it.
+                val lost = input.optBoolean("missing", false) && GenUiToolchain.compiled(project)
+                if (lost) GenUiToolchain.unstamp(project)
+                if (GenUiRetention.revive(project) || lost) saveJson(projectsFile, projects)
             }
             project != null
         }
@@ -229,7 +234,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /**
      * Compiles a designed [source] and nothing else: no presentation is bound to it and no other build of
      * [ref] ends for it. The build is named after the source and the toolchain, so the same step taken
-     * again finds what it already made, and one of another version is made anew.
+     * again finds what it already made, and one of another version is made anew. A build that failed left
+     * its revision free for another source of the project, so each attempt takes one of its own.
      */
     private fun compileDesign(ownerKey: String, ref: String, projectId: String, designKey: String, source: JSONObject): JSONObject {
         val files = source.getJSONObject("files")
@@ -239,7 +245,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val project = synchronized(lock) {
             val before = builds.optJSONObject(buildId)
             if (before?.optString("state") == "compiled" && projects.has(projectKey(projectId, before.getLong("projectRevision")))) return JSONObject(before.toString())
-            projectRecord(ownerKey, projectId, before?.getLong("projectRevision") ?: nextRevisionForProject(projectId), artifactKey, source).also { project ->
+            projectRecord(ownerKey, projectId, nextRevisionForProject(projectId), artifactKey, source).also { project ->
                 builds.put(buildId, buildRecord(buildId, "", ownerKey, ref, project))
                 saveJson(buildsFile, builds)
                 leases.take(project, buildId)
@@ -340,19 +346,14 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
 
     // Its artifact key is the one this revision's cards and panels name, whichever version it was computed
     // with: a second key would compile the same source twice and be missed by the next update.
-    private fun reusedProject(ownerKey: String, input: JSONObject): JSONObject {
-        val stored = projects.optJSONObject(projectKey(input.optString("projectId").trim(), input.optLong("projectRevision", -1L)))
-            ?: throw IOException("PROJECT_NOT_FOUND")
-        if (stored.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-        return JSONObject(stored.toString())
-    }
+    private fun reusedProject(ownerKey: String, input: JSONObject): JSONObject =
+        JSONObject(requestedProject(ownerKey, input.optString("projectId").trim(), input.optLong("projectRevision", -1L)).toString())
 
     private fun submittedProject(ownerKey: String, input: JSONObject, derivedFrom: JSONObject?, minify: Boolean): JSONObject {
         val origin = derivedFrom?.let {
             val projectId = it.optString("projectId").trim()
             val revision = it.optLong("projectRevision", -1L)
-            val stored = projects.optJSONObject(projectKey(projectId, revision)) ?: throw IOException("PROJECT_NOT_FOUND")
-            if (stored.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+            requestedProject(ownerKey, projectId, revision)
             JSONObject().put("projectId", projectId).put("projectRevision", revision)
         }
         val supplied = input.optString("projectId").trim()
@@ -434,7 +435,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
 
     private fun storeProject(key: String, project: JSONObject, manifest: JSONObject, now: Long) {
         val stored = projects.optJSONObject(key) ?: project.also { projects.put(key, it) }
-        GenUiToolchain.stamp(stored).put("natives", manifest.optJSONArray("natives") ?: JSONArray()).put("lastUsedAt", now).remove(REFUSAL)
+        GenUiToolchain.stamp(stored).put("natives", manifest.optJSONArray("natives") ?: JSONArray()).remove(REFUSAL)
+        GenUiRetention.use(stored, now)
         saveJson(projectsFile, projects)
     }
 
@@ -552,7 +554,10 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun recordOutcome(key: String, outcome: Compilation) {
         val project = projects.optJSONObject(key)?.takeUnless(GenUiToolchain::compiled) ?: return
         when (outcome) {
-            is Compilation.Done -> GenUiToolchain.stamp(project).put("lastUsedAt", clock()).remove(REFUSAL)
+            is Compilation.Done -> {
+                GenUiToolchain.stamp(project).remove(REFUSAL)
+                GenUiRetention.use(project, clock())
+            }
             is Compilation.Failed -> {
                 if (GenUiToolchain.mayPass(outcome.code)) return
                 project.put(REFUSAL, GenUiToolchain.stamp(outcome.diagnostics()))
@@ -619,7 +624,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /**
      * Forgets what nothing shows, returns to, builds or may reuse, and has the render host delete its
      * bundles. The Home Feed and the render host are asked first, since their cards and views name projects
-     * themselves; without either answer nothing is known to be unused, and nothing goes.
+     * themselves; without either answer nothing is known to be unused, and nothing goes. A project goes in
+     * a later round than the one that found it unused, and its bundle with it.
      */
     fun tidy(now: Long = clock()) {
         val home = homeCards() ?: return
@@ -635,7 +641,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 if (GenUiRetention.dropBindings(bindings, home, now)) saveJson(bindingsFile, bindings)
                 ledger.drop(home.ids, now - GenUiRetention.RETENTION_MS)
                 val live = liveReferences(home, views, now)
-                if (GenUiRetention.dropProjects(projects, live, now)) saveJson(projectsFile, projects)
+                if (GenUiRetention.retireProjects(projects, live, now)) saveJson(projectsFile, projects)
                 if (GenUiRetention.dropHistory(builds, receipts, now)) {
                     saveJson(buildsFile, builds)
                     saveJson(receiptsFile, receipts)
@@ -956,7 +962,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun markMountVerified(ownerKey: String, project: JSONObject) {
         val stored = projects.optJSONObject(projectKey(project.optString("projectId"), project.optLong("projectRevision", 0L))) ?: return
         if (stored.optString("ownerKey") != ownerKey || stored.optString("artifactKey") != project.optString("artifactKey")) return
-        stored.put("mountVerified", true).put("lastUsedAt", clock())
+        GenUiRetention.use(stored.put("mountVerified", true), clock())
         saveJson(projectsFile, projects)
     }
 

@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 /** What {@link GenUiCoordinator} forgets and deletes: only what nothing shows, returns to or may reuse. */
 public final class UnusedProjectsTest {
-    private static final long NOW = 1_800_000_000_000L, OLD = NOW - 8 * 86_400_000L, NEW = NOW - 86_400_000L;
+    private static final long NOW = 1_800_000_000_000L, DAY = 86_400_000L, OLD = NOW - 9 * DAY, NEW = NOW - DAY;
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
@@ -26,6 +26,8 @@ public final class UnusedProjectsTest {
         JSONObject pruned;
         /** What the Feed holds by the time the render host has answered. */
         String homeAfterwards;
+        /** What the Feed holds right after it was asked for the last time. */
+        String homeOnceDecided;
 
         @Override public String answer(String authority, String method, String argument) {
             if (method.equals("feed/projects")) return home;
@@ -35,6 +37,7 @@ public final class UnusedProjectsTest {
             }
             check(authority.equals("org.agentos.nshgenui.compiler") && method.equals("pruneArtifacts"), authority + " " + method);
             pruned = new JSONObject(argument);
+            if (homeOnceDecided != null) home = homeOnceDecided;
             return new JSONObject().put("ok", true).put("result", new JSONObject().put("removedCount", 1)).toString();
         }
 
@@ -77,7 +80,54 @@ public final class UnusedProjectsTest {
         check(providers.kept().contains("art-old") && stored(root, "projects.json").contains("old@1"), "the next round finds it on the card");
         providers.home = providers.homeAfterwards = home("e:9");
         coordinator.tidy(NOW);
-        check(providers.kept().isEmpty() && stored(root, "projects.json").isEmpty(), "and it goes once the card has");
+        check(providers.kept().contains("art-old") && stored(root, "projects.json").contains("old@1"), "once the card has gone it is only marked");
+        coordinator.tidy(NOW + DAY - 1);
+        check(providers.kept().contains("art-old") && stored(root, "projects.json").contains("old@1"), "for a day");
+        coordinator.tidy(NOW + DAY);
+        check(providers.kept().isEmpty() && stored(root, "projects.json").isEmpty(), "and then it goes");
+    }
+
+    /** Home publishes a card with an old project after it was asked for the last time, before anything is deleted. */
+    private static void aCardPublishedAsTheProjectIsFoundUnusedKeepsIt(Path root) throws Exception {
+        Files.writeString(Files.createDirectories(root.resolve("nsh-genui")).resolve("projects.json"), new JSONObject().put("old@1", project("old", OLD)).toString());
+        Providers providers = new Providers();
+        GenUiCoordinator coordinator = new GenUiCoordinator(new Context(root.toFile(), providers), (delay, work) -> Unit.INSTANCE);
+        providers.home = home("e:7");
+        providers.homeOnceDecided = home("e:8", project("old", 0));
+        coordinator.tidy(NOW);
+        check(providers.kept().contains("art-old") && retiring(root, "old@1"), "the card finds source and bundle");
+        coordinator.tidy(NOW + DAY);
+        check(providers.kept().contains("art-old") && !retiring(root, "old@1"), "and takes the mark away");
+        providers.home = providers.homeOnceDecided = home("e:9");
+        coordinator.tidy(NOW + 2 * DAY);
+        check(retiring(root, "old@1"), "without the card its day starts anew");
+        coordinator.tidy(NOW + 3 * DAY);
+        check(stored(root, "projects.json").isEmpty(), "and ends");
+    }
+
+    /** Whoever asks for a project may be about to show it. */
+    private static void aProjectAskedForIsNotAboutToGo(Path root) throws Exception {
+        JSONObject named = new JSONObject().put("projectId", "late").put("projectRevision", 1).put("artifactKey", "art-late");
+        for (String method : new String[] {"genui/projects/get", "genui/projects/find", "genui/projects/recompile"}) {
+            JSONObject projects = new JSONObject().put("late@1", project("late", OLD).put("ownerKey", "u0").put("reusable", true).put("mountVerified", true));
+            for (int i = 0; i < 64; i++) projects.put("reuse-" + i + "@1", project("reuse-" + i, NOW).put("ownerKey", "u0").put("reusable", true).put("mountVerified", true));
+            Files.writeString(Files.createDirectories(root.resolve("nsh-genui")).resolve("projects.json"), projects.toString());
+            Providers providers = new Providers();
+            providers.home = home("e:7");
+            GenUiCoordinator coordinator = new GenUiCoordinator(new Context(root.toFile(), providers), (delay, work) -> Unit.INSTANCE);
+            coordinator.tidy(NOW);
+            check(retiring(root, "late@1"), "nothing needs it");
+            coordinator.call(method, new JSONObject(named.toString()).put("presentationRef", "chat:t:a").put("query", "late"), "u0");
+            check(!retiring(root, "late@1"), method + " takes the mark away");
+            coordinator.tidy(NOW + DAY);
+            check(retiring(root, "late@1") && providers.kept().contains("art-late"), "it has another day after " + method);
+            coordinator.tidy(NOW + 2 * DAY);
+            check(!stored(root, "projects.json").contains("late@1") && !providers.kept().contains("art-late"), "and goes when nothing came of it");
+        }
+    }
+
+    private static boolean retiring(Path root, String key) throws Exception {
+        return new JSONObject(Files.readString(root.resolve("nsh-genui/projects.json"))).getJSONObject(key).has("retiringAt");
     }
 
     public static void main(String[] args) throws Exception {
@@ -85,6 +135,8 @@ public final class UnusedProjectsTest {
         try {
             run(root);
             aCardPublishedMeanwhileKeepsItsProject(root.resolve("another"));
+            aCardPublishedAsTheProjectIsFoundUnusedKeepsIt(root.resolve("published"));
+            aProjectAskedForIsNotAboutToGo(root.resolve("asked"));
         } finally {
             try (Stream<Path> files = Files.walk(root)) {
                 for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
@@ -135,6 +187,8 @@ public final class UnusedProjectsTest {
         coordinator.tidy(NOW);
         check(providers.pruned == null && stored(root, "projects.json").equals(before), "nor without the render host's");
         providers.views = shown;
+        coordinator.tidy(NOW - DAY);
+        check(stored(root, "projects.json").equals(before) && providers.kept().contains("art-gone"), "what is found unused is still there that day");
         coordinator.tidy(NOW);
         Set<String> kept = providers.kept(), left = stored(root, "projects.json");
         for (String named : new String[] {"chat", "candidate", "stable", "card", "used", "just-built", "reminder", "on-screen", "built", "designed", "reuse-0", "reuse-63"})

@@ -17,15 +17,21 @@ internal class GenUiReferences {
 
 /**
  * Which of the coordinator's records may go. A project keeps its source while something names that
- * project, a bundle stays while anything names its key, and either is kept [RETENTION_MS] after its last use.
+ * project, a bundle stays while anything names its key, and either is kept [RETENTION_MS] after its last use
+ * and [RETIREMENT_MS] after it was first found unused.
  */
 internal object GenUiRetention {
     const val RETENTION_MS = 7 * 86_400_000L
+    /** How long a project found unused is still there for a card that was published just then, or by whoever just asked for it. */
+    const val RETIREMENT_MS = 86_400_000L
     /** A bundle this young may belong to a build that is not recorded yet, and a build this young to a card still to come. */
     const val BUNDLE_GRACE_MS = 86_400_000L
     /** Projects kept only because another conversation may find and reuse them, newest first. */
     const val MAX_REUSABLE = 64
     private const val REQUESTS = "_requests"
+    private const val LAST_USED_AT = "lastUsedAt"
+    /** In a stored project: when it was found unused. Absent while it is needed. */
+    private const val RETIRING_AT = "retiringAt"
     val UNDER_WAY = setOf("queued", "compiling")
 
     /**
@@ -49,11 +55,34 @@ internal object GenUiRetention {
         ref.startsWith("feed:") && ref.removePrefix("feed:") !in home.ids && old(binding.optLong("updatedAt"), now)
     }
 
-    fun dropProjects(projects: JSONObject, live: GenUiReferences, now: Long): Boolean {
-        val reusable = projects.keys().asSequence().mapNotNull { key -> projects.optJSONObject(key)?.let { key to it } }
-            .filter { (_, project) -> project.optBoolean("reusable") && project.optBoolean("mountVerified") }
+    /**
+     * Marks the projects nothing needs, and drops those that were marked [RETIREMENT_MS] ago and are still
+     * not needed. Home publishes in a process of its own, so a card can name a project right after Home was
+     * asked; the next round sees that card and takes the mark away. True when a record changed.
+     */
+    fun retireProjects(projects: JSONObject, live: GenUiReferences, now: Long): Boolean {
+        val stored = projects.keys().asSequence().mapNotNull { key -> projects.optJSONObject(key)?.let { key to it } }.toList()
+        val reusable = stored.filter { (_, project) -> project.optBoolean("reusable") && project.optBoolean("mountVerified") }
             .sortedByDescending { (_, project) -> usedAt(project) }.take(MAX_REUSABLE).mapTo(HashSet()) { it.first }
-        return drop(projects) { key, project -> key !in live.projects && key !in reusable && old(usedAt(project), now) }
+        var changed = false
+        for ((key, project) in stored) {
+            when {
+                key in live.projects || key in reusable || !old(usedAt(project), now) -> if (!revive(project)) continue
+                !project.has(RETIRING_AT) -> project.put(RETIRING_AT, now)
+                project.getLong(RETIRING_AT) <= now - RETIREMENT_MS -> projects.remove(key)
+                else -> continue
+            }
+            changed = true
+        }
+        return changed
+    }
+
+    /** Takes back that [project] was found unused; it has to be found so anew. False when it was not. */
+    fun revive(project: JSONObject): Boolean = project.remove(RETIRING_AT) != null
+
+    fun use(project: JSONObject, now: Long) {
+        project.put(LAST_USED_AT, now)
+        revive(project)
     }
 
     /** Builds and receipts are history: they are only read back shortly after they were made. */
@@ -74,7 +103,7 @@ internal object GenUiRetention {
     }
 
     /** Projects stored before their use was recorded count from when they were made. */
-    private fun usedAt(project: JSONObject) = project.optLong("lastUsedAt", project.optLong("createdAt"))
+    private fun usedAt(project: JSONObject) = project.optLong(LAST_USED_AT, project.optLong("createdAt"))
 
     private fun old(at: Long, now: Long) = at < now - RETENTION_MS
 

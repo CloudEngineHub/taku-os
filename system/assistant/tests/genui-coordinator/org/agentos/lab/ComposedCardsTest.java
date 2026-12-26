@@ -426,6 +426,38 @@ public final class ComposedCardsTest {
         }
     }
 
+    /** While a design waits for a busy compiler, another source of its project takes the revision it was to have. */
+    private static void aDesignCompiledAgainLeavesARevisionTakenMeanwhile() throws Exception {
+        for (boolean stillCompiling : new boolean[] {false, true}) {
+            try (Phone phone = new Phone(answer(GOOD))) {
+                phone.compiler.busy = "COMPILER_BUSY";
+                check(phone.outcome(request()).equals("waiting COMPILER_BUSY"), "the design is written but not compiled");
+                String projectId = phone.coordinator.call("genui/builds/list", new JSONObject().put("presentationRef", REF), OWNER).getJSONArray("builds").getJSONObject(0).getString("projectId");
+                phone.compiler.busy = "";
+                phone.now += 300 * SECOND;
+                JSONObject[] designed = new JSONObject[1];
+                Runnable again = () -> {
+                    phone.compiler.compiling = () -> {};
+                    try {
+                        designed[0] = phone.compose(request());
+                    } catch (Exception e) {
+                        throw new AssertionError(e);
+                    }
+                };
+                if (stillCompiling) phone.compiler.compiling = again;
+                JSONObject other = phone.coordinator.call("genui/builds/submit", new JSONObject().put("requestId", "r1").put("presentationRef", "chat:t:a").put("expectedProjectRevision", 0)
+                        .put("project", new JSONObject().put("projectId", projectId).put("files", new JSONObject().put("App.tsx", "mount(Other);"))), OWNER);
+                if (!stillCompiling) again.run();
+                check(designed[0].getString("outcome").equals("compiled") && phone.prompts.size() == 1, "compiled from the source that was kept: " + designed[0]);
+                JSONObject design = designed[0].getJSONObject("project");
+                check(other.getLong("projectRevision") == 1 && design.getString("projectId").equals(projectId) && design.getLong("projectRevision") == 2, "a revision each: " + other + design);
+                JSONObject stored = new JSONObject(Files.readString(phone.root.resolve("nsh-genui/projects.json")));
+                check(stored.getJSONObject(projectId + "@1").getJSONObject("files").getString("App.tsx").equals("mount(Other);")
+                        && stored.getJSONObject(projectId + "@2").getJSONObject("files").getString("App.tsx").equals(GOOD), "and both sources are kept: " + stored);
+            }
+        }
+    }
+
     private static void aStableVersionServesOnlyItsOwnDesign() throws Exception {
         try (Phone phone = new Phone()) {
             JSONObject good = phone.compose(request());
@@ -462,7 +494,7 @@ public final class ComposedCardsTest {
             reuse.start();
             phone.compiler.begun.await();
             // Only the lease names it by now: the build's own record is as old as the clock makes it.
-            phone.coordinator.tidy(phone.now + 30 * DAY);
+            for (int days = 30; days <= 31; days++) phone.coordinator.tidy(phone.now + days * DAY);
             check(phone.compiler.pruned.getJSONArray("keepKeys").toList().contains(built.getString("artifactKey")), "the bundle being compiled stays: " + phone.compiler.pruned);
             check(new JSONObject(Files.readString(phone.root.resolve("nsh-genui/projects.json"))).has("plan@1"), "and so does its source");
             phone.compiler.goOn.countDown();
@@ -499,6 +531,7 @@ public final class ComposedCardsTest {
         anAccountSwitchedDuringACompilationLeavesNothingRunning();
         aStepThatEndsWithoutAWordIsOver();
         buildsOfOneProjectAtOnceKeepTheirOwnSources();
+        aDesignCompiledAgainLeavesARevisionTakenMeanwhile();
         aStableVersionServesOnlyItsOwnDesign();
         tidyingSparesABuildUnderWay();
         whatIsNotAskedFor();
