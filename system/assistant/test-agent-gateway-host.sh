@@ -62,6 +62,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/DiningPollSendJournal.java \
  system/assistant/src/org/agentos/assistant/DiningPollSendSource.java \
  system/assistant/src/org/agentos/assistant/DiningPollSendEvidence.java \
+ system/assistant/src/org/agentos/assistant/DiningPollSendTarget.java \
  system/assistant/tests/agent-gateway/org/agentos/assistant/*.java \
  system/assistant/tests/frontend-route/org/agentos/assistant/*.java
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.AgentGatewayProtocolTest

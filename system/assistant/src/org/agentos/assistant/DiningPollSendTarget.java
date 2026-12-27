@@ -190,8 +190,8 @@ final class DiningPollSendTarget {
         if (voiceCount != 1 || !"android.widget.ImageButton".equals(voiceClass) || !voiceEnabled)
             throw new IOException("POLL_COMPOSER_UNVERIFIED");
         // WhatsApp's custom placeholder omits the Android hint flag. Only its exact
-        // observed text plus the empty-composer voice/send signature may stand for empty.
-        if (!showingHint && !text.isEmpty() && !text.equals("发消息"))
+        // observed placeholder text plus the empty-composer voice/send signature may stand for empty.
+        if (!showingHint && !text.isEmpty() && !text.equals("Message") && !text.equals("发消息"))
             throw new IOException("POLL_EXISTING_DRAFT_PRESERVED");
     }
 
