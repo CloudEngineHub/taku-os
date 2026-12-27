@@ -41,10 +41,21 @@ final class ConflictPresentation {
         return a+" – "+b;
     }
 
+    static String point(Context c,java.time.ZonedDateTime start){
+        var locale=c.getResources().getConfiguration().getLocales().get(0);
+        var pattern="zh".equals(locale.getLanguage())?"uuuu年M月d日 HH:mm":"MMM d, uuuu HH:mm";
+        return DateTimeFormatter.ofPattern(pattern,locale).format(start);
+    }
+
+    private static String incoming(Context c,InvitationConflicts.Invitation invite){
+        return invite.startOnly()!=null?point(c,invite.startOnly()):range(c,invite.time(),invite.zone());
+    }
+
     static String draft(Context c,InvitationConflicts.Conflict match){
         c=localized(c);
-        var invite=match.invite().time();
-        return c.getString(R.string.conflict_message,range(c,invite,invite.zone())+" ("+invite.zone().getId()+")");
+        var invite=match.invite();
+        return c.getString(invite.startOnly()!=null?R.string.conflict_start_message:R.string.conflict_message,
+                incoming(c,invite)+" ("+invite.zone().getId()+")");
     }
 
     static String overlap(Context c,long minutes){
@@ -61,11 +72,11 @@ final class ConflictPresentation {
         var item=group.first();
         var match=item.match();
         long now=match.invite().observedAt();
-        var zone=match.invite().time().zone();
+        var zone=match.invite().zone();
         String zoneLabel=zone.getId();
         String title=c.getString(R.string.conflict_title);
-        String duration=overlap(c,group.minutes());
-        String incoming=range(c,match.invite().time(),zone);
+        String duration=match.invite().startOnly()!=null?c.getString(R.string.conflict_busy_start):overlap(c,group.minutes());
+        String incoming=incoming(c,match.invite());
         String existing=group.items().size()==1
                 ?c.getString(R.string.conflict_plan,range(c,match.plan().slot(),zone),zoneLabel)
                 :c.getString(R.string.conflict_multiple,group.items().size(),zoneLabel);
