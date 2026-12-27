@@ -156,7 +156,16 @@ final class NativePollTask {
             JSONArray tasks = DiningPollInput.taskInventory();
             for (int i = 0; i < tasks.length(); i++) {
                 if (tasks.getJSONObject(i).getInt("displayId") == display) {
-                    DiningPollInput.visibleTask(tasks, display, PhoneAppCatalog.currentUser());
+                    screens.withScreen(thread, turn, DedicatedScreens.Use.ACT_HELD, WHATSAPP, screen -> {
+                        checkActive();
+                        if (screen.displayId != display || screen.legacy || display <= 0
+                                || !screen.screenKey.equals(grant.getString("screenKey"))
+                                || !screen.generation.equals(grant.getString("generation")))
+                            throw new IOException("DINING_POLL_SCREEN_UNAVAILABLE");
+                        PhoneGestures.wake(screen);
+                        DiningPollInput.awaitVisibleTask(display, PhoneAppCatalog.currentUser());
+                        return new JSONObject();
+                    });
                     return;
                 }
             }
@@ -166,6 +175,7 @@ final class NativePollTask {
                         || !screen.screenKey.equals(grant.getString("screenKey"))
                         || !screen.generation.equals(grant.getString("generation")))
                     throw new IOException("DINING_POLL_SCREEN_UNAVAILABLE");
+                PhoneGestures.wake(screen);
                 DiningPollInput.requireAutomationAvailable();
                 return PhoneAppLaunch.open(screen, WHATSAPP, null);
             });

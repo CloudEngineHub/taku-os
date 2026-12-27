@@ -159,6 +159,17 @@ public final class DiningBrokerTest {
                 new JSONArray().put(correct).put(appTask(52, 1, 6, WHATSAPP)), 6, 1));
         rejects("DINING_POLL_SCREEN_UNAVAILABLE", () -> DiningPollInput.visibleTask(
                 new JSONArray().put(appTask(51, 1, 6, WHATSAPP).put("visible", false)), 6, 1));
+        java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+        JSONObject woke = DiningPollInput.awaitVisibleTask(6, 1, WHATSAPP,
+                () -> new JSONArray().put(appTask(51, 1, 6, WHATSAPP).put("visible", polls.incrementAndGet() >= 2)),
+                now::get, ms -> now.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms)));
+        check(woke.getInt("taskId") == 51 && polls.get() == 2, "waking a sleeping WhatsApp screen waits briefly for visibility");
+        polls.set(0);
+        rejects("DINING_POLL_SCREEN_UNAVAILABLE", () -> DiningPollInput.awaitVisibleTask(6, 1, WHATSAPP,
+                () -> { polls.incrementAndGet(); return new JSONArray().put(appTask(49, 1, 6, "com.example.other").put("visible", false)); },
+                now::get, ms -> now.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))));
+        check(polls.get() == 1, "wrong package on display fails immediately without waiting");
     }
 
     private static void yelpUriEncodesExactUntrustedFields() throws Exception {
