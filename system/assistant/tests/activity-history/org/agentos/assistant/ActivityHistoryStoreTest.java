@@ -317,6 +317,11 @@ public final class ActivityHistoryStoreTest {
 
     public static void main(String[] args) throws Exception {
         taskMarkers();
+        String privateUrl = "https://example.org/private?token=hidden";
+        var bookmark = new JSONObject().put("bookmarkId","1").put("url",privateUrl).put("title",privateUrl);
+        JSONObject projected = HistoryRecords.browserEntry(bookmark,false,1234);
+        check(projected.getString("domain").equals("example.org") && projected.getString("title").isEmpty()
+                && !projected.toString().contains("hidden"), "Surf fallback URL is private");
         Fixture events = new Fixture();
         events.add("visits", new JSONObject().put("id","v").put("timeMs",1000).put("placeId","p")
                 .put("startMs",300).put("lastMs",3000).put("endMs",JSONObject.NULL).put("state","incomplete")

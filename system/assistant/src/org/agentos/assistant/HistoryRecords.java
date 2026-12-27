@@ -58,10 +58,7 @@ final class HistoryRecords {
                     var row = entries.getJSONObject(i);
                     long time = row.getLong(visits ? "visitedAt" : "createdAt");
                     if (time < from || time >= to) continue;
-                    var item = base(row.put("id",row.getString(visits ? "historyId" : "bookmarkId")),time);
-                    try { item.put("domain",new URI(row.optString("url")).getHost()); }
-                    catch (java.net.URISyntaxException ignored) { /* Never fall back to the raw URL. */ }
-                    rows.add(item);
+                    rows.add(browserEntry(row, visits, time));
                 }
             }
             default -> throw new IllegalArgumentException("INVALID_SOURCE");
@@ -69,6 +66,19 @@ final class HistoryRecords {
         rows.sort(Comparator.<JSONObject>comparingLong(row -> row.optLong("timeMs")).reversed()
                 .thenComparing(row -> row.optString("id")));
         return rows;
+    }
+
+    static JSONObject browserEntry(JSONObject row, boolean visit, long time) throws Exception {
+        // Surf falls back to the URL for untitled bookmarks. Never return that fallback as a title.
+        String title = row.optString("title").strip();
+        String url = row.optString("url");
+        if (title.equals(url) || title.matches("(?is).*https?://.*")) title = "";
+        JSONObject entry = new JSONObject().put("id",row.getString(visit ? "historyId" : "bookmarkId"))
+                .put("title",title);
+        var item = base(entry,time);
+        try { item.put("domain",new URI(url).getHost()); }
+        catch (java.net.URISyntaxException ignored) { /* Never fall back to the raw URL. */ }
+        return item;
     }
 
     static void checkVisits(Context context, String revision) throws Exception {
