@@ -347,9 +347,11 @@ public final class TryOnController {
             json.put("mattingKeyConfigured",FalKeyStore.forMatting(context).hasKey());
             for(String mode:new String[]{OUTFIT,CHARACTER,MEETING}) {
                 RealtimeCallConfiguration c=configuration(context,mode);
-                json.put(mode,new JSONObject().put("provider",c.providerId()).put("region",c.environment)
+                RealtimeCallConfiguration.Source effective=c.effectiveSource(context);
+                json.put(mode,new JSONObject().put("provider",c.providerId())
+                        .put("region",c.effectiveEnvironment(effective))
                         .put("source",c.sourceId())
-                        .put("effectiveSource",c.effectiveSource(context).name().toLowerCase(java.util.Locale.ROOT)));
+                        .put("effectiveSource",effective.name().toLowerCase(java.util.Locale.ROOT)));
             }
             CallTryOnService.Snapshot s=CallTryOnService.snapshot();
             json.put("state",s.state).put("detail",s.detail).put("code",s.code).put("active",s.active)

@@ -289,7 +289,9 @@ public class TryOnActivity extends Activity {
     }
 
     private void renderSettings(boolean cameraAllowed, boolean overlayAllowed, boolean hasKey) {
-        boolean regional = !"lucy".equals(config.providerId());
+        boolean takuXmax = config.provider == RealtimeCallConfiguration.Provider.XMAX
+                && config.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU;
+        boolean regional = !"lucy".equals(config.providerId()) && !takuXmax;
         if (regional != showRegion) {
             models.removeAllRows();
             models.addRow(sourceRow);

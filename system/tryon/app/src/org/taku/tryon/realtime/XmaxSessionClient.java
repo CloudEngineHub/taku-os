@@ -20,7 +20,7 @@ import org.json.JSONObject;
 /** Fixed X2.1 REST/COS protocol from Xmax Android SDK 1.1.0; secrets and pixels stay in memory. */
 final class XmaxSessionClient {
     static final String APP_ID = "5588dfe2e7874bd08ea28f4968ec2d40";
-    static final long SESSION_MS = 60_000L, FIRST_FRAME_MS = 30_000L;
+    static final long SESSION_MS = 180_000L, FIRST_FRAME_MS = 30_000L;
     static final int MAX_BODY = 128 * 1024;
     interface Http {
         JSONObject json(String method, String url, String key, JSONObject body, boolean cleanup) throws Failure;
@@ -100,7 +100,7 @@ final class XmaxSessionClient {
         String step = "temporary_key"; int status = 0;
         try {
             JSONObject result = http.json("POST", api + "/temporary-api-key", key,
-                    object("expireSeconds", 120, "pointsLimit", 60, "temporaryApiKeySessionLimit", 1), false);
+                    object("expireSeconds", 300, "pointsLimit", 180, "temporaryApiKeySessionLimit", 1), false);
             status = http.lastStatus();
             temporary = field(result, "temporaryApiKey"); // Capture ownership BEFORE observing cancellation.
             return openSessionWithCapturedTemporaryKey();

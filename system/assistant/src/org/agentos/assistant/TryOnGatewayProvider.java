@@ -37,7 +37,7 @@ public final class TryOnGatewayProvider extends ContentProvider {
   if(extras==null)throw new IllegalArgumentException();for(String key:extras.keySet())if(!allowed.contains(key))throw new IllegalArgumentException();
   JSONObject args=new JSONObject().put("action",method);
   if(method.equals("start")){
-   Object duration=extras.get("durationMs");if(!integer(duration)||((Number)duration).longValue()<1||((Number)duration).longValue()>60000)throw new IllegalArgumentException();
+   Object duration=extras.get("durationMs");if(!integer(duration)||((Number)duration).longValue()<1||((Number)duration).longValue()>180000)throw new IllegalArgumentException();
    if(extras.getBinder("clientToken")==null)throw new IllegalArgumentException();args.put("durationMs",((Number)duration).longValue());
   }else {
    Object session=extras.get("session");if(!(session instanceof String)||!((String)session).matches("[0-9a-f]{32}"))throw new IllegalArgumentException();args.put("session",session);

@@ -43,7 +43,7 @@ final class CallTryOnBridge implements TryOnFrameBridge {
     }
 
     @Override public String start(long durationMs) throws Failure {
-        if (durationMs < 1 || durationMs > 60_000L) throw new Failure("bridge_invalid_duration");
+        if (durationMs < 1 || durationMs > 180_000L) throw new Failure("bridge_invalid_duration");
         Bundle extras = new Bundle();
         extras.putLong("durationMs", durationMs); extras.putBinder("clientToken", deathAnchor);
         Bundle result;

@@ -689,7 +689,7 @@ final class ShoppingPreviewWindow implements LocalShoppingFrameBridge.Source {
         boolean guide = !characterPreview && readyReported && !generatedFrameShown;
         // While preparing in a small garment window the alignment caption owns the bottom edge.
         status.setVisibility(guide && !expanded ? View.GONE : View.VISIBLE);
-        long seconds = snapshot == null ? 60 : snapshot.remainingSeconds;
+        long seconds = snapshot == null ? 180 : snapshot.remainingSeconds;
         chrome.state(readyReported, generatedFrameShown, originalHeld && displayedOriginal != null, seconds);
         String label = generatedFrameShown ? "Live" : "Preparing…";
         if (!android.text.TextUtils.equals(pillStatus.getText(), label)) pillStatus.setText(label);

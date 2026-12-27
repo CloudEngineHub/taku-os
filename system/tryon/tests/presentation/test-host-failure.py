@@ -39,9 +39,9 @@ public final class CallTryOnService extends Context {
     ShoppingPreviewWindow window;LocalShoppingFrameBridge bridge;Object transport;Resource reference;
     boolean released,destroyed,resultShown;long began,revision,admissionGeneration,inputs,outputs;
     String state="starting",detail="",code="none";int stops,foregroundStops,videoStarts;
-    static Snapshot last = new Snapshot("stopped","","none",false,60,0,0,"closed");
+    static Snapshot last = new Snapshot("stopped","","none",false,180,0,0,"closed");
     boolean cleanupNeedsRetry,foregroundStarted,liveIsland,applying,closingPreview,relayCleanup;
-    long sessionLimitMs=60_000L;
+    long sessionLimitMs=180_000L;
     void completeDevkitLeaseIfNeeded(){}
     void stopOutput(){}
     void applyToCall(){applying=true;}
@@ -87,9 +87,9 @@ public final class CallTryOnService extends Context {
         w.setFullscreen(false);
         check("preview".equals(w.presentation()),"return to floating view");
         w.setCollapsed(true);
-        check("compact".equals(last.presentation) && "Live · 1:00".equals(current.notifiedIsland),"minimize button posts island immediately");
+        check("compact".equals(last.presentation) && "Live · 3:00".equals(current.notifiedIsland),"minimize button posts island immediately");
         current.began-=24000;current.publish();
-        check("Live · 0:36".equals(current.notifiedIsland),"countdown follows same session");
+        check("Live · 2:36".equals(current.notifiedIsland),"countdown follows same session");
         frame(w);
         check("compact".equals(last.presentation),"results cannot reopen a minimized window");
         check(current.applyPresentation("expand")&&"preview".equals(last.presentation),"restore the same preview");
@@ -113,7 +113,7 @@ public final class CallTryOnService extends Context {
         check("preview".equals(w.presentation())&&!w.automaticReveal,"animated reveal stays floating");
         w=open(original);w.setCollapsed(true);frame(w);
         check("compact".equals(last.presentation) && current.preparingIsland==null &&
-                "Live · 1:00".equals(current.notifiedIsland),"explicit early minimize hands over to Live");
+                "Live · 3:00".equals(current.notifiedIsland),"explicit early minimize hands over to Live");
         w=open(original);preparing=current.preparingIsland;
         preparing.stop.run();
         check(current.terminating.get() && "user_stop".equals(current.code) && preparing.closes==1,
@@ -127,7 +127,7 @@ public final class CallTryOnService extends Context {
         check(!w.systemCompact && current.preparingIsland==null && !current.terminating.get(),
                 "Home unavailable enables local controls, without stopping camera");
         frame(w);w.setCollapsed(true);
-        check(w.systemCompact && "Live · 1:00".equals(current.notifiedIsland),
+        check(w.systemCompact && "Live · 3:00".equals(current.notifiedIsland),
                 "Home availability is independent of the minimized Live island");
         ScreenOutfitIsland.enabled=false;
         w=open(original);
@@ -154,7 +154,7 @@ public final class CallTryOnService extends Context {
         check(w.systemCompact && current.preparingIsland!=null && w.apply!=null,"review for a call");
         frame(w);check("preview".equals(last.presentation)&&!current.applying,"private first frame");
         w.setCollapsed(true);
-        check("Private · 1:00".equals(current.notifiedIsland)&&!current.applying,"private while minimized");
+        check("Private · 3:00".equals(current.notifiedIsland)&&!current.applying,"private while minimized");
         w.setCollapsed(false);
         check(!current.applyPresentation("apply")&&!current.applying,"external presentation cannot apply");
     }

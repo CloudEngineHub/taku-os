@@ -19,8 +19,9 @@ public final class CallTryOnService extends Service {
     static final long LIVE_MATTING_WAIT_MS = 25_000;
     /** How long an unconfirmed XMax cleanup keeps the next try-on waiting before the admission is released. */
     static final long CLEANUP_HOLD_MS = 5 * 60_000;
+    static final long MAX_SESSION_MS = 180_000L;
     private static volatile CallTryOnService current;
-    private static volatile Snapshot last = new Snapshot("stopped","Choose an image, then start a 60-second preview.","none",false,60,0,0,"closed");
+    private static volatile Snapshot last = new Snapshot("stopped","Choose an image, then start a 3-minute preview.","none",false,180,0,0,"closed");
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService frames=Executors.newSingleThreadScheduledExecutor();
     private final ExecutorService network=Executors.newSingleThreadExecutor();
@@ -42,7 +43,7 @@ public final class CallTryOnService extends Service {
     private final Binder devkitToken = new Binder();
     private volatile TryOnDevkitClient.Lease devkitLease;
     private volatile long devkitConnectedElapsedMs;
-    private volatile long sessionLimitMs = 60_000L;
+    private volatile long sessionLimitMs = MAX_SESSION_MS;
     private final AtomicBoolean devkitCompleted = new AtomicBoolean();
     private ShoppingPreviewWindow window;
     private RealtimeImage reference;
@@ -197,7 +198,7 @@ public final class CallTryOnService extends Service {
             request=TryOnController.Request.from(this,intent.getExtras());
             prepareIsland();
             journal=new CallTryOnDiagnosticRecorder(new CallTryOnDiagnosticStore(this),"shopping","preview",SystemClock::elapsedRealtime,System::currentTimeMillis);
-            journal.provider(request.configuration.providerId(),request.configuration.environment);journal.segment(1);
+            journal.provider(request.configuration.providerId(),request.configuration.effectiveEnvironment(this));journal.segment(1);
             if (request.matteLiveReference()) {
                 detail = "Separating the host from the background…";
                 journal.stage(1, "reference_matting", 0);
@@ -379,7 +380,7 @@ public final class CallTryOnService extends Service {
                     return;
                 }
                 try {
-                    output.start(60_000L - (SystemClock.elapsedRealtime() - began));
+                    output.start(Math.max(1_000L, sessionLimitMs - (SystemClock.elapsedRealtime() - began)));
                     main.post(() -> {
                         if (terminating.get() || !handoff.connected()) return;
                         identity = null;
@@ -423,7 +424,8 @@ public final class CallTryOnService extends Service {
     }
 
     private void startVideo() {
-        try {bridge=new LocalShoppingFrameBridge(window);bridge.start(60000);}
+        sessionLimitMs = MAX_SESSION_MS;
+        try {bridge=new LocalShoppingFrameBridge(window);bridge.start(MAX_SESSION_MS);}
         catch(CallTryOnBridge.Failure failure){finish("failed","Camera frame pipeline could not start.",failure.code);return;}
         began=SystemClock.elapsedRealtime();lastSource=began;
         state="authorizing";detail="Preparing cloud video…";publish();
@@ -479,13 +481,14 @@ public final class CallTryOnService extends Service {
                 String credential;
                 RealtimeCallTransport prepared;
                 RealtimeCallConfiguration.Source activeSource = request.configuration.effectiveSource(this);
+                String activeEnvironment = request.configuration.effectiveEnvironment(activeSource);
                 if (activeSource == RealtimeCallConfiguration.Source.TAKU
                         && request.configuration.provider == RealtimeCallConfiguration.Provider.LUCY) {
                     String capability = character ? "fal-lucy-2-6" : "fal-lucy2-vton";
                     journal.stage(1, "token_pending", 0);
                     TryOnDevkitClient.Lease lease = TryOnDevkitClient.startSession(this, capability, null, devkitToken);
                     devkitLease = lease;
-                    sessionLimitMs = Math.max(1_000L, Math.min(60_000L, lease.maxDurationSeconds * 1000L));
+                    sessionLimitMs = Math.max(1_000L, Math.min(MAX_SESSION_MS, lease.maxDurationSeconds * 1000L));
                     journal.stage(1, "token_ready", 200);
                     credential = lease.ephemeralToken;
                     prepared = new CallTryOnRtc(this, listener, profile);
@@ -493,13 +496,13 @@ public final class CallTryOnService extends Service {
                         && request.configuration.provider == RealtimeCallConfiguration.Provider.XMAX) {
                     journal.stage(1, "token_pending", 0);
                     TryOnDevkitClient.Lease lease = TryOnDevkitClient.startSession(
-                            this, "xmax-realtime", request.configuration.environment, devkitToken);
+                            this, "xmax-realtime", activeEnvironment, devkitToken);
                     devkitLease = lease;
-                    sessionLimitMs = Math.max(1_000L, Math.min(60_000L, lease.maxDurationSeconds * 1000L));
+                    sessionLimitMs = Math.max(1_000L, Math.min(MAX_SESSION_MS, lease.maxDurationSeconds * 1000L));
                     journal.stage(1, "token_ready", 200);
                     credential = lease.ephemeralToken;
                     XmaxCallTransport xmax = new XmaxCallTransport(
-                            this, request.configuration.environment, listener, true, sessionLimitMs);
+                            this, activeEnvironment, listener, true, sessionLimitMs);
                     xmax.recordReference(prompt.length(), reference.preview.getWidth(), reference.preview.getHeight());
                     prepared = xmax;
                 } else if (request.configuration.provider == RealtimeCallConfiguration.Provider.LUCY) {

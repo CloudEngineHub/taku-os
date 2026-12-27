@@ -36,7 +36,7 @@ public class CallTryOnService {
         CallTryOnBridge(CallTryOnService s){this.s=s;}
         boolean available(){s.checks++;return s.available;}
         void start(long budget) throws Failure {
-            check(s.closed && s.localStopped && budget==44_000 && s.unlocked);
+            check(s.closed && s.localStopped && budget==164_000 && s.unlocked);
             if(s.reject)throw new Failure();
             s.starts++;
         }
@@ -57,7 +57,7 @@ public class CallTryOnService {
     boolean available=true,unlocked=true,resultShown=true,restores=true;
     int starts,stops,checks;
     String state="running",detail="",code="";
-    long lastSource,began=1000;
+    long lastSource,began=1000,sessionLimitMs=180_000L;
     void cameraClosed(){closed=true;}
     void restored(boolean result){check(result==restores);}
     void showFeedback(){}

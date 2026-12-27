@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Missing or invalid control means OFF.
  */
 public final class CloudFrameRelay implements AutoCloseable {
-    static final long SESSION_LIMIT_MS = 90_000, REMOTE_TTL_MS = 1000, FUTURE_SLOP_MS = 100;
+    static final long SESSION_LIMIT_MS = 210_000, REMOTE_TTL_MS = 1000, FUTURE_SLOP_MS = 100;
     static final int MAX_JPEG_BYTES = 400 * 1024, MAX_PIXELS = 1280 * 960;
     static final Set<PosixFilePermission> FILE_MODE = PosixFilePermissions.fromString("rw-------");
     static final Set<PosixFilePermission> DIR_MODE = PosixFilePermissions.fromString("rwx------");

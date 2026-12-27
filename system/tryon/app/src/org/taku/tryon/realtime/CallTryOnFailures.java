@@ -71,7 +71,7 @@ final class CallTryOnFailures {
         return "XMax could not receive the outfit image. Check connection diagnostics before retrying.";
     }
     static String cloud(String code) {
-        if (normalCloudEnd(code)) return "The 60-second preview ended. Camera is off.";
+        if (normalCloudEnd(code)) return "The 3-minute preview ended. Camera is off.";
         if ("taku_not_signed_in".equals(code)) return "Sign in to your Taku account, or add your own API key in Settings.";
         if ("taku_insufficient_credits".equals(code)) return "Your Taku Credits balance is too low. Top up your account or switch to your own API key in Settings.";
         if ("taku_daily_cap_exceeded".equals(code)) return "Today’s free preview limit has been reached. Try again tomorrow or switch provider.";

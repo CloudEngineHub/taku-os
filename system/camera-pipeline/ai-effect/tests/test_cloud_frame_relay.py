@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.Arrays;
 public final class CloudRelayPolicyHostTest implements AutoCloseable {
-    static final long SESSION_LIMIT_MS=90000, REMOTE_TTL_MS=1000,FUTURE_SLOP_MS=100;
+    static final long SESSION_LIMIT_MS=210000, REMOTE_TTL_MS=1000,FUTURE_SLOP_MS=100;
     static final int MAX_PIXELS=1280*960;
     static final int SYSTEM_UID=1000;
     final boolean pixel=false;
@@ -71,8 +71,8 @@ public final class CloudRelayPolicyHostTest implements AutoCloseable {
     static void lifetime() {
         String token=String.format("%032x", 0x5ab68cd1L);
         check(validSession(token,100001,100000),"positive one millisecond window");
-        check(validSession(token,190000,100000),"exact 90 second upper bound");
-        check(!validSession(token,190001,100000),"no longer session");
+        check(validSession(token,310000,100000),"exact 210 second upper bound");
+        check(!validSession(token,310001,100000),"no longer session");
         check(!validSession(token,100000,100000),"expiry is exclusive");
         check(!validSession(token,99999,100000),"old control cannot reopen");
         for(String invalid:new String[]{null,"",token.toUpperCase(),"/"+token,token+"x"})

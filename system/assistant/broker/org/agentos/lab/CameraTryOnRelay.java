@@ -84,7 +84,7 @@ final class CameraTryOnRelay {
      io.guard();
      return result(true,"available");
     }
-    if(action.equals("start")){keys(p,"action","durationMs");return start(integer(p,"durationMs",1,60000));}
+    if(action.equals("start")){keys(p,"action","durationMs");return start(integer(p,"durationMs",1,180000));}
     if(!Arrays.asList("status","source","return","stop").contains(action))throw fail("invalid_request");
     if(action.equals("source"))keys(p,"action","session","lastSourceSeq");else if(action.equals("return"))keys(p,"action","session","header","jpegBase64");else keys(p,"action","session");
     String id=p.getString("session");if(!id.matches("[a-f0-9]{32}"))throw fail("invalid_request");

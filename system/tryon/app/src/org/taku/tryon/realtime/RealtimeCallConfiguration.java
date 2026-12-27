@@ -142,6 +142,20 @@ public final class RealtimeCallConfiguration {
                 TryOnDevkitClient.isSignedIn(context), hasOwnKey(context));
     }
 
+    /**
+     * Taku DevKit's xmax-realtime backend currently provisions Global XMax credentials only;
+     * pin Taku-account XMax runs to Global so leftover BYOK China preferences never trigger 503.
+     * Explicit BYOK (XMax / Vidu) retains full Global/China selection.
+     */
+    public String effectiveEnvironment(Source activeSource) {
+        if (provider == Provider.XMAX && activeSource == Source.TAKU) return GLOBAL;
+        return environment;
+    }
+
+    public String effectiveEnvironment(Context context) {
+        return effectiveEnvironment(effectiveSource(context));
+    }
+
     static Source resolveEffectiveSource(boolean supportsTaku, Source configured,
             boolean takuSignedIn, boolean hasOwnKey) {
         if (!supportsTaku || configured == Source.BYOK) return Source.BYOK;

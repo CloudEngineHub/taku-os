@@ -33,6 +33,20 @@ public final class TryOnDevkitConfigTest {
         check(RealtimeCallConfiguration.resolveEffectiveSource(false, RealtimeCallConfiguration.Source.TAKU, true, true)
                 == RealtimeCallConfiguration.Source.BYOK, "unsupported provider (Vidu) always uses BYOK");
 
+        // 3b. Effective region pins Taku-account XMax to Global even if leftover BYOK China preference was stored.
+        RealtimeCallConfiguration xmaxChinaTaku = new RealtimeCallConfiguration(
+                RealtimeCallConfiguration.Provider.XMAX, RealtimeCallConfiguration.CHINA,
+                RealtimeCallConfiguration.Source.TAKU);
+        check(RealtimeCallConfiguration.GLOBAL.equals(xmaxChinaTaku.effectiveEnvironment(RealtimeCallConfiguration.Source.TAKU)),
+                "Taku-account XMax must pin effective region to global");
+        check(RealtimeCallConfiguration.CHINA.equals(xmaxChinaTaku.effectiveEnvironment(RealtimeCallConfiguration.Source.BYOK)),
+                "BYOK XMax must keep selected china region");
+        RealtimeCallConfiguration viduChina = new RealtimeCallConfiguration(
+                RealtimeCallConfiguration.Provider.VIDU, RealtimeCallConfiguration.CHINA,
+                RealtimeCallConfiguration.Source.BYOK);
+        check(RealtimeCallConfiguration.CHINA.equals(viduChina.effectiveEnvironment(RealtimeCallConfiguration.Source.BYOK)),
+                "Vidu must keep selected china region");
+
         // 4. Vidu & DevKit error codes are preserved in safeCode() and produce dedicated messages.
         String generic = CallTryOnFailures.cloud("unknown_failure");
         String[] codes = {
