@@ -337,6 +337,10 @@ public final class ActivityHistoryStoreTest {
         check(!merged.toString().contains("private"),"No precise location, note text, URL or task prompt");
         check(rows.getJSONObject(0).getString("domain").equals("example.com"),"Bookmark first");
         check(rows.getJSONObject(3).isNull("endMs"),"Unknown departure stays unknown");
+        JSONObject subset = ActivityHistoryStore.query(request("task_completed"),
+                (name,from,to,limit,offset,pkg) -> events.page(name,from,to,limit,offset,pkg).put("partial",true));
+        check(subset.getBoolean("partial") && subset.getJSONArray("items").length()==1
+                && subset.isNull("nextOffset"),"Keep visible tasks when only one task store is readable");
         check(events.query(request("visit").put("query","LIBRA")).getJSONArray("items").length()==1,"Place filter");
         check(events.query(request()).getJSONArray("items").length()==0,"Explicit sources stay private by default");
         recordings();

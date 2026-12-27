@@ -71,7 +71,7 @@ final class ActivityHistoryStore {
         JSONObject sources = new JSONObject();
         boolean partial = false, more = false;
         for (Run run : runs) {
-            if (!run.load(source, from, to, pkg)) partial = true;
+            if (!run.load(source, from, to, pkg) || "partial".equals(run.info.optString("status"))) partial = true;
             sources.put(run.name, run.info);
         }
 
@@ -140,6 +140,7 @@ final class ActivityHistoryStore {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 JSONArray items = page.getJSONArray("items");
                 checkPage(page, items.length());
+                if (name.equals("tasks") && page.optBoolean("partial")) info.put("status","partial");
                 if (name.equals("app_usage")) {
                     info.put("coverage", page.getString("coverage")).put("scope", page.getString("scope"));
                 }

@@ -18,13 +18,16 @@ import org.json.JSONObject;
 
 /** Explicit-only sources. Re-read the owner for every query. No copy survives the request. */
 final class HistoryRecords {
-    static List<JSONObject> read(Context context, String source, long from, long to) throws Exception {
+    record Snapshot(List<JSONObject> rows, boolean partial) {}
+
+    static Snapshot read(Context context, String source, long from, long to) throws Exception {
         var rows = new ArrayList<JSONObject>();
+        boolean partial = false;
         AppBudgetAccess access = AppBudgetAccess.read(context);
         if (access.revision() < 0) throw new IOException("SOURCE_UNAVAILABLE");
         Set<String> blocked = access.blocked();
         switch (source) {
-            case "tasks" -> tasks(context,from,to,rows);
+            case "tasks" -> partial = tasks(context,from,to,rows);
             case "notebook", "visits" -> {
                 boolean visits = source.equals("visits");
                 String authority = visits ? "org.agentos.environment.arrival" : "org.agentos.notebook";
@@ -65,7 +68,7 @@ final class HistoryRecords {
         }
         rows.sort(Comparator.<JSONObject>comparingLong(row -> row.optLong("timeMs")).reversed()
                 .thenComparing(row -> row.optString("id")));
-        return rows;
+        return new Snapshot(rows, partial);
     }
 
     static JSONObject browserEntry(JSONObject row, boolean visit, long time) throws Exception {
@@ -119,13 +122,20 @@ final class HistoryRecords {
             throw new IOException("SOURCE_UNAVAILABLE");
         Bundle bundle = null;
         // A provider killed while frozen can return null on the first read. Never replay writes.
-        int attempts = method.equals("saveNote") ? 1 : 2;
+        int attempts = switch (method) {
+            case "visits/list", "visits/status", "queryEntries", "history/list", "bookmarks/list" -> 2;
+            default -> 1;
+        };
         for (int attempt = 0; attempt < attempts && bundle == null; attempt++) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            if (attempt > 0) Thread.sleep(150);
             try {
                 bundle = context.getContentResolver().call(Uri.parse("content://"+authority),
                         method, request.toString(), null);
             } catch (SecurityException denied) { throw new IOException("SOURCE_UNAVAILABLE"); }
+            catch (IllegalArgumentException detached) {
+                if (attempt + 1 == attempts) throw detached;
+            }
         }
         if (bundle == null) throw new IOException("SOURCE_UNAVAILABLE");
         JSONObject reply = new JSONObject(bundle.getString("result","{}"));
@@ -133,14 +143,22 @@ final class HistoryRecords {
         return reply.getJSONObject("result");
     }
 
-    private static void tasks(Context context, long from, long to, List<JSONObject> rows) throws Exception {
+    private static boolean tasks(Context context, long from, long to, List<JSONObject> rows) throws Exception {
         // The system broker's on-disk queue belongs only to the primary Android profile.
         if (context.getApplicationInfo().uid != android.os.Process.SYSTEM_UID) throw new IOException("SOURCE_UNAVAILABLE");
         File local = new File(context.getFilesDir(),"runtime/tasks");
         File shared = new File("/data/local/agentos/runtime/tasks");
         var seen = new java.util.HashSet<String>();
         if (local.isDirectory()) taskMarkers(local, from, to, rows, seen);
-        if (shared.isDirectory() || !local.isDirectory()) taskMarkers(shared, from, to, rows, seen);
+        try {
+            taskMarkers(shared, from, to, rows, seen);
+            return false;
+        } catch (IOException | java.nio.file.DirectoryIteratorException unavailable) {
+            // Stock Android may permit only the private task directory. Return that evidence
+            // without implying that the system broker's queue was fully scanned.
+            if (rows.isEmpty() || "HISTORY_SCAN_LIMIT".equals(unavailable.getMessage())) throw unavailable;
+            return true;
+        }
     }
 
     // Mirror TaskDetails' preference for the private record when both copies exist.

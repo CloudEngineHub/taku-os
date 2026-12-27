@@ -64,7 +64,7 @@ tool. Never deduce an app, action or intent from nearby timestamps alone.
 | `visit` | Observed stop overlapping the window. See Location history below. |
 | `note_saved`, `item_saved` | Notebook save times and titles. A song saved by the user in the identification dialog appears as a note. A note is not proof of identification. |
 | `page_visited`, `bookmark_added` | Surf retained history and bookmarks. Titles and hostnames only. Do not infer who opened a page. |
-| `task_completed` | Completion marker for a local Taku task on the primary profile. No prompt, answer or proof of a real-world outcome. |
+| `task_completed` | Completion marker for a local Taku task on the primary profile. No prompt, answer or proof of a real-world outcome. If the shared queue is unreadable, local results alone are marked partial. |
 | `sms` | Only for explicit SMS questions. Inbox/sent metadata only. No message body or address. |
 
 A media addition can be an import or synchronization. Do not claim the user
