@@ -28,7 +28,7 @@ public final class NativeTurnSkillsTest {
     private static final String FIGMA_MOTION = "taku-figma-motion";
     private static final List<String> BUILTINS = List.of("taku-app-development", "taku-system-ai-settings", "taku-slack",
             NAME, "taku-plugin-creator", FIGMA_MOTION, LIBTV, "taku-capcut-editing", HIGGSFIELD, MUSIC_WIDGETS, "taku-calendar",
-            "taku-tiktok", HYPER3D, FIGURINE, PRINTER, CLAW, "taku-venmo", SPOTIFY, "taku-gmail", INSTAGRAM);
+            "taku-tiktok", HYPER3D, FIGURINE, PRINTER, CLAW, "taku-venmo", SPOTIFY, "taku-gmail", INSTAGRAM, "taku-yelp");
     private static int checks;
 
     private static void check(boolean value, String message) {
@@ -387,6 +387,11 @@ public final class NativeTurnSkillsTest {
             MemoryBridge.context = new JSONObject().put("state", "matched").put("recallMs", 7)
                     .put("items", new JSONArray().put(fact)).put("profile", card).put("board", card);
             HarnessContext.prepare(rig.server, rig.thread, request);
+            String injected = rig.requests("thread/inject_items").toString();
+            check(injected.contains("call dining_nearby first with groupMeal:true")
+                    && injected.contains("without requesting") && injected.contains("authorized Yelp background screen")
+                    && !injected.contains("use an observed Yelp results page"),
+                    "group meal instructions prefer API cards and reserve the Yelp screen for fallback");
             check(MemoryBridge.prompt.equals("Dinner suggestions?"), "actual prompt reaches Memory");
             JSONObject state = HarnessContext.read(rig.thread);
             JSONObject evidence = state.getJSONObject("current").getJSONObject("memoryEvidence");

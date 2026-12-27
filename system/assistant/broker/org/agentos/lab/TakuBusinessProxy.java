@@ -24,7 +24,7 @@ final class TakuBusinessProxy {
     TakuBusinessProxy(TakuProxyRelay.TokenSupplier tokens, Transport transport) { this.tokens = tokens; this.transport = transport; }
 
     JSONObject call(String path, String method) throws InterruptedException, Failure {
-        if (!path.startsWith("/service/serpapi/search?") || !method.equals("GET"))
+        if (!allowedPath(path) || !"GET".equals(method))
             throw new Failure("TAKU_PROXY_ARGUMENT_INVALID", 0);
         ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "business-proxy"); t.setDaemon(true); return t; });
         Future<JSONObject> pending = worker.submit(() -> {
@@ -58,6 +58,16 @@ final class TakuBusinessProxy {
             if (failed.getCause() instanceof Failure failure) throw failure;
             throw new Failure("TAKU_PROXY_NETWORK_UNAVAILABLE", 0);
         } finally { pending.cancel(true); worker.shutdownNow(); }
+    }
+    private static boolean allowedPath(String path) {
+        if (path == null || path.isEmpty() || path.contains("#")
+                || path.codePoints().anyMatch(cp -> Character.isISOControl(cp) || Character.isWhitespace(cp)))
+            return false;
+        int query = path.indexOf('?');
+        if (query <= 0 || path.substring(0, query).contains("..")) return false;
+        return path.startsWith("/service/serpapi/search?")
+                || path.startsWith("/service/yelp_business/business/details?")
+                || path.startsWith("/service/yelp_business/search/search_by_term?");
     }
     static String encode(String text) { return URLEncoder.encode(text, StandardCharsets.UTF_8); }
     private static Response send(String method, URI uri, Map<String,String> headers, int timeout) throws Exception {

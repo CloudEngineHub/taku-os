@@ -150,6 +150,8 @@ jobs:
         run: python3 tests/download-retry.test.py
       - name: Check all bundled skills against the APK asset limits
         run: bash system/assistant/test-harness-catalog-host.sh
+      - name: Read-only Yelp lookup and business proxy parsing (host)
+        run: bash system/assistant/test-yelp-host.sh
       - name: Proactive event bus and first-party sources (host)
         run: bash system/assistant/test-proactive-events-host.sh
       - name: LIVE try-on and Pixel mainline boundaries (host)

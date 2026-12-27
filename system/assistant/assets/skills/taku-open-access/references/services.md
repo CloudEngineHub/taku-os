@@ -153,9 +153,17 @@ With the group chat visible, use the existing bottom Assistant entry. Enable
 the Assistant's screenshot option and Android's assist screenshot access
 when the request relies on chat context that the user has not typed.
 
-When asked to find restaurants, verify the query and area in Yelp and return
-the observed restaurant names and branch addresses in the completed reply.
-Use the actual Yelp listing or observed facts as the source for each candidate.
+For WhatsApp group meals, call `taku_phone.dining_nearby` with `groupMeal:true`,
+`area` (confirmed city or neighborhood plus city) and optional `countryCode`,
+`cuisines` and `prices` before requesting a Yelp screen. Never send chat text,
+participants, GPS coordinates or street numbers. Ask for an unknown area.
+Use `recommendations` cards directly when at least two distinct matching names
+and full branch addresses are available (more if requested). Use `yelpBusinessId`
+as the stable ID and each card's own address. Do not open Yelp for optional photos
+or ratings. Only fall back to an authorized Yelp background search for an
+unavailable API, search failure, empty results, `insufficient_candidates` or
+too few matching cards. Never bypass denial, cancellation or data restrictions.
+Verify the original query, city and branch listings in the fallback results.
 If the native form cannot settle, `taku_phone.open_yelp_search` accepts
 `{query,location}` after the task holds Yelp on its own execution display. The
 result carries `requiresObservation:true` and `resultVerified:false`. Inspect

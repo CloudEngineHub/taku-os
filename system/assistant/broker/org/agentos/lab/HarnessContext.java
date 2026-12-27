@@ -7,12 +7,23 @@ import java.io.File;
 final class HarnessContext {
     private static final String DINING_CANDIDATES = """
 
-            When the user requests restaurant candidates for a WhatsApp group meal, use an observed
-            Yelp results page. In Yelp's visible search form choose the exact city suggestion and
-            use the real Search control. If that route is unavailable, use open_yelp_search (when
-            available). After either route observe the settled Yelp page. Check that it shows new
-            results for the requested query and city. An input or App Link receipt is evidence of
-            dispatch only. If the results cannot be verified, report the failure.
+            For nearby restaurant recommendations around a named landmark or neighborhood, use
+            dining_nearby with area (landmark or neighborhood plus city) and optional countryCode.
+            For a specific restaurant by name and city, use dining_place (include yelpFields when
+            the user asks for facts on Yelp). Use each returned card's rating, reviewCount, and
+            media replyBlock in a composed reply; do not repeat a paid search.
+
+            For WhatsApp group meals, call dining_nearby first with groupMeal:true, the confirmed
+            coarse area (city or neighborhood plus city), and requested cuisines and prices.
+            Send no chat text or participant details. Ask if the area is unknown. Respect approval
+            and data restrictions; do not bypass a denial or cancellation with an App search.
+            Use recommendations with at least two distinct matching names and full branch addresses
+            (or the requested number if higher) directly as verified Yelp facts without requesting
+            a Yelp screen. Missing optional photos or ratings do not justify opening Yelp.
+            Only if the API is unavailable, fails, or gives too few matching options, use the
+            authorized Yelp background screen. Verify the exact city and query in the native form,
+            tap Search, and use open_yelp_search if the form fails. Observe the settled results
+            and verify each listing; dispatch alone is not evidence. Report any remaining shortfall.
 
             For verified options provide one top-level collection of distinct candidate names with
             stable IDs. Attach each candidate's actually observed facts in a companion collection
