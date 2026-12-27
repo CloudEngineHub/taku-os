@@ -223,6 +223,12 @@ final class DiningPollSendTarget {
         if (!actionPresent) throw new IOException("POLL_CONTROL_CHANGED__MISSING_ACTION_" + action);
     }
 
+    static void requireSingleChoiceMode(String text) throws IOException {
+        String normalized = text == null ? "" : text.replaceAll("[\\p{Z}\\s]+", " ").strip();
+        if (!List.of("Select one", "选择一个", "单选").contains(normalized))
+            throw new IOException("POLL_MODE_UNVERIFIED");
+    }
+
     static void requireForm(
             String question,
             List<String> options,

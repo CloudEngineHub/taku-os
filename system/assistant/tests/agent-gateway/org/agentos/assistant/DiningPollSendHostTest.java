@@ -24,6 +24,7 @@ public final class DiningPollSendHostTest {
         pollOperationsRequireRootScope();
         operationLockQuiescesDuplicateInput();
         emptyComposerAllowsObservedPlaceholdersOnly();
+        singleChoiceModeAcceptsObservedNonBreakingSpaces();
         System.out.println("PASS DiningPollSendHostTest");
     }
 
@@ -293,6 +294,17 @@ public final class DiningPollSendHostTest {
                 () ->
                         DiningPollSendTarget.emptyComposer(
                                 "Message", false, 0, 0, "", false));
+    }
+
+    private static void singleChoiceModeAcceptsObservedNonBreakingSpaces() throws Exception {
+        DiningPollSendTarget.requireSingleChoiceMode("Select one");
+        DiningPollSendTarget.requireSingleChoiceMode("\u00a0\u00a0Select\u00a0one");
+        DiningPollSendTarget.requireSingleChoiceMode("选择一个");
+        DiningPollSendTarget.requireSingleChoiceMode("\u00a0单选");
+        rejects(
+                "POLL_MODE_UNVERIFIED",
+                () -> DiningPollSendTarget.requireSingleChoiceMode("\u00a0\u00a0Select\u00a0one\u00a0or\u00a0more"));
+        rejects("POLL_MODE_UNVERIFIED", () -> DiningPollSendTarget.requireSingleChoiceMode(""));
     }
 
     private static void check(boolean condition, String message) {
