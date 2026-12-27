@@ -66,7 +66,13 @@ public final class PhoneLocationProbe {
                     public void onGeocode(List<Address> results) { pending.complete(results); }
                     public void onError(String error) { pending.complete(List.of()); }
                 });
-        List<Address> results = pending.get(3, TimeUnit.SECONDS);
+        // Leave room for the five-second fix and process startup within MemoryBridge's 12 s.
+        List<Address> results;
+        try {
+            results = pending.get(5, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            throw new IllegalStateException("LOCATION_GEOCODER_TIMEOUT", timeout);
+        }
         if (results.isEmpty()) throw new IllegalStateException("LOCATION_AREA_UNAVAILABLE");
         Address address = results.get(0);
         String city = address.getLocality(), region = address.getAdminArea();

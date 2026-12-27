@@ -24,23 +24,18 @@ For WhatsApp group meals, resolve the area in this order:
 2. Otherwise call `taku_phone.location({"action":"dining_area"})` once. Android
    may use a network geocoder for rounded coordinates. Use the `device_area`
    city and countryCode. Never infer location from language, IP or time zone.
-3. On `use_yelp_default`, unavailable location (including `LOCATION_*` errors),
-   or unsupported implicit device region, use an authorized background screen
-   for `com.yelp.android` to read the selected search area before typing. Use
-   only a supported named city or district with city, never "Current Location",
-   suggestions, ads or history. Do not change permissions or saved locations.
-4. Ask for a city only if none is usable. Respect denials and cancellations.
+3. If location is unavailable or times out (`LOCATION_GEOCODER_TIMEOUT`),
+   ask for the city directly. On `unsupported_region`, explain coverage and ask
+   for a supported destination. Never open Yelp to check a default area.
 
 State the search area and source. Search with `taku_phone.dining_nearby` first
 using `groupMeal:true`, `area`, optional `countryCode`, `cuisines` and `prices`.
 Never send chat text, participants, GPS coordinates or street numbers.
 Use `recommendations` cards directly when at least two distinct matching names
 and full branch addresses are available (more if requested). Use `yelpBusinessId`
-as the stable ID and each card's own address. Do not open Yelp for optional photos
-or ratings. Only fall back to an authorized Yelp background search for an
-unavailable API, search failure, empty results, `insufficient_candidates` or
-too few matching cards. Never bypass denial, cancellation or data restrictions.
-Verify the original query, city and branch listings in the fallback results.
+as the stable ID and each card's own address. Group meals are API-only.
+Never request Yelp on a background screen, even on failure. Report missing
+results and ask to adjust the search. Respect denials and cancellations.
 
 ## Specific restaurant lookup
 

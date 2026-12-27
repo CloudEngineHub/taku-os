@@ -583,6 +583,19 @@ public final class DiningBrokerTest {
         pollRequestUsesConfirmedTaskOnly();
         acceptsOnlyExactVisibleWhatsAppTask();
         yelpUriEncodesExactUntrustedFields();
+        JSONObject meal = new JSONObject().put("threadId", THREAD).put("turnId", "meal");
+        JSONObject yelp = new JSONObject().put("packages", new JSONArray().put("com.yelp.android"));
+        check(!PhoneNativeTools.blocksYelpScreen(meal, "request_apps", yelp), "ordinary Yelp allowed");
+        PhoneNativeTools.blocksYelpScreen(meal, "location", new JSONObject().put("action", "dining_area"));
+        check(PhoneNativeTools.blocksYelpScreen(meal, "request_apps", yelp), "no Yelp after phone area lookup");
+        check(!PhoneNativeTools.blocksYelpScreen(meal, "request_apps",
+                new JSONObject().put("packages", new JSONArray().put(WHATSAPP))), "WhatsApp unaffected");
+        meal.put("turnId", "other");
+        check(!PhoneNativeTools.blocksYelpScreen(meal, "request_apps", yelp), "next turn unaffected");
+        PhoneNativeTools.blocksYelpScreen(meal, "dining_nearby", new JSONObject().put("groupMeal", true));
+        check(PhoneNativeTools.blocksYelpScreen(meal, "open_yelp_search", new JSONObject()), "no Yelp app link");
+        check(PhoneNativeTools.blocksYelpScreen(meal, "open_app",
+                new JSONObject().put("packageName", "com.yelp.android")), "no Yelp launch");
         cleanupEvidenceBelongsToTheCurrentOperation();
         operationFenceNeedsAReleasedLock();
         unconfirmedCleanupOnlyExposesTheExactSentReceipt();

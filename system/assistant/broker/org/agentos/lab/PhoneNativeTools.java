@@ -109,13 +109,13 @@ final class PhoneNativeTools {
     RestaurantMetadataResolver.schema(), "name", "location"));
   tools.put(tool("dining_nearby",
     "Find up to three nearby restaurants with Yelp ratings and photos around a named landmark or neighborhood via Taku Yelp proxy (one 3-credit invocation). "
-      + "For WhatsApp group meals use the explicit chat area, else location(action=dining_area), else read the selected Yelp area, then ask only if needed. Search here first with groupMeal:true. Supply coarse area (city or neighborhood plus city) and optional two-letter countryCode, cuisines, prices, savedNames or wishlistNames. "
+      + "For WhatsApp group meals use the explicit chat area, else location(action=dining_area), else ask for the city. Search here with groupMeal:true. Never open Yelp for group meals. Supply coarse area (city or neighborhood plus city) and optional two-letter countryCode, cuisines, prices, savedNames or wishlistNames. "
       + "No GPS coordinates, street numbers or URLs. Use each card's rating, reviewCount and media replyBlock. Do not repeat a paid search. "
       + "This sends the query to external providers and may use Taku credits.",
     YelpNearbyLookup.schema(), "area"));
   tools.put(tool("open_yelp_search",
     "Open Yelp's native search for an exact query and location on the independent execution screen. "
-      + "For group meals only after dining_nearby cannot supply enough options. Use when the visible Yelp search form cannot complete the query. Requires holding Yelp from request_apps. "
+      + "Not for WhatsApp group meals. Use when the visible Yelp search form cannot complete the query. Requires holding Yelp from request_apps. "
       + "Observe the resulting page and verify the query, city and candidate branch addresses. This tool reports dispatch only.",
     new JSONObject().put("query", string(PhoneYelpSearchRoute.MAX_FIELD_LENGTH))
       .put("location", string(PhoneYelpSearchRoute.MAX_FIELD_LENGTH))));
@@ -341,18 +341,37 @@ final class PhoneNativeTools {
  // Reuse the receipt directory created by the original observed tap.
  private static final File ACTION_RECEIPTS=new File(TaskBroker.ROOT,"tap-receipts");
  private record DiningTurn(String thread,String turn) {}
- private static final java.util.Map<DiningTurn,RestaurantMetadataResolver.YelpCalls> yelpCalls=new java.util.LinkedHashMap<>();
- private static RestaurantMetadataResolver.YelpCalls diningTurnCalls(JSONObject call){
+ private static final class DiningState {
+  final RestaurantMetadataResolver.YelpCalls calls=new RestaurantMetadataResolver.YelpCalls();
+  boolean apiOnly;
+ }
+ private static final java.util.Map<DiningTurn,DiningState> yelpCalls=new java.util.LinkedHashMap<>();
+ private static DiningState diningState(JSONObject call,boolean create){
   String thread=call.optString("threadId"),turn=call.optString("turnId");
-  if(thread.isEmpty()||turn.isEmpty())return new RestaurantMetadataResolver.YelpCalls();
+  if(thread.isEmpty()||turn.isEmpty())return create?new DiningState():null;
   DiningTurn key=new DiningTurn(thread,turn);
+  DiningState existing=yelpCalls.get(key);
+  if(existing!=null||!create)return existing;
+  if(yelpCalls.size()>=64)yelpCalls.remove(yelpCalls.keySet().iterator().next());
+  DiningState created=new DiningState();
+  yelpCalls.put(key,created);
+  return created;
+ }
+ private static RestaurantMetadataResolver.YelpCalls diningTurnCalls(JSONObject call){
+  synchronized(yelpCalls){return diningState(call,true).calls;}
+ }
+ // Record the route before the location or paid lookup runs, including failures.
+ static boolean blocksYelpScreen(JSONObject call,String name,JSONObject args)throws Exception {
+  boolean group=name.equals("location")&&"dining_area".equals(args.optString("action"))
+    ||name.equals("dining_nearby")&&args.optBoolean("groupMeal");
+  boolean screen=name.equals("open_yelp_search")
+    ||name.equals("request_apps")&&packages(args).contains(PhoneYelpSearchRoute.PACKAGE)
+    ||name.equals("open_app")&&PhoneYelpSearchRoute.PACKAGE.equals(args.optString("packageName"));
+  if(!group&&!screen)return false;
   synchronized(yelpCalls){
-   RestaurantMetadataResolver.YelpCalls existing=yelpCalls.get(key);
-   if(existing!=null)return existing;
-   if(yelpCalls.size()>=64)yelpCalls.remove(yelpCalls.keySet().iterator().next());
-   RestaurantMetadataResolver.YelpCalls created=new RestaurantMetadataResolver.YelpCalls();
-   yelpCalls.put(key,created);
-   return created;
+   DiningState state=diningState(call,group);
+   if(group)state.apiOnly=true;
+   return screen&&state!=null&&state.apiOnly;
   }
  }
  static void actionTurnEnded(String thread,String turn){
@@ -535,6 +554,7 @@ final class PhoneNativeTools {
    catch(Exception invalid){return ShortcutEngineOnDevice.modelToolFailure(ShortcutEngine.normalizeErrorCode(invalid));}
   }
   JSONObject args=p.optJSONObject("arguments");if(args==null)args=new JSONObject();
+  if(blocksYelpScreen(p,name,args))return failure("GROUP_MEAL_API_ONLY: use dining_nearby or ask for a city; do not open Yelp.");
   String mode=args.optString("mode","full");
   if (observation!=null || name.equals("observe_background")) {
    if (args.has("mode") && !("compact".equals(args.opt("mode")) || "full".equals(args.opt("mode"))))

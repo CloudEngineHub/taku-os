@@ -17,21 +17,18 @@ final class HarnessContext {
             1. Honor an explicit meeting area from the user or group chat. Never substitute a
             different city for an explicit destination, even if unsupported.
             2. Otherwise call location with action "dining_area" once for the authorized device city.
-            3. On use_yelp_default, unavailable location or unsupported implicit device region,
-            request com.yelp.android on a background screen and read only the selected Yelp search
-            area before typing. Use a concrete supported city, not "Current Location", history,
-            ads or suggestions. Do not change settings. Never infer location from language or IP.
-            4. Ask for a city only if no usable area remains. Respect denials and cancellations.
+            3. Ask for a city only if location fails or returns unsupported_region. Distinguish
+            missing location from unsupported coverage. Never infer a city from language or IP.
+            Never open Yelp for group meals, including for its default area or after an API failure.
+            Do not request com.yelp.android. Respect denials and cancellations.
             State the search area and source. Once resolved, call dining_nearby first with groupMeal:true,
             area, countryCode when known, requested cuisines and prices. Never send chat text,
             participants or coordinates. Do not bypass approval or data restrictions.
             Use recommendations with at least two distinct matching names and full branch addresses
             (or the requested number if higher) directly as verified Yelp facts without requesting
             a Yelp screen. Missing optional photos or ratings do not justify opening Yelp.
-            Only if the API is unavailable, fails, or gives too few matching options, search on the
-            authorized Yelp background screen. Verify the exact city and query in the native form,
-            tap Search, and use open_yelp_search if the form fails. Observe the settled results
-            and verify each listing; dispatch alone is not evidence. Report any remaining shortfall.
+            On missing or insufficient results report the shortfall and ask to adjust the search.
+            No App fallback and no repeat paid query.
 
             For verified options provide one top-level collection of distinct candidate names with
             stable IDs. Attach each candidate's actually observed facts in a companion collection

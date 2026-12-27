@@ -42,7 +42,8 @@ final class LocationBridge {
                 JSONObject result = new JSONObject(output.substring(at + marker.length()).trim());
                 if (!action.equals("dining_area")) return result;
                 String country = result.optString("countryCode", "");
-                if ("CN".equals(country)) return new JSONObject().put("status", "use_yelp_default");
+                if ("CN".equals(country)) return new JSONObject().put("status", "unsupported_region")
+                        .put("countryCode", country).put("message", "Yelp does not cover the device region. Ask for the intended city without opening Yelp.");
                 String area = result.optString("area", "");
                 if (!country.matches("[A-Z]{2}") || !area.matches("[\\p{L}\\p{M} ,.'’()-]{2,160}") || area.isBlank())
                     throw new IOException("LOCATION_AREA_UNAVAILABLE");
@@ -55,6 +56,6 @@ final class LocationBridge {
     }
     static JSONObject definition() throws Exception {
         JSONObject fields = new JSONObject().put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("current").put("dining_area")));
-        return PhoneNativeTools.tool("location", "For group meals without a destination use dining_area: Android geocoder returns city and countryCode only. On use_yelp_default or unavailable location inspect the selected Yelp area before asking. current reads the Android location (<=120 s old) with age, provider, accuracy, cached and mock flags. Request a fresh fix if needed. No location history or settings changes.", fields, "action");
+        return PhoneNativeTools.tool("location", "For group meals without a destination use dining_area: Android geocoder returns city and countryCode only. On unsupported_region or unavailable location ask for the city directly. Never open Yelp for group meals. current reads the Android location (<=120 s old) with age, provider, accuracy, cached and mock flags. Request a fresh fix if needed. No location history or settings changes.", fields, "action");
     }
 }

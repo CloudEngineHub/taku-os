@@ -93,8 +93,10 @@ public final class TravelPlanTest {
                 "Seattle, Washington".equals(city.getString("area")) && "US".equals(city.getString("countryCode")),
                 "dining returns only coarse location");
         MemoryBridge.locationOutput = "TAKU_LOCATION:" + new JSONObject().put("countryCode", "CN");
-        check("use_yelp_default".equals(LocationBridge.control("travel", dining).getString("status")),
-                "unsupported phone region falls through to Yelp");
+        check("unsupported_region".equals(LocationBridge.control("travel", dining).getString("status")),
+                "unsupported phone region does not suggest a Yelp screen");
+        MemoryBridge.locationOutput = "TAKU_LOCATION_ERROR:LOCATION_GEOCODER_TIMEOUT";
+        rejects("LOCATION_GEOCODER_TIMEOUT", () -> LocationBridge.control("travel", dining));
         MemoryBridge.locationOutput = "TAKU_LOCATION:{\"area\":\"123 Main St\",\"countryCode\":\"US\"}";
         rejects("LOCATION_AREA_UNAVAILABLE", () -> LocationBridge.control("travel", dining));
         MemoryBridge.locationOutput = "TAKU_LOCATION_ERROR:LOCATION_DISABLED";
