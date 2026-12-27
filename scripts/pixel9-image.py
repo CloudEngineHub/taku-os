@@ -154,6 +154,9 @@ def snapshot(preinstall_tryon=False):
             if (ROOT/name).is_file() and not (ROOT/name).is_symlink():files.append(name)
     files += runpy.run_path(str(ROOT / 'image/app-kit-native.py'))['stage'](ROOT, ROOT)
     files+=list(audio['sourceInputs'])
+    # Include these before computing the digest so a clean carrier re-seal sees identical bytes.
+    from nightly_pipeline import tokay_extra_inputs
+    files += tokay_extra_inputs(ROOT)
     files+= [x['path'] for x in asset_lock['assets']]
     files+=codex_prebuilts
     acp_assets = [item for item in asset_lock['assets']
