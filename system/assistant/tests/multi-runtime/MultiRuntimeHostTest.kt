@@ -42,6 +42,7 @@ object MultiRuntimeHostTest {
         testAcpRuntimeWithMcpCallback("acp:mock")
         testAcpRuntimeWithMcpCallback("acp:opencode")
         testAcpRuntimeWithMcpCallback("opencode")
+        testDecisionStartup()
         testHandshakeCleanup()
         testOpenCodeThreadSwitch()
         testFirstProgress("opencode", true)
@@ -1566,6 +1567,74 @@ object MultiRuntimeHostTest {
                     else -> println(JSONObject().put("id", promptId).put("result", JSONObject().put("stopReason", "cancelled")))
                 }
             }
+        }
+    }
+
+    private fun testDecisionStartup() {
+        val root = Files.createTempDirectory("acp-cold-probe").toFile()
+        val registry = RuntimeRegistry(root, File(root, "secrets"))
+        val starts = java.util.concurrent.atomic.AtomicInteger()
+        val connections = AcpConnections(registry, { profile ->
+            starts.incrementAndGet()
+            AcpAgentRuntime(profile, "", RuntimeEvents { error("Unexpected chat event") })
+        }) { it.verifyDecisionIsolation(root.absolutePath) }
+        val id = "acp:cold"
+        try {
+            ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 3000
+                val config = RuntimeProfile(id, "Cold", RuntimeProfile.TRANSPORT_ACP_TCP,
+                    endpoint = "127.0.0.1:" + server.localPort).toJson()
+                val profile = registry.configure(config, null)
+                registry.setActive(id)
+                for (stale in listOf(true, false)) {
+                    val revision = registry.decisionRevision()
+                    fun route(probe: Boolean) = connections.decisionState(profile, revision, probe)
+                    check(route(false) == "model_unavailable")
+                    check(CompletableFuture.supplyAsync { route(true) }.get(2, TimeUnit.SECONDS) == "pending")
+                    server.accept().use { peer ->
+                        peer.soTimeout = 3000
+                        val reader = peer.getInputStream().bufferedReader()
+                        val writer = peer.getOutputStream().bufferedWriter()
+                        fun reply(request: JSONObject, result: JSONObject) {
+                            writer.write(JSONObject().put("jsonrpc", "2.0").put("id", request.get("id"))
+                                .put("result", result).toString())
+                            writer.newLine()
+                            writer.flush()
+                        }
+                        val init = JSONObject(reader.readLine())
+                        check(init.getString("method") == "initialize")
+                        // Withhold the handshake. A second probe must reuse this connection and
+                        // another runtime must still be able to take the real manager monitor.
+                        CompletableFuture.runAsync {
+                            check(route(true) == "pending" && route(false) == "pending")
+                            RuntimeManager.usingRuntime("acp:other") { check(RuntimeManager.isBusy()) }
+                            if (stale) registry.configure(config, null) // same id and profile, new revision
+                        }.get(2, TimeUnit.SECONDS)
+                        reply(init, JSONObject().put("protocolVersion", 1)
+                            .put("_meta", JSONObject().put("takuIsolatedDecisions", true)))
+                        if (stale) {
+                            check(reader.readLine() == null && connections[id] == null)
+                            check(route(false) == "runtime_changed")
+                        } else {
+                            val empty = JSONObject(reader.readLine())
+                            check(empty.getString("method") == "session/new" && route(false) == "pending")
+                            val params = empty.getJSONObject("params")
+                            check(params.getJSONArray("mcpServers").length() == 0)
+                            val worker = CompletableFuture.supplyAsync {
+                                connections.decisionState(profile, revision, probe = true, wait = true)
+                            }
+                            reply(empty, JSONObject().put("sessionId", "probe").put("_meta", params.getJSONObject("_meta")))
+                            check(worker.get(2, TimeUnit.SECONDS) == "ready" && route(false) == "ready")
+                            check(connections.acquire(profile) === connections[id])
+                        }
+                    }
+                }
+                check(starts.get() == 2)
+            }
+            println("PASS cold ACP probe returns pending, shares startup, allows controls and discards stale handshake")
+        } finally {
+            connections.remove(id)
+            root.deleteRecursively()
         }
     }
 

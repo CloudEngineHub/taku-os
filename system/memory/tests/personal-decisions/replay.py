@@ -87,10 +87,23 @@ def replay():
     try:
         live = call(assistant, "decisions/route")
         assert live["state"] == "ready" and live["runtime"] == "codex", live
-        for runtime, version, reason in [("acp:unregistered",live["routeVersion"],"runtime_changed"),
-                                         ("codex","stale-version","RUNTIME_CHANGED")]:
-            call(assistant, "decisions/policy", dict(revision=initial["revision"], preset="review", source=source,
-                 dailyLimit=limit, runtime=runtime, routeVersion=version, allowModel=True), denied=reason)
+        assert live == call(memory, "decisions/route", dict(probe=False))
+
+        def denied_policy(runtime, version, reason):
+            request = dict(revision=status()["revision"], preset="review", source=source, dailyLimit=limit,
+                           runtime=runtime, routeVersion=version, allowModel=True)
+            for authority in (memory, assistant):
+                call(authority, "decisions/policy", request, denied=reason)
+
+        denied_policy("acp:unregistered", live["routeVersion"], "runtime_changed")
+        denied_policy("codex", "stale-version", "RUNTIME_CHANGED")
+        assert live["provider"] != "magpie", live
+        try:
+            call(memory, "configure", dict(organizeModel="system"))
+            denied_policy("codex", live["routeVersion"], "model_route")
+        finally:
+            call(memory, "configure", dict(organizeModel=initial["organizeModel"]))
+        print("PASS exact runtime_changed, RUNTIME_CHANGED and model_route errors on both providers")
         select("review", limit)
         call(assistant, "decisions/policy", dict(revision=initial["revision"], preset="off"),
              denied="POLICY_CHANGED")

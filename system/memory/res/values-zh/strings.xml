@@ -58,6 +58,7 @@
  <string name="decision_evidence">匹配 %1$d 项日程  ·  %2$s</string>
  <string name="decision_claimed">模型已取用正文</string>
  <string name="decision_local">未取用正文</string>
+ <string name="decision_connecting">正在检查模型连接和会话隔离…</string>
  <string name="decision_runtime">选择判断运行环境</string>
  <string name="decision_active_runtime">使用当前运行环境并核对名称</string>
  <string name="decision_consent">允许所选模型处理此应用符合条件的新通知正文、时间和时区，可能使用云端额度。日程只在本机比对。不会发送回复或修改日历。预设从下一条通知生效，替换原邀请设置。更换运行环境后需重新确认。</string>

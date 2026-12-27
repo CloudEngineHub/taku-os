@@ -137,6 +137,7 @@ final class ScheduleDecisions {
 
     // Only the application singleton owns the watcher. Test stores drive snapshots directly.
     void start(){
+        nextExpiry=Long.MAX_VALUE;
         watching=true;
         // A surviving Broker may still track the previous Memory process's
         // notifications. Reconcile once without restoring any old inputs.
@@ -175,10 +176,13 @@ final class ScheduleDecisions {
         }
     }
 
+    long nextExpiry(){return nextExpiry;}
+
     private void schedule(long expiry,long now){
-        if(!watching || nextExpiry==expiry)return;
-        timer.removeCallbacks(wake);
+        if(nextExpiry==expiry)return;
         nextExpiry=expiry;
+        if(!watching)return;
+        timer.removeCallbacks(wake);
         if(expiry!=Long.MAX_VALUE)timer.postDelayed(wake,Math.max(1,expiry-now));
     }
 

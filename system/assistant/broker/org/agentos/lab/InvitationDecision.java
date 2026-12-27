@@ -47,7 +47,7 @@ final class InvitationDecision {
     private static void requireRoute(String runtime,String version,boolean probe)throws Exception{
         if(!runtime.equals(RuntimeManager.activeRuntimeId()))throw new RuntimeChanged();
         if(version==null)return; // Original invitation-source control predates personal presets.
-        JSONObject current=RuntimeManager.decisionRoute(probe);
+        JSONObject current=probe?RuntimeManager.awaitDecisionRoute():RuntimeManager.decisionRoute(false);
         if("ai_paused".equals(current.optString("state")))throw new SecurityException("AI_PAUSED");
         if("isolation_unavailable".equals(current.optString("state")))throw new IsolationUnavailable();
         if(!"ready".equals(current.optString("state")) || !version.equals(current.optString("routeVersion")))

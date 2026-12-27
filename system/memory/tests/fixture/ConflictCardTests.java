@@ -257,6 +257,31 @@ final class ConflictCardTests {
             test.check(jobs.isEmpty() && routine.claimMessage(()->{}) && !prefs.contains("personalCalls."+policy.today()),
                     "local skip preserves ordinary delivery and consumes no quota");
             input.remove(KEY,at);
+            String invite="Dinner tomorrow at 19:30?";
+            var late=input.posted(KEY,pkg,++at,true,true,false);
+            prefs.edit().putString("personalPreset","off").apply();
+            input.invalidateComparison();
+            input.accepted(late,test.busReceipt("before-off",false),invite);
+            prefs.edit().putString("personalPreset","home").apply();
+            var unchanged=input.posted(KEY,pkg,++at,true,true,false);
+            input.accepted(unchanged,test.busReceipt("before-off",true),invite);
+            test.check(jobs.isEmpty() && unchanged.outcome.getNow(null)==Route.STALE
+                    && !prefs.contains("personalCalls."+policy.today()),
+                    "a late receipt without ordinary capture retires the old post before any claim");
+            var changed=input.posted(KEY,pkg,++at,true,true,false);
+            input.accepted(changed,test.busReceipt("after-off",false),"Dinner tomorrow at 20:30?");
+            test.check(jobs.size()==1 && input.prepare(jobs.remove()).has("model"),
+                    "a new version of the same post is eligible");
+            input.remove(KEY,at);
+            late=input.posted(KEY,pkg,++at,true,true,false);
+            input.invalidateComparison();
+            input.remove(KEY,at);
+            input.accepted(late,test.busReceipt("removed",false),invite);
+            var reused=input.posted(KEY,pkg,++at,true,true,false);
+            input.accepted(reused,test.busReceipt("removed",true),invite);
+            test.check(jobs.size()==1 && input.prepare(jobs.remove()).has("model"),
+                    "a removed post cannot retire a new lifetime on the same key");
+            input.remove(KEY,at);
             for(int i=0;i<33;i++){
                 var ticket=input.posted("cache-"+i,pkg,++at);
                 input.accepted(ticket,test.busReceipt("same-"+i,false),"Synthetic invitation tomorrow at 19:30? "+i);
@@ -311,10 +336,26 @@ final class ConflictCardTests {
                 test.fails(()->InvitationConflicts.Invitation.parse(InvitationConflicts.Origin.LIVE_MODE,
                         "i",1,at,Long.MAX_VALUE,selection),"session adapters still need an interval");
             }
+            var unmatched=input.posted(KEY,pkg,++at,true,true,false);
+            input.accepted(unmatched,test.busReceipt("unmatched-start",false),"Dinner tomorrow at 21:30?");
+            String token=jobs.remove();
+            var point=slot("21:30","").put("end","").put("intent","invite_start");
+            long expiry=InvitationConflicts.Invitation.fromStart("i",1,at,point).expiresAt();
+            input.input(token,input.prepare(token).getString("model"),"current");
+            input.complete(token,new JSONObject().put("selection",point));
+            var snapshot=input.read(store.now()+121_000);
+            test.check(snapshot.getJSONArray("conflicts").length()==0 && store.decisions.nextExpiry()==expiry
+                    && snapshot.getJSONArray("decisions").getJSONObject(0).getString("state").equals("ambiguous"),
+                    "an unmatched start schedules its own wake after the input timeout");
+            snapshot=input.read(store.decisions.nextExpiry());
+            test.check(snapshot.getJSONArray("decisions").getJSONObject(0).getString("state").equals("expired")
+                    && store.decisions.nextExpiry()==Long.MAX_VALUE,
+                    "without another post the wake expires the point and does not reschedule it");
+            input.remove(KEY,at);
             test.fails(()->InvitationConflicts.Invitation.fromStart("i",1,at,new JSONObject()
                     .put("start","2027-11-07T01:30").put("end","").put("zone","America/Los_Angeles")),"ambiguous point");
             String today=policy.today(),next=java.time.LocalDate.parse(today).plusDays(1).toString();
-            prefs.edit().putInt("personalLimit",36).commit();
+            prefs.edit().putInt("personalLimit",37).commit();
             test.check(policy.reserve(today).isEmpty() && policy.reserve(next).isEmpty()
                     && policy.reserve(today).equals("quota"),"day A, B, A cannot replenish A");
             policy.usage(today,new JSONObject().put("tokens",17));

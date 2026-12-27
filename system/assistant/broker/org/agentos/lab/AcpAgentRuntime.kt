@@ -214,7 +214,9 @@ internal class AcpAgentRuntime(
     }
 
     private fun newDecisionSession(cwd: String): String {
-        ensureReady()
+        // Only the connection owner may start a transport. A revoked probe must
+        // never reopen a profile that was closed while it was waiting.
+        if (!isReady) throw IOException("RUNTIME_UNAVAILABLE")
         if (!isolatedDecisions) throw InvitationDecision.IsolationUnavailable()
         val created = rpcCall("session/new", JSONObject().put("cwd", cwd).put("mcpServers", JSONArray())
             .put("_meta", JSONObject().put("permissionMode", "readOnly").put("ephemeral", true)

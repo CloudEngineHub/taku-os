@@ -250,7 +250,7 @@ final class PersonalDecisions {
 
     JSONObject call(String method,JSONObject p)throws Exception{
         return switch(method){
-            case "decisions/route" -> route(true);
+            case "decisions/route" -> route(p.optBoolean("probe",true));
             case "decisions/status" -> status();
             case "decisions/preview" -> preview();
             case "decisions/subscriptions" -> BrokerClient.call("decisionSubscriptions",

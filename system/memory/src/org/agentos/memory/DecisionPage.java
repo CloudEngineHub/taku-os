@@ -73,7 +73,8 @@ final class DecisionPage {
         LinearLayout summary=a.card(root);
         String title=on?s(preset.equals("home")?R.string.decision_home:R.string.decision_review):s(R.string.decision_inactive);
         summary.addView(ui.bold(title,19,INK));
-        a.add(summary,ui.text(s(reason(status.optString("state"))),14,
+        int policyState="pending".equals(status.optString("state"))?R.string.decision_connecting:reason(status.optString("state"));
+        a.add(summary,ui.text(s(policyState),14,
                 "ready".equals(status.optString("state"))?GREEN:MUTED),6,12);
         if(!app.isEmpty())a.add(summary,ui.text(a.source(app)+"  ·  "+status.optString("runtime")+" / "+status.optString("provider"),13,MUTED),0,10);
         if(!status.optBoolean("notificationAccess")){
@@ -159,14 +160,37 @@ final class DecisionPage {
     }
 
     private void runtime(JSONObject current,String source,String preset){
-        a.async(()->policy.route(true),route->{
-            if(!"ready".equals(route.optString("state"))){
-                new AlertDialog.Builder(a).setTitle(R.string.decision_runtime)
-                        .setMessage(reason(route.optString("state"))).setPositiveButton(android.R.string.ok,null).show();
-                return;
+        var dialog=new AlertDialog.Builder(a).setTitle(R.string.decision_runtime)
+                .setMessage(R.string.decision_connecting).setNegativeButton(R.string.cancel,null).create();
+        int generation=a.pageGeneration;
+        Runnable poll=new Runnable(){
+            String runtime;
+            boolean active(){
+                if(!a.currentPage(generation))dialog.dismiss();
+                return dialog.isShowing();
             }
-            confirm(current,source,preset,route);
-        });
+            @Override public void run(){
+                if(!active())return;
+                a.async(()->policy.route(runtime==null),route->{
+                    if(!active())return;
+                    String state=route.optString("state");
+                    if(runtime!=null && route.has("runtime") && !runtime.equals(route.optString("runtime")))
+                        state="runtime_changed";
+                    if("pending".equals(state)){
+                        runtime=route.optString("runtime");
+                        a.main.postDelayed(this,500);
+                        return;
+                    }
+                    dialog.dismiss();
+                    if("ready".equals(state))confirm(current,source,preset,route);
+                    else new AlertDialog.Builder(a).setTitle(R.string.decision_runtime)
+                            .setMessage(reason(state)).setPositiveButton(android.R.string.ok,null).show();
+                });
+            }
+        };
+        dialog.setOnDismissListener(d->a.main.removeCallbacks(poll));
+        dialog.show();
+        poll.run();
     }
 
     private void confirm(JSONObject current,String source,String preset,JSONObject route){

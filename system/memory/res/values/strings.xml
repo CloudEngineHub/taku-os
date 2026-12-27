@@ -58,6 +58,7 @@
  <string name="decision_evidence">%1$d matching plans  ·  %2$s</string>
  <string name="decision_claimed">Input claimed</string>
  <string name="decision_local">No model input</string>
+ <string name="decision_connecting">Checking the model connection and session isolation…</string>
  <string name="decision_runtime">Choose a runtime</string>
  <string name="decision_active_runtime">Check the active runtime</string>
  <string name="decision_consent">Allow the selected model to process eligible new notification text, time and time zone from this app. This may use cloud credits. Plans stay on device. No messages are sent or calendars changed. This replaces invitation settings for future posts. Confirm again after switching runtime.</string>

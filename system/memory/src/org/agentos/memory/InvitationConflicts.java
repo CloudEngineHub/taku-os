@@ -117,8 +117,10 @@ final class InvitationConflicts {
     private record Removed(long postTime,long until) {}
     private final Map<String,Removed> removed=new HashMap<>();
     // Do not reclassify a still-posted notification under a replacement grant.
-    // Retain only the opaque bus version until a change or Android removal.
-    private final Map<String,String> retiredVersions=new HashMap<>();
+    // A pending receipt owns its marker by identity, even if two posts have the
+    // same timestamp. Never retain the ticket, capture or message for this.
+    private record Retirement(long postTime,String version) {}
+    private final Map<String,Retirement> retiredVersions=new HashMap<>();
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
     private static final class Entry {
         final String id=UUID.randomUUID().toString();
@@ -181,6 +183,7 @@ final class InvitationConflicts {
         private long evidenceRevision;
         private java.util.Set<PlanRef> evidence=java.util.Set.of();
         private String version;
+        private Retirement retirement;
         private long lastPost;
         Ticket(String key,String pkg,long observedAt,boolean comparison,boolean home,boolean ordinary,Ticket displaced){
             capture=displaced==null?new CaptureLink():displaced.capture;
@@ -377,9 +380,9 @@ final class InvitationConflicts {
     }
 
     synchronized void invalidateComparison(){
-        for(Entry entry:active.values())if(entry.version!=null)retiredVersions.put(entry.key,entry.version);
+        for(Entry entry:active.values())if(entry.version!=null)retiredVersions.put(entry.key,new Retirement(entry.lastPost,entry.version));
         for(Ticket owner:List.copyOf(reminders.values()))if(owner.comparison){
-            if(owner.version!=null)retiredVersions.put(owner.key,owner.version);
+            if(owner.version!=null)retiredVersions.put(owner.key,new Retirement(owner.lastPost,owner.version));
             owner.comparison=false;
             if(!owner.ordinary)reminders.remove(owner.key);
             if(owner.waitingForComparison!=null)owner.waitingForComparison.complete(null);
@@ -387,6 +390,9 @@ final class InvitationConflicts {
         // The original capture still checks its own live grant before it can publish.
         for(Ticket pending:List.copyOf(reservations.values()))if(pending.comparison){
             release(pending.key);
+            Retirement previous=retiredVersions.get(pending.key);
+            pending.retirement=new Retirement(pending.observedAt,previous==null?null:previous.version);
+            retiredVersions.put(pending.key,pending.retirement);
             pending.comparison=false;
             if(pending.ordinary)admit(pending,pending.capture.row);
             else pending.cancel();
@@ -425,7 +431,7 @@ final class InvitationConflicts {
 
     // A filtered repost can invalidate pending work but does not end the Android lifetime.
     synchronized void filtered(String key,long postedAt){
-        String retired=retiredVersions.get(key);
+        Retirement retired=retiredVersions.get(key);
         remove(key,postedAt);
         if(retired!=null)retiredVersions.put(key,retired);
     }
@@ -434,6 +440,8 @@ final class InvitationConflicts {
         Ticket waiting=reservations.get(key);
         Entry e=active.get(key);
         Ticket owner=reminders.get(key);
+        Retirement retired=retiredVersions.get(key);
+        if(retired!=null && postedAt<retired.postTime)return;
         if(waiting==null && owner==null && e==null){retiredVersions.remove(key);return;}
         if((waiting!=null && postedAt<waiting.observedAt) || (owner!=null && postedAt<owner.lastPost)
                 || (e!=null && postedAt<e.lastPost))return;
@@ -480,6 +488,8 @@ final class InvitationConflicts {
         Ticket waiting=reservations.get(key);
         Ticket owner=reminders.get(key);
         Entry e=active.get(key);
+        Retirement retired=retiredVersions.get(key);
+        if(retired!=null && at<retired.postTime)return null;
         if((waiting!=null && at<waiting.observedAt) || (e!=null && at<e.lastPost)
                 || (owner!=null && at<owner.lastPost))return null;
         if(waiting!=null)release(key);
@@ -532,6 +542,8 @@ final class InvitationConflicts {
     }
 
     synchronized void rejected(Ticket ticket){
+        if(ticket.retirement!=null && retiredVersions.get(ticket.key)==ticket.retirement
+                && ticket.retirement.version==null)retiredVersions.remove(ticket.key);
         if(reservations.get(ticket.key)!=ticket)return;
         release(ticket.key);
         active.remove(ticket.key);
@@ -577,8 +589,8 @@ final class InvitationConflicts {
               boolean compare=permitted && ScheduleMemory.hasActive(store);
               synchronized(this) {
                 if(reservations.get(ticket.key)!=ticket){
-                    if(!ticket.comparison && reminders.get(ticket.key)==ticket)
-                        retiredVersions.put(ticket.key,version);
+                    if(ticket.retirement!=null && retiredVersions.get(ticket.key)==ticket.retirement)
+                        retiredVersions.put(ticket.key,new Retirement(ticket.observedAt,version));
                     return;
                 }
                 // A revoked or partially forgotten message must never be handed to
@@ -588,7 +600,9 @@ final class InvitationConflicts {
                     store.decisions.signal();
                     return;
                 }
-                if(version.equals(retiredVersions.get(ticket.key))){
+                Retirement retired=retiredVersions.get(ticket.key);
+                if(retired!=null && version.equals(retired.version)){
+                    retiredVersions.put(ticket.key,new Retirement(ticket.observedAt,version));
                     release(ticket.key);
                     ticket.cancel();
                     return;
@@ -913,6 +927,9 @@ final class InvitationConflicts {
         var matches=new ArrayList<Conflict>();
         JSONArray decisions=new JSONArray();
         for(Invitation event:events.values()){
+            // Unmatched invitations also change state without another post or plan edit.
+            if(event.origin==Origin.NOTIFICATION && event.timed() && event.expiresAt()>now)
+                next=Math.min(next,event.expiresAt());
             List<Conflict> hits=evaluate(event,ScheduleMemory.forEvent(store,event,now),now);
             matches.addAll(hits);
             String state=state(event,hits,now);
