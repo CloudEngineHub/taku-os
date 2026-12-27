@@ -76,6 +76,7 @@
   <provider android:name=".StickerMediaProvider" android:authorities="org.agentos.assistant.stickers" android:exported="true" android:grantUriPermissions="false"/>
   <provider android:name=".ClawExportProvider" android:authorities="org.agentos.assistant.claw;org.agentos.assistant.claw.owner" android:exported="true" android:grantUriPermissions="false"/>
   <provider android:name=".TryOnGatewayProvider" android:authorities="org.agentos.assistant.camera-tryon" android:permission="org.agentos.assistant.permission.CALL_TRY_ON" android:exported="true" android:grantUriPermissions="false"/>
+  <provider android:name=".TryOnDevkitProvider" android:authorities="org.agentos.assistant.tryon-devkit" android:permission="org.agentos.assistant.permission.CALL_TRY_ON" android:exported="true" android:grantUriPermissions="false"/>
   <provider android:name=".AgentOpenAccessProvider" android:authorities="org.agentos.assistant.open-access" android:exported="true"/>
   <provider android:name=".AppPermissionProvider" android:authorities="org.agentos.assistant.permissions" android:exported="true"/>
   <!-- Private to the root task broker. MailProvider also verifies the caller UID. -->

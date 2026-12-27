@@ -41,6 +41,8 @@ public final class CallTryOnService extends Context {
     String state="starting",detail="",code="none";int stops,foregroundStops,videoStarts;
     static Snapshot last = new Snapshot("stopped","","none",false,60,0,0,"closed");
     boolean cleanupNeedsRetry,foregroundStarted,liveIsland,applying,closingPreview,relayCleanup;
+    long sessionLimitMs=60_000L;
+    void completeDevkitLeaseIfNeeded(){}
     void stopOutput(){}
     void applyToCall(){applying=true;}
     ScreenOutfitPreparation preparingIsland;

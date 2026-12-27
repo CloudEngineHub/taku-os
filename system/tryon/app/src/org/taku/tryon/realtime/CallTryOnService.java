@@ -2,6 +2,7 @@
 package org.taku.tryon.realtime;
 
 import android.app.*;
+import android.app.Service;
 import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
@@ -38,6 +39,11 @@ public final class CallTryOnService extends Service {
     }
     private volatile CallTryOnBridge.Frame identity;
     private FalRealtimeTokenClient token;
+    private final Binder devkitToken = new Binder();
+    private volatile TryOnDevkitClient.Lease devkitLease;
+    private volatile long devkitConnectedElapsedMs;
+    private volatile long sessionLimitMs = 60_000L;
+    private final AtomicBoolean devkitCompleted = new AtomicBoolean();
     private ShoppingPreviewWindow window;
     private RealtimeImage reference;
     private TryOnController.Request request;
@@ -251,8 +257,12 @@ public final class CallTryOnService extends Service {
         try {
             cropped = read.readBytes(this, request.reference, TikTokReferenceMatting.MAX_INPUT);
             read.close();
-            matte = TikTokReferenceMatting.prepareLiveGarment(cropped, TikTokOutfitPrompt.garmentDescription(request.prompt),
-                    FalKeyStore.forMatting(this).get(), deadline);
+            String garment = TikTokOutfitPrompt.garmentDescription(request.prompt);
+            boolean useDevkit = request.configuration.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU
+                    || (!FalKeyStore.forMatting(this).hasKey() && TryOnDevkitClient.isSignedIn(this));
+            matte = useDevkit
+                    ? TikTokReferenceMatting.prepareLiveGarmentViaDevkit(this, cropped, garment, deadline)
+                    : TikTokReferenceMatting.prepareLiveGarment(cropped, garment, FalKeyStore.forMatting(this).get(), deadline);
             return RealtimeImage.fromMattedPortrait(matte);
         } finally {
             if (cropped != null) Arrays.fill(cropped, (byte) 0);
@@ -431,8 +441,12 @@ public final class CallTryOnService extends Service {
                 String prompt = request.matteLiveReference() ? TikTokOutfitPrompt.LIVE_XMAX
                         : prompt(request.preparedTikTokOutfit() ? TryOnController.OUTFIT : request.mode, request.prompt);
                 CallTryOnRtc.Listener listener=new CallTryOnRtc.Listener(){
-                    public void onState(String value){main.post(()->{if(!terminating.get()&&!resultShown&&run==revision){state=value;detail="Preparing try-on video…";publish();}});}
+                    public void onState(String value){
+                        if ("live".equals(value) && devkitConnectedElapsedMs == 0) devkitConnectedElapsedMs = SystemClock.elapsedRealtime();
+                        main.post(()->{if(!terminating.get()&&!resultShown&&run==revision){state=value;detail="Preparing try-on video…";publish();}});
+                    }
                     public void onRemoteFrame(byte[] jpeg,int width,int height){
+                        if (devkitConnectedElapsedMs == 0) devkitConnectedElapsedMs = SystemClock.elapsedRealtime();
                         TryOnFrameBridge b=bridge;CallTryOnBridge.Frame frame=identity;
                         if(terminating.get()||b==null||frame==null||b!=bridge)return;
                         try {if(b.submit(jpeg,width,height,++sequence,frame)){main.post(()->{if(!terminating.get() && b == bridge){
@@ -464,7 +478,31 @@ public final class CallTryOnService extends Service {
                 };
                 String credential;
                 RealtimeCallTransport prepared;
-                if(request.configuration.provider==RealtimeCallConfiguration.Provider.LUCY) {
+                RealtimeCallConfiguration.Source activeSource = request.configuration.effectiveSource(this);
+                if (activeSource == RealtimeCallConfiguration.Source.TAKU
+                        && request.configuration.provider == RealtimeCallConfiguration.Provider.LUCY) {
+                    String capability = character ? "fal-lucy-2-6" : "fal-lucy2-vton";
+                    journal.stage(1, "token_pending", 0);
+                    TryOnDevkitClient.Lease lease = TryOnDevkitClient.startSession(this, capability, null, devkitToken);
+                    devkitLease = lease;
+                    sessionLimitMs = Math.max(1_000L, Math.min(60_000L, lease.maxDurationSeconds * 1000L));
+                    journal.stage(1, "token_ready", 200);
+                    credential = lease.ephemeralToken;
+                    prepared = new CallTryOnRtc(this, listener, profile);
+                } else if (activeSource == RealtimeCallConfiguration.Source.TAKU
+                        && request.configuration.provider == RealtimeCallConfiguration.Provider.XMAX) {
+                    journal.stage(1, "token_pending", 0);
+                    TryOnDevkitClient.Lease lease = TryOnDevkitClient.startSession(
+                            this, "xmax-realtime", request.configuration.environment, devkitToken);
+                    devkitLease = lease;
+                    sessionLimitMs = Math.max(1_000L, Math.min(60_000L, lease.maxDurationSeconds * 1000L));
+                    journal.stage(1, "token_ready", 200);
+                    credential = lease.ephemeralToken;
+                    XmaxCallTransport xmax = new XmaxCallTransport(
+                            this, request.configuration.environment, listener, true, sessionLimitMs);
+                    xmax.recordReference(prompt.length(), reference.preview.getWidth(), reference.preview.getHeight());
+                    prepared = xmax;
+                } else if (request.configuration.provider == RealtimeCallConfiguration.Provider.LUCY) {
                     FalRealtimeTokenClient mint=new FalRealtimeTokenClient(this,profile);
                     if(!owner.cancellation(mint::cancel))return;
                     token=mint;journal.stage(1,"token_pending",0);credential=mint.mint();
@@ -481,6 +519,8 @@ public final class CallTryOnService extends Service {
                 }
                 journal.stage(1,"rtc_connecting",0);
                 owner.start(prepared,()->{transport=prepared;prepared.start(credential,prompt,ref);});
+            } catch (TryOnDevkitClient.Failure failure) {
+                main.post(() -> finish("failed", CallTryOnFailures.cloud(failure.code), CallTryOnFailures.safeCode(failure.code)));
             } catch(FalRealtimeTokenClient.Failure failure){main.post(()->{finish("failed",CallTryOnFailures.token(failure.code,failure.httpStatus),failure.code);});}
             catch(Exception failure){main.post(()->{finish("failed","Could not prepare cloud video. Check model settings and connection diagnostics.","rtc_start_failed");});}
             finally {owner.done(preparation);main.post(this::releaseIfClosed);}
@@ -507,7 +547,7 @@ public final class CallTryOnService extends Service {
     private final Runnable tick=new Runnable(){public void run(){
         if(terminating.get())return;
         long now=SystemClock.elapsedRealtime();
-        if(now-began>=60000){finish("stopped","The 60-second preview ended.","session_limit");return;}
+        if(now-began>=sessionLimitMs){finish("stopped","The preview ended.","session_limit");return;}
         if(now-lastSource>(waitingForCall ? 30000 : 8000)){finish("failed","Camera stopped providing frames.","camera_stalled");return;}
         publish();main.postDelayed(this,1000);
     }};
@@ -524,6 +564,7 @@ public final class CallTryOnService extends Service {
         main.removeCallbacks(tick);frames.shutdownNow();
         owner.close();
         stopOutput();
+        completeDevkitLeaseIfNeeded();
         transport=null;
         if(journal!=null)journal.finish("stopped",next,failure,inputs,outputs,0);
         if (window != null) window.close(() -> {
@@ -539,6 +580,22 @@ public final class CallTryOnService extends Service {
         main.removeCallbacks(verifyIsland);
         stopForeground(STOP_FOREGROUND_REMOVE);
     }
+    private void completeDevkitLeaseIfNeeded() {
+        TryOnDevkitClient.Lease lease = devkitLease;
+        if (lease == null || !devkitCompleted.compareAndSet(false, true)) return;
+        devkitLease = null;
+        boolean connected = devkitConnectedElapsedMs > 0 || resultShown || outputs > 0;
+        String finalStatus = connected ? "completed" : "connect_failed";
+        int durationSec = connected && began > 0
+                ? (int) Math.max(1L, Math.min(sessionLimitMs / 1000L, (SystemClock.elapsedRealtime() - began + 999L) / 1000L))
+                : 0;
+        Context appContext = getApplicationContext();
+        Thread settler = new Thread(() -> TryOnDevkitClient.completeSession(appContext, lease.leaseId, finalStatus, durationSec),
+                "tryon-devkit-complete");
+        settler.setDaemon(true);
+        settler.start();
+    }
+
     private void showFeedback() {
         if (request != null && ScreenOutfitReference.isScreen(request.reference)) {
             if (applying) {
@@ -635,7 +692,7 @@ public final class CallTryOnService extends Service {
         return PendingIntent.getBroadcast(this,402,new Intent(this,TryOnActionReceiver.class).setAction("stop"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
     private void publish() {
-        boolean active=!terminating.get();long remaining=began==0?60:Math.max(0,(60000-(SystemClock.elapsedRealtime()-began)+999)/1000);
+        boolean active=!terminating.get();long remaining=began==0?(sessionLimitMs/1000L):Math.max(0,(sessionLimitMs-(SystemClock.elapsedRealtime()-began)+999)/1000);
         String statusDetail=cleanupNeedsRetry&&!active
                 ? detail+"\nCloud cleanup is pending. Retrying automatically. Tap Stop to retry now."
                 : detail;

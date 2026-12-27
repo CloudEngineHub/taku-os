@@ -89,6 +89,45 @@ final class MeetingLookGarmentImageClient {
 
     int diagnosticHttpStatus() { return lastHttpStatus; }
 
+    /** Generates one garment photograph via the signed-in Taku account (worker.taku.ai nano_banana). */
+    Result generateViaDevkit(Context context, String title, String garmentPrompt) throws Failure {
+        synchronized (lock) {
+            if (used) throw failure("garment_already_used");
+            used = true; deadline = clock.now() + LIMIT_MS;
+        }
+        RealtimeImage image = null;
+        try {
+            if (Looper.myLooper() != null && Looper.myLooper() == Looper.getMainLooper())
+                throw failure("garment_wrong_thread");
+            check();
+            String prompt;
+            try { prompt = imagePrompt(title, garmentPrompt); }
+            catch (IllegalArgumentException invalid) { throw failure("garment_invalid_request"); }
+            synchronized (lock) { submissionAttempted = true; }
+            byte[] bytes;
+            try { bytes = TryOnDevkitClient.generateGarment(context.getApplicationContext(), prompt); }
+            catch (TryOnDevkitClient.Failure f) { throw new Failure(f.code, 0, true); }
+            check();
+            if (!jpegOrPng(bytes)) throw failure("garment_image_invalid");
+            try { image = decodeAny(bytes); }
+            catch (Exception | OutOfMemoryError invalid) { throw failure("garment_image_invalid"); }
+            check();
+            if (image == null || image.preview == null || image.preview.isRecycled()
+                    || image.dataUri == null || !image.dataUri.startsWith("data:image/jpeg;base64,"))
+                throw failure("garment_image_invalid");
+            byte[] normalized = Base64.decode(image.dataUri.substring("data:image/jpeg;base64,".length()), Base64.NO_WRAP);
+            if (!jpeg(normalized) || normalized.length > 350 * 1024) throw failure("garment_image_invalid");
+            Result accepted = new Result(image, normalized);
+            synchronized (lock) {
+                check(); image = null; return accepted;
+            }
+        } catch (Failure expected) { throw expected; }
+        catch (Exception ignored) { check(); throw failure("garment_network_failed"); }
+        finally {
+            if (image != null) image.close();
+        }
+    }
+
     Result generate(String title, String garmentPrompt) throws Failure {
         synchronized (lock) {
             if (used) throw failure("garment_already_used");
@@ -262,6 +301,26 @@ final class MeetingLookGarmentImageClient {
                 throw new IllegalArgumentException();
             return uri.toASCIIString();
         } catch (Exception invalid) { throw new Failure("garment_invalid_response", 0, true); }
+    }
+
+    private static RealtimeImage decodeAny(byte[] bytes) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        if ((!"image/jpeg".equals(bounds.outMimeType) && !"image/png".equals(bounds.outMimeType))
+                || bounds.outWidth < 64 || bounds.outHeight < 64
+                || bounds.outWidth > 4096 || bounds.outHeight > 4096
+                || (long) bounds.outWidth * bounds.outHeight > 16_000_000L)
+            throw new IllegalArgumentException();
+        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        if (bitmap == null) throw new IllegalArgumentException();
+        try { return RealtimeImage.fromBitmap(bitmap); }
+        finally { if (!bitmap.isRecycled()) bitmap.recycle(); }
+    }
+
+    private static boolean jpegOrPng(byte[] bytes) {
+        if (jpeg(bytes)) return true;
+        return bytes != null && bytes.length >= 8 && bytes[0] == (byte) 0x89
+                && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
     }
 
     private static RealtimeImage decode(byte[] bytes) throws Exception {

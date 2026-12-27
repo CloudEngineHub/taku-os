@@ -161,15 +161,20 @@ public final class TryOnController {
     }
     public static synchronized Bundle configure(Context context, Bundle args) {
         try {
-            if (!validArguments(args,"mode","provider","region")) return result(false,"invalid_arguments");
+            if (!validArguments(args,"mode","provider","region","source")) return result(false,"invalid_arguments");
             if (CallTryOnService.busy()) return result(false,"busy");
             String mode = args.getString("mode",OUTFIT); validateMode(mode);
             RealtimeCallConfiguration before = configuration(context,mode);
             String provider = args.getString("provider",before.providerId());
             if (!"lucy".equals(provider) && !"xmax".equals(provider) && !"vidu".equals(provider)) return result(false,"invalid_provider");
+            RealtimeCallConfiguration.Provider nextProvider =
+                    RealtimeCallConfiguration.Provider.valueOf(provider.toUpperCase(java.util.Locale.ROOT));
+            String rawSource = args.getString("source", before.sourceId());
+            if (!"taku".equals(rawSource) && !"byok".equals(rawSource)) return result(false,"invalid_configuration");
+            RealtimeCallConfiguration.Source nextSource = "byok".equals(rawSource)
+                    ? RealtimeCallConfiguration.Source.BYOK : RealtimeCallConfiguration.Source.TAKU;
             RealtimeCallConfiguration next = new RealtimeCallConfiguration(
-                    RealtimeCallConfiguration.Provider.valueOf(provider.toUpperCase(java.util.Locale.ROOT)),
-                    args.getString("region",before.environment));
+                    nextProvider, args.getString("region",before.environment), nextSource);
             if (CHARACTER.equals(mode)) next.saveCosplay(context);
             else if (MEETING.equals(mode)) next.saveMeeting(context);
             else next.saveShopping(context);
@@ -269,7 +274,8 @@ public final class TryOnController {
         if (request.preparedTikTokOutfit() && (request.preparedTikTokRevision != draft(context,null).getLong("revision")
                 || !"xmax".equals(request.configuration.providerId()))) return result(false,"invalid_request");
         if (!request.configuration.hasKey(context)) return result(false,"missing_key");
-        if (request.matteLiveReference() && !FalKeyStore.forMatting(context).hasKey())
+        if (request.matteLiveReference() && !TryOnDevkitClient.isSignedIn(context)
+                && !FalKeyStore.forMatting(context).hasKey())
             return result(false,"matting_key_required");
         long generation=CallTryOnService.reserve();if(generation==0)return result(false,"busy");
         try {
@@ -335,12 +341,15 @@ public final class TryOnController {
             json.put("schema","taku.tryon.v1"); json.put("foreground",visible);
             json.put("cameraPermission",context.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED);
             json.put("overlayPermission",overlayAllowed(context));
+            json.put("takuSignedIn", TryOnDevkitClient.isSignedIn(context));
             json.put("lucyKeyConfigured",new FalKeyStore(context).hasKey()); json.put("xmaxKeyConfigured",new XmaxKeyStore(context).hasKey());
             json.put("viduKeyConfigured",new org.taku.tryon.data.ViduKeyStore(context).hasKey());
             json.put("mattingKeyConfigured",FalKeyStore.forMatting(context).hasKey());
             for(String mode:new String[]{OUTFIT,CHARACTER,MEETING}) {
                 RealtimeCallConfiguration c=configuration(context,mode);
-                json.put(mode,new JSONObject().put("provider",c.providerId()).put("region",c.environment));
+                json.put(mode,new JSONObject().put("provider",c.providerId()).put("region",c.environment)
+                        .put("source",c.sourceId())
+                        .put("effectiveSource",c.effectiveSource(context).name().toLowerCase(java.util.Locale.ROOT)));
             }
             CallTryOnService.Snapshot s=CallTryOnService.snapshot();
             json.put("state",s.state).put("detail",s.detail).put("code",s.code).put("active",s.active)

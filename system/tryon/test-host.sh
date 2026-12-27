@@ -40,8 +40,11 @@ if [[ ${1:-} == --extended ]]; then
   else
     echo "Vidu transport test skipped. Build the APK to cache Java-WebSocket first."
   fi
+  "$JDK/bin/javac" --release 17 -encoding UTF-8 -cp "$JSON_JAR" -d "$OUT" \
+    "$APP/realtime/XmaxSessionClient.java" "$MODULE_ROOT/tests/host/realtime/XmaxTemporaryKeyTest.java"
+  "$JDK/bin/java" -cp "$OUT:$JSON_JAR" org.taku.tryon.realtime.XmaxTemporaryKeyTest
   "$JDK/bin/javac" --release 17 -encoding UTF-8 -cp "$OUT" -d "$OUT" \
-    "$APP"/realtime/{ShoppingIslandGeometry,ShoppingIslandGesture,ShoppingPreviewLayout,TryOnStep,TryOnFeedback}.java \
+    "$APP"/realtime/{ShoppingIslandGeometry,ShoppingIslandGesture,ShoppingPreviewLayout,TryOnStep,TryOnFeedback,CallTryOnFailures}.java \
     "$MODULE_ROOT"/tests/host/realtime/{ShoppingPreviewLayout,TryOnStep,TryOnFeedback}Test.java
   "$JDK/bin/java" -cp "$OUT" org.taku.tryon.realtime.TryOnStepTest
   "$JDK/bin/java" -cp "$OUT" org.taku.tryon.realtime.TryOnFeedbackTest
@@ -57,6 +60,7 @@ python3 "$MODULE_ROOT/tests/presentation/test-system-host.py"
 python3 "$MODULE_ROOT/tests/presentation/test-host-failure.py"
 python3 "$MODULE_ROOT/tests/presentation/test-meeting-handoff.py"
 python3 "$MODULE_ROOT/tests/presentation/test-outfit-review.py"
+python3 "$MODULE_ROOT/tests/presentation/test-devkit-config.py"
 
 # Keep checksum/cache rejection coverage for the modified build dependency downloader.
 python3 "$MODULE_ROOT/tests/test-native-deps.py"

@@ -6,19 +6,22 @@ import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import java.util.function.Consumer;
 import org.taku.tryon.contract.OutfitContract;
+import org.taku.tryon.data.FalKeyStore;
 
 /** A generated proposal belongs only to the visible meeting editor. Never writes to a gallery or draft. */
 final class MeetingSuggestion implements AutoCloseable {
     private final Activity page;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable refresh, failed;
+    private final Runnable refresh;
+    private final Consumer<String> failed;
     private MeetingLookGarmentImageClient job;
     private MeetingLookGarmentImageClient.Result result;
     private long deadline;
     private int variation;
 
-    MeetingSuggestion(Activity page, Runnable refresh, Runnable failed) {
+    MeetingSuggestion(Activity page, Runnable refresh, Consumer<String> failed) {
         this.page = page;
         this.refresh = refresh;
         this.failed = failed;
@@ -32,6 +35,16 @@ final class MeetingSuggestion implements AutoCloseable {
         return result.jpeg;
     }
 
+    static boolean canGenerate(Activity page) {
+        RealtimeCallConfiguration config = TryOnController.configuration(page, TryOnController.MEETING);
+        boolean signedIn = TryOnDevkitClient.isSignedIn(page);
+        boolean hasFalKey = new FalKeyStore(page).hasKey();
+        if (config.source == RealtimeCallConfiguration.Source.BYOK) {
+            return hasFalKey || signedIn;
+        }
+        return signedIn || hasFalKey;
+    }
+
     // The caller displays the billing disclosure and checks foreground focus before the tap.
     void generate(String brief) {
         if (job != null || result != null || !page.hasWindowFocus()) return;
@@ -41,12 +54,18 @@ final class MeetingSuggestion implements AutoCloseable {
             case 1 -> "Suggest a different, relaxed but professional combination.";
             default -> "Try another color palette and a different silhouette.";
         };
+        RealtimeCallConfiguration config = TryOnController.configuration(page, TryOnController.MEETING);
+        boolean hasFalKey = new FalKeyStore(page).hasKey();
+        boolean preferDevkit = !(config.source == RealtimeCallConfiguration.Source.BYOK && hasFalKey)
+                && TryOnDevkitClient.isSignedIn(page);
         MeetingLookGarmentImageClient request = new MeetingLookGarmentImageClient(page);
         job = request;
         refresh.run();
         new Thread(() -> {
             try {
-                var ready = request.generate("Meeting look", description + " " + preference);
+                var ready = preferDevkit
+                        ? request.generateViaDevkit(page, "Meeting look", description + " " + preference)
+                        : request.generate("Meeting look", description + " " + preference);
                 main.post(() -> {
                     if (job != request || page.isFinishing() || page.isDestroyed()) { ready.close(); return; }
                     job = null;
@@ -57,15 +76,33 @@ final class MeetingSuggestion implements AutoCloseable {
                     }, OutfitContract.CONFIRMATION_TTL_MS);
                     refresh.run();
                 });
-            } catch (Exception | OutOfMemoryError error) {
+            } catch (MeetingLookGarmentImageClient.Failure error) {
+                String msg = failureMessage(error.code, preferDevkit);
                 main.post(() -> {
                     if (job != request) return;
                     job = null;
                     refresh.run();
-                    failed.run();
+                    failed.accept(msg);
+                });
+            } catch (Exception | OutOfMemoryError error) {
+                String msg = failureMessage("garment_network_failed", preferDevkit);
+                main.post(() -> {
+                    if (job != request) return;
+                    job = null;
+                    refresh.run();
+                    failed.accept(msg);
                 });
             }
         }, "tryon-garment").start();
+    }
+
+    private static String failureMessage(String code, boolean devkit) {
+        if (code != null && code.startsWith("taku_")) {
+            return CallTryOnFailures.cloud(code);
+        }
+        return devkit
+                ? "Couldn’t generate a look. Check your Taku account and connection."
+                : "Couldn’t generate a look. Check your fal key and connection.";
     }
 
     void cancelPending() {

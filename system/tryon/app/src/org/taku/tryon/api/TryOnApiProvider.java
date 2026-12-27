@@ -76,7 +76,7 @@ public final class TryOnApiProvider extends ContentProvider {
             }catch(IllegalArgumentException malformed){return TryOnController.result(false,"invalid_arguments");}
         }
         switch(method) {
-            case "configure":if(!TryOnController.validArguments(args,"mode","provider","region"))return TryOnController.result(false,"invalid_arguments");break;
+            case "configure":if(!TryOnController.validArguments(args,"mode","provider","region","source"))return TryOnController.result(false,"invalid_arguments");break;
             case "draft":case "start":if(!TryOnController.validArguments(args,"mode","referenceUri","prompt","referenceExpires"))return TryOnController.result(false,"invalid_arguments");break;
             case "clearCredential":if(!TryOnController.validArguments(args,"provider"))return TryOnController.result(false,"invalid_arguments");break;
             case "move":break; // Required integer coordinates are checked by the same Controller entry.

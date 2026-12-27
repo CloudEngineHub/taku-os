@@ -97,9 +97,9 @@ public final class DirectCosplayActivity extends Activity {
             return;
         }
         if (selected.provider == RealtimeCallConfiguration.Provider.XMAX) {
-            if (!FalKeyStore.forMatting(this).hasKey()) {
+            if (!TryOnDevkitClient.isSignedIn(this) && !FalKeyStore.forMatting(this).hasKey()) {
                 Arrays.fill(screenshot, (byte) 0);
-                fail("Add your fal matting key in AI try-on, then ask again from the current image.");
+                fail("Sign in to your Taku account or add your fal matting key in AI try-on, then ask again from the current image.");
                 return;
             }
             prepareXMax(screenshot, selected, request.sourcePackage());
@@ -158,8 +158,13 @@ public final class DirectCosplayActivity extends Activity {
         try {
             if (canPrepare(job)) {
                 long originalRevision = TryOnController.draft(this, null).getLong("revision");
-                String key = FalKeyStore.forMatting(this).get();
-                if (canPrepare(job)) matte = TikTokReferenceMatting.prepare(screenshot, key, job.expires, job.sourcePackage);
+                boolean useDevkit = job.configuration.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU
+                        || (!FalKeyStore.forMatting(this).hasKey() && TryOnDevkitClient.isSignedIn(this));
+                if (canPrepare(job)) {
+                    matte = useDevkit
+                            ? TikTokReferenceMatting.prepareViaDevkit(this, screenshot, job.expires, job.sourcePackage)
+                            : TikTokReferenceMatting.prepare(screenshot, FalKeyStore.forMatting(this).get(), job.expires, job.sourcePackage);
+                }
                 if (matte == null || matte.length == 0 || matte.length > ReferenceImport.MAX_INPUT_BYTES) {
                     failure = "Could not prepare the outfit reference. Ask again from the current image.";
                 } else imported = importPrepared(job, matte, originalRevision);
@@ -198,7 +203,8 @@ public final class DirectCosplayActivity extends Activity {
             cancelAndFinish();
         } else if (SystemClock.elapsedRealtime() >= job.expires) {
             mattingTimeout.run();
-        } else if (!unlocked() || !previewReady(job.configuration) || !FalKeyStore.forMatting(this).hasKey()) {
+        } else if (!unlocked() || !previewReady(job.configuration)
+                || (!TryOnDevkitClient.isSignedIn(this) && !FalKeyStore.forMatting(this).hasKey())) {
             fail(NOT_READY);
         } else if (imported == null) {
             fail(failure == null ? "Could not prepare the outfit reference. Ask again from the current image." : failure);
