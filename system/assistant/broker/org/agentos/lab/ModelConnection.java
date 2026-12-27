@@ -115,7 +115,7 @@ final class ModelConnection {
                 } else model = "";
                 if(mode.equals("magpie")) model=MagpieSettings.bindModel("assistant",model,true);
                 JSONObject next = new JSONObject().put("mode", mode).put("model", model);
-                write(new JSONObject().put("mode",mode));
+                write(new JSONObject().put("mode",mode).put("decisionRevision",java.util.UUID.randomUUID().toString()));
                 if (CodexAppServer.shared != null) { CodexAppServer.shared.close(); CodexAppServer.shared = null; }
                 AgentAccount.refreshRequested = true;
                 return next;

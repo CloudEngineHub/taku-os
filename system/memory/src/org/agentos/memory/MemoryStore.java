@@ -34,6 +34,7 @@ final class MemoryStore extends SQLiteOpenHelper {
  final ExplicitMemory explicit = new ExplicitMemory(this);
  final ScheduleDecisions decisions=new ScheduleDecisions(this);
  final InvitationSessions sessions=new InvitationSessions(this);
+ final PersonalDecisions personal;
  final InvitationConflicts invitations = new InvitationConflicts(this);
  final ConflictCards conflictCards=new ConflictCards(this);
  synchronized JSONObject invitationStatus() throws Exception {
@@ -53,6 +54,7 @@ final class MemoryStore extends SQLiteOpenHelper {
         return encoder == null ? null : encoder.encode(text);
     });
     prefs = c.getSharedPreferences("memory", 0);
+    personal = new PersonalDecisions(this);
     setWriteAheadLoggingEnabled(true);
  }
  void startSystemSettings(){observeSystemSettings();systemChanged();}
@@ -197,10 +199,17 @@ final class MemoryStore extends SQLiteOpenHelper {
             // the local editor or the separate Broker-confirmed conversation path.
             boolean allow = p.getBoolean("allowUse");
             if (allow && !local) throw new SecurityException("MEMORY_USER_CONFIRMATION_REQUIRED");
-            yield explicit.manual(p.getString("operationId"), p.getString("text"), allow);
+            yield explicit.manual(p.getString("operationId"), p.getString("text"), allow,
+                    p.has("schedule")?ScheduleMemory.Slot.parse(p.getJSONObject("schedule")):null);
         }
         case "manageExplicit" -> explicit.manageTurn(p);
-        case "explicitManage" -> explicit.manage(p, local);
+        case "explicitManage" -> {
+            if(p.has("schedule") && "edit".equals(p.getString("action"))){
+                if(!local)throw new SecurityException("MEMORY_USER_CONFIRMATION_REQUIRED");
+                yield explicit.manage(p,true,ScheduleMemory.Slot.parse(p.getJSONObject("schedule")));
+            }
+            yield explicit.manage(p,local);
+        }
         default -> throw new IllegalArgumentException("Unknown memory action");
     };
  }
@@ -245,7 +254,8 @@ final class MemoryStore extends SQLiteOpenHelper {
   SharedPreferences.Editor e=prefs.edit();boolean feedWas=feedOn(),chatsWere=chatsOn();lastPrune=0;   // Retention may have changed: prune before the next search.
   for(String key:new String[]{"enabled","takuChats","analysisEnabled","queryEnabled","proactive","nudges","feedCards","feedDescribe"})if(input.has(key))e.putBoolean(key,input.getBoolean(key));
   boolean cardChange=input.has("invitationCards") && input.getBoolean("invitationCards")!=conflictCards.enabled();
-  if(cardChange)e.putBoolean("invitationCards",input.getBoolean("invitationCards"))
+  if(cardChange && personal.managed())throw new IllegalStateException("USE_DECISION_POLICY");
+  if(cardChange)e.putLong("personalRevision",personal.revision()+1).putBoolean("invitationCards",input.getBoolean("invitationCards"))
       .putLong("invitationCardGeneration",prefs.getLong("invitationCardGeneration",0)+1);
   if(input.has("model")){String m=input.getString("model");if(m.length()>512)throw new IllegalArgumentException(context.getString(R.string.error_model_id_too_long));e.putString("model",m);if(!input.has("followSystem"))e.putBoolean("followSystem",m.isEmpty());}
   if(input.has("followSystem"))e.putBoolean("followSystem",input.getBoolean("followSystem"));
@@ -253,6 +263,8 @@ final class MemoryStore extends SQLiteOpenHelper {
   if(input.has("retentionDays")){int days=input.getInt("retentionDays");if(days<0||days>30)throw new IllegalArgumentException(context.getString(R.string.error_invalid_retention));e.putInt("retentionDays",days);}
   if(input.has("userName")){String n=input.getString("userName").trim();if(n.isEmpty()||n.length()>20)throw new IllegalArgumentException(context.getString(R.string.error_invalid_user_name));e.putString("userName",n);}
   if(input.has("autoOrganize"))e.putBoolean("autoOrganize",input.getBoolean("autoOrganize"));
+  boolean decisionModelChange=input.has("organizeModel") && !organizeModel().equals(input.getString("organizeModel"));
+  if(decisionModelChange)e.putLong("personalRevision",personal.revision()+1).remove("personalRoute");
   if(input.has("organizeModel")){String m=input.getString("organizeModel");if(m.length()>64||!m.matches("[A-Za-z0-9._-]*"))throw new IllegalArgumentException(context.getString(R.string.error_model_id_too_long));e.putString("organizeModel",m);}
   if(input.has("agentBoard"))e.putBoolean("agentBoard",input.getBoolean("agentBoard"));
   if(input.has("agentProfile"))e.putBoolean("agentProfile",input.getBoolean("agentProfile"));
@@ -264,7 +276,11 @@ final class MemoryStore extends SQLiteOpenHelper {
    if(input.has(key) && !input.getBoolean(key) && prefs.getBoolean(key,!key.equals("queryEnabled"))) withdrewRead=true;
   if(revoke)e.putLong("analysisGeneration",prefs.getLong("analysisGeneration",0)+1);
   e.putLong("generation",prefs.getLong("generation",0)+1);if(!e.commit())throw new IllegalStateException(context.getString(R.string.error_settings_not_saved));
-  if(cardChange)conflictCards.changed();
+  if(decisionModelChange){
+   invitations.invalidateComparison();
+   decisions.signal();
+  }
+  if(cardChange || decisionModelChange)conflictCards.changed();
   if(!Proactive.enabled(this))reminderGrants.clear();
   else reminderGrants.keySet().removeIf(source->!observing(source));
   if(revoke)getWritableDatabase().execSQL("UPDATE analysis_queue SET lease='',lease_until=0");cleanQueue();changed();ObservationService.policyChanged();requestAnalysis();

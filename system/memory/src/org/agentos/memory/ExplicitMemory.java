@@ -156,8 +156,12 @@ final class ExplicitMemory {
     }
 
     JSONObject manual(String operation, String text, boolean allowUse) throws Exception {
+        return manual(operation,text,allowUse,null);
+    }
+
+    JSONObject manual(String operation, String text, boolean allowUse, ScheduleMemory.Slot slot) throws Exception {
         if (operation.isBlank() || operation.length() > 128) throw new IllegalArgumentException("INVALID_OPERATION_ID");
-        return save("manual:" + operation, null, null, checked(text), allowUse, null);
+        return save("manual:" + operation, null, null, checked(text), allowUse, slot);
     }
 
     // The automatic recorder can arrive before or after confirmation. Match one

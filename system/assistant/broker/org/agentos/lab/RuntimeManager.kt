@@ -527,6 +527,67 @@ internal object RuntimeManager {
         if (runtime.closeAfterTurn) runtime.close()
     }
 
+    /** Query the live, selected destination. No catalog request or notification data is sent. */
+    @JvmStatic
+    fun decisionRoute(probe: Boolean): JSONObject {
+        val id = registry.activeRuntimeId()
+        val route = JSONObject().put("runtime", id)
+        val ai = SystemAi.config()
+        try { AiPolicy.allowed(ai, "memory") }
+        catch (_: SecurityException) { return route.put("state", "ai_paused") }
+        val revision = registry.decisionRevision()
+        val version = "$id/$revision"
+        // The projection changes when the provider behind an unchanged Magpie group
+        // is edited. Only its local revision is included in the consent record.
+        fun magpieVersion() = "$version/" + ai.getLong("revision") + "/" + MagpieSettings.FILE.lastModified()
+        if (id == RuntimeRegistry.CODEX_ID) {
+            val settings = ModelConnection.settings()
+            val mode = settings.getString("mode")
+            val account = JSONObject(AgentAccount.snapshot())
+            if (!account.optBoolean("connected") || (mode == "magpie") != (account.optString("kind") == "magpie"))
+                return route.put("state", "model_unavailable")
+            route.put("provider", mode).put("model", settings.optString("model"))
+                .put("routeVersion", listOf(if (mode == "magpie") magpieVersion() else version,
+                    mode, settings.optString("decisionRevision"),
+                    settings.optString("model"), account.optString("kind")).joinToString("/"))
+        } else {
+            val profile = registry.profile(id) ?: return route.put("state", "model_unavailable")
+            if (!registry.isInstalled(profile)) return route.put("state", "model_unavailable")
+            val runtime = if (probe) acquireAcp(id) else acpInstances[id]
+            if (runtime?.isReady != true) return route.put("state", "model_unavailable")
+            if (probe && runtime.isolatedDecisions && !runtime.decisionSessionVerified) {
+                try {
+                    runtime.verifyDecisionIsolation(decisionDirectory(id, runtime.usesHost).absolutePath)
+                } catch (_: InvitationDecision.IsolationUnavailable) {
+                    return route.put("state", "isolation_unavailable")
+                }
+            }
+            if (!runtime.isolatedDecisions || !runtime.decisionSessionVerified)
+                return route.put("state", "isolation_unavailable")
+            val magpie = profile.useMagpie || registry.accountStatus(id).optString("connectionMode") == "magpie"
+            route.put("provider", profile.name).put("routeVersion", if (magpie) magpieVersion() else version)
+        }
+        if (id != registry.activeRuntimeId() || revision != registry.decisionRevision())
+            return route.put("state", "runtime_changed")
+        return route.put("state", "ready")
+    }
+
+    internal fun decisionDirectory(id: String, hosted: Boolean): File {
+        // Only the Host UID can provision its private workspace.
+        if (hosted) return File("/data/user/0/org.taku.acphost/no_backup/$id/work/personal-decisions")
+        val directory = File(TaskBroker.ROOT, "personal-decisions")
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("WORK_DIRECTORY_UNAVAILABLE")
+        return directory
+    }
+
+    /** A personal decision has no chat identity, persisted thread, active turn or MCP binding. */
+    @JvmStatic
+    fun invitation(id: String, input: java.util.concurrent.Callable<String>): JSONObject {
+        if (id != registry.activeRuntimeId() || id == RuntimeRegistry.CODEX_ID) throw InvitationDecision.RuntimeChanged()
+        val runtime = acquireAcp(id)
+        return runtime.invitation(decisionDirectory(id, runtime.usesHost).absolutePath, input)
+    }
+
     @Synchronized
     private fun acquireAcp(runtimeId: String): AcpAgentRuntime {
         val profile = registry.profile(runtimeId) ?: throw IOException("RUNTIME_NOT_FOUND")

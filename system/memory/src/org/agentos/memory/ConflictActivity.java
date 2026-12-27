@@ -1,8 +1,6 @@
 package org.agentos.memory;
 
 import android.app.Activity;
-import android.app.DatePickerDialog;
-import android.app.TimePickerDialog;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -186,15 +184,19 @@ public final class ConflictActivity extends Activity {
     private void show(JSONObject result,boolean draft) throws Exception {
         content.removeAllViews();
         var matches=result.getJSONArray("matches");
-        var invite=ScheduleMemory.Slot.parse(result.getJSONObject("invitation"));
-        long minutes=result.getLong("overlapMinutes");
-        add(content,ui.bold(ConflictPresentation.overlap(this,minutes),26,INK),0);
+        var invite=result.getJSONObject("invitation");
+        boolean point=invite.optBoolean("startOnly");
+        var zone=java.time.ZoneId.of(invite.getString("zone"));
+        String incoming=point?ConflictPresentation.point(this,LocalDateTime.parse(invite.getString("start")).atZone(zone))
+                :ConflictPresentation.range(this,ScheduleMemory.Slot.parse(invite),zone);
+        String heading=point?getString(R.string.conflict_busy_start):ConflictPresentation.overlap(this,result.getLong("overlapMinutes"));
+        add(content,ui.bold(heading,26,INK),0);
         if(draft)draft(result.getString("draft"));
-        else add(content,ui.text(getString(R.string.conflict_why),14,MUTED),8);
+        else add(content,ui.text(getString(point?R.string.conflict_start_why:R.string.conflict_why),14,MUTED),8);
         LinearLayout box=panel();
         add(box,ui.bold(getString(R.string.conflict_source,appName(result.getString("source"))),13,ORANGE),0);
-        add(box,ui.bold(ConflictPresentation.range(this,invite,invite.zone()),18,INK),6);
-        add(box,ui.text(invite.zone().getId(),12,MUTED),8);
+        add(box,ui.bold(incoming,18,INK),6);
+        add(box,ui.text(zone.getId(),12,MUTED),8);
         for(int i=0;i<matches.length();i++){
             var ref=matches.getJSONObject(i);
             var memory=ref.getJSONObject("memory");
@@ -204,7 +206,7 @@ public final class ConflictActivity extends Activity {
             divider.setMinimumHeight(ui.dp(1));
             add(box,divider,14);
             add(box,ui.bold(getString(R.string.conflict_citation,memory.getInt("revision")),13,GREEN),14);
-            add(box,ui.bold(ConflictPresentation.range(this,plan,invite.zone()),18,INK),6);
+            add(box,ui.bold(ConflictPresentation.range(this,plan,zone),18,INK),6);
             add(box,ui.text(memory.getString("body"),16,INK),6);
             var target=new Handle(ref.getString("decisionId"),ref.getLong("decisionRevision"));
             add(box,ui.action(getString(R.string.conflict_edit),false,()->{
@@ -257,29 +259,9 @@ public final class ConflictActivity extends Activity {
         }),12);
     }
 
-    private void time(LinearLayout box,int label,LocalDateTime[] times,int index){
-        TextView button=ui.action(timeLabel(label,times[index]),false,null);
-        button.setOnClickListener(v->{
-            LocalDateTime t=times[index];
-            new DatePickerDialog(this,(picker,y,m,d)->
-                new TimePickerDialog(this,(clock,h,min)->{
-                    times[index]=LocalDateTime.of(y,m+1,d,h,min);
-                    button.setText(timeLabel(label,times[index]));
-                },t.getHour(),t.getMinute(),true).show(),
-                t.getYear(),t.getMonthValue()-1,t.getDayOfMonth()).show();
-        });
-        add(box,button,10);
-    }
-
-    private String timeLabel(int label,LocalDateTime value){
-        return getString(label)+"   "+value.toString().replace('T',' ');
-    }
-
     private void edit(JSONObject memory){
         try{
             var slot=memory.getJSONObject("schedule");
-            LocalDateTime[] times={LocalDateTime.parse(slot.getString("start")),LocalDateTime.parse(slot.getString("end"))};
-            String zone=slot.getString("zone");
             content.removeAllViews();
             add(content,ui.bold(getString(R.string.conflict_edit),24,INK),0);
             add(content,ui.text(getString(R.string.conflict_edit_help),14,MUTED),8);
@@ -287,12 +269,10 @@ public final class ConflictActivity extends Activity {
             add(box,ui.bold(getString(R.string.conflict_citation,memory.getInt("revision")),14,GREEN),0);
             EditText field=editor(box,memory.getString("body"),R.string.conflict_edit);
             field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ExplicitMemory.MAX_TEXT)});
-            add(box,ui.text(zone,13,MUTED),14);
-            time(box,R.string.conflict_start,times,0);
-            time(box,R.string.conflict_end,times,1);
+            PlanTimes times=new PlanTimes(ui,box,slot);
             add(content,ui.action(getString(R.string.save),true,()->{
                 try{
-                    var schedule=new JSONObject().put("start",times[0].toString()).put("end",times[1].toString()).put("zone",zone);
+                    var schedule=times.json();
                     try{ScheduleMemory.Slot.parse(schedule);}
                     catch(IllegalArgumentException invalid){Toast.makeText(this,R.string.conflict_time_error,Toast.LENGTH_SHORT).show();return;}
                     JSONObject edit=new JSONObject().put("text",field.getText().toString()).put("schedule",schedule);

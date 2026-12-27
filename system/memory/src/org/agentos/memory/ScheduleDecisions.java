@@ -150,7 +150,11 @@ final class ScheduleDecisions {
         if(!watching || !queued.compareAndSet(false,true))return;
         store.systemSettingsWorker.execute(()->{
             queued.set(false);
-            try { store.invitationStatus(); shadowChanged(); }
+            try {
+                store.invitationStatus();
+                shadowChanged();
+                if(store.personal.managed())store.context.getContentResolver().notifyChange(PersonalDecisions.URI,null);
+            }
             catch(Exception failure){store.failed("Schedule decision refresh",failure);}
         });
     }

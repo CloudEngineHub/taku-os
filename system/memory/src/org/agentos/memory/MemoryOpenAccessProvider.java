@@ -49,6 +49,8 @@ public final class MemoryOpenAccessProvider extends ContentProvider {
   int callerUid=Binder.getCallingUid();
   if(method==null||method.isEmpty())return denied("INVALID_ARGUMENT","Missing memory method");
   boolean trusted=isTrustedCaller(callerUid);
+  boolean personal=method.startsWith("decisions/");
+  if(personal&&!trusted)return denied("PERMISSION_DENIED","Trusted decision controls only");
   boolean library="librarySearch".equals(method)||"libraryWrite".equals(method);
   if(library&&!trusted)return denied("PERMISSION_DENIED","Trusted personal library callers only");
   boolean invitation="invitationHome".equals(method)||"invitationAction".equals(method)||"invitationStatus".equals(method)||"invitationSource".equals(method)||"invitationCheck".equals(method)||"invitationChanges".equals(method);
@@ -67,6 +69,12 @@ public final class MemoryOpenAccessProvider extends ContentProvider {
   long identity=Binder.clearCallingIdentity();
   try{
    JSONObject p=arg==null||arg.isEmpty()?new JSONObject():new JSONObject(arg);
+   if(personal){
+    JSONObject result=MemoryStore.get(getContext()).personal.call(method,p);
+    Bundle out=new Bundle();
+    out.putString("result",new JSONObject().put("ok",true).put("result",result).toString());
+    return out;
+   }
    if(library){
     PersonalLibrary catalog=new PersonalLibrary(MemoryStore.get(getContext()));
     JSONObject result="librarySearch".equals(method)?catalog.search(p):catalog.write(p);

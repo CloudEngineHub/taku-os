@@ -1,6 +1,6 @@
 # Schedule decisions
 
-A decision describes an overlap between a confirmed, currently shared plan and a final invitation to the device owner. Memory computes the overlap in absolute time. A meeting ending when the next begins has zero overlap. A separate opt-in lets Memory present notification conflicts on Home. Decisions never send messages or write to a calendar.
+A decision compares a confirmed, currently shared plan with a final invitation to the device owner. Personal presets can also report a known busy start when the invitation gives no end time. Memory computes the overlap in absolute time. A meeting ending when the next begins has zero overlap. A separate opt-in lets Memory present notification conflicts on Home. Decisions never send messages or write to a calendar.
 
 ## Inputs
 
@@ -20,7 +20,7 @@ After removal, Memory keeps only the notification key and last Android posting t
 
 Live Mode and Skydive have a session API for trusted adapters. This API does not start either product or authorize microphone, screen or transcript collection. A session owner must already have permission to use its final observation for comparison. It must close the session on consent loss, session end or handoff. Only send a final semantic result. Keep media, partial transcripts, screen text, caller names and instructions out of the request.
 
-All three paths use the same typed invitation, clock, calendar rules and decision revisions. Time fields ending in `At` are Unix milliseconds. Selection times are local ISO minutes in the supplied IANA zone. An adapter resolves relative phrases against the observation time. A partial time, an unclear addressee or an ambiguous zone cannot establish an invitation.
+All three paths use the same clock, calendar rules and decision revisions for complete intervals. The start-only case below is limited to the personal notification presets. Time fields ending in `At` are Unix milliseconds. Selection times are local ISO minutes in the supplied IANA zone. An adapter resolves relative phrases against the observation time. A partial time, an unclear addressee or an ambiguous zone cannot establish an invitation.
 
 ## Session owner contract
 
@@ -87,3 +87,41 @@ Invalidation, resume, clock changes and expiry hide stale content before Home re
 The two read-only destinations require the same signature permission as the Feed receiver. They open independently of an existing Memory settings task so Back returns to Home. Ask Taku carries just the localized summary, including the invitation zone. Refreshing an unchanged card during handoff is safe. Withdrawal, removal, expiry or a changed summary or citation stops further handoff attempts. A draft already saved by the user has its own lifetime.
 
 See the [trusted operations](../system/assistant/assets/skills/taku-open-access/references/assistant.md#confirmed-plans-and-invitation-checks) for inspection and control and the [device checks](reviews/memory-schedule-conflicts/README.md) for reproduction. Deploy matching Home and Memory versions. Do not run a second publisher for these decisions.
+
+## Personal invitation policy
+
+Open **Memory → Settings → Personal reminders** or use the trusted [personal reminder controls](../system/assistant/assets/skills/taku-open-access/references/assistant.md#personal-reminders). The page asks for a source, presentation preference, runtime, model consent and daily allowance. Existing installations keep their previous comparison settings until an explicit policy change. A fixed example uses only synthetic intervals. The subscription count is read-only and includes possible wildcard matches. It does not make, change or cancel an event binding.
+
+When there is no active shared plan, **Add a plan** opens the same editor as Saved memories. Check the suggested times in the device time zone. The sharing checkbox starts clear. A private plan is stored locally and stays out of comparisons. Editing an existing plan shows its original zone and saves the times and text together.
+
+For personal presets, Memory first admits the Android post version and retires any older comparison. With an active plan it checks the body locally for a clock expression and either an invitation cue or a second time. A message that fails this check has state `not_candidate`, consumes no personal allowance and cannot start an invitation model session. This heuristic can miss informal invitations or admit unrelated timed messages. It does not affect independently authorized ordinary reminders or subscriptions.
+
+A directed invitation with a clear day and start but no end uses `invite_start` with an empty `end`. Only a plan containing that instant, including its start and excluding its end, establishes a conflict. The evidence expires at the proposed start or earlier on withdrawal. The detail, card and draft report a busy start without estimating duration. A start outside a known plan leaves the result ambiguous because a later overlap is unknown. An unclear day, zone or recipient cannot establish a conflict. Existing session adapters and the legacy source continue to require complete intervals.
+
+The live Broker queue holds up to 32 pending reservation IDs separately from overnight work. One classification consumes a notification version and no chat history. Codex uses an ephemeral read-only thread with an empty dynamic tool list. The native queue holds a reservation until the Codex writer owns the send lock. ACP similarly claims input inside the transport write lock. Both paths recheck the approved connection before release and before accepting the result. Switching organizer model invalidates pending requests. Adjusting only the daily limit preserves existing decisions and ordinary deliveries.
+
+Hosted ACP sessions use a dedicated directory created under the Host app’s private work directory. ACP requires the adapter to advertise `_meta.takuIsolatedDecisions=true` at initialization and confirm `permissionMode=readOnly`, `ephemeral=true` and `tools=false` in the new session’s `_meta`. The route probe first opens an empty session on a connection that advertised support. Each invitation needs a fresh session with the same confirmations. Missing acknowledgment and reused session IDs block the claim with `isolation_unavailable`. The probe submits no prompt, and a status read never starts a probe. The pinned Claude and DSH packages currently lack this capability. This extension depends on the selected adapter honoring its contract. The Broker supplies no MCP server, declines permission requests and consumes reply chunks outside the conversation stream. ACP service-side retention depends on the chosen provider. Switching runtime does not forward the notification to another provider. With an explicitly selected organizer model, use the Codex route.
+
+The model resolves a directed invitation and its time interval. Memory intersects that interval with current shared plans locally, rechecking expiry, retention and revisions on reads. A plan ending when the invitation starts is outside the evidence set. Claims and plan descriptions stay separate. No additional model turn judges an overlap that the local interval rule can decide. The existing notification owner arbitrates ordinary suggestions. The review preset leaves the evidence in Memory. Home is a passive projection of eligible conflicts with no additional push channel. Neither preset creates a chat task. A deliberate user action can open a detail or draft.
+
+One daily unit is reserved immediately before release of the notification body, including a call that then fails. The initial trial limit is 12, adjustable from 1 through 100. The ledger keeps the last 31 charged local calendar dates. Usage is attributed to the date captured when the claim was made. Daily totals survive process restarts and changes of source or preset. Partial token totals only cover usage reported to the active reservation. Subscription costs, billing balance and service-side transcript retention are outside this counter. Old responses cannot restore a revoked projection.
+
+### Reproduce with synthetic inputs
+
+Use one disposable, offline, rooted Android 16 emulator with no running system Broker, no shared plans or existing subscriptions. Build and install the matching Assistant and Memory APKs, build Memory tests with `TAKU_TEST_VECTORS=1 bash system/memory/build-tests.sh` and run the [Home fixture](../system/memory/tests/home-conflicts/run.sh) with the serial and `--live-feed`. Enable notification access for Memory. The replay uses the project test signing key for an ordinary sender. It changes local test grants, consumes six local trial units, and leaves the invitation preset off. No online account or model is needed.
+
+```bash
+T=system/memory/tests/personal-decisions
+bash "$T/source.sh" "$ANDROID_SERIAL"
+bash "$T/driver.sh" "$ANDROID_SERIAL"
+```
+
+On a fresh AVD the script prepares the Broker directories and runs the first-boot System AI settings migration as root if needed. That process exits before the invitation driver starts as system UID 1000. Keep it running. In a second terminal set `DRIVER_DIR` to the directory containing the printed stop file. Passing this directory enables the hold-before-write revocation case. After replay, use the stop command printed by the driver.
+
+```bash
+python3 system/memory/tests/personal-decisions/replay.py "$ANDROID_SERIAL" "$DRIVER_DIR"
+bash system/assistant/test-multi-runtime-host.sh --mock-only
+bash system/assistant/test-proactive-events-host.sh
+```
+
+The driver answers the production Codex inbox at the model boundary. The host test inspects the ACP session and prompt over a loopback connection, before and after ordinary turns. These tests check actual request content, permission handling and the local evidence decision. They cannot measure live model accuracy or a provider's inference cost.

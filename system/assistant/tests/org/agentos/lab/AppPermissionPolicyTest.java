@@ -68,6 +68,7 @@ public final class AppPermissionPolicyTest {
                 "composer/move", "composer/createThread", "composer/preserveDraft", "composer/handoff",
                 "composer/settle", "composer/release", "composer/import", "composer/futureMutation",
                 "requests/respond", "requests/submit", "requests/cancel",
+                "decisions/status", "decisions/policy", "decisions/list", "decisions/explain", "decisions/action",
                 "requests/futureMutation", "events/list", "events/proposals", "events/confirm", "events/decline",
                 "events/snooze", "events/authorize", "events/set", "events/delete", "events/purge", "events/buffer",
                 "events/clearBuffer", "events/log", "events/status", "events/publish", "events/future", "nativeContentWellbeing"}) {

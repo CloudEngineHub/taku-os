@@ -237,12 +237,105 @@ final class ConflictCardTests {
         test.check(payload.length()==32 && payload.toString().length()<262144,"all 32 invitations fit together");
     }
 
+    private void personalDecisions()throws Exception{
+        String pkg="android"; // Installed and visible to the fixture on every AVD.
+        var policy=store.personal;
+        var prefs=store.prefs;
+        prefs.edit().putString("invitationSource",pkg).putBoolean("invitationCards",true)
+                .putString("personalPreset","home").putString("personalRoute","current").putInt("personalLimit",80).commit();
+        try{
+            for(String ordinary:List.of("收到，谢谢","快递已于12:30送达","Your order shipped at 7pm",
+                    "Are you available tomorrow?","No changes today","优惠券将在明天八点过期")){
+                test.check(!PersonalDecisions.candidate(ordinary),"skip routine or untimed: "+ordinary);
+            }
+            for(String invite:List.of("明晚七点半一起打球吗？","明天七点来吗","周五19:30请到会议室","下周三上午１０：３０有空吗","Join at noon tomorrow",
+                    "Tomorrow from 7pm to 8pm","Dinner at seven tomorrow?","周五19:00–20:00")){
+                test.check(PersonalDecisions.candidate(invite),"keep possible invitation: "+invite);
+            }
+            var routine=input.posted(KEY,pkg,++at,true,true,true);
+            input.accepted(routine,test.busReceipt("ordinary",false),"Thanks for the update");
+            test.check(jobs.isEmpty() && routine.claimMessage(()->{}) && !prefs.contains("personalCalls."+policy.today()),
+                    "local skip preserves ordinary delivery and consumes no quota");
+            input.remove(KEY,at);
+            for(int i=0;i<33;i++){
+                var ticket=input.posted("cache-"+i,pkg,++at);
+                input.accepted(ticket,test.busReceipt("same-"+i,false),"Synthetic invitation tomorrow at 19:30? "+i);
+                String token=jobs.remove();
+                var route=input.prepare(token);
+                test.check(input.input(token,route.getString("model"),route.getString("routeVersion")).has("input"),
+                        "each distinct post is charged once");
+                input.complete(token,new JSONObject().put("selection",new JSONObject().put("intent","unrelated")));
+            }
+            var repeat=input.posted("cache-0",pkg,++at);
+            input.accepted(repeat,test.busReceipt("same-0",true),"Synthetic invitation tomorrow at 19:30? 0");
+            test.check(jobs.isEmpty() && repeat.outcome.getNow(null)==Route.STALE,
+                    "evicting comparison evidence does not permit a second model call");
+            input.invalidateComparison();
+            input.filtered("cache-0",++at);
+            repeat=input.posted("cache-0",pkg,++at);
+            input.accepted(repeat,test.busReceipt("same-0",true),"Synthetic invitation tomorrow at 19:30? 0");
+            test.check(jobs.isEmpty(),"an off-period repost does not release the retired version");
+            input.remove("cache-0",at);
+            for(int i=1;i<33;i++)input.remove("cache-"+i,at);
+
+            for(boolean home:new boolean[]{false,true}){
+                var ticket=input.posted(KEY,pkg,++at,true,home,true);
+                input.accepted(ticket,test.busReceipt("personal-"+home,false),"Synthetic invitation tomorrow at 19:30?");
+                String token=jobs.remove();
+                String model=input.prepare(token).getString("model");
+                input.input(token,model,"current");
+                input.complete(token,new JSONObject().put("selection",slot("19:30","20:30").put("intent","invite_self")));
+                if(home){
+                    cards.action(request(current(),"ignore"));
+                    test.check(!ticket.mayRemind() && !ticket.claimMessage(()->{}) && visible().length()==0,
+                            "ignore before first Home read suppresses both deliveries");
+                }else{
+                    test.check(ticket.mayRemind() && ticket.claimMessage(()->{}),
+                            "Home without live cards keeps ordinary delivery under a personal preset");
+                }
+                input.remove(KEY,at);
+            }
+            var pending=input.posted(KEY,pkg,++at,true,true,true);
+            input.invalidateComparison();
+            test.check(pending.outcome.getNow(null)==Route.MESSAGE && pending.mayRemind(),
+                    "a pending independently authorized capture survives comparison withdrawal");
+            input.remove(KEY,at);
+            for(String hhmm:List.of("19:00","19:30","20:00","18:59")){
+                var selection=slot(hhmm,"").put("end","").put("intent","invite_start");
+                var point=InvitationConflicts.Invitation.fromStart("i",1,at,selection);
+                boolean hit=hhmm.startsWith("19:");
+                var plans=ScheduleMemory.active(store,store.now());
+                test.check(!InvitationConflicts.evaluate(point,plans,store.now()).isEmpty()==hit &&
+                        !ScheduleMemory.forEvent(store,point,store.now()).isEmpty()==hit,"point boundary "+hhmm);
+                test.check(ScheduleMemory.forEvent(store,point,point.expiresAt()).isEmpty(),"point expiry "+hhmm);
+                test.fails(()->InvitationConflicts.Invitation.parse(InvitationConflicts.Origin.LIVE_MODE,
+                        "i",1,at,Long.MAX_VALUE,selection),"session adapters still need an interval");
+            }
+            test.fails(()->InvitationConflicts.Invitation.fromStart("i",1,at,new JSONObject()
+                    .put("start","2027-11-07T01:30").put("end","").put("zone","America/Los_Angeles")),"ambiguous point");
+            String today=policy.today(),next=java.time.LocalDate.parse(today).plusDays(1).toString();
+            prefs.edit().putInt("personalLimit",36).commit();
+            test.check(policy.reserve(today).isEmpty() && policy.reserve(next).isEmpty()
+                    && policy.reserve(today).equals("quota"),"day A, B, A cannot replenish A");
+            policy.usage(today,new JSONObject().put("tokens",17));
+            test.check(prefs.getLong("personalTokens."+today,0)==17 && prefs.getLong("personalTokens."+next,0)==0,
+                    "a late usage report belongs to its original charge date");
+        }finally{
+            input.disconnect();
+            var change=prefs.edit().putString("invitationSource",SOURCE).putBoolean("invitationCards",false);
+            for(String key:prefs.getAll().keySet())if(key.startsWith("personal"))change.remove(key);
+            change.commit();
+            input.read(store.now());
+        }
+    }
+
     void run()throws Exception{
         requestRaces();
         String body="明天晚上七点至八点参加内部评审";
         String plan=remember(body,"19:00","20:00");
         store.prefs.edit().putString("invitationSource",SOURCE).apply();
         try{
+            personalDecisions();
             dst();
             var off=post(KEY,"off","Private invitation",slot("19:30","20:30"));
             test.check(!cards.enabled() && visible().length()==0 && off.mayRemind()
