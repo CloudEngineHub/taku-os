@@ -431,6 +431,19 @@ public final class YelpLookupTest {
                 && calls.get() == before503 + 1,
                 "503 returns structured unavailable with httpStatus=503 and single attempt");
 
+        AtomicInteger timeouts = new AtomicInteger();
+        YelpNearbyLookup slow = new YelpNearbyLookup(proxyWith((method, uri, headers, timeout) -> {
+            check(timeout > 15000 && timeout <= 45000, "bounded cold search budget");
+            timeouts.incrementAndGet();
+            throw new java.net.SocketTimeoutException("private transport detail");
+        }));
+        JSONObject delayed = new JSONObject().put("area", "Slow City").put("groupMeal", true);
+        JSONObject lost = slow.search(delayed, turnCalls);
+        slow.search(delayed, turnCalls);
+        check("timeout".equals(lost.getString("reason")) && !lost.getBoolean("retryable")
+                && !lost.toString().contains("private transport detail") && timeouts.get() == 1,
+                "timeout does not repeat a potentially billed query");
+
         // Schema parity check: prices declares exact allowed enum
         JSONArray priceEnum = YelpNearbyLookup.schema().getJSONObject("prices").getJSONObject("items").getJSONArray("enum");
         check(priceEnum.length() == 4 && "$".equals(priceEnum.getString(0)) && "$$$$".equals(priceEnum.getString(3)),

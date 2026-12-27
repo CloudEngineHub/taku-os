@@ -69,6 +69,8 @@ final class YelpNearbyLookup {
             Thread.currentThread().interrupt();
             throw interrupted;
         } catch (TakuBusinessProxy.Failure failure) {
+            if ("TAKU_PROXY_TIMEOUT".equals(failure.getMessage()))
+                out.put("reason", "timeout").put("retryable", false);
             if (failure.status > 0) out.put("httpStatus", failure.status);
             return out.put("status", "unavailable").put("code", "DINING_PROXY_UNAVAILABLE");
         } catch (Exception failure) {
