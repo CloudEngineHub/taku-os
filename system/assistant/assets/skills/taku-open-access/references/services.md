@@ -163,6 +163,13 @@ For WhatsApp group meals, resolve the area in this order:
    ask for the city directly. On `unsupported_region`, explain coverage and ask
    for a supported destination. Never open Yelp to check a default area.
 
+For diagnostics the trusted owner-user provider call is
+`content call --uri content://org.agentos.assistant.device-settings --method location/dining_area --arg '{}'`.
+It accepts no fields and returns only available city/region (`area`) and country
+(`countryCode`), never coordinates. The tool applies coverage checks. Errors
+include `LOCATION_DISABLED`, `LOCATION_PERMISSION_REQUIRED`, `LOCATION_FIX_STALE`,
+`LOCATION_FIX_UNAVAILABLE`, `LOCATION_AREA_UNAVAILABLE` and `LOCATION_GEOCODER_TIMEOUT`.
+
 State the search area and source. Search with `taku_phone.dining_nearby` first
 using `groupMeal:true`, `area`, optional `countryCode`, `cuisines` and `prices`.
 Never send chat text, participants, GPS coordinates or street numbers.

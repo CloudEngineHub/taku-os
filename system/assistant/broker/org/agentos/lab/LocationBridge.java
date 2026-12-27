@@ -24,7 +24,26 @@ final class LocationBridge {
         if (PhoneAppCatalog.currentUser() != 0) throw new IOException("LOCATION_USER_UNSUPPORTED");
         JSONObject args = new JSONObject(input.toString());
         String action = args.getString("action"); args.remove("action");
-        if (action.equals("current") || action.equals("dining_area")) {
+        if (action.equals("dining_area")) {
+            TravelPlan.only(args);
+            try {
+                JSONObject result = NativeProviderCall.call("content://org.agentos.assistant.device-settings",
+                        "location/dining_area", args, "LOCATION_UNAVAILABLE", "LOCATION_UNAVAILABLE");
+                String country = result.optString("countryCode", "");
+                if ("CN".equals(country)) return new JSONObject().put("status", "unsupported_region")
+                        .put("countryCode", country).put("message", "Yelp does not cover the device region. Ask for the intended city without opening Yelp.");
+                String area = result.optString("area", "");
+                if (!country.matches("[A-Z]{2}") || !area.matches("[\\p{L}\\p{M} ,.'’()-]{2,160}") || area.isBlank())
+                    throw new IOException("LOCATION_AREA_UNAVAILABLE");
+                return new JSONObject().put("status", "device_area").put("area", area).put("countryCode", country);
+            } catch (InterruptedException cancelled) {
+                throw cancelled;
+            } catch (Exception error) {
+                if (error instanceof IOException io && io.getMessage() != null && io.getMessage().matches("LOCATION_[A-Z_]+")) throw io;
+                throw new IOException("LOCATION_UNAVAILABLE", error);
+            }
+        }
+        if (action.equals("current")) {
             TravelPlan.only(args);
             String output;
             try {
@@ -39,15 +58,7 @@ final class LocationBridge {
                 throw new IOException("LOCATION_UNAVAILABLE");
             }
             try {
-                JSONObject result = new JSONObject(output.substring(at + marker.length()).trim());
-                if (!action.equals("dining_area")) return result;
-                String country = result.optString("countryCode", "");
-                if ("CN".equals(country)) return new JSONObject().put("status", "unsupported_region")
-                        .put("countryCode", country).put("message", "Yelp does not cover the device region. Ask for the intended city without opening Yelp.");
-                String area = result.optString("area", "");
-                if (!country.matches("[A-Z]{2}") || !area.matches("[\\p{L}\\p{M} ,.'’()-]{2,160}") || area.isBlank())
-                    throw new IOException("LOCATION_AREA_UNAVAILABLE");
-                return new JSONObject().put("status", "device_area").put("area", area).put("countryCode", country);
+                return new JSONObject(output.substring(at + marker.length()).trim());
             } catch (JSONException invalid) {
                 throw new IOException("LOCATION_UNAVAILABLE", invalid);
             }

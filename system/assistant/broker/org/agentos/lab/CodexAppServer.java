@@ -906,7 +906,8 @@ public final class CodexAppServer implements AutoCloseable {
                 try {
                     result = shared().call(method, new JSONObject()
                             .put("cwd", "/data/local/agentos/work").put("limit", 100)
-                            .put("sourceKinds", new JSONArray()));
+                            // The interactive queue also serves composer sends. Do not scan rollouts here.
+                            .put("useStateDbOnly", true).put("sourceKinds", new JSONArray()));
                 } catch (Exception unavailable) {
                     if (!RuntimeManager.hasAcpHistory()) throw unavailable;
                     result = new JSONObject().put("data", new JSONArray());

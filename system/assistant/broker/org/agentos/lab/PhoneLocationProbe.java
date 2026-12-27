@@ -84,36 +84,46 @@ public final class PhoneLocationProbe {
         return result;
     }
 
+    /** Run in the assistant app so the system geocoder can deliver its Binder callback. */
+    public static JSONObject diningArea(Context context) throws Exception {
+        return read(context, true);
+    }
+
+    private static JSONObject read(Context context, boolean dining) throws Exception {
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        if (!manager.isLocationEnabled()) throw new IllegalStateException("LOCATION_DISABLED");
+        List<String> providers = manager.getProviders(true);
+        Location best = null;
+        for (String provider : providers) {
+            Location fix = manager.getLastKnownLocation(provider);
+            if (fix != null && (best == null || fix.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos())) best = fix;
+        }
+        boolean cached = true;
+        long age = best == null ? -1 : (SystemClock.elapsedRealtimeNanos() - best.getElapsedRealtimeNanos()) / 1_000_000;
+        if (best == null || age < 0 || age > MAX_CACHED_AGE_MS || !best.hasAccuracy()) {
+            Location fresh = requestFreshFix(manager, providers);
+            if (fresh != null) {
+                best = fresh;
+                cached = false;
+                age = Math.max(0L, (SystemClock.elapsedRealtimeNanos() - best.getElapsedRealtimeNanos()) / 1_000_000);
+            }
+        }
+        if (best == null) throw new IllegalStateException("LOCATION_FIX_UNAVAILABLE");
+        if (age < 0 || age > MAX_CACHED_AGE_MS || !best.hasAccuracy()) throw new IllegalStateException("LOCATION_FIX_STALE");
+        return dining ? diningArea(context, best)
+                : new JSONObject().put("latitude", best.getLatitude()).put("longitude", best.getLongitude())
+                .put("accuracyMeters", best.getAccuracy()).put("observedAt", best.getTime()).put("ageMs", age)
+                .put("provider", best.getProvider()).put("mock", best.isMock()).put("cached", cached);
+    }
+
     public static void main(String[] args) {
         try {
             Looper.prepareMainLooper();
             Object thread = Class.forName("android.app.ActivityThread").getMethod("systemMain").invoke(null);
             Context system = (Context) thread.getClass().getMethod("getSystemContext").invoke(thread);
             Context context = android.os.Process.myUid() == 2000 ? system.createPackageContext("com.android.shell", 0) : system;
-            LocationManager manager = context.getSystemService(LocationManager.class);
-            if (!manager.isLocationEnabled()) throw new IllegalStateException("LOCATION_DISABLED");
-            List<String> providers = manager.getProviders(true);
-            Location best = null;
-            for (String provider : providers) {
-                Location fix = manager.getLastKnownLocation(provider);
-                if (fix != null && (best == null || fix.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos())) best = fix;
-            }
-            boolean cached = true;
-            long age = best == null ? -1 : (SystemClock.elapsedRealtimeNanos() - best.getElapsedRealtimeNanos()) / 1_000_000;
-            if (best == null || age < 0 || age > MAX_CACHED_AGE_MS || !best.hasAccuracy()) {
-                Location fresh = requestFreshFix(manager, providers);
-                if (fresh != null) {
-                    best = fresh;
-                    cached = false;
-                    age = Math.max(0L, (SystemClock.elapsedRealtimeNanos() - best.getElapsedRealtimeNanos()) / 1_000_000);
-                }
-            }
-            if (best == null) throw new IllegalStateException("LOCATION_FIX_UNAVAILABLE");
-            if (age < 0 || age > MAX_CACHED_AGE_MS || !best.hasAccuracy()) throw new IllegalStateException("LOCATION_FIX_STALE");
-            JSONObject result = args.length == 1 && "dining_area".equals(args[0]) ? diningArea(context, best)
-                    : new JSONObject().put("latitude", best.getLatitude()).put("longitude", best.getLongitude())
-                    .put("accuracyMeters", best.getAccuracy()).put("observedAt", best.getTime()).put("ageMs", age)
-                    .put("provider", best.getProvider()).put("mock", best.isMock()).put("cached", cached);
+            if (args.length > 0 && !"current".equals(args[0])) throw new IllegalStateException("LOCATION_ACTION_UNSUPPORTED");
+            JSONObject result = read(context, false);
             System.out.println("TAKU_LOCATION:" + result);
         } catch (Exception error) {
             String code = error instanceof SecurityException ? "LOCATION_PERMISSION_REQUIRED" : error.getMessage();

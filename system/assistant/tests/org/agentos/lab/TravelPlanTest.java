@@ -113,6 +113,7 @@ public final class TravelPlanTest {
                     new ExecutionException(new IOException("Memory result is too large")),
                     new TimeoutException("reader stalled")}) {
                 MemoryBridge.locationFailure = failure;
+                rejects("LOCATION_UNAVAILABLE", () -> LocationBridge.control("travel", dining));
                 rejects("LOCATION_UNAVAILABLE", () -> LocationBridge.control("travel", read));
                 JSONObject rejected = LocationBridge.tool("travel", read);
                 check(!rejected.getBoolean("success") && rejected.getString("text").equals("LOCATION_UNAVAILABLE"),

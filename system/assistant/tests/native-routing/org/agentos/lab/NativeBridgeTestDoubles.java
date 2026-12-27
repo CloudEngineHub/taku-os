@@ -338,7 +338,14 @@ final class MemoryBridge {
             return new JSONObject().put("ok", true).put("result", new JSONObject()
                     .put("contactName", "Alice").put("numberSuffix", "0123").put("presentation", "allowed")).toString();
         }
-        if (args.length == 6 && args[4].equals("org.agentos.lab.PhoneLocationProbe") && java.util.Set.of("current", "dining_area").contains(args[5])) {
+        if (args.length == 10 && args[5].equals("content://org.agentos.assistant.device-settings")
+                && args[7].equals("location/dining_area") && args[9].equals("{}")) {
+            if (locationFailure != null) throw locationFailure;
+            if (locationOutput.startsWith("TAKU_LOCATION_ERROR:"))
+                return new JSONObject().put("ok", false).put("code", locationOutput.substring(20)).toString();
+            return new JSONObject().put("ok", true).put("result", new JSONObject(locationOutput.substring(14))).toString();
+        }
+        if (args.length == 6 && args[4].equals("org.agentos.lab.PhoneLocationProbe") && "current".equals(args[5])) {
             if (locationFailure != null) throw locationFailure;
             if (locationOutput != null) return locationOutput;
         }
