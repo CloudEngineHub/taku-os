@@ -183,6 +183,13 @@ class BuilderIsolation(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
+        # Generated inputs are intentionally absent from the Git listing.
+        generated = ['system/audio-engine/models/rom-files.mk', 'system/audio-engine/prebuilt/Android.bp',
+                     'system/memory/downloads/assets/embed/model.onnx', 'system/memory/downloads/assets/embed/tokenizer.bin']
+        for name in generated:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('fixture ' + name)
         native_tool = 'system/localapp-installer/prebuilt/native/aapt2'
         staged = self.root / native_tool
         staged.parent.mkdir(parents=True)
@@ -200,6 +207,7 @@ class BuilderIsolation(unittest.TestCase):
         ])
         records = json.loads((snapshot / 'input-manifest.json').read_text())['files']
         paths = {record['path'] for record in records}
+        self.assertTrue(set(generated).issubset(paths))
         self.assertIn('tooling/app-kit/menu-app/build.sh', paths)
         self.assertIn('tooling/app-kit/build-native.sh', paths)
         self.assertIn('image/build-config.json', paths)
