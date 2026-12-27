@@ -226,3 +226,10 @@ final class RuntimeManager {
         throw new AssertionError("ACP runtime is outside this fixture");
     }
 }
+
+final class NativePollTask {
+    static void run(File dir, JSONObject request) throws Exception {
+        if (!"registered-id".equals(request.getString("pollSendIntentId"))) throw new AssertionError();
+        TaskBroker.finish(dir, "native-poll");
+    }
+}

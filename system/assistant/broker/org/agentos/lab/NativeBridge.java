@@ -84,6 +84,10 @@ final class NativeBridge {
   return enqueuePrepared(call);
  }
  private static boolean enqueuePrepared(Call call)throws Exception {
+  if ("turn/interrupt".equals(call.method) && call.params != null && NativePollTask.interrupt(call.params)) {
+   call.result.complete(new JSONObject());
+   return true;
+  }
   call.admission=admissions.queue(call.method,call.params==null?"":call.params.optString("threadId"),call.workspaceRequestId);
   if (call.workspaceHandback && call.admission != null) call.admission.handback = true;
   if (call.params != null && Set.of("turn/interrupt","turn/steer","thread/read","thread/resume").contains(call.method)) {

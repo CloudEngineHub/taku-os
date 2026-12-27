@@ -589,3 +589,7 @@ final class RuntimeManager {
         throw new AssertionError("Unexpected ACP control");
     }
 }
+
+final class NativePollTask {
+    static boolean interrupt(JSONObject params) { return false; }
+}

@@ -205,14 +205,14 @@ and use the same send journal as the share UI.
 | `dining/poll/send` | `{intentId,executionThreadId?}` | Makes the one authorized send attempt in the prepared editor. |
 | `dining/poll/send-inspect` | `{intentId,executionThreadId?}` | Reconciles the original message in the owning task after an uncertain attempt. |
 
-On the owning execution task, acquire WhatsApp with `taku_phone.request_apps`,
-open it if needed and navigate to the confirmed group. Keep any existing
-unrelated draft and stop if the group or editor cannot be verified. Bind,
-send and inspection require the same `pollSendIntentId` on the current task
-and its `full` phone permission.
-The share UI submits that task through the native composer using
-`action:"sendMessage"`, `includeInvocationScreenshot:false` and
-`attachmentIds:[]`.
+The share UI submits an already registered `pollSendIntentId` through the
+native composer with `action:"sendMessage"`, `includeInvocationScreenshot:false`
+and `attachmentIds:[]`. The broker owns this task, including screen allocation,
+exact group verification, editor preparation, a single send and receipt readback.
+Do not start a parallel model turn, navigate the screen or replay the send.
+Binding, sending and inspection require the original task and full phone permission.
+A draft or changed target stops the task. A delivery check can only inspect the
+original attempt, never prepare a new poll.
 
 Check `send-status` before resuming a prior intent. Report success only when
 `status:"sent"`, `sent:true` and an observed message `anchor` are present. If

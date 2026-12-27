@@ -59,6 +59,91 @@ public final class DiningBrokerTest {
                 () -> DiningPollInput.request(new JSONObject(input.toString()).put("action", "observe")));
     }
 
+    /** A persisted intent is shared across invocations, but each read returns a new snapshot. */
+    private static final class PollActions implements NativePollTask.Actions {
+        static final String HASH = "a".repeat(64);
+        final List<String> calls = new ArrayList<>();
+        final JSONObject journal = new JSONObject().put("intentId", INTENT)
+                .put("sourceThreadId", "33333333-3333-4333-8333-333333333333")
+                .put("contentHash", HASH).put("status", "registered").put("sent", false);
+        boolean prepared = true;
+        boolean loseReply;
+
+        @Override public JSONObject status() { return new JSONObject(journal.toString()); }
+
+        @Override public void acquire(boolean allowOpen) { calls.add("acquire:" + allowOpen); }
+
+        @Override public JSONObject input(String action) throws IOException {
+            calls.add(action);
+            switch (action) {
+                case "bind" -> journal.put("executionThreadId", THREAD).put("status", "bound").put("prepared", prepared);
+                case "send" -> {
+                    check(journal.optBoolean("prepared"), "unprepared poll must never reach send");
+                    check(!journal.has("sendAttemptedAt"), "one send per intent even after a lost reply");
+                    journal.put("sendAttemptedAt", 123L).put("status", "unknown");
+                    if (loseReply) throw new IOException("POLL_SEND_OUTCOME_UNKNOWN");
+                    journal.put("status", "sent").put("sent", true).put("anchor", "message-anchor");
+                }
+                case "inspect" -> { /* No new receipt observed. */ }
+                default -> throw new AssertionError("unexpected poll action: " + action);
+            }
+            return status();
+        }
+
+        String deliver(boolean inspectOnly) throws Exception {
+            return NativePollTask.deliver(INTENT, THREAD, inspectOnly, HASH, this);
+        }
+
+        void expectUnconfirmed(boolean inspectOnly) throws Exception {
+            try {
+                check(!"sent".equals(deliver(inspectOnly)), "reported sent without a confirmed matching receipt");
+            } catch (IOException refused) {
+                // Invalid or unverifiable state can be rejected before any input.
+            }
+        }
+    }
+
+    private static void nativePollDeliveryHonorsTheJournal() throws Exception {
+        PollActions normal = new PollActions();
+        check("sent".equals(normal.deliver(false)), "first send must return the confirmed receipt");
+        check(normal.calls.equals(List.of("acquire:true", "bind", "send")), "wrong send sequence: " + normal.calls);
+        normal.calls.clear();
+        check("sent".equals(normal.deliver(false)) && normal.calls.isEmpty(), "never replay a delivered intent");
+        normal.journal.remove("anchor");
+        normal.expectUnconfirmed(false);
+        check(normal.calls.isEmpty(), "incomplete receipt must not cause another send");
+
+        PollActions inspection = new PollActions();
+        inspection.expectUnconfirmed(true);
+        check(inspection.calls.isEmpty(), "inspection cannot start an unsent poll");
+
+        PollActions unready = new PollActions();
+        unready.prepared = false;
+        unready.expectUnconfirmed(false);
+        check(unready.calls.equals(List.of("acquire:true", "bind")), "bind did not confirm a prepared editor");
+
+        PollActions changed = new PollActions();
+        changed.journal.put("contentHash", "b".repeat(64));
+        changed.expectUnconfirmed(false);
+        check(changed.calls.isEmpty(), "changed source or group must stop before screen access");
+        changed.journal.put("contentHash", PollActions.HASH).put("status", "bound").put("prepared", true)
+                .put("executionThreadId", UUID.randomUUID().toString());
+        changed.expectUnconfirmed(false);
+        check(changed.calls.isEmpty(), "another execution thread owns this editor");
+
+        PollActions timeout = new PollActions();
+        timeout.loseReply = true;
+        timeout.expectUnconfirmed(false);
+        check(timeout.calls.subList(0, 3).equals(List.of("acquire:true", "bind", "send")), "send was never attempted");
+        check(timeout.calls.stream().skip(3).allMatch("inspect"::equals), "a lost response permits inspection only");
+        for (boolean inspectOnly : new boolean[]{false, true}) {
+            timeout.calls.clear();
+            timeout.expectUnconfirmed(inspectOnly);
+            check(timeout.calls.equals(List.of("acquire:false", "inspect")),
+                    "unknown outcome must only inspect the existing task: " + timeout.calls);
+        }
+    }
+
     private static void acceptsOnlyExactVisibleWhatsAppTask() throws Exception {
         JSONObject correct = appTask(51, 1, 6, WHATSAPP);
         JSONArray tasks = new JSONArray().put(correct);
@@ -581,6 +666,7 @@ public final class DiningBrokerTest {
         taskMessageCodeKeepsTheSafeFailureCategory();
         slackDispatchUsesTheLocalExtractor();
         pollRequestUsesConfirmedTaskOnly();
+        nativePollDeliveryHonorsTheJournal();
         acceptsOnlyExactVisibleWhatsAppTask();
         yelpUriEncodesExactUntrustedFields();
         JSONObject meal = new JSONObject().put("threadId", THREAD).put("turnId", "meal");

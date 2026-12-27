@@ -566,6 +566,14 @@ public final class NativeTurnSkillsTest {
 
     private static void composerKeepsBuildDisplay() throws Exception {
         try (Rig rig = new Rig(false, "")) {
+            File poll = new File(rig.root, "composer-poll");
+            TaskBroker.write(new File(poll, "request.json"), new JSONObject().put("id", "101")
+                    .put("conversationId", rig.thread).put("prompt", "fixture")
+                    .put("pollSendIntentId", "registered-id").toString());
+            TaskBroker.write(new File(poll, "ready"), "1");
+            TaskExecution.run(poll, args -> { throw new AssertionError("poll entered generic setup"); });
+            check(TaskBroker.read(new File(poll, "done")).equals("native-poll") && rig.requests("turn/start").isEmpty(),
+                    "registered poll bypasses model planning");
             File task = new File(rig.root, "composer-display");
             TaskBroker.write(new File(task, "request.json"), new JSONObject().put("id", "102")
                     .put("prompt", "fixture").put("conversationId", rig.thread).toString());
