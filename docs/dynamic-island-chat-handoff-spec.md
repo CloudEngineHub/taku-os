@@ -13,7 +13,7 @@ the reply, over whatever app the user is in.
 
 - **Bug:** BUG-0027, P1, module 对话. Steps: open the full chat from the launcher icon, start a
   long task, press Home without Collapse; the result never appears in the island.
-- **Fix in this spec:** a compact status on leave, and a one-time reveal of the expanded card when
+- **Fix in this spec:** a silent handoff on leave, and a one-time reveal of the expanded card when
   the turn finishes, needs the user, or fails.
 - **While the turn runs:** Home requests a collapsed island and posts its activity for every running
   task (`IslandMode.Collapsed`), not only for app builds. What the capsule draws is the publisher's:
@@ -52,7 +52,7 @@ Not yet verified on a device: that a turn left running in the background still r
 ## Goals and non-goals
 
 The fix is done when a turn the user left running opens its result in the expanded island card
-within 1 s of finishing, with a tappable capsule while the task runs.
+within 1 s of finishing. Until then the island shows a capsule only for an app build.
 
 **Goals**
 
@@ -78,7 +78,7 @@ within 1 s of finishing, with a tappable capsule while the task runs.
 ## Design
 
 The native chat module decides at the moment the chat stops being visible and calls a new Home
-operation, `assistant/handoff`. Home keeps following the thread in a capsule, and
+operation, `assistant/handoff`. Home keeps following the thread on a collapsed island, and
 reveals the card once when the turn reaches a state the user needs to see. A second operation,
 `assistant/reclaim`, cancels the handoff when the chat returns. (`assistant/release` was already
 taken: it releases a draft submission.)
@@ -90,7 +90,7 @@ flowchart LR
   skip -- no --> handoff["assistant/handoff"]
   handoff --> busy{"Home busy?"}
   busy -- yes --> refused["Refused<br/>HOME_BUSY"]
-  busy -- no --> hidden["Following thread,<br/>compact status"]
+  busy -- no --> hidden["Following thread,<br/>island collapsed"]
   hidden -- "reply, question<br/>or error" --> card["Card expanded<br/>with the result"]
   hidden -- "chat visible again<br/>assistant/reclaim" --> back["Chat shows the thread,<br/>nothing revealed"]
   card -- "tap card" --> back
@@ -151,7 +151,8 @@ never expands and never draws anything.
 
 It returns `{handedOff, reason}`. It never starts `HomeActivity`, never sends, stops or interrupts
 a turn, and never writes the draft. The handoff starts hidden. Once the session observes work, it requests a collapsed island
-and posts a tappable capsule. Reclaiming the chat removes it.
+and posts its activity. Only an app build gives that activity a capsule; for any other task nothing is
+drawn until the reveal. Reclaiming the chat removes the activity.
 
 ### 3. Reveal: the expanded card, once
 
@@ -204,7 +205,8 @@ Once revealed, the card follows existing island rules:
 - Taku's card is never suppressed by the app in front, so it opens over any app.
 - **Deferred reveal.** `SystemIslandBridge.request("expand")` gives up after about 1.5 s. Home sets
   `revealPending = true` at the reveal and clears it only when SystemUI accepts the expansion
-  **while the screen is on and unlocked**; it never asks while the screen is off or locked. SystemUI
+  **while the screen is on and unlocked**, and the state read back from SystemUI says what became of
+  the card, so nothing else takes the island in between. It never asks while the screen is off or locked. SystemUI
   can accept a card on a dark screen before the keyguard shows, and the keyguard then folds it
   unseen (retest of `f6a0913f`). Until delivered, `IslandPublisherService` asks again on unlock
   (`ACTION_USER_PRESENT`) and every 3 s while the screen is on and unlocked, which covers the shade
@@ -242,20 +244,24 @@ has moved on.
 The island follows the agent, not the caller. Taku Live, a schedule or any other caller only sends
 its message; none of them tells the island about it.
 
-- Home subscribes to the events of TAKU's conversation (`readMainThread`, then `subscribeSession`)
-  whenever its session follows another conversation or none. While TAKU has no conversation, it
-  follows the voice-task conversation instead. A failed read is retried and never counts as "none".
+- Home subscribes to the events of TAKU's conversation (`mainThread` of `listThreads`, then
+  `subscribeSession`) whenever its session follows another conversation or none. While TAKU has no
+  conversation, it follows the voice-task conversation instead. A failed read is retried and never
+  counts as "none".
 - A running turn there is taken over through the same `handoff` as in §2. So is a turn that is
   already finished when first seen: turns are told apart by the ones known before, as with
   `knownTurnIds`. The first time Home sees a conversation nothing is known yet, so a finished newest
-  turn is dated by the gateway's activity record (`listThreads`: `lastReplyAt`, `unread`). It opens only
-  when it ended after Home started, or after Home last read that another conversation was the agent's,
-  and nobody has read it. Older answers are history and open nothing.
+  turn is told apart by the gateway's activity record (`listThreads`: `lastReplyAt`, `readAt`, `unread`).
+  It opens only when the conversation's `lastReplyAt` is another one than in the list Home read first, or
+  in the last list that still named another conversation as the agent's, and nobody has read it since.
+  Older answers are history and open nothing. These times are only compared with each other, never with
+  the phone's clock, which may be set at any moment. A conversation missing from the list is asked for
+  again until it is there.
 - Call records (`live-call:`) listed among the turns are not the agent's work and never count as its
   newest turn.
 - While Home is busy, a running turn waits. An answer that finished meanwhile stays in the chat.
-- When Home already follows the conversation, `watchHandoff` adopts such a turn itself. Capsule and
-  reveal are decided there in every case. A turn the chat is showing, or took back, is left alone.
+- When Home already follows the conversation, `watchHandoff` adopts such a turn itself. The collapsed
+  island and the reveal are decided there in every case. A turn the chat is showing, or took back, is left alone.
 
 A task Taku Live handed over can also be refused before it has a turn (the agent service does not
 answer for 30 s, agy is missing or signed out). While the voice session is open it says so itself. Once
@@ -365,15 +371,16 @@ pass on an isolated emulator, as AGENTS.md requires.
   `expansionRequest` and no `reset()` for the same thread.
 - Reveal: each row of the Design §3 table; one reveal per handoff; cancelled by `reclaim`, Home
   entry, `dismiss` and `reset`; deferred reveal fires once on unlock and once on portrait.
-- `IslandPublisherService`: no notification while `handoff` and `island = Hidden`; a `compact`
-  payload for running tasks, requests for user input and app builds.
+- `IslandPublisherService`: no notification while `handoff` and `island = Hidden`; the activity
+  of a running task has no `compact`, except the existing app-build capsule.
 - `useAgentController.test.mjs`: the candidate follows running, queued and pending-question states
   and clears when idle; a thread switch updates it.
 
 **Emulator acceptance** (record each `assistant/get` and `cmd statusbar island state` read-back)
 
 1. BUG-0027 steps: open the chat from the launcher icon, start a long task, press Home without
-   Collapse. While it runs: `handoff:true`, `island:Collapsed`, working capsule visible.
+   Collapse. While it runs: `handoff:true`, `island:Collapsed`, the activity is listed and no capsule
+   is drawn. For an app build instead, the "Building..." capsule is visible.
 2. When the turn completes (gateway `readSession` shows `turn/completed`): within 1 s the card is
    expanded with the reply, `handoff:false`. This also closes the bug's open question.
 3. Same with Back, and with Recents into another app; the card opens over that app.
