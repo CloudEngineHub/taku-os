@@ -104,6 +104,9 @@ public final class DiningBrokerTest {
     }
 
     private static void nativePollDeliveryHonorsTheJournal() throws Exception {
+        check(DiningPollInput.pendingOwner(1000) == 1000, "system broker must not chown its marker to root");
+        check(DiningPollInput.pendingOwner(0) == 0, "root broker keeps root ownership");
+        rejects("DINING_POLL_OPERATION_UNAVAILABLE", () -> DiningPollInput.pendingOwner(2000));
         PollActions normal = new PollActions();
         check("sent".equals(normal.deliver(false)), "first send must return the confirmed receipt");
         check(normal.calls.equals(List.of("acquire:true", "bind", "send")), "wrong send sequence: " + normal.calls);
@@ -135,7 +138,7 @@ public final class DiningBrokerTest {
         timeout.loseReply = true;
         timeout.expectUnconfirmed(false);
         check(timeout.calls.subList(0, 3).equals(List.of("acquire:true", "bind", "send")), "send was never attempted");
-        check(timeout.calls.stream().skip(3).allMatch("inspect"::equals), "a lost response permits inspection only");
+        check(timeout.calls.subList(3, timeout.calls.size()).equals(List.of("inspect")), "a lost response permits inspection only");
         for (boolean inspectOnly : new boolean[]{false, true}) {
             timeout.calls.clear();
             timeout.expectUnconfirmed(inspectOnly);

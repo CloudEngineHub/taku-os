@@ -256,13 +256,20 @@ final class DiningPollInput {
         return new File(TaskBroker.ROOT, "dining-poll-input");
     }
 
+    static int pendingOwner(int uid) throws IOException {
+        if (uid != android.os.Process.ROOT_UID && uid != android.os.Process.SYSTEM_UID)
+            throw error("DINING_POLL_OPERATION_UNAVAILABLE");
+        return uid;
+    }
+
     private static void markPending(String token) throws Exception {
+        int owner = pendingOwner(android.os.Process.myUid());
         File directory = pendingDirectory();
         if (!directory.isDirectory() && !directory.mkdirs()) throw error("DINING_POLL_OPERATION_UNAVAILABLE");
-        Os.chown(directory.getPath(), 0, 0);
+        Os.chown(directory.getPath(), owner, owner);
         Os.chmod(directory.getPath(), 0700);
         File marker = new File(directory, token);
-        // The root-owned filename is sufficient after a crash, even with a partial body.
+        // The broker-owned filename is sufficient after a crash, even with a partial body.
         if (!marker.createNewFile()) throw error("DINING_POLL_OPERATION_UNAVAILABLE");
         Os.chmod(marker.getPath(), 0600);
         try (FileOutputStream output = new FileOutputStream(marker)) {

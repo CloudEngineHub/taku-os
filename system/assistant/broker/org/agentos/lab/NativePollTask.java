@@ -64,8 +64,20 @@ final class NativePollTask {
                 || !Boolean.TRUE.equals(bound.opt("prepared")) || bound.optBoolean("cancelled"))
             throw new IOException("POLL_EDITOR_TARGET_UNVERIFIED");
         // The provider commits 'unknown' before touching the send button. No retry loop.
-        JSONObject result = actions.input("send");
+        JSONObject result;
+        try {
+            result = actions.input("send");
+        } catch (IOException lostReply) {
+            if (Thread.currentThread().isInterrupted()) throw lostReply;
+            result = actions.status();
+            if (!"unknown".equals(result.opt("status")) && !confirmed(result)) throw lostReply;
+        }
         verify(result, id, thread, contentHash);
+        // Inspect before the execution screen is released. Never replay a click.
+        if ("unknown".equals(result.opt("status")) && !result.optBoolean("cancelled")) {
+            result = actions.input("inspect");
+            verify(result, id, thread, contentHash);
+        }
         return confirmed(result) ? "sent" : "unknown";
     }
 
@@ -232,7 +244,10 @@ final class NativePollTask {
             } catch (Exception failure) {
                 String code = failure.getMessage();
                 if (code == null || !code.matches("[A-Z_]{3,80}")) code = "POLL_STATUS_UNAVAILABLE";
-                android.util.Log.w("TakuNativePoll", code);
+                // No exception messages, UI fields, addresses or group identifiers in logs.
+                StackTraceElement[] frames = failure.getStackTrace();
+                android.util.Log.w("TakuNativePoll", code + " " + failure.getClass().getSimpleName()
+                        + (frames.length > 0 ? " at " + frames[0] : ""));
                 try {
                     JSONObject latest = poll.readStatus();
                     verify(latest, poll.id, thread, poll.hash);
@@ -241,7 +256,18 @@ final class NativePollTask {
                         message = "投票未发送，已保留原请求。" + code;
                 } catch (Exception unavailable) { /* Ambiguous delivery stays unknown. */ }
             } finally {
-                poll.publish(new File(dir, "cancel").exists() ? "interrupted" : "completed", message);
+                boolean cancelled = new File(dir, "cancel").exists();
+                if (cancelled) {
+                    // No model process was started. execute() joins the sole worker; require
+                    // the provider cleanup fence too before allowing another operation.
+                    boolean cleaned = false;
+                    try {
+                        DiningPollInput.requireAutomationAvailable();
+                        cleaned = true;
+                    } catch (IOException unverified) { /* Keep the workspace blocked. */ }
+                    NativeBridge.cancellation(thread, new JSONObject().put("turnId", poll.turn).put("complete", cleaned));
+                }
+                poll.publish(cancelled ? "interrupted" : "completed", message);
             }
             String outcome = new File(dir, "cancel").exists() ? "cancelled" : "completed";
             TaskBroker.write(new File(dir, "result.txt"), message);
