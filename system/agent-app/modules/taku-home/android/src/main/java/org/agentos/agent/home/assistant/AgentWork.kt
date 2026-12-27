@@ -1,12 +1,12 @@
 package org.agentos.agent.home.assistant
 
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -16,77 +16,62 @@ import org.json.JSONObject
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
-/**
- * The newest turn of the agent's own conversation, as that conversation's event stream reports it. [known]: only the
- * turns before it are certain, as in [Handoff.knownTurnIds]; one that came since may be the news instead.
- */
-internal data class AgentTurn(val threadId: String, val turnId: String, val active: Boolean, val known: Set<String>? = null)
-
-/**
- * The conversation the agent works in. [created]: made while Home was running, so nothing in it is history.
- * [answered]: its last answer when Home last looked before it became the agent's, or when Home started.
- */
-internal data class AgentThread(val id: String, val created: Boolean = false, val answered: LastAnswer? = null)
-
-/**
- * The conversation's turns as its event stream last had them. [answered]: the newest one ended with an answer or a
- * failure, not stopped.
- */
-internal class SeenTurns(val ids: List<String>, val active: Boolean, val answered: Boolean)
-
-/**
- * Which turns of a conversation were already there, the same way the chat's handoff tells them apart
- * ([Handoff.knownTurnIds]): a turn that is not among them is news even when it is first seen finished.
- * Main thread only.
- */
-internal class KnownTurns {
-  private val known = HashMap<String, Set<String>>()
-
-  /** These turns were on show, or followed, elsewhere in Home. */
-  fun saw(threadId: String, turnIds: Collection<String>) {
-    known[threadId] = known[threadId].orEmpty() + turnIds
-  }
-
-  /** Whether any turns of the conversation were seen. Until then [news] cannot tell a finished one from history. */
-  fun knows(threadId: String) = threadId in known
-
-  /** The conversation's newest turn when it is running, or finished without having been seen before. */
-  fun news(thread: AgentThread, turnIds: List<String>, active: Boolean): AgentTurn? {
-    val before = known[thread.id]
-    saw(thread.id, turnIds)
-    val latest = turnIds.lastOrNull() ?: return null
-    val fresh = if (before == null) thread.created else latest !in before
-    return if (active || fresh) AgentTurn(thread.id, latest, active) else null
-  }
-}
+/** The newest turn of a conversation. [stopped]: it ended without an answer or a failure to tell. */
+internal data class AgentTurn(val threadId: String, val turnId: String, val active: Boolean, val stopped: Boolean = false)
 
 /** A finished Live Talk call that the gateway lists among the turns; the agent did not run it. */
 internal fun isCallRecord(turnId: String) = turnId.startsWith("live-call:")
 
-/**
- * A conversation's last answer in the gateway's activity record, whatever runtime ran it. The gateway's times serve as
- * marks that change with every answer and every reading; they are never compared with a clock, which may be set anytime.
- */
-internal data class LastAnswer(val at: Long, val readAt: Long, val unread: Boolean) {
-  /** Whether an answer came since the record said [before], and nobody has read it. */
-  fun isNewsSince(before: LastAnswer?) = at > 0 && at != before?.at && (unread || readAt == before?.readAt)
-}
+/** A conversation's last answer in the gateway's activity record: when it came, and whether nobody has read it. */
+internal data class LastAnswer(val at: Long, val unread: Boolean)
 
 /** The last answer of every conversation in [list] (gateway `listThreads`). Throws when it does not say. */
 internal fun lastAnswers(list: JSONObject): Map<String, LastAnswer> {
   val rows = list.optJSONArray("data") ?: throw GatewayException("GATEWAY_UNAVAILABLE", "Missing conversations")
   return (0 until rows.length()).mapNotNull(rows::optJSONObject)
-    .associate { it.optString("id") to LastAnswer(it.optLong("lastReplyAt"), it.optLong("readAt"), it.optBoolean("unread")) }
+    .associate { it.optString("id") to LastAnswer(it.optLong("lastReplyAt"), it.optBoolean("unread")) }
 }
 
-/** What [read] answers, asked again until it can be read: a failed read is no answer. */
-internal suspend fun <T> untilRead(read: () -> T): T {
-  var retry = 400L
-  while (true) {
-    try { return withContext(Dispatchers.IO) { read() } }
-    catch (failure: Exception) { if (failure is CancellationException) throw failure }
-    delay(retry)
-    retry = (retry * 2).coerceAtMost(30_000L)
+/**
+ * The one rule for opening an answer: the gateway has it as unread, and this phone has not opened it yet. [marks] keeps
+ * the last answer dealt with per conversation, by its turn, or by its gateway time when it was there before the first
+ * record ([read]). Immutable and free of Android; [AssistantSession] keeps it on disk as [toString].
+ */
+internal data class PoppedAnswers(private val marks: Map<String, String> = emptyMap(), private val begun: Boolean = false,
+  private val mainRead: Boolean = false) {
+  /** Whether [turn] should open; null while [answers], the last good list if any, cannot tell. */
+  fun due(turn: AgentTurn, answers: Map<String, LastAnswer>?): Boolean? {
+    if (turn.stopped || dealtWith(turn)) return false
+    val last = answers?.get(turn.threadId)
+    return if (last == null || !begun) null else last.unread && marks[turn.threadId] != last.at.toString()
+  }
+
+  fun dealtWith(turn: AgentTurn) = marks[turn.threadId] == turn.turnId
+
+  /** [turn] was opened, or needs no opening any more. */
+  fun popped(turn: AgentTurn) = marked(turn.threadId, turn.turnId)
+
+  /**
+   * A good list, which names [main] as TAKU's conversation (null: it cannot say). Without any record the answers in it
+   * count as opened. So does TAKU's when a list first names it, for the first one may have lacked its row.
+   */
+  fun read(answers: Map<String, LastAnswer>, main: String?): PoppedAnswers {
+    var next = this
+    if (!begun) answers.forEach { (id, last) -> next = next.marked(id, last.at.toString()) }
+    if (!mainRead && main != null && main !in next.marks) answers[main]?.let { next = next.marked(main, it.at.toString()) }
+    return next.copy(begun = true, mainRead = mainRead || main != null)
+  }
+
+  private fun marked(thread: String, mark: String) = copy(marks = (marks - thread + (thread to mark)).entries
+    .drop(maxOf(0, marks.size + (if (thread in marks) 0 else 1) - MAX)).associate { it.key to it.value })
+
+  override fun toString() = (listOf("$mainRead") + marks.map { "${it.key} ${it.value}" }).joinToString("\n")
+
+  companion object {
+    const val MAX = 200
+    fun parse(saved: String?): PoppedAnswers = saved?.lines()?.let { lines ->
+      PoppedAnswers(lines.drop(1).associate { it.substringBefore(' ') to it.substringAfter(' ') }, begun = true, lines.first() == "true")
+    } ?: PoppedAnswers()
   }
 }
 
@@ -100,53 +85,52 @@ internal fun CoroutineScope.closeWhenCancelled(input: InputStream): Job =
   }
 
 /**
- * Reads [thread]'s events (`subscribeSession`) until cancelled, reconnecting from the last one applied, and
- * reports on the main thread each time its newest turn changes or changes state.
+ * Reads [threadId]'s events (`subscribeSession`) into [onEvent] while [wanted], reconnecting from [cursor].
+ * It subscribes anew when [onEvent] returns true.
  */
-internal suspend fun followTurns(gateway: AgentGateway, thread: AgentThread, onTurns: (SeenTurns) -> Unit) =
-  withContext(Dispatchers.IO) {
-    val state = SessionStreamState(thread.id)
-    var reported: Pair<String?, Boolean>? = null
-    var backoff = 400L
-    while (currentCoroutineContext().isActive) {
-      var subscription = ""
-      var input: InputStream? = null
-      var closer: Job? = null
-      try {
-        val params = JSONObject().put("threadId", thread.id)
-        state.cursor()?.let { (epoch, seq) -> params.put("brokerEpoch", epoch).put("afterSeq", seq) }
-        val lease = gateway.call("subscribeSession", params)
-        subscription = lease.optString("subscriptionId")
-        input = gateway.openStream(lease.getString("streamUri"))
-        closer = closeWhenCancelled(input)
-        input.bufferedReader(StandardCharsets.UTF_8).use { reader ->
-          while (true) {
-            val line = runInterruptible { reader.readLine() } ?: break
-            if (line.isEmpty()) continue
-            backoff = 400L
-            if (state.apply(JSONObject(line))) {
-              val turns = state.turns.values.filterNot { isCallRecord(it.id) }
-              val now = turns.lastOrNull()?.id to (turns.lastOrNull()?.let(ThreadProjection::active) == true)
-              if (now != reported) {
-                val answered = turns.lastOrNull()?.data?.optString("status") in setOf("completed", "failed", "errored")
-                val seen = SeenTurns(turns.map { it.id }, now.second, answered)
-                withContext(Dispatchers.Main.immediate) { onTurns(seen) }
-                reported = now
-              }
-            }
-            if (state.needsResync) break
-          }
+internal suspend fun followEvents(gateway: AgentGateway, threadId: String, wanted: () -> Boolean, cursor: () -> Pair<String, Long>?,
+  onEvent: suspend (JSONObject) -> Boolean) = withContext(Dispatchers.IO) {
+  var backoff = 400L
+  while (isActive && wanted()) {
+    var subscription = ""
+    var input: InputStream? = null
+    var closer: Job? = null
+    try {
+      val params = JSONObject().put("threadId", threadId)
+      cursor()?.let { (epoch, seq) -> params.put("brokerEpoch", epoch).put("afterSeq", seq) }
+      val lease = gateway.call("subscribeSession", params)
+      subscription = lease.optString("subscriptionId")
+      input = gateway.openStream(lease.getString("streamUri"))
+      closer = closeWhenCancelled(input)
+      input.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+        while (isActive) {
+          val line = runInterruptible { reader.readLine() } ?: break
+          if (line.isEmpty()) continue
+          backoff = 400L
+          if (onEvent(JSONObject(line))) break
         }
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
-        // Asked again below, from the last event applied.
-      } finally {
-        closer?.cancel()
-        runCatching { input?.close() }
-        if (subscription.isNotEmpty()) runCatching { gateway.call("unsubscribeSession", JSONObject().put("subscriptionId", subscription)) }
       }
-      delay(backoff)
-      backoff = (backoff * 2).coerceAtMost(30_000L)
+    } catch (failure: Exception) {
+      if (failure is CancellationException) throw failure
+      Log.w("AssistantSession", "session stream: ${(failure as? GatewayException)?.code ?: failure.message}")
+    } finally {
+      closer?.cancel()
+      runCatching { input?.close() }
+      if (subscription.isNotEmpty()) runCatching { gateway.call("unsubscribeSession", JSONObject().put("subscriptionId", subscription)) }
     }
+    delay(backoff)
+    backoff = (backoff * 2).coerceAtMost(5_000L)
   }
+}
+
+/** Reports on the main thread each time [threadId]'s newest turn changes or changes state, until cancelled. */
+internal suspend fun followTurns(gateway: AgentGateway, threadId: String, onTurn: (AgentTurn?) -> Unit) {
+  val state = SessionStreamState(threadId)
+  var reported: AgentTurn? = null
+  followEvents(gateway, threadId, { true }, state::cursor) { event ->
+    val turn = if (state.apply(event)) ThreadProjection.latest(state, emptySet())?.of(threadId) else reported
+    if (turn != reported) withContext(Dispatchers.Main.immediate) { onTurn(turn) }
+    reported = turn
+    state.needsResync
+  }
+}

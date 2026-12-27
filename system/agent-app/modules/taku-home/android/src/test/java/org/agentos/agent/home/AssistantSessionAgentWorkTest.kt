@@ -28,7 +28,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -52,7 +51,14 @@ class AssistantSessionAgentWorkTest {
     broker.main = MAIN
   }
 
-  private fun start() { session = AssistantSession.get(app) }
+  /** Home against a SystemUI that draws a card when asked to; only [startWithSystemUi] asks. */
+  private fun start() {
+    // The bridge outlives a test's Application.
+    ReflectionHelpers.setField(SystemIslandBridge, "observing", false)
+    (SystemIslandBridge.snapshots as kotlinx.coroutines.flow.MutableStateFlow).value = null
+    island = island ?: Robolectric.setupContentProvider(Island::class.java, SystemIslandBridge.URI.authority)
+    session = AssistantSession.get(app)
+  }
 
   /** Home at rest, already listening to TAKU's conversation. */
   private fun startAtRest() {
@@ -60,26 +66,36 @@ class AssistantSessionAgentWorkTest {
     settle()
   }
 
-  /** The service that posts the cards, against a SystemUI that draws one when asked to. */
+  /** With the service that posts the cards. */
   private fun startWithSystemUi(): Island {
-    // The bridge outlives a test's Application.
-    ReflectionHelpers.setField(SystemIslandBridge, "observing", false)
-    ReflectionHelpers.getField<kotlinx.coroutines.flow.MutableStateFlow<String?>>(SystemIslandBridge, "current").value = null
-    val systemUi = Robolectric.setupContentProvider(Island::class.java, SystemIslandBridge.URI.authority)
-    island = systemUi
     start()
     publisher = Robolectric.buildService(IslandPublisherService::class.java).create()
     settle()
-    return systemUi
+    return island!!
   }
 
+  /** A task that is refused after its voice session has ended. */
+  private fun refuseTask() {
+    broker.agentMissing = true
+    val live = TakuLiveTasks(app) { fail("a closed voice session reports nothing: $it") }
+    assertNull(live.send("look up the weather"))
+    live.close()
+  }
+  private fun refusals() = app.getSystemService(android.app.NotificationManager::class.java).activeNotifications
+    .filter { it.id == RefusedTaskNotice.ID }.map { it.notification.extras.getCharSequence("android.text").toString() }
+
   @After fun finish() {
-    island?.reads?.countDown()
+    stopHome()
+    broker.dropStreams()
+  }
+
+  /** Home's process ends; what it wrote to disk stays, as do the gateway and SystemUI. */
+  private fun stopHome() {
     publisher?.destroy()
+    publisher = null
     // Each Robolectric test has its own Application and main looper.
     ReflectionHelpers.getField<CoroutineScope>(session, "scope").cancel()
     ReflectionHelpers.setStaticField(AssistantSession::class.java, "instance", null)
-    broker.dropStreams()
   }
 
   private fun await(condition: () -> Boolean) {
@@ -197,6 +213,86 @@ class AssistantSessionAgentWorkTest {
     assertNull(state.threadId)
   }
 
+  @Test fun aFailedReadOfSystemUiDoesNotLetARefusalReplaceTheOpenAnswer() {
+    val systemUi = startWithSystemUi()
+    broker.turn(MAIN, "new", "inProgress")
+    awaitCapsule("new")
+    broker.turn(MAIN, "new", "completed", "Done")
+    await { systemUi.expanded != null && !state.revealPending }
+    settle()
+    systemUi.unreadable = true
+    app.contentResolver.notifyChange(SystemIslandBridge.URI, null)
+    settle()
+    refuseTask()
+    settle()
+    assertNull(state.error)
+    assertEquals("Done", state.turn?.reply)
+    assertEquals(1, refusals().size)
+  }
+
+  @Test fun aCardIsOpenedOnceThoughSystemUiCannotBeReadRightAfter() {
+    val systemUi = startWithSystemUi()
+    broker.turn(MAIN, "new", "inProgress")
+    awaitCapsule("new")
+    systemUi.unreadableOnceOpen = true
+    broker.turn(MAIN, "new", "completed", "Done")
+    await { systemUi.expanded != null }
+    systemUi.unreadableOnceOpen = false
+    systemUi.expanded = null // The user puts it away at once.
+    systemUi.unreadable = false
+    app.contentResolver.notifyChange(SystemIslandBridge.URI, null)
+    repeat(5) { settle() }
+    assertEquals(1, systemUi.opened)
+    assertNull(systemUi.expanded)
+  }
+
+  @Test fun anAnswerThatCameWhileARestartedHomeCouldNotReadTheListStillOpens() {
+    startWithSystemUi()
+    stopHome()
+    broker.listFails = true
+    broker.refuseStreams = true
+    startWithSystemUi()
+    broker.turn(MAIN, "new", "completed", "New answer")
+    settle()
+    broker.listFails = false
+    broker.refuseStreams = false
+    await { island!!.expanded != null }
+    assertEquals("New answer", state.turn?.reply)
+    // And only once: neither closing it nor another restart brings it back.
+    settle()
+    island!!.fold()
+    settle()
+    stopHome()
+    startWithSystemUi()
+    assertEquals(1, island!!.opened)
+  }
+
+  @Test fun anOldAnswerWhoseConversationWasMissingFromTheFirstListStaysClosed() {
+    broker.unlisted = MAIN
+    startWithSystemUi()
+    broker.unlisted = null
+    shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
+    await { broker.watching(MAIN) }
+    settle()
+    assertNull(state.threadId)
+  }
+
+  @Test fun anAnswerReadWhileAnotherConversationWasTheAgentsStaysClosed() {
+    broker.turn(OTHER, "theirs", "completed", "Their answer")
+    broker.read(OTHER)
+    startWithSystemUi()
+    broker.main = OTHER
+    shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
+    await { broker.watching(OTHER) }
+    broker.turn(MAIN, "new", "completed", "Read elsewhere")
+    broker.read(MAIN)
+    broker.main = MAIN
+    shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
+    await { broker.subscribed(MAIN) == 2 }
+    settle()
+    assertNull(state.threadId)
+  }
+
   /** An answer the gateway stamped [offset] away from what the clock says once Home gets to see it. */
   private fun answerStamped(offset: Long) {
     broker.refuseStreams = true
@@ -213,13 +309,6 @@ class AssistantSessionAgentWorkTest {
 
   @Test fun anAnswerIsNotMissedWhenTheClockIsSetBackAfterIt() {
     answerStamped(7_200_000)
-    awaitAnswer("Quick answer")
-  }
-
-  @Test fun anAnswerIsNotMissedWhenItsStampIsOlderThanTheLastReading() {
-    // The clock was set back between the two, so the gateway itself takes the answer for read.
-    broker.read(MAIN)
-    answerStamped(-7_200_000)
     awaitAnswer("Quick answer")
   }
 
@@ -268,67 +357,92 @@ class AssistantSessionAgentWorkTest {
     awaitAnswer("Newer answer")
   }
 
-  /** Home checks every five minutes; another conversation becomes the agent's between the second check and the third. */
-  private fun anotherMainConversation(answer: () -> Unit, beforeTheSecondCheck: Boolean) {
-    broker.turn(OTHER, "first", "completed", "First answer", at = System.currentTimeMillis() - 7_200_000)
-    startAtRest()
-    if (beforeTheSecondCheck) answer()
+  /** Home asks which conversation is the agent's every five minutes. */
+  private fun nextCheck(main: String) {
+    broker.main = main
     shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
-    settle()
-    if (!beforeTheSecondCheck) answer()
-    broker.main = OTHER
-    shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
-    await { broker.watching(OTHER) }
+    await { broker.watching(main) }
   }
 
-  @Test fun anAnswerFromBeforeItsConversationBecameTheAgentsStaysClosed() {
-    anotherMainConversation({ broker.turn(OTHER, "theirs", "completed", "Their answer") }, beforeTheSecondCheck = true)
+  @Test fun anUnreadAnswerOpensOnceItsConversationBecameTheAgents() {
+    broker.turn(OTHER, "first", "completed", "First answer", at = System.currentTimeMillis() - 7_200_000)
+    startAtRest()
+    broker.turn(OTHER, "theirs", "completed", "Their answer")
+    nextCheck(OTHER)
+    awaitAnswer("Their answer")
+  }
+
+  @Test fun anAnswerFromBeforeTheFirstRecordStaysClosedWhenItsConversationBecomesTheAgents() {
+    broker.turn(OTHER, "first", "completed", "First answer", at = System.currentTimeMillis() - 7_200_000)
+    startAtRest()
+    nextCheck(OTHER)
     settle()
     assertNull(state.threadId)
   }
 
-  @Test fun anAnswerSinceTheLastCheckOpensWhenItsConversationBecameTheAgents() {
-    anotherMainConversation({ broker.turn(OTHER, "theirs", "completed", "Their answer") }, beforeTheSecondCheck = false)
-    awaitAnswer("Their answer")
-  }
-
-  @Test fun aRefusedTaskWaitsForAnAnswerSystemUiHasJustOpened() {
+  @Test fun anAnswerReadBeforeItsCardCouldOpenIsLetGo() {
     val systemUi = startWithSystemUi()
     broker.turn(MAIN, "new", "inProgress")
     awaitCapsule("new")
-    broker.agentMissing = true
-    val live = TakuLiveTasks(app) {}
-    live.send("look up the weather")
-    live.close()
-    settle()
-    // SystemUI opens the answer's card, and is slow to say so.
-    systemUi.holdReadsOnceOpen = true
+    broker.listFails = true
     broker.turn(MAIN, "new", "completed", "Done")
-    await { systemUi.expanded != null }
+    await { state.revealPending }
     settle()
-    assertNull("the answer must not be replaced", state.error)
-    assertEquals("Done", state.turn?.reply)
-    systemUi.reads.countDown()
+    assertEquals("nobody can tell yet whether it was read", 0, systemUi.opened)
+    broker.read(MAIN)
+    broker.listFails = false
     await { !state.revealPending }
     settle()
-    assertNull("nor while its card is up", state.error)
-    assertEquals("Done", state.turn?.reply)
-    systemUi.fold()
-    await { state.error == "LIVE_TASK_AGENT_MISSING" }
+    assertEquals(0, systemUi.opened)
+    assertEquals(IslandMode.Hidden, state.island)
   }
 
-  @Test fun theAgentsNextTurnWaitsUntilTheCardOfARefusedTaskIsPutAway() {
+  @Test fun theAnswerOpensThoughTheCardOfItsConversationWasPutAwayWhileItRan() {
     val systemUi = startWithSystemUi()
-    broker.agentMissing = true
-    val live = TakuLiveTasks(app) {}
-    live.send("look up the weather")
-    live.close()
-    await { state.error == "LIVE_TASK_AGENT_MISSING" && !state.revealPending }
-    broker.turn(MAIN, "next", "inProgress")
-    settle()
-    assertEquals("LIVE_TASK_AGENT_MISSING", state.error)
+    broker.turn(MAIN, "new", "inProgress")
+    awaitCapsule("new")
+    session.expand(full = false)
+    await { systemUi.expanded != null }
     systemUi.fold()
-    awaitCapsule("next")
+    settle()
+    broker.turn(MAIN, "new", "completed", "Done")
+    await { systemUi.expanded != null && !state.revealPending }
+    systemUi.fold()
+    settle()
+    assertNull(systemUi.expanded)
+    assertEquals(2, systemUi.opened)
+  }
+
+  @Test fun anAnswerThatArrivesInAnOpenCardIsNotOpenedAgain() {
+    val systemUi = startWithSystemUi()
+    session.resume(MAIN)
+    await { systemUi.expanded != null }
+    broker.turn(MAIN, "new", "inProgress")
+    await { state.working }
+    broker.turn(MAIN, "new", "completed", "Done")
+    await { !state.working }
+    settle()
+    systemUi.fold()
+    settle()
+    session.reset()
+    await { broker.watching(MAIN) }
+    settle()
+    assertEquals(1, systemUi.opened)
+  }
+
+  @Test fun anAnswerIsNotTakenForShownInACardThatWasPutAwayUnnoticed() {
+    val systemUi = startWithSystemUi()
+    broker.turn(MAIN, "first", "completed", "First")
+    await { systemUi.opened == 1 && !state.revealPending }
+    systemUi.unreadable = true
+    systemUi.fold()
+    settle()
+    broker.turn(MAIN, "second", "completed", "Second")
+    settle()
+    systemUi.unreadable = false
+    app.contentResolver.notifyChange(SystemIslandBridge.URI, null)
+    await { systemUi.opened == 2 }
+    assertEquals("Second", state.turn?.reply)
   }
 
   @Test fun aCallRecordAfterTheRunningTurnDoesNotHideIt() {
@@ -342,57 +456,20 @@ class AssistantSessionAgentWorkTest {
     awaitAnswer("Done")
   }
 
-  @Test fun aTaskRefusedAfterTheVoiceSessionEndedSaysSoOnTheIsland() {
-    startAtRest()
-    broker.agentMissing = true
-    val live = TakuLiveTasks(app) { fail("a closed voice session reports nothing: $it") }
-    assertNull(live.send("look up the weather"))
-    live.close()
-    await { state.revealPending }
-    assertEquals(IslandMode.Expanded, state.island)
-    assertEquals("LIVE_TASK_AGENT_MISSING", state.error)
-    assertEquals("look up the weather", state.failedText)
-    assertNull("a new conversation must not be made for it", state.retryText)
-    assertEquals(0, broker.count("sendMessage") + broker.count("createThread"))
-  }
-
-  @Test fun aRefusedTaskWaitsForTheTaskThatIsRunning() {
+  @Test fun aTaskRefusedAfterTheVoiceSessionEndedIsToldAtOnceWhateverHomeIsDoing() {
     startAtRest()
     broker.turn(MAIN, "new", "inProgress")
     awaitCapsule("new")
-    broker.agentMissing = true
-    val live = TakuLiveTasks(app) {}
-    live.send("look up the weather")
-    live.close()
-    settle()
+    refuseTask()
+    await { refusals().size == 1 }
+    assertTrue(refusals().single().startsWith("“look up the weather”"))
     assertEquals("new", state.turn?.turnId)
     assertNull(state.error)
-    broker.turn(MAIN, "new", "completed", "Done")
-    awaitAnswer("Done")
-    session.revealShown()
-    session.reset()
-    await { state.error == "LIVE_TASK_AGENT_MISSING" && state.revealPending }
-    // And its card is not replaced by the next task before it could be read.
-    broker.turn(MAIN, "next", "inProgress")
-    settle()
-    assertEquals("LIVE_TASK_AGENT_MISSING", state.error)
-    session.dismiss()
-    awaitCapsule("next")
-  }
-
-  @Test fun openingARefusedTaskShowsTheChatWithoutMakingAConversation() {
-    startAtRest()
-    broker.agentMissing = true
-    val live = TakuLiveTasks(app) {}
-    live.send("look up the weather")
-    live.close()
-    await { state.revealPending }
-    session.openConversation()
-    settle()
-    assertNull(shadowOf(app).nextStartedActivity.getStringExtra("threadId"))
-    assertEquals(0, broker.count("createThread"))
-    assertEquals(IslandMode.Hidden, state.island)
-    assertNull(state.error)
+    refuseTask()
+    await { refusals().size == 2 } // Neither replaces the other.
+    assertEquals(0, broker.count("sendMessage") + broker.count("createThread"))
+    stopHome()
+    assertEquals("they outlive Home's process", 2, refusals().size)
   }
 
   @Test fun leavingAConversationGivesItsStreamBackAtOnce() {
@@ -494,10 +571,11 @@ class AssistantSessionAgentWorkTest {
   /** SystemUI's side of the island: it opens the posted card at once and tells everyone listening. */
   class Island : Fake() {
     @Volatile var expanded: String? = null
-    /** From when the card opens, its state cannot be read until [reads] is released. */
-    @Volatile var holdReadsOnceOpen = false
-    val reads = CountDownLatch(1)
-
+    /** SystemUI does not answer reads. */
+    @Volatile var unreadable = false
+    @Volatile var unreadableOnceOpen = false
+    /** How often SystemUI was asked to open a card, and did. */
+    @Volatile var opened = 0
     fun fold() { expanded = null; changed() }
     private fun changed() = context!!.contentResolver.notifyChange(SystemIslandBridge.URI, null)
     private fun posted() = context!!.getSharedPreferences("system_island_session", Context.MODE_PRIVATE).getString("token", null)
@@ -505,10 +583,10 @@ class AssistantSessionAgentWorkTest {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
       val result = JSONObject().put("ok", true)
       when (method) {
-        "expand" -> { expanded = arg; changed() }
+        "expand" -> { opened++; expanded = arg; if (unreadableOnceOpen) unreadable = true; changed() }
         "collapse" -> { expanded = null; changed() }
         "state" -> {
-          if (holdReadsOnceOpen && expanded != null) reads.await(10, TimeUnit.SECONDS)
+          if (unreadable) return Bundle().apply { putString("json", """{"ok":false,"error":"systemui_timeout"}""") }
           val activities = JSONArray()
           posted()?.let { token -> activities.put(JSONObject().put("key", "card-$token").put("package", context!!.packageName)
             .put("payload", JSONObject().put("expanded", JSONObject().put("assistant", JSONObject().put("token", token))))) }
@@ -564,6 +642,7 @@ class AssistantSessionAgentWorkTest {
 
     @Volatile var main: String? = null
     @Volatile var failListReads = 0
+    @Volatile var listFails = false
     /** Its list does not name TAKU's conversation. */
     @Volatile var older = false
     /** This conversation is missing from the list. */
@@ -615,6 +694,9 @@ class AssistantSessionAgentWorkTest {
       return JSONObject().put("streamUri", uri).put("subscriptionId", "lease-${watched.size}")
     }
 
+    /** As the gateway names TAKU's conversation (MainThread.read): one that is not in the list reads as never recorded. */
+    private fun named(): Any = main?.takeIf { it.isEmpty() || it != unlisted && it in threads } ?: JSONObject.NULL
+
     /** As the gateway marks a conversation read (ThreadActivity.markRead). */
     @Synchronized fun read(thread: String) { readAt[thread] = maxOf(System.currentTimeMillis(), finishedAt[thread] ?: 0) }
 
@@ -631,10 +713,11 @@ class AssistantSessionAgentWorkTest {
       val params = JSONObject(arg ?: "{}")
       val thread = params.optString("threadId")
       val result: JSONObject = when (method) {
-        "readMainThread" -> JSONObject().put("threadId", main ?: JSONObject.NULL)
+        "readMainThread" -> JSONObject().put("threadId", named())
         "listThreads" -> {
+          if (listFails) return failure("BUSY")
           if (failListReads > 0) { failListReads--; return failure("BUSY") }
-          JSONObject().put("data", rows()).also { if (!older) it.put("mainThread", main ?: JSONObject.NULL) }
+          JSONObject().put("data", rows()).also { if (!older) it.put("mainThread", named()) }
         }
         "subscribeSession" -> subscribe(thread)
         "unsubscribeSession" -> { leases -= params.getString("subscriptionId"); JSONObject().put("closed", true) }

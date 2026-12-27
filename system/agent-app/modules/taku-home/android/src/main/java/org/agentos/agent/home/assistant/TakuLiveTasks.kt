@@ -18,16 +18,15 @@ import org.agentos.live.skydive.LOCAL_COMMAND
 import org.json.JSONObject
 import java.util.UUID
 
-/** Why the agent never started a task. [code] is the session error the island explains. */
-internal enum class TaskRefusal(val code: String) {
-  NoAnswer("LIVE_TASK_NO_ANSWER"),
-  /** It may have arrived after all, so it must not be sent again unseen. */
-  Unconfirmed("LIVE_TASK_UNCONFIRMED"),
-  AgentMissing("LIVE_TASK_AGENT_MISSING"),
-  SignInNeeded("LIVE_TASK_SIGN_IN_NEEDED"),
-  Rejected("LIVE_TASK_REJECTED");
-
-  companion object { fun of(code: String?) = entries.firstOrNull { it.code == code } }
+/** Why the agent never started a task, as the user is told after “the task” itself. */
+internal enum class TaskRefusal(val en: String, val zh: String) {
+  NoAnswer("didn’t start: the agent service on this phone isn’t answering. Ask again in a moment.",
+    "没有开始：手机上的 Agent 服务没有响应。请稍后再说一次。"),
+  Unconfirmed("may not have arrived. Check the conversation before you ask again.", "不确定有没有送到。请先看看对话，再决定要不要重说。"),
+  AgentMissing("didn’t start: agy (the Antigravity CLI) isn’t installed on this phone.", "没有开始：这台手机没有安装 agy（Antigravity CLI）。"),
+  SignInNeeded("didn’t start: Gemini isn’t signed in. Sign in under Taku AI, Accounts and model services, then ask again.",
+    "没有开始：还没有登录 Gemini。请在 Taku AI 的“账号与模型服务”里登录，再说一次。"),
+  Rejected("didn’t start: the agent service didn’t accept it. Ask again in a moment.", "没有开始：Agent 服务没有接受。请稍后再说一次。"),
 }
 
 /**
@@ -41,7 +40,7 @@ internal enum class TaskRefusal(val code: String) {
  * Main thread only, callbacks included; gateway calls run on [worker]. An accepted request is delivered and worked on
  * even after [close]. The island needs nothing from here for a task the agent took: it follows the agent's own turns
  * (`AssistantSession.watchAgent`). A task refused after [close] has no turn, and nobody listens any more: it goes to
- * [onRefusedLate], which the island shows (`AssistantSession.showRefusedTask`).
+ * [onRefusedLate], which leaves a notification ([RefusedTaskNotice]).
  */
 internal class TakuLiveTasks internal constructor(
   private val call: (String, JSONObject) -> JSONObject,
@@ -55,7 +54,7 @@ internal class TakuLiveTasks internal constructor(
   constructor(context: Context, onUpdate: (Update) -> Unit) : this(
     { action, params -> AgentGateway(context.applicationContext.contentResolver).call(action, params) },
     PreferenceConversation(context.applicationContext), title(context), Dispatchers.Main, Dispatchers.IO,
-    { request, why -> AssistantSession.get(context).showRefusedTask(request, why) }, onUpdate,
+    { request, why -> RefusedTaskNotice.post(context.applicationContext, request, why) }, onUpdate,
   )
 
   /** [final]: nothing more follows for the requests the text names. */

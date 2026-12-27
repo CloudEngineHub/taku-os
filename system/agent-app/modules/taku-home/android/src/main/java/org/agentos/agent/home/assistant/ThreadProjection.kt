@@ -24,8 +24,6 @@ class SessionStreamState(val threadId: String) {
   /** Cursor for reconnecting, or null when a fresh snapshot is required. */
   fun cursor(): Pair<String, Long>? = if (epoch.isNotEmpty() && !needsResync) epoch to seq else null
 
-  fun forceResync() { needsResync = true }
-
   /** Applies one event; returns true when the visible thread changed. */
   fun apply(event: JSONObject): Boolean {
     if (event.optString("schema") != SCHEMA || event.optString("threadId") != threadId) return false
@@ -174,7 +172,11 @@ data class TurnView(
   val options: ReplyOptions? = null,
   /** The app a completed answer's receipt names; the receipt itself is never in [headline] or [reply]. */
   val localApp: LocalAppReceipt? = null,
-)
+  /** It was cancelled or interrupted. */
+  val stopped: Boolean = false,
+) {
+  internal fun of(threadId: String) = AgentTurn(threadId, turnId, active, stopped)
+}
 
 object ThreadProjection {
   private val webReceipt = Regex("taku-web-app:[a-z][a-z0-9-]{0,47}@[a-f0-9]{64}")
@@ -191,12 +193,9 @@ object ThreadProjection {
     return view(turn, state.thread)
   }
 
-  /** Whether [turn] is still running. */
-  fun active(turn: SessionStreamState.Turn): Boolean = turn.data.optString("status") !in terminal
-
   fun view(turn: SessionStreamState.Turn, thread: JSONObject): TurnView {
     val status = turn.data.optString("status")
-    val active = active(turn)
+    val active = status !in terminal
     val items = turn.items.values.toList()
     val lastTool = items.indexOfLast { it.optString("type") in toolTypes }
     var userText: String? = null
@@ -233,6 +232,7 @@ object ThreadProjection {
           .mapNotNull { ReplyOptions.from(it, thread.optString("id"), turn.id) }.lastOrNull()
       },
       localApp = app?.localApp,
+      stopped = !active && !failed && status != "completed",
     )
   }
 

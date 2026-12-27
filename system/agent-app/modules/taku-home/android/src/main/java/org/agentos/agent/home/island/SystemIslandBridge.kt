@@ -12,23 +12,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** Requests presentation from SystemUI; this process never owns a second island presenter. */
 object SystemIslandBridge {
   val URI: Uri = Uri.parse("content://com.android.systemui.island")
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-  /** SystemUI's last `state` snapshot (JSON), refreshed whenever SystemUI reports a change. */
-  private val current = MutableStateFlow<String?>(null)
-  val snapshots: StateFlow<String?> = current.asStateFlow()
+  /** What SystemUI last said or did ([IslandCards]), refreshed whenever it reports a change. */
+  private val cards = IslandCards()
+  val snapshots: StateFlow<String?> get() = cards.snapshots
+  val answering: StateFlow<Boolean> get() = cards.answering
+  private const val REREAD_MS = 3_000L
   private var observing = false
   private val requestSequence = java.util.concurrent.atomic.AtomicLong()
   private val refreshRequests = Channel<Context>(Channel.CONFLATED)
-  init { scope.launch { for (context in refreshRequests) current.value = read(context)?.toString() } }
+  /** A failed read says nothing: what was known stays, and it is asked again, at once when it reports a change. */
+  init { scope.launch { for (context in refreshRequests) while (read(context) == null)
+    withTimeoutOrNull(REREAD_MS) { refreshRequests.receive() } } }
 
   @Synchronized fun observe(context: Context) {
     if (observing) return
@@ -44,9 +47,9 @@ object SystemIslandBridge {
   private fun read(context: Context): JSONObject? = runCatching {
     context.contentResolver.call(URI, "state", null, null)?.getString("json")?.let(::JSONObject)
       ?.takeIf { it.optBoolean("ok") }
-  }.getOrNull()
+  }.getOrNull().also(cards::read)
 
-  fun state(): JSONObject? = current.value?.let { runCatching { JSONObject(it) }.getOrNull() }
+  fun state(): JSONObject? = snapshots.value?.let { runCatching { JSONObject(it) }.getOrNull() }
 
   /**
    * The key of this app's Live Talk card ([LiveIslandCard.TAG]): SystemUI keys an activity by its
@@ -113,14 +116,14 @@ object SystemIslandBridge {
   }
 
   /**
-   * Asks SystemUI to [method] Taku's card, retrying an expansion briefly while the notification
-   * lands. [onResult] reports whether SystemUI accepted it, once [snapshots] shows what came of it;
-   * a newer request supersedes this one without a result.
+   * Asks SystemUI to [method] Taku's card, retrying an expansion briefly while the notification lands. [onResult]
+   * reports whether SystemUI accepted it, once [snapshots] shows the card open; a newer request supersedes this one
+   * without a result. A [showing] that was accepted is never sent again ([IslandCards]).
    */
-  fun request(context: Context, method: String, expectedToken: String? = null, onResult: ((Boolean) -> Unit)? = null) =
-    requestKey(context, method, { app, snapshot -> if (expectedToken == null) ownKey(app, snapshot) else ownKey(app, snapshot, expectedToken) }, onResult)
+  fun request(context: Context, method: String, expectedToken: String? = null, showing: Any? = null, onResult: ((Boolean) -> Unit)? = null) =
+    requestKey(context, method, { app, snapshot -> if (expectedToken == null) ownKey(app, snapshot) else ownKey(app, snapshot, expectedToken) }, onResult, showing)
 
-  private fun requestKey(context: Context, method: String, target: (Context, JSONObject) -> String?, onResult: ((Boolean) -> Unit)?) {
+  private fun requestKey(context: Context, method: String, target: (Context, JSONObject) -> String?, onResult: ((Boolean) -> Unit)?, showing: Any? = null) {
     val sequence = requestSequence.incrementAndGet()
     val app = context.applicationContext
     scope.launch {
@@ -129,14 +132,16 @@ object SystemIslandBridge {
         if (sequence != requestSequence.get()) return@launch
         val snapshot = read(app)
         val key = snapshot?.let { target(app, it) }
-        if (snapshot != null && key != null) {
-          if (method == "collapse" && snapshot.optJSONObject("presentation")?.optJSONObject("card")?.optString("key") != key) return@launch
-          val success = runCatching {
-            app.contentResolver.call(URI, method, if (method == "collapse") null else key, null)
-              ?.getString("json")?.let { JSONObject(it).optBoolean("ok") } == true
-          }.getOrDefault(false)
-          // Whoever hears of the acceptance decides by the snapshot next: it must not be the one from before.
-          if (success) read(app)?.let { current.value = it.toString(); accepted = true; return@launch }
+        if (method == "collapse" && key != null && cards.open != key) return@launch
+        accepted = method == "expand" && cards.done(key, showing)
+        if (accepted) return@launch
+        accepted = key != null && runCatching {
+          app.contentResolver.call(URI, method, if (method == "collapse") null else key, null)
+            ?.getString("json")?.let { JSONObject(it).optBoolean("ok") } == true
+        }.getOrDefault(false)
+        if (accepted) {
+          if (method == "expand") cards.expanded(key!!, showing)
+          return@launch refresh(app)
         }
         delay(150)
       } } finally {

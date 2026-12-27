@@ -56,6 +56,8 @@ class IslandPublisherService : Service() {
   private val prefs by lazy { getSharedPreferences("system_island_session", MODE_PRIVATE) }
   private var fingerprint: String? = null
   private var lastExpansionRequest = 0L
+  /** The showing of the card that was asked for last; asking again for the same one never opens it twice. */
+  private var showing = Any()
   private var lastRequest = IslandMode.Hidden
   private var lastExpandedCandidate: String? = null
   private var lastExpandedCharacter: String? = null
@@ -79,7 +81,6 @@ class IslandPublisherService : Service() {
       lastExpansionRequest = session.state.value.expansionRequest
       lastRequest = session.state.value.island // Recovery must not unexpectedly expand over an app.
     } else if (session.state.value.threadId == null) restoreHandoff(session)
-    SystemIslandBridge.observe(this)
     watchReveal(session)
     watchPollStatus(session)
     scope.launch {
@@ -448,7 +449,8 @@ class IslandPublisherService : Service() {
       val notification = Notification.Builder(this, CHANNEL).setSmallIcon(icon).setContentTitle(title)
         .setContentText(bounded(body, 200)).setContentIntent(open).setOnlyAlertOnce(true)
         .setCategory(Notification.CATEGORY_SERVICE).setOngoing(state.working || voice.listening)
-        .setShortCriticalText(short).setRequestPromotedOngoing(state.buildingApp).addExtras(extras)
+        .apply { if (android.os.Build.VERSION.SDK_INT >= 36) setShortCriticalText(short).setRequestPromotedOngoing(state.buildingApp) }
+        .addExtras(extras)
       for (index in 0 until ids.length()) actions.getParcelable(ids.getString(index), Notification.Action::class.java)?.let(notification::addAction)
       runCatching { manager.notify(tag, ID, notification.build()) }
         .onSuccess { fingerprint = value }
@@ -462,7 +464,7 @@ class IslandPublisherService : Service() {
     val deferCandidateExpansion = candidate != null && (!screenUsable || state.share?.pollPickerId != null)
     if (!deferCandidateExpansion &&
       (state.island != lastRequest || state.expansionRequest != lastExpansionRequest || candidate != lastExpandedCandidate)) {
-      if (state.island == IslandMode.Expanded || state.island == IslandMode.Full) requestExpand()
+      if (state.island == IslandMode.Expanded || state.island == IslandMode.Full) { showing = Any(); requestExpand() }
       else if (state.island == IslandMode.Collapsed) SystemIslandBridge.request(this, "collapse")
       lastRequest = state.island
       lastExpansionRequest = state.expansionRequest
@@ -516,10 +518,18 @@ class IslandPublisherService : Service() {
    */
   private fun requestExpand() {
     val session = AssistantSession.get(this)
-    if (session.state.value.characterTryOn != null) return
-    if (session.state.value.revealPending && !deviceUsable()) return
-    SystemIslandBridge.request(this, "expand") { accepted ->
-      if (accepted) scope.launch { if (deviceUsable()) session.revealShown() }
+    val asked = showing
+    scope.launch {
+      val s = session.state.value
+      if (s.characterTryOn != null || s.revealPending && !deviceUsable()) return@launch
+      if (s.revealPending && s.island != IslandMode.Expanded) return@launch session.revealShown() // No longer wanted.
+      if (s.revealPending && !(session.revealDue() && deviceUsable())) return@launch
+      SystemIslandBridge.request(this@IslandPublisherService, "expand", showing = asked) { accepted ->
+        if (accepted) scope.launch {
+          if (deviceUsable()) session.revealShown()
+          else if (showing === asked) showing = Any() // Nobody saw it, so it may be asked for once more.
+        }
+      }
     }
   }
 
@@ -543,11 +553,6 @@ class IslandPublisherService : Service() {
       session.state.map { it.revealPending }.distinctUntilChanged().collectLatest { pending ->
         while (pending) {
           delay(REVEAL_RETRY_MS)
-          if (!deviceUsable()) continue
-          // Drawn already (its answer was superseded), or no longer wanted: never expand again a
-          // card the user has since swiped away. Only judged on a usable screen.
-          if (session.state.value.island != IslandMode.Expanded ||
-              SystemIslandBridge.presentation(this@IslandPublisherService) == "expanded") { session.revealShown(); break }
           requestExpand()
         }
       }

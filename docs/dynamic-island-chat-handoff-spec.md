@@ -34,7 +34,7 @@ the full chat only gives it a thread when the user presses Collapse. All paths b
 | Back in the chat | `hide()` flushes the draft → `closeAgent()` → `moveTaskToBack(true)`; no handoff | `system/agent-app/src/hooks/useAgentController.ts:300` |
 | Home gesture / Recents | Activity stops; `ConversationVisibility` reports hidden; no handoff | `system/agent-app/modules/taku-agent/.../bridge/ConversationVisibility.kt:49` |
 | Running turn | Lives in the broker, not in the chat; neither Back nor Home interrupts it | `system/assistant/broker/org/agentos/lab/TaskBroker.java` |
-| Taku capsule | Only while an app build is active (`buildingApp`) | `IslandPublisherService.kt:144`, open-access skill `assistant/app-build` |
+| Taku capsule | Only while an app build is active (`buildingApp`) | `IslandPublisherService.publish` (`compact`), open-access skill `assistant/app-build` |
 | Island hidden | `island = Hidden` cancels Taku's notification; the session can still stream its thread | `IslandPublisherService.kt:66` |
 | Expansion | Only on explicit requests (`expansionRequest`) through `SystemIslandBridge.request("expand")`, which retries for about 1.5 s and then gives up | `IslandPublisherService.kt:177`, `island/SystemIslandBridge.kt:67` |
 
@@ -205,14 +205,17 @@ Once revealed, the card follows existing island rules:
 - Taku's card is never suppressed by the app in front, so it opens over any app.
 - **Deferred reveal.** `SystemIslandBridge.request("expand")` gives up after about 1.5 s. Home sets
   `revealPending = true` at the reveal and clears it only when SystemUI accepts the expansion
-  **while the screen is on and unlocked**, and the state read back from SystemUI says what became of
-  the card, so nothing else takes the island in between. It never asks while the screen is off or locked. SystemUI
+  **while the screen is on and unlocked**. It never asks while the screen is off or locked. SystemUI
   can accept a card on a dark screen before the keyguard shows, and the keyguard then folds it
-  unseen (retest of `f6a0913f`). Until delivered, `IslandPublisherService` asks again on unlock
-  (`ACTION_USER_PRESENT`) and every 3 s while the screen is on and unlocked, which covers the shade
-  and landscape. It stops as soon as SystemUI
-  reports the card expanded or the session no longer wants it, so a card the user swiped away is
-  never expanded again. Any of the cancel events in §4 clears it.
+  unseen (retest of `f6a0913f`); only then is the same card asked for once more. Until delivered,
+  `IslandPublisherService` asks again on unlock (`ACTION_USER_PRESENT`) and every 3 s while the
+  screen is on and unlocked, which covers the shade and landscape. Right before each request it
+  checks that the answer is still due (§5): one that was read meanwhile is let go. Any of the
+  cancel events in §4 clears it.
+- **Whether a card is open** (`IslandCards`) is open, closed or unknown. An accepted expansion is
+  open at once, and that showing is never sent again. Only a good read of SystemUI's state says
+  closed; a failed one changes nothing and is repeated. Nothing takes the island from a card that is
+  not known to be closed.
 - **Home's own reset is not a cancel event.** Home returns to its default state on a Home press
   and when it resumes after the screen was off, and that reset dismisses the island card. It
   leaves a result alone while `revealPending` is set, and the resume-after-screen-off reset only
@@ -248,28 +251,28 @@ its message; none of them tells the island about it.
   `subscribeSession`) whenever its session follows another conversation or none. While TAKU has no
   conversation, it follows the voice-task conversation instead. A failed read is retried and never
   counts as "none".
-- A running turn there is taken over through the same `handoff` as in §2. So is a turn that is
-  already finished when first seen: turns are told apart by the ones known before, as with
-  `knownTurnIds`. The first time Home sees a conversation nothing is known yet, so a finished newest
-  turn is told apart by the gateway's activity record (`listThreads`: `lastReplyAt`, `readAt`, `unread`).
-  It opens only when the conversation's `lastReplyAt` is another one than in the list Home read first, or
-  in the last list that still named another conversation as the agent's, and nobody has read it since.
-  Older answers are history and open nothing. These times are only compared with each other, never with
-  the phone's clock, which may be set at any moment. A conversation missing from the list is asked for
-  again until it is there.
+- A running turn there is taken over through the same `handoff` as in §2, once Home is free.
+- A finished turn, there or in the conversation Home follows, opens by one rule (`PoppedAnswers`): the
+  gateway has the conversation as `unread` in `listThreads`, **and this phone has not opened the answer
+  yet**. The phone's clock plays no part. What was opened is kept on disk, the last answer per
+  conversation for at most 200 of them, so an answer that came while Home was not running opens once
+  afterwards. Only without any record do the answers in the first list count as opened, and TAKU's when a
+  list first names it. A failed read, a missing row or a `mainThread` of `null` says nothing: nothing
+  opens, nothing is recorded, and it is asked again.
+- An answer also counts as opened when its turn ends in a card that is open, when the user puts it away
+  before it could open, when the figurine reminder stands for it, and when Live Talk is on in its
+  conversation. A turn that was stopped opens nothing.
 - Call records (`live-call:`) listed among the turns are not the agent's work and never count as its
   newest turn.
-- While Home is busy, a running turn waits. An answer that finished meanwhile stays in the chat.
-- When Home already follows the conversation, `watchHandoff` adopts such a turn itself. The collapsed
-  island and the reveal are decided there in every case. A turn the chat is showing, or took back, is left alone.
+- While Home is busy or its card may still be open, both wait. The collapsed island and the reveal are
+  decided by `watchHandoff` in every case. A turn the chat is showing, or took back, is left alone.
 
 A task Taku Live handed over can also be refused before it has a turn (the agent service does not
 answer for 30 s, agy is missing or signed out). While the voice session is open it says so itself. Once
-that has ended, Home opens its error card with the task and the reason (`error` = `LIVE_TASK_*`,
-`failedText` = the task) as soon as it is free, and the agent's next turn waits until that card is put
-away. The card offers no retry: the task was meant for the agent's own conversation, and one of
-unknown outcome (`LIVE_TASK_UNCONFIRMED`) must not be sent twice. The refusal lives in Home's process
-only.
+that has ended, Home posts an ordinary, silent notification with the task and the reason (channel
+`taku_refused_tasks`, ID 2802, one per refusal), which opens the chat. It is not an island card, so it
+covers no answer and need not wait for one, and it stays when Home's process ends. There is no retry: the
+task was meant for the agent's own conversation, and one of unknown outcome must not be sent twice.
 
 This covers one conversation only; other broker sessions still do not reach the island by themselves.
 
