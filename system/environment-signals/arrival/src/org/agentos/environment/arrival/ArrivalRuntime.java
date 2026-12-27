@@ -36,7 +36,9 @@ final class ArrivalRuntime {
     private final ArrivalStore store;
     private final LocationManager location;
     private final AlarmManager alarms;
-    private boolean sampling;
+    private long samplingInterval;
+    private final VisitHistory history;
+    private long historyInterval;
 
     static synchronized ArrivalRuntime get(Context context) {
         if (!context.getSystemService(UserManager.class).isUserUnlocked()) {
@@ -50,12 +52,23 @@ final class ArrivalRuntime {
         this.context = context;
         access = new ArrivalAccess(context);
         store = new ArrivalStore(context);
+        history = new VisitHistory(context);
         location = context.getSystemService(LocationManager.class);
         alarms = context.getSystemService(AlarmManager.class);
     }
 
     synchronized JSONObject call(int uid, String method, JSONObject args) throws JSONException {
         long now = System.currentTimeMillis();
+        if (method.startsWith("visits/")) {
+            if (!access.trusted(uid) || !foreground())
+                throw new Failure("PERMISSION_DENIED", "Only the current user's trusted on-device tools can manage visits");
+            boolean reading = method.equals("visits/list") || method.equals("visits/events") || method.equals("visits/status");
+            if (reading) reconcile(now,null,null);
+            JSONObject result = history.call(method,args,now,available());
+            if (!reading) reconcile(now,null,null);
+            if (!foreground()) throw new Failure("PERMISSION_DENIED", "User changed");
+            return new JSONObject().put("ok",true).put("result",result);
+        }
         Owner owner = access.identify(uid);
         ArrivalAccess.Verdict verdict = access.check(owner);
         if (verdict == ArrivalAccess.Verdict.DENIED) {
@@ -84,6 +97,9 @@ final class ArrivalRuntime {
 
     synchronized void onWake(String action, Location fix) {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) store.resetSamples();
+        if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_USER_BACKGROUND.equals(action)) {
+            updateHistory(System.currentTimeMillis(),null,true);
+        }
         reconcile(System.currentTimeMillis(), null, fix);
     }
 
@@ -111,15 +127,39 @@ final class ArrivalRuntime {
         return watchJson(watch);
     }
 
+    private boolean foreground() {
+        return context.getSystemService(UserManager.class).isUserForeground();
+    }
+
+    private boolean available() {
+        return foreground() && access.hasBackgroundLocation(context.getPackageName())
+                && location.isLocationEnabled() && location.hasProvider(LocationManager.GPS_PROVIDER);
+    }
+
+    private void updateHistory(long now, Location fix, boolean reset) {
+        try {
+            historyInterval = history.reconcile(now, available(), reset, fix);
+            long expiry = history.nextExpiry(now);
+            PendingIntent cleanup = target(MAINTENANCE, 3, PendingIntent.FLAG_IMMUTABLE);
+            if (expiry == Long.MAX_VALUE) alarms.cancel(cleanup);
+            else alarms.set(AlarmManager.RTC, expiry, cleanup);
+            if (historyInterval > 0) history.resolve(now);
+        } catch (RuntimeException failure) {
+            historyInterval = 0;
+            Log.w("TakuArrival", "Visit tracking unavailable");
+        }
+    }
+
     private boolean hostLocationGranted() {
         if (access.hasBackgroundLocation(context.getPackageName())) return true;
         store.clear();
         schedule(Long.MAX_VALUE);
-        syncSampling(false);
+        syncSampling(0);
         return false;
     }
 
     private void reconcile(long now, Owner authorizedCaller, Location fix) {
+        updateHistory(now,fix,false);
         if (!hostLocationGranted()) return;
         store.expire(now);
         List<Watch> watches = store.watches();
@@ -156,7 +196,7 @@ final class ArrivalRuntime {
             nextWake = Math.min(nextWake, retry);
         }
         schedule(nextWake);
-        syncSampling(shouldSample);
+        syncSampling(shouldSample ? SAMPLE_INTERVAL_MS : historyInterval);
         for (Event event : events) {
             Watch watch = event.watch();
             if (event.nextAttemptAtMs() > now || watch.expiresAtMs() <= System.currentTimeMillis()
@@ -205,9 +245,9 @@ final class ArrivalRuntime {
         return owner.equals(access.identify(owner.uid())) ? access.check(owner) : ArrivalAccess.Verdict.DENIED;
     }
 
-    private void syncSampling(boolean enabled) {
+    private void syncSampling(long interval) {
         try {
-            if (!enabled) {
+            if (interval == 0) {
                 PendingIntent registered = target(LOCATION_UPDATE, 1, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_NO_CREATE);
                 if (registered != null) {
                     try {
@@ -216,16 +256,16 @@ final class ArrivalRuntime {
                         registered.cancel();
                     }
                 }
-                sampling = false;
-            } else if (!sampling) {
-                LocationRequest request = new LocationRequest.Builder(SAMPLE_INTERVAL_MS)
+                samplingInterval = 0;
+            } else if (interval != samplingInterval) {
+                LocationRequest request = new LocationRequest.Builder(interval)
                         .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build();
                 location.requestLocationUpdates(LocationManager.GPS_PROVIDER, request,
                         target(LOCATION_UPDATE, 1, PendingIntent.FLAG_MUTABLE));
-                sampling = true;
+                samplingInterval = interval;
             }
         } catch (SecurityException | IllegalArgumentException unavailable) {
-            sampling = false;
+            samplingInterval = 0;
             Log.w("TakuArrival", "GPS updates are unavailable", unavailable);
         }
     }

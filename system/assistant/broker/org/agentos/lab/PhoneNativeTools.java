@@ -241,6 +241,7 @@ final class PhoneNativeTools {
     .put("expectedRevision",string(36)),"action","packageName"));
   tools.put(ActivityHistoryBridge.usageDefinition());
   tools.put(ActivityHistoryBridge.definition());
+  tools.put(ActivityHistoryBridge.visitDefinition());
   tools.put(tool("content_assess","Check quoted Instagram post labels for proposed product, place, restaurant, music and knowledge routes. Caller supplies types and evidence. No actions taken. See taku-instagram.",
     new JSONObject().put("action",new JSONObject().put("type","string").put("enum",new JSONArray().put("entities"))).put("input",new JSONObject().put("type","object")),"action","input"));
   tools.put(AudioBridge.definition());
@@ -571,6 +572,7 @@ final class PhoneNativeTools {
   if(name.equals("apps"))return text(PhoneAppCatalog.query(args).toString());
   if(name.equals("content_wellbeing"))return text(PhoneContentWellbeing.execute(p,approved).toString());
   if(name.equals("app_usage"))return text(ActivityHistoryBridge.usage(args).toString());
+  if(name.equals("location_history"))return text(ActivityHistoryBridge.visits(args,approved).toString());
   if(name.equals("activity_history"))return text(ActivityHistoryBridge.history(args).toString());
   if(name.equals("content_assess")){
    JSONObject input=args.getJSONObject("input");long now=System.currentTimeMillis();

@@ -55,6 +55,14 @@ final class ArrivalAccess {
         }
     }
 
+    boolean trusted(int uid) {
+        if (uid == 0 || uid == Process.SYSTEM_UID || uid == Process.SHELL_UID || uid == Process.myUid()) return true;
+        try {
+            return uid == packages.getPackageUid("org.agentos.assistant",0)
+                    && packages.checkSignatures(uid, Process.SYSTEM_UID) == PackageManager.SIGNATURE_MATCH;
+        } catch (PackageManager.NameNotFoundException missing) { return false; }
+    }
+
     Verdict check(Owner owner) {
         if (owner == null) return Verdict.DENIED;
         if (owner.packageName().isEmpty() || packages.checkSignatures("android", owner.packageName())

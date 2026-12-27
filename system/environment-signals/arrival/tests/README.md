@@ -55,3 +55,20 @@ revoke the host's background location permission, and call `pending` again. Expe
 `LOCATION_PERMISSION_REQUIRED`. Grant the permission and verify that `pending` and
 `list` are empty. If revocation and regrant happen between authorization checks,
 the earlier watch can remain active.
+
+## Opt-in visit replay
+
+With a new empty AVD, matching Assistant and Arrival installed and all three
+location permissions granted as above, leave visit history disabled and run
+
+```sh
+python3 system/environment-signals/arrival/tests/visits.py "$SERIAL" "$AVD" --adb "$ADB"
+```
+
+Allow about 25 minutes. The script injects San Francisco coordinates into GPS
+at real speed. It checks three visits at two places, both departures, a rename,
+paging, the merged timeline, deletion and pausing. It restores the throttle
+setting and removes confirmed test records. Use only a disposable AVD.
+The replay does not exercise a foreign network, actual radio reception or power
+consumption. For fast offline boundary tests run
+`bash system/environment-signals/arrival/test-visits.sh`.

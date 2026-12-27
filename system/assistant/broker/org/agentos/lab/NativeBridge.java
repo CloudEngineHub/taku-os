@@ -1007,10 +1007,13 @@ final class NativeBridge {
   String tool=params.optString("tool");
   boolean phoneTool=method.equals("item/tool/call")&&(tool.startsWith("taku_phone")||params.optString("namespace").equals("taku_phone"));
   boolean inspectTool=phoneTool&&matchesTool(tool,"inspect_ui");
-  // Pin a budget approval to the current Android user before showing it. Run am outside the bridge lock.
+  // Pin a budget or visit approval to the current Android user before showing it. Run am outside the bridge lock.
   boolean budget=phoneTool&&matchesTool(tool,"content_wellbeing");
   boolean budgetRead=budget&&params.optJSONObject("arguments")!=null&&"evaluate".equals(params.getJSONObject("arguments").optString("action"));
-  if(budget&&!budgetRead){
+  boolean visits=phoneTool&&matchesTool(tool,"location_history");
+  JSONObject visitArgs=visits?params.optJSONObject("arguments"):null;
+  boolean visitRead=visitArgs!=null&&("list".equals(visitArgs.opt("action"))||"status".equals(visitArgs.opt("action")));
+  if((budget&&!budgetRead)||(visits&&!visitRead)){
    try{params=new JSONObject(params.toString()).put("_budgetUser",PhoneAppCatalog.currentUser());}
    catch(Exception unavailable){server.nativeReply(event.get("id"),PhoneNativeTools.failure("CURRENT_ANDROID_USER_UNAVAILABLE"));return;}
   }
@@ -1162,6 +1165,7 @@ final class NativeBridge {
    if(preparedShortcut!=null)observation=!preparedShortcut.getDefinition().getNeedsConversationConfirmation();
    if(outbound)observation=false;
    if(matchesTool(tool,"app_usage")||matchesTool(tool,"activity_history")||matchesTool(tool,"content_assess"))observation=true;
+   if(visits)observation=visitRead;
    if(budget)observation=budgetRead;
    if(matchesTool(tool,"mail")){
     if(!mailReadOnly(params.optJSONObject("arguments"))){
@@ -1190,7 +1194,7 @@ final class NativeBridge {
     try{params=PhoneNativeTools.bindActionTarget(params);}
     catch(Exception denied){server.nativeReply(event.get("id"),PhoneNativeTools.rejected(params,publicError(denied)));return;}
    }
-   if(!observation&&(mode.equals("ask")||calendarApproval||callsApproval||photosApproval||clockApproval||deviceSettingsApproval||filesApproval||contactsApproval||smsApproval||notificationsApproval||recorderApproval||cameraApproval||notebookApproval||matchesTool(tool,"content_wellbeing"))){
+   if(!observation&&(mode.equals("ask")||calendarApproval||callsApproval||photosApproval||clockApproval||deviceSettingsApproval||filesApproval||contactsApproval||smsApproval||notificationsApproval||recorderApproval||cameraApproval||notebookApproval||matchesTool(tool,"location_history")||matchesTool(tool,"content_wellbeing"))){
     JSONObject visible=new JSONObject(params.toString()).put("reason",phoneApprovalReason(tool,params.optJSONObject("arguments")));
     // Details are generated from the very arguments that will run on acceptance.
     visible.remove("approvalDetails");
@@ -1365,6 +1369,13 @@ final class NativeBridge {
       &&"webapp_inspect".equals(args.optString("action"));
  }
  private static String phoneApprovalReason(String tool,JSONObject args){
+  if(matchesTool(tool,"location_history") && args!=null){
+   return switch(args.optString("action")){
+    case "delete" -> args.optBoolean("all") ? "Permanently delete all location history?" : "Permanently delete the selected visits, including stops crossing the date range?";
+    case "rename" -> "Change this place name for every visit here?";
+    default -> "Change location history settings? Background location can record stops. Area lookup may send coordinates to Android location services. Shorter retention deletes older records.";
+   };
+  }
   if(matchesTool(tool,"request_apps"))return "Allow this task to reserve the listed apps in a background workspace?";
   if(matchesTool(tool,"release_apps"))return "Allow this task to release the listed apps from its background workspace?";
   if(matchesTool(tool,"identify_song"))return "Allow song identification? After you confirm on your phone, Taku sends a short audio clip to Shazam Core through RapidAPI. Each lookup costs 3 credits, even if there is no match.";
@@ -1949,7 +1960,7 @@ final class NativeBridge {
   boolean vaultTool=matchesTool(tool,"vault_fill");
   boolean outbound=outboundWebResource(params);
   PhoneNativeTools.Dispatch subjectCrop=subjectCrops.remove(params);
-  boolean turnBound = matchesTool(tool,"activity_history")
+  boolean turnBound = matchesTool(tool,"activity_history") || matchesTool(tool,"location_history")
       || matchesTool(tool,"library_search") || matchesTool(tool,"library_write") || matchesTool(tool,"memory_search") || matchesTool(tool,"memory_get") || subjectCrop!=null || outbound || search!=null || surfTool || inspectTool || shortcutTool || vaultTool
       || matchesTool(tool,"content_wellbeing") || matchesTool(tool,"app_usage")
       || matchesTool(tool,"identify_song") || matchesTool(tool,"calls") || matchesTool(tool,"clock") || matchesTool(tool,"device_settings") || matchesTool(tool,"files") || matchesTool(tool,"photos") || matchesTool(tool,"contacts") || matchesTool(tool,"sms") || matchesTool(tool,"notifications") || matchesTool(tool,"media") || matchesTool(tool,"recorder") || matchesTool(tool,"camera")
@@ -1960,7 +1971,7 @@ final class NativeBridge {
   Thread worker=new Thread(()->{
    try{
     if(Thread.currentThread().isInterrupted()){if(preparedShortcut!=null)preparedShortcut.clearInputs();return;}
-    if(approved && matchesTool(tool,"content_wellbeing") && params.optInt("_budgetUser",-1)!=PhoneAppCatalog.currentUser())
+    if(approved && (matchesTool(tool,"content_wellbeing") || matchesTool(tool,"location_history")) && params.optInt("_budgetUser",-1)!=PhoneAppCatalog.currentUser())
      throw new IOException("ANDROID_USER_CHANGED");
     if(inspectTool){publishInspection(server,id,params,owner,inspectionDeadline);return;}
     JSONObject result;

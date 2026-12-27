@@ -5,6 +5,43 @@ Android's GPS provider and saves one arrival event when the device travels
 from outside to inside. Notebook can associate a place ID with saved items.
 An itinerary app can use the same API to show its plans for that stop.
 
+## Opt-in location history
+
+The **Location history** launcher and the provider below share the same per-user
+SQLite database. Recording and area lookup start disabled. A user may pause
+recording, adjust retention, pick a local date, name a place, or remove a visit,
+a day or all history. The UI hides records when precise background access or
+system location is unavailable. Deletion remains available while paused.
+
+The following methods on the same authority are restricted to the local host,
+system, shell, root and the platform Assistant. Ordinary arrival clients cannot
+read history even with location and Taku control. Check the foreground user.
+See the [agent reference](../../assistant/assets/skills/taku-open-access/references/activity-history.md#location-history)
+for arguments, time windows and error handling.
+
+| Method | Result |
+| --- | --- |
+| `visits/status` | enabled, available, lookup, days and opaque revision |
+| `visits/configure` | Set enabled, lookup or days. Shortening retention takes effect immediately. |
+| `visits/list` | Newest stops, place IDs, labels, duration, counts and paging |
+| `visits/rename` | Rename a place across its visits |
+| `visits/delete` | Delete selected whole visits, return deleted count |
+| `visits/events` | Local pull interface for memory or reminders. Filter by event time in [from,to). Page by limit and offset and deduplicate by eventId. Re-read a lookback window to include late confirmations. No notification or upload is triggered. |
+
+The detector needs three usable fixes within 100 m spanning five minutes.
+It ignores accuracy worse than 65 m, stale and out-of-order fixes. Two fixes
+beyond 150 m plus reported uncertainty, at least two minutes apart, close a
+stop at the first outside fix. A ten-minute signal gap interrupts a visit.
+Unknown departures never emit a left event. The detector retains a single
+pending cluster (anchor and possible first outside fix), no route. Retained
+places use a coarse grid. Area lookup uses the system geocoder only on opt-in.
+The phone may sleep or lose GPS indoors. Durations are estimates. A normal
+one-shot watch retains its sampling cadence. With only history active the
+requested interval is 60 seconds, 120 while stationary. Background delivery
+depends on the image location policy. No GPS request is kept for history alone
+when disabled. Queries and location updates prune by age, with a non-wakeup
+alarm for idle periods. A sleeping device can defer physical cleanup.
+
 ## Access
 
 Use `content://org.agentos.environment.arrival` with `ContentResolver.call` or the

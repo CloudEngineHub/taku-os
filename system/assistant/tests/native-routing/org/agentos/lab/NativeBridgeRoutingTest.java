@@ -588,6 +588,18 @@ public final class NativeBridgeRoutingTest {
             int request=id++;NativeBridge.request(server,call(request,thread,turn,"taku_phone."+tool,args));
             awaitReply(server,request);check(server.replies.get(request).getBoolean("success"),"observation allowed "+tool);
         }
+        int deniedVisit=id++;
+        JSONObject erase=new JSONObject().put("action","delete").put("all",true).put("confirm",true);
+        NativeBridge.request(server,call(deniedVisit,thread,turn,"taku_phone.location_history",erase));
+        check(!server.replies.get(deniedVisit).getBoolean("success"),"read-only cannot delete visits");
+        NativeBridge.setPhonePermission(thread,"full");
+        int approval=id++;
+        NativeBridge.request(server,call(approval,thread,turn,"taku_phone.location_history",erase));
+        check(!server.replies.containsKey(approval),"full access cannot silently erase history");
+        NativeBridge.respond(key(thread),new JSONObject().put("decision","decline"));
+        awaitReply(server,approval);
+        check(!server.replies.get(approval).getBoolean("success"),"decline deletes nothing");
+        NativeBridge.setPhonePermission(thread,"readOnly");
         int fetch=id++;
         NativeBridge.request(server,call(fetch,thread,turn,"taku_phone.fetch_card_image",cardImage()));
         check(!server.replies.get(fetch).getBoolean("success"),"An app usage observation cannot be followed by a read-only fetch");
