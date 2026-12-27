@@ -153,10 +153,22 @@ With the group chat visible, use the existing bottom Assistant entry. Enable
 the Assistant's screenshot option and Android's assist screenshot access
 when the request relies on chat context that the user has not typed.
 
-For WhatsApp group meals, call `taku_phone.dining_nearby` with `groupMeal:true`,
-`area` (confirmed city or neighborhood plus city) and optional `countryCode`,
-`cuisines` and `prices` before requesting a Yelp screen. Never send chat text,
-participants, GPS coordinates or street numbers. Ask for an unknown area.
+For WhatsApp group meals, resolve the area in this order:
+1. Use the explicit destination in the request or group chat. Do not silently
+   substitute a different city even if Yelp does not cover that destination.
+2. Otherwise call `taku_phone.location({"action":"dining_area"})` once. Android
+   may use a network geocoder for rounded coordinates. Use the `device_area`
+   city and countryCode. Never infer location from language, IP or time zone.
+3. On `use_yelp_default`, unavailable location (including `LOCATION_*` errors),
+   or unsupported implicit device region, use an authorized background screen
+   for `com.yelp.android` to read the selected search area before typing. Use
+   only a supported named city or district with city, never "Current Location",
+   suggestions, ads or history. Do not change permissions or saved locations.
+4. Ask for a city only if none is usable. Respect denials and cancellations.
+
+State the search area and source. Search with `taku_phone.dining_nearby` first
+using `groupMeal:true`, `area`, optional `countryCode`, `cuisines` and `prices`.
+Never send chat text, participants, GPS coordinates or street numbers.
 Use `recommendations` cards directly when at least two distinct matching names
 and full branch addresses are available (more if requested). Use `yelpBusinessId`
 as the stable ID and each card's own address. Do not open Yelp for optional photos

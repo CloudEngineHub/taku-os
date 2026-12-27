@@ -56,7 +56,7 @@ final class YelpNearbyLookup {
         JSONObject out = boundary().put("cards", new JSONArray()).put("area", area).put("untrustedContent", true);
         if ("CN".equals(country)) {
             return out.put("status", "unsupported_region")
-                    .put("message", "Yelp does not cover Mainland China; supply a supported overseas coarse location. No substitute results were invented.");
+                    .put("message", "Yelp does not cover Mainland China. For an implicit device area check the selected Yelp area before asking. Never substitute for an explicit destination.");
         }
 
         String term = cuisines.length() == 0 ? "restaurants" : cuisines.getString(0) + " restaurants";

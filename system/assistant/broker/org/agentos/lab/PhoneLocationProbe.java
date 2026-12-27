@@ -1,6 +1,8 @@
 package org.agentos.lab;
 
 import android.content.Context;
+import android.location.Address;
+import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.CancellationSignal;
@@ -53,6 +55,29 @@ public final class PhoneLocationProbe {
         return null;
     }
 
+    // Keep coordinates out of the dining tool result and round before using the system geocoder.
+    private static JSONObject diningArea(Context context, Location fix) throws Exception {
+        if (fix.isMock() || !Float.isFinite(fix.getAccuracy()) || fix.getAccuracy() > 10000 || !Geocoder.isPresent())
+            throw new IllegalStateException("LOCATION_AREA_UNAVAILABLE");
+        CompletableFuture<List<Address>> pending = new CompletableFuture<>();
+        Geocoder coder = new Geocoder(context, java.util.Locale.ENGLISH);
+        coder.getFromLocation(Math.rint(fix.getLatitude() * 100) / 100,
+                Math.rint(fix.getLongitude() * 100) / 100, 1, new Geocoder.GeocodeListener() {
+                    public void onGeocode(List<Address> results) { pending.complete(results); }
+                    public void onError(String error) { pending.complete(List.of()); }
+                });
+        List<Address> results = pending.get(3, TimeUnit.SECONDS);
+        if (results.isEmpty()) throw new IllegalStateException("LOCATION_AREA_UNAVAILABLE");
+        Address address = results.get(0);
+        String city = address.getLocality(), region = address.getAdminArea();
+        JSONObject result = new JSONObject().put("countryCode", address.getCountryCode());
+        if (city != null && !city.isBlank()) {
+            String area = region == null || region.isBlank() || city.equals(region) ? city : city + ", " + region;
+            result.put("area", area);
+        }
+        return result;
+    }
+
     public static void main(String[] args) {
         try {
             Looper.prepareMainLooper();
@@ -79,7 +104,8 @@ public final class PhoneLocationProbe {
             }
             if (best == null) throw new IllegalStateException("LOCATION_FIX_UNAVAILABLE");
             if (age < 0 || age > MAX_CACHED_AGE_MS || !best.hasAccuracy()) throw new IllegalStateException("LOCATION_FIX_STALE");
-            JSONObject result = new JSONObject().put("latitude", best.getLatitude()).put("longitude", best.getLongitude())
+            JSONObject result = args.length == 1 && "dining_area".equals(args[0]) ? diningArea(context, best)
+                    : new JSONObject().put("latitude", best.getLatitude()).put("longitude", best.getLongitude())
                     .put("accuracyMeters", best.getAccuracy()).put("observedAt", best.getTime()).put("ageMs", age)
                     .put("provider", best.getProvider()).put("mock", best.isMock()).put("cached", cached);
             System.out.println("TAKU_LOCATION:" + result);

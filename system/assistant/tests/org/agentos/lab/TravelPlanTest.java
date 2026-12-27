@@ -85,7 +85,20 @@ public final class TravelPlanTest {
         JSONObject read = new JSONObject().put("action", "current");
         rejects("LOCATION_ACTION_UNSUPPORTED", () -> LocationBridge.control("travel", new JSONObject().put("action", "register")));
         rejects("TRAVEL_UNSUPPORTED_FIELD", () -> LocationBridge.control("travel", new JSONObject().put("action", "current").put("radius", 20)));
+        JSONObject dining = new JSONObject().put("action", "dining_area");
+        MemoryBridge.locationOutput = "TAKU_LOCATION:" + new JSONObject().put("area", "Seattle, Washington")
+                .put("countryCode", "US").put("latitude", 47).put("longitude", -122);
+        JSONObject city = LocationBridge.control("travel", dining);
+        check(city.length() == 3 && "device_area".equals(city.getString("status")) &&
+                "Seattle, Washington".equals(city.getString("area")) && "US".equals(city.getString("countryCode")),
+                "dining returns only coarse location");
+        MemoryBridge.locationOutput = "TAKU_LOCATION:" + new JSONObject().put("countryCode", "CN");
+        check("use_yelp_default".equals(LocationBridge.control("travel", dining).getString("status")),
+                "unsupported phone region falls through to Yelp");
+        MemoryBridge.locationOutput = "TAKU_LOCATION:{\"area\":\"123 Main St\",\"countryCode\":\"US\"}";
+        rejects("LOCATION_AREA_UNAVAILABLE", () -> LocationBridge.control("travel", dining));
         MemoryBridge.locationOutput = "TAKU_LOCATION_ERROR:LOCATION_DISABLED";
+        rejects("LOCATION_DISABLED", () -> LocationBridge.control("travel", dining));
         rejects("LOCATION_DISABLED", () -> LocationBridge.control("travel", read));
         MemoryBridge.locationOutput = "unavailable";
         rejects("LOCATION_UNAVAILABLE", () -> LocationBridge.control("travel", read));
@@ -121,8 +134,10 @@ public final class TravelPlanTest {
         MemoryBridge.locationOutput = null;
         for (JSONObject tool : new JSONObject[]{LocationBridge.definition(), TravelPlanBridge.definition()}) {
             JSONArray actions = tool.getJSONObject("properties").getJSONObject("action").getJSONArray("enum");
-            check(actions.length() == 1 && (tool.getString("name").equals("location") ? "current" : "plan").equals(actions.getString(0)),
-                    "only read-only action advertised");
+            if ("location".equals(tool.getString("name")))
+                check(actions.length() == 2 && "current".equals(actions.getString(0)) && "dining_area".equals(actions.getString(1)),
+                        "location offers a coarse dining lookup alongside current");
+            else check(actions.length() == 1 && "plan".equals(actions.getString(0)), "travel only offers plan");
         }
         System.out.println("TravelPlanTest: "+checks+" checks passed");
     }

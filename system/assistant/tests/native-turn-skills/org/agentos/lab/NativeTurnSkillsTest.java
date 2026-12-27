@@ -388,6 +388,12 @@ public final class NativeTurnSkillsTest {
                     .put("items", new JSONArray().put(fact)).put("profile", card).put("board", card);
             HarnessContext.prepare(rig.server, rig.thread, request);
             String injected = rig.requests("thread/inject_items").toString();
+            int explicit = injected.indexOf("Honor an explicit meeting area");
+            int device = injected.indexOf("Otherwise call location", explicit);
+            int yelp = injected.indexOf("read only the selected Yelp search", device);
+            int ask = injected.indexOf("Ask for a city only", yelp);
+            check(explicit >= 0 && explicit < device && device < yelp && yelp < ask && injected.contains("dining_area"),
+                    "group meals resolve chat, device and Yelp before asking");
             check(injected.contains("call dining_nearby first with groupMeal:true")
                     && injected.contains("without requesting") && injected.contains("authorized Yelp background screen")
                     && !injected.contains("use an observed Yelp results page"),

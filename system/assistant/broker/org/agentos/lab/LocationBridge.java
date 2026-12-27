@@ -5,7 +5,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import org.json.*;
 
-/** Read the current Android location without opening Maps or registering location watches. */
+/** Read the current Android location or resolve a coarse city for dining. */
 final class LocationBridge {
     static JSONObject tool(String thread, JSONObject args) throws Exception {
         try {
@@ -24,12 +24,12 @@ final class LocationBridge {
         if (PhoneAppCatalog.currentUser() != 0) throw new IOException("LOCATION_USER_UNSUPPORTED");
         JSONObject args = new JSONObject(input.toString());
         String action = args.getString("action"); args.remove("action");
-        if (action.equals("current")) {
+        if (action.equals("current") || action.equals("dining_area")) {
             TravelPlan.only(args);
             String output;
             try {
                 output = MemoryBridge.command("/system/bin/env", "CLASSPATH=" + System.getProperty("java.class.path"),
-                        "/system/bin/app_process", "/system/bin", "org.agentos.lab.PhoneLocationProbe");
+                        "/system/bin/app_process", "/system/bin", "org.agentos.lab.PhoneLocationProbe", action);
             } catch (IOException | ExecutionException | TimeoutException unavailable) {
                 throw new IOException("LOCATION_UNAVAILABLE", unavailable);
             }
@@ -39,7 +39,14 @@ final class LocationBridge {
                 throw new IOException("LOCATION_UNAVAILABLE");
             }
             try {
-                return new JSONObject(output.substring(at + marker.length()).trim());
+                JSONObject result = new JSONObject(output.substring(at + marker.length()).trim());
+                if (!action.equals("dining_area")) return result;
+                String country = result.optString("countryCode", "");
+                if ("CN".equals(country)) return new JSONObject().put("status", "use_yelp_default");
+                String area = result.optString("area", "");
+                if (!country.matches("[A-Z]{2}") || !area.matches("[\\p{L}\\p{M} ,.'’()-]{2,160}") || area.isBlank())
+                    throw new IOException("LOCATION_AREA_UNAVAILABLE");
+                return new JSONObject().put("status", "device_area").put("area", area).put("countryCode", country);
             } catch (JSONException invalid) {
                 throw new IOException("LOCATION_UNAVAILABLE", invalid);
             }
@@ -47,7 +54,7 @@ final class LocationBridge {
         throw new IOException("LOCATION_ACTION_UNSUPPORTED");
     }
     static JSONObject definition() throws Exception {
-        JSONObject fields = new JSONObject().put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("current")));
-        return PhoneNativeTools.tool("location", "Read the current Android location (<=120 s old) with age, provider, accuracy, cached and mock flags. Request a fresh fix if needed. No location history or settings changes.", fields, "action");
+        JSONObject fields = new JSONObject().put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("current").put("dining_area")));
+        return PhoneNativeTools.tool("location", "For group meals without a destination use dining_area: Android geocoder returns city and countryCode only. On use_yelp_default or unavailable location inspect the selected Yelp area before asking. current reads the Android location (<=120 s old) with age, provider, accuracy, cached and mock flags. Request a fresh fix if needed. No location history or settings changes.", fields, "action");
     }
 }

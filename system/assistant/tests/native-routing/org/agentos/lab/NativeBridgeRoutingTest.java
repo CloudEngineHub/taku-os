@@ -635,7 +635,7 @@ public final class NativeBridgeRoutingTest {
         NativeBridge.setPhonePermission(thread, "readOnly");
         int before = PhoneNativeTools.executions.get(), request = 9200;
         for (String[] step : new String[][]{{"location", "current"}, {"travel_plan", "plan"},
-                {"location", "register"}, {"location", "cancel"}, {"travel_plan", "remind"}}) {
+                {"location", "dining_area"}, {"location", "register"}, {"location", "cancel"}, {"travel_plan", "remind"}}) {
             boolean allowed = request < 9202;
             NativeBridge.request(server, call(request, thread, turn, "taku_phone." + step[0], new JSONObject().put("action", step[1])));
             awaitReply(server, request);

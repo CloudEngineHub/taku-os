@@ -338,7 +338,7 @@ final class MemoryBridge {
             return new JSONObject().put("ok", true).put("result", new JSONObject()
                     .put("contactName", "Alice").put("numberSuffix", "0123").put("presentation", "allowed")).toString();
         }
-        if (args.length == 5 && args[4].equals("org.agentos.lab.PhoneLocationProbe")) {
+        if (args.length == 6 && args[4].equals("org.agentos.lab.PhoneLocationProbe") && java.util.Set.of("current", "dining_area").contains(args[5])) {
             if (locationFailure != null) throw locationFailure;
             if (locationOutput != null) return locationOutput;
         }

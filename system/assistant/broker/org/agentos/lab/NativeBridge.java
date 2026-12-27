@@ -1374,7 +1374,8 @@ final class NativeBridge {
  private static boolean outboundWebResource(JSONObject params){
   String tool=params.optString("tool");
   JSONObject args=params.optJSONObject("arguments");
-  return matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
+  return matchesTool(tool,"location")&&args!=null&&"dining_area".equals(args.optString("action"))
+      ||matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
       ||matchesTool(tool,"fetch_card_image")||matchesTool(tool,"surf")&&args!=null
       &&"webapp_inspect".equals(args.optString("action"));
  }
@@ -1404,6 +1405,8 @@ final class NativeBridge {
   if(matchesTool(tool,"recorder")&&args!=null)return RecorderBridge.approvalReason(args);
   if(matchesTool(tool,"camera")&&args!=null)return CameraBridge.approvalReason(args);
   if(matchesTool(tool,"media")&&args!=null)return MediaBridge.approvalReason(args);
+  if(matchesTool(tool,"location")&&args!=null&&"dining_area".equals(args.optString("action")))
+   return "Allow Android’s geocoder to resolve your approximate location to a city for dining? It may use a network service.";
   if(matchesTool(tool,"weather")&&args!=null)return WeatherBridge.approvalReason(args);
   if(matchesTool(tool,"notifications")&&args!=null)return NotificationsBridge.approvalReason(args);
   if(matchesTool(tool,"surf")){

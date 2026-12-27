@@ -109,7 +109,7 @@ final class PhoneNativeTools {
     RestaurantMetadataResolver.schema(), "name", "location"));
   tools.put(tool("dining_nearby",
     "Find up to three nearby restaurants with Yelp ratings and photos around a named landmark or neighborhood via Taku Yelp proxy (one 3-credit invocation). "
-      + "For WhatsApp group meals call this first with groupMeal:true before requesting Yelp. Supply coarse area (city or neighborhood plus city) and optional two-letter countryCode, cuisines, prices, savedNames or wishlistNames. "
+      + "For WhatsApp group meals use the explicit chat area, else location(action=dining_area), else read the selected Yelp area, then ask only if needed. Search here first with groupMeal:true. Supply coarse area (city or neighborhood plus city) and optional two-letter countryCode, cuisines, prices, savedNames or wishlistNames. "
       + "No GPS coordinates, street numbers or URLs. Use each card's rating, reviewCount and media replyBlock. Do not repeat a paid search. "
       + "This sends the query to external providers and may use Taku credits.",
     YelpNearbyLookup.schema(), "area"));
