@@ -16,17 +16,23 @@ import org.json.JSONObject
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
-/** The newest turn of the agent's own conversation, as that conversation's event stream reports it. */
-internal data class AgentTurn(val threadId: String, val turnId: String, val active: Boolean)
+/**
+ * The newest turn of the agent's own conversation, as that conversation's event stream reports it. [known]: only the
+ * turns before it are certain, as in [Handoff.knownTurnIds]; one that came since may be the news instead.
+ */
+internal data class AgentTurn(val threadId: String, val turnId: String, val active: Boolean, val known: Set<String>? = null)
 
-/** The conversation the agent works in. [created]: made while Home was running, so nothing in it is history. */
-internal data class AgentThread(val id: String, val created: Boolean = false)
+/**
+ * The conversation the agent works in. [created]: made while Home was running, so nothing in it is history.
+ * [answered]: its last answer when Home last looked before it became the agent's, or when Home started.
+ */
+internal data class AgentThread(val id: String, val created: Boolean = false, val answered: LastAnswer? = null)
 
 /**
  * The conversation's turns as its event stream last had them. [answered]: the newest one ended with an answer or a
- * failure, not stopped. [at]: when that was read, in Unix milliseconds.
+ * failure, not stopped.
  */
-internal class SeenTurns(val ids: List<String>, val active: Boolean, val answered: Boolean, val at: Long)
+internal class SeenTurns(val ids: List<String>, val active: Boolean, val answered: Boolean)
 
 /**
  * Which turns of a conversation were already there, the same way the chat's handoff tells them apart
@@ -58,13 +64,30 @@ internal class KnownTurns {
 internal fun isCallRecord(turnId: String) = turnId.startsWith("live-call:")
 
 /**
- * Whether the conversation's last answer came in [period] (Unix milliseconds) and nobody has read it. The turns
- * themselves carry no time; the gateway's activity record does, whatever runtime ran them. Throws when it cannot be read.
+ * A conversation's last answer in the gateway's activity record, whatever runtime ran it. The gateway's times serve as
+ * marks that change with every answer and every reading; they are never compared with a clock, which may be set anytime.
  */
-internal fun answeredUnread(gateway: AgentGateway, threadId: String, period: LongRange): Boolean {
-  val rows = gateway.call("listThreads").optJSONArray("data") ?: return false
-  val row = (0 until rows.length()).mapNotNull(rows::optJSONObject).firstOrNull { it.optString("id") == threadId } ?: return false
-  return row.optBoolean("unread") && row.optLong("lastReplyAt") in period
+internal data class LastAnswer(val at: Long, val readAt: Long, val unread: Boolean) {
+  /** Whether an answer came since the record said [before], and nobody has read it. */
+  fun isNewsSince(before: LastAnswer?) = at > 0 && at != before?.at && (unread || readAt == before?.readAt)
+}
+
+/** The last answer of every conversation in [list] (gateway `listThreads`). Throws when it does not say. */
+internal fun lastAnswers(list: JSONObject): Map<String, LastAnswer> {
+  val rows = list.optJSONArray("data") ?: throw GatewayException("GATEWAY_UNAVAILABLE", "Missing conversations")
+  return (0 until rows.length()).mapNotNull(rows::optJSONObject)
+    .associate { it.optString("id") to LastAnswer(it.optLong("lastReplyAt"), it.optLong("readAt"), it.optBoolean("unread")) }
+}
+
+/** What [read] answers, asked again until it can be read: a failed read is no answer. */
+internal suspend fun <T> untilRead(read: () -> T): T {
+  var retry = 400L
+  while (true) {
+    try { return withContext(Dispatchers.IO) { read() } }
+    catch (failure: Exception) { if (failure is CancellationException) throw failure }
+    delay(retry)
+    retry = (retry * 2).coerceAtMost(30_000L)
+  }
 }
 
 /**
@@ -106,7 +129,7 @@ internal suspend fun followTurns(gateway: AgentGateway, thread: AgentThread, onT
               val now = turns.lastOrNull()?.id to (turns.lastOrNull()?.let(ThreadProjection::active) == true)
               if (now != reported) {
                 val answered = turns.lastOrNull()?.data?.optString("status") in setOf("completed", "failed", "errored")
-                val seen = SeenTurns(turns.map { it.id }, now.second, answered, System.currentTimeMillis())
+                val seen = SeenTurns(turns.map { it.id }, now.second, answered)
                 withContext(Dispatchers.Main.immediate) { onTurns(seen) }
                 reported = now
               }

@@ -114,8 +114,8 @@ object SystemIslandBridge {
 
   /**
    * Asks SystemUI to [method] Taku's card, retrying an expansion briefly while the notification
-   * lands. [onResult] reports whether SystemUI accepted it; a newer request supersedes this one
-   * without a result.
+   * lands. [onResult] reports whether SystemUI accepted it, once [snapshots] shows what came of it;
+   * a newer request supersedes this one without a result.
    */
   fun request(context: Context, method: String, expectedToken: String? = null, onResult: ((Boolean) -> Unit)? = null) =
     requestKey(context, method, { app, snapshot -> if (expectedToken == null) ownKey(app, snapshot) else ownKey(app, snapshot, expectedToken) }, onResult)
@@ -135,7 +135,8 @@ object SystemIslandBridge {
             app.contentResolver.call(URI, method, if (method == "collapse") null else key, null)
               ?.getString("json")?.let { JSONObject(it).optBoolean("ok") } == true
           }.getOrDefault(false)
-          if (success) { refresh(app); accepted = true; return@launch }
+          // Whoever hears of the acceptance decides by the snapshot next: it must not be the one from before.
+          if (success) read(app)?.let { current.value = it.toString(); accepted = true; return@launch }
         }
         delay(150)
       } } finally {

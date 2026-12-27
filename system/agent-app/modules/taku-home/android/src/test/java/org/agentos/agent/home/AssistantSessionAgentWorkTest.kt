@@ -10,6 +10,8 @@ import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import org.agentos.agent.home.assistant.*
+import org.agentos.agent.home.island.IslandPublisherService
+import org.agentos.agent.home.island.SystemIslandBridge
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -21,10 +23,12 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -38,6 +42,8 @@ class AssistantSessionAgentWorkTest {
   private val app = RuntimeEnvironment.getApplication()
   private lateinit var broker: Broker
   private lateinit var session: AssistantSession
+  private var island: Island? = null
+  private var publisher: ServiceController<IslandPublisherService>? = null
   private val state get() = session.state.value
 
   @Before fun connect() {
@@ -54,7 +60,22 @@ class AssistantSessionAgentWorkTest {
     settle()
   }
 
+  /** The service that posts the cards, against a SystemUI that draws one when asked to. */
+  private fun startWithSystemUi(): Island {
+    // The bridge outlives a test's Application.
+    ReflectionHelpers.setField(SystemIslandBridge, "observing", false)
+    ReflectionHelpers.getField<kotlinx.coroutines.flow.MutableStateFlow<String?>>(SystemIslandBridge, "current").value = null
+    val systemUi = Robolectric.setupContentProvider(Island::class.java, SystemIslandBridge.URI.authority)
+    island = systemUi
+    start()
+    publisher = Robolectric.buildService(IslandPublisherService::class.java).create()
+    settle()
+    return systemUi
+  }
+
   @After fun finish() {
+    island?.reads?.countDown()
+    publisher?.destroy()
     // Each Robolectric test has its own Application and main looper.
     ReflectionHelpers.getField<CoroutineScope>(session, "scope").cancel()
     ReflectionHelpers.setStaticField(AssistantSession::class.java, "instance", null)
@@ -157,7 +178,7 @@ class AssistantSessionAgentWorkTest {
     start()
     settle()
     broker.turn(MAIN, "quick", "completed", "Quick answer")
-    broker.unread = false
+    broker.read(MAIN)
     broker.refuseStreams = false
     await { broker.watching(MAIN) }
     settle()
@@ -176,26 +197,138 @@ class AssistantSessionAgentWorkTest {
     assertNull(state.threadId)
   }
 
+  /** An answer the gateway stamped [offset] away from what the clock says once Home gets to see it. */
+  private fun answerStamped(offset: Long) {
+    broker.refuseStreams = true
+    start()
+    settle()
+    broker.turn(MAIN, "quick", "completed", "Quick answer", at = System.currentTimeMillis() + offset)
+    broker.refuseStreams = false
+  }
+
+  @Test fun anAnswerIsNotMissedWhenTheClockIsSetForwardAfterIt() {
+    answerStamped(-7_200_000)
+    awaitAnswer("Quick answer")
+  }
+
+  @Test fun anAnswerIsNotMissedWhenTheClockIsSetBackAfterIt() {
+    answerStamped(7_200_000)
+    awaitAnswer("Quick answer")
+  }
+
+  @Test fun anAnswerIsNotMissedWhenItsStampIsOlderThanTheLastReading() {
+    // The clock was set back between the two, so the gateway itself takes the answer for read.
+    broker.read(MAIN)
+    answerStamped(-7_200_000)
+    awaitAnswer("Quick answer")
+  }
+
+  @Test fun anOldAnswerStaysClosedThoughTheClockSaysItIsNew() {
+    // Written while the clock ran ahead, which has been corrected by the time Home starts.
+    broker.turn(MAIN, "ahead", "completed", "Old answer", at = System.currentTimeMillis() + 50)
+    broker.refuseStreams = true
+    start()
+    settle()
+    Thread.sleep(60)
+    broker.refuseStreams = false
+    await { broker.watching(MAIN) }
+    settle()
+    assertNull(state.threadId)
+  }
+
+  @Test fun anAnswerWhoseConversationIsNotListedYetOpensOnceItIs() {
+    broker.refuseStreams = true
+    start()
+    settle()
+    broker.turn(MAIN, "quick", "completed", "Quick answer")
+    broker.unlisted = MAIN
+    broker.refuseStreams = false
+    await { broker.watching(MAIN) }
+    settle()
+    assertNull(state.threadId)
+    broker.unlisted = null
+    awaitAnswer("Quick answer")
+  }
+
+  @Test fun anAnswerThatCameWhileAnOlderOneWasBeingDatedIsTheOneThatOpens() {
+    broker.refuseStreams = true
+    start()
+    settle()
+    broker.unlisted = MAIN
+    broker.refuseStreams = false
+    await { broker.watching(MAIN) }
+    settle()
+    // The stream breaks; a whole turn passes before it is back, and the list tells first.
+    broker.refuseStreams = true
+    broker.dropStreams()
+    broker.turn(MAIN, "newer", "completed", "Newer answer")
+    broker.unlisted = null
+    await { state.threadId == MAIN }
+    broker.refuseStreams = false
+    awaitAnswer("Newer answer")
+  }
+
   /** Home checks every five minutes; another conversation becomes the agent's between the second check and the third. */
-  private fun anotherMainConversationAnswered(secondsAgo: Long) {
+  private fun anotherMainConversation(answer: () -> Unit, beforeTheSecondCheck: Boolean) {
+    broker.turn(OTHER, "first", "completed", "First answer", at = System.currentTimeMillis() - 7_200_000)
     startAtRest()
+    if (beforeTheSecondCheck) answer()
     shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
     settle()
-    broker.turn(OTHER, "theirs", "completed", "Their answer", at = System.currentTimeMillis() - secondsAgo * 1_000)
+    if (!beforeTheSecondCheck) answer()
     broker.main = OTHER
     shadowOf(Looper.getMainLooper()).idleFor(301, TimeUnit.SECONDS)
     await { broker.watching(OTHER) }
   }
 
   @Test fun anAnswerFromBeforeItsConversationBecameTheAgentsStaysClosed() {
-    anotherMainConversationAnswered(secondsAgo = 400)
+    anotherMainConversation({ broker.turn(OTHER, "theirs", "completed", "Their answer") }, beforeTheSecondCheck = true)
     settle()
     assertNull(state.threadId)
   }
 
   @Test fun anAnswerSinceTheLastCheckOpensWhenItsConversationBecameTheAgents() {
-    anotherMainConversationAnswered(secondsAgo = 100)
+    anotherMainConversation({ broker.turn(OTHER, "theirs", "completed", "Their answer") }, beforeTheSecondCheck = false)
     awaitAnswer("Their answer")
+  }
+
+  @Test fun aRefusedTaskWaitsForAnAnswerSystemUiHasJustOpened() {
+    val systemUi = startWithSystemUi()
+    broker.turn(MAIN, "new", "inProgress")
+    awaitCapsule("new")
+    broker.agentMissing = true
+    val live = TakuLiveTasks(app) {}
+    live.send("look up the weather")
+    live.close()
+    settle()
+    // SystemUI opens the answer's card, and is slow to say so.
+    systemUi.holdReadsOnceOpen = true
+    broker.turn(MAIN, "new", "completed", "Done")
+    await { systemUi.expanded != null }
+    settle()
+    assertNull("the answer must not be replaced", state.error)
+    assertEquals("Done", state.turn?.reply)
+    systemUi.reads.countDown()
+    await { !state.revealPending }
+    settle()
+    assertNull("nor while its card is up", state.error)
+    assertEquals("Done", state.turn?.reply)
+    systemUi.fold()
+    await { state.error == "LIVE_TASK_AGENT_MISSING" }
+  }
+
+  @Test fun theAgentsNextTurnWaitsUntilTheCardOfARefusedTaskIsPutAway() {
+    val systemUi = startWithSystemUi()
+    broker.agentMissing = true
+    val live = TakuLiveTasks(app) {}
+    live.send("look up the weather")
+    live.close()
+    await { state.error == "LIVE_TASK_AGENT_MISSING" && !state.revealPending }
+    broker.turn(MAIN, "next", "inProgress")
+    settle()
+    assertEquals("LIVE_TASK_AGENT_MISSING", state.error)
+    systemUi.fold()
+    awaitCapsule("next")
   }
 
   @Test fun aCallRecordAfterTheRunningTurnDoesNotHideIt() {
@@ -333,10 +466,17 @@ class AssistantSessionAgentWorkTest {
     val saved = "33333333-3333-4333-8333-333333333333"
     app.getSharedPreferences("skydive-tasks", Context.MODE_PRIVATE).edit().putString("conversation", saved).commit()
     broker.turn(saved, "stale", "inProgress")
-    broker.failMainReads = 3
+    broker.failListReads = 3
     start()
     await { broker.watching(MAIN) }
     assertFalse(broker.wasWatched(saved))
+  }
+
+  @Test fun anOlderGatewayIsAskedForTheMainConversation() {
+    broker.older = true
+    startAtRest()
+    broker.turn(MAIN, "new", "inProgress")
+    awaitCapsule("new")
   }
 
   @Test fun withoutAMainConversationTheVoiceTaskConversationIsFollowedFromItsFirstTurn() {
@@ -351,7 +491,47 @@ class AssistantSessionAgentWorkTest {
     assertEquals("created-1", state.threadId)
   }
 
-  class Broker : ContentProvider() {
+  /** SystemUI's side of the island: it opens the posted card at once and tells everyone listening. */
+  class Island : Fake() {
+    @Volatile var expanded: String? = null
+    /** From when the card opens, its state cannot be read until [reads] is released. */
+    @Volatile var holdReadsOnceOpen = false
+    val reads = CountDownLatch(1)
+
+    fun fold() { expanded = null; changed() }
+    private fun changed() = context!!.contentResolver.notifyChange(SystemIslandBridge.URI, null)
+    private fun posted() = context!!.getSharedPreferences("system_island_session", Context.MODE_PRIVATE).getString("token", null)
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+      val result = JSONObject().put("ok", true)
+      when (method) {
+        "expand" -> { expanded = arg; changed() }
+        "collapse" -> { expanded = null; changed() }
+        "state" -> {
+          if (holdReadsOnceOpen && expanded != null) reads.await(10, TimeUnit.SECONDS)
+          val activities = JSONArray()
+          posted()?.let { token -> activities.put(JSONObject().put("key", "card-$token").put("package", context!!.packageName)
+            .put("payload", JSONObject().put("expanded", JSONObject().put("assistant", JSONObject().put("token", token))))) }
+          result.put("activities", activities).put("presentation", JSONObject()
+            .put("card", expanded?.let { JSONObject().put("key", it) } ?: JSONObject.NULL))
+        }
+      }
+      return Bundle().apply { putString("json", result.toString()) }
+    }
+  }
+
+  /** A provider that is only ever called. */
+  abstract class Fake : ContentProvider() {
+    override fun onCreate() = true
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
+      sortOrder: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+  }
+
+  class Broker : Fake() {
     private class Events(val thread: String) : InputStream() {
       private val lines = LinkedBlockingQueue<ByteArray>()
       private var line = ByteArray(0)
@@ -383,15 +563,18 @@ class AssistantSessionAgentWorkTest {
     }
 
     @Volatile var main: String? = null
-    @Volatile var failMainReads = 0
     @Volatile var failListReads = 0
-    @Volatile var unread = true
+    /** Its list does not name TAKU's conversation. */
+    @Volatile var older = false
+    /** This conversation is missing from the list. */
+    @Volatile var unlisted: String? = null
     /** Every task is refused at once. */
     @Volatile var agentMissing = false
     @Volatile var refuseStreams = false
     /** Subscriptions not given back yet. */
     val leases = CopyOnWriteArrayList<String>()
     private val finishedAt = HashMap<String, Long>()
+    private val readAt = HashMap<String, Long>()
     /** When set, a sent message is answered before anyone can see it run. */
     @Volatile var answersAtOnce: String? = null
     private val threads = LinkedHashMap<String, LinkedHashMap<String, JSONObject>>()
@@ -432,22 +615,26 @@ class AssistantSessionAgentWorkTest {
       return JSONObject().put("streamUri", uri).put("subscriptionId", "lease-${watched.size}")
     }
 
-    @Synchronized private fun rows() = JSONArray(threads.keys.map { id ->
-      JSONObject().put("id", id).put("unread", unread).also { row -> finishedAt[id]?.let { row.put("lastReplyAt", it) } } })
+    /** As the gateway marks a conversation read (ThreadActivity.markRead). */
+    @Synchronized fun read(thread: String) { readAt[thread] = maxOf(System.currentTimeMillis(), finishedAt[thread] ?: 0) }
 
-    override fun onCreate() = true
+    @Synchronized private fun rows() = JSONArray(threads.keys.filter { it != unlisted }.map { id ->
+      val replied = finishedAt[id] ?: 0
+      val read = readAt[id] ?: 0
+      JSONObject().put("id", id).put("unread", replied > read).also { row ->
+        if (replied > 0) row.put("lastReplyAt", replied)
+        if (read > 0) row.put("readAt", read)
+      } })
+
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
       calls += method
       val params = JSONObject(arg ?: "{}")
       val thread = params.optString("threadId")
       val result: JSONObject = when (method) {
-        "readMainThread" -> {
-          if (failMainReads > 0) { failMainReads--; return failure("BUSY") }
-          JSONObject().put("threadId", main ?: JSONObject.NULL)
-        }
+        "readMainThread" -> JSONObject().put("threadId", main ?: JSONObject.NULL)
         "listThreads" -> {
           if (failListReads > 0) { failListReads--; return failure("BUSY") }
-          JSONObject().put("data", rows())
+          JSONObject().put("data", rows()).also { if (!older) it.put("mainThread", main ?: JSONObject.NULL) }
         }
         "subscribeSession" -> subscribe(thread)
         "unsubscribeSession" -> { leases -= params.getString("subscriptionId"); JSONObject().put("closed", true) }
@@ -465,12 +652,6 @@ class AssistantSessionAgentWorkTest {
       return Bundle().apply { putString("result", JSONObject().put("ok", true).put("result", result).toString()) }
     }
     private fun failure(code: String) = Bundle().apply { putString("result", """{"ok":false,"code":"$code"}""") }
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
-      sortOrder: String?): Cursor? = null
-    override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
   }
 
   private companion object {
