@@ -26,12 +26,19 @@ class SeedvaultSetupTest(unittest.TestCase):
     def test_real_platform_pin_patch_and_all_inputs(self):
         script = runpy.run_path(str(ROOT / SCRIPT))
         manifest, _, files = script['load_contract']()
-        self.assertIn(HOOK, [item['path'] for item in manifest['files']])
+        hooks = [item['path'] for item in manifest['files']]
+        self.assertIn(HOOK, hooks)
+        # Setup cancel ends Android's queued restore through the transport.
+        self.assertIn(PACKAGE + 'transport/restore/RestoreCoordinator.kt', hooks)
+        # Setup restore enters the recovery code on a Taku page in Seedvault's own activity.
+        self.assertIn(PACKAGE + 'ui/recoverycode/RecoveryCodeActivity.kt', hooks)
+        self.assertIn(PACKAGE + 'ui/recoverycode/SetupRecoveryCodeFragment.kt', files)
         self.assertIn('Android.bp', manifest['protected'])
         self.assertIn('app/src/main/AndroidManifest.xml', manifest['protected'])
         self.assertIn('app/src/main/res/drawable-nodpi/taku_setup_sky.png', files)
         self.assertIn('app/src/main/java/org/agentos/design/TakuTheme.kt', files)
         self.assertIn(EXTRA, files)
+        self.assertIn(b'editText.defaultFocusHighlightEnabled = false', files[EXTRA])
         self.assertTrue(all(name.startswith(('app/src/main/java/', 'app/src/main/res/')) for name in files))
         self.assertTrue(set(manifest['protected']).isdisjoint(files))
 
@@ -142,7 +149,9 @@ class SeedvaultSetupTest(unittest.TestCase):
         self.assertFalse((self.repo / EXTRA).exists())
 
     def test_disallows_manifest_patch_and_out_of_scope_operations(self):
-        for data in (PATCH.replace(HOOK.encode(), b'Android.bp'), PATCH + b'old mode 100644\nnew mode 100755\n'):
+        transport = (PACKAGE + 'transport/ConfigurableBackupTransport.kt').encode()
+        for data in (PATCH.replace(HOOK.encode(), b'Android.bp'), PATCH.replace(HOOK.encode(), transport),
+                     PATCH + b'old mode 100644\nnew mode 100755\n'):
             write(self.script['PATCH'], data)
             with self.assertRaisesRegex(ValueError, 'unexpected patch'):
                 self.apply(self.source, self.results)
