@@ -991,6 +991,8 @@ object AndroidUiAccess {
         @Volatile var unmatchedTapMs: Long = 0L
         @Volatile var unmatchedTapPkg: String = ""
         @Volatile var unmatchedTapLabel: String = ""
+        /** Package whose non-editable selection was last reported, until it collapses. */
+        @Volatile var selectionReportedPkg: String = ""
         val uiLock = Any()
         val snapshotLock = Any()
         val recentSnapshots = ArrayDeque<CachedSnapshot>()
@@ -1765,9 +1767,19 @@ object AndroidUiAccess {
                     ?: return
                 val from = event.fromIndex
                 val to = event.toIndex
-                if (from < 0 || to <= from || to > fullText.length) return
+                val editable = src?.isEditable == true
+                if (from < 0 || to <= from || to > fullText.length) {
+                    // A collapsed selection in read-only text (a page or a book) ends the quick
+                    // actions. Cursor moves in an input field are never reported.
+                    if (!editable && state.selectionReportedPkg == pkg) {
+                        state.selectionReportedPkg = ""
+                        emit(JSONObject().put("kind", "event").put("type", "text_deselected").put("packageName", pkg).put("ts", now))
+                    }
+                    return
+                }
                 val selected = fullText.substring(from, to).trim()
                 if (selected.isEmpty()) return
+                if (!editable) state.selectionReportedPkg = pkg
                 val screenName = event.contentDescription?.toString()?.trim().orEmpty().take(180)
                 val maybeUrl = if (event.text.size >= 2) event.text[1]?.toString()?.trim().orEmpty() else ""
                 val sourceUrl = if (maybeUrl.startsWith("http://") || maybeUrl.startsWith("https://")) {
@@ -1780,6 +1792,7 @@ object AndroidUiAccess {
                     .put("className", event.className?.toString().orEmpty())
                     .put("resourceId", src?.viewIdResourceName.orEmpty())
                     .put("text", selected.take(1024))
+                    .put("editable", editable)
                     .put("ts", now)
                 if (screenName.isNotEmpty()) payload.put("screenName", screenName)
                 if (sourceUrl.isNotEmpty()) payload.put("sourceUrl", sourceUrl)

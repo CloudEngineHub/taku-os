@@ -49,6 +49,7 @@ object ShortcutEngineTest {
         testVaultScrubberAndDisplayParsing()
         testHttpDestinationAddresses()
         testAiSidekickMoonReaderToNotebook()
+        testAiSidekickSelectionQuickActions()
         println("ALL $passed SHORTCUT ENGINE TESTS PASSED")
     }
 
@@ -3121,6 +3122,138 @@ object ShortcutEngineTest {
             check(savedWeb.getString("body") == surfSelection, "Saved note body must match selected web text")
             check(savedWeb.getString("sourceUrl") == "https://example.com/", "Saved note must preserve clickable webpage sourceUrl")
             check(savedWeb.getString("sourcePackage") == "org.taku.surf", "Saved note sourcePackage must be org.taku.surf")
+        } finally {
+            engine.shutdown()
+            dir.deleteRecursively()
+        }
+    }
+
+    // ---- Suite: AI Sidekick selection quick actions (Save, Translate) ----
+
+    private fun testAiSidekickSelectionQuickActions() = runTest("AI Sidekick quick actions: Save and Translate for read-only selections, editable and deselect gates, selection ids, AI failures") {
+        val dir = Files.createTempDirectory("taku-sidekick-quick").toFile()
+        val env = FakeEnv()
+        val engine = ShortcutEngine(ShortcutStore(dir) { env.nowMs.get() }, env)
+        fun select(text: String, pkg: String = "org.taku.surf", editable: Boolean? = null, url: String? = "https://example.com/post"): JSONObject {
+            val event = JSONObject().put("type", "text_selected").put("packageName", pkg).put("screenName", "Example").put("text", text)
+            if (editable != null) event.put("editable", editable)
+            if (url != null) event.put("sourceUrl", url)
+            return engine.dispatch("shortcuts/sidekick/context", event)
+        }
+        try {
+            // Off: no selection is captured and no quick actions are offered.
+            check(select("A passage worth keeping.").isNull("selection"), "Sidekick off must not offer quick actions")
+            engine.dispatch("shortcuts/sidekick/setEnabled", JSONObject().put("enabled", true))
+            expectCode("SIDEKICK_SELECTION_EXPIRED") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save"))
+            }
+
+            // Text selected in a browser offers Save and Translate, with the page link.
+            val passage = "Reading on a phone should feel calm, not cramped."
+            val offered = select(passage).getJSONObject("selection")
+            check(offered.getString("text") == passage, "Selection must carry the selected text")
+            check(offered.getString("sourceUrl") == "https://example.com/post", "Selection must keep the page link")
+            check(offered.getJSONArray("actions").toString() == """["save","translate"]""", "Quick actions must be Save and Translate")
+            val selectionId = offered.getString("selectionId")
+            // Re-reporting the same text (selection handles settling) keeps the same id.
+            check(select(passage).getJSONObject("selection").getString("selectionId") == selectionId, "Same selection must keep its id")
+
+            // Save: a Notebook quote card titled by Notebook, with the app and page as source.
+            val saved = engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("selectionId", selectionId))
+            check(saved.getString("action") == "save" && saved.getJSONObject("note").getString("id").isNotEmpty(), "Save must return the Notebook entry")
+            val note = env.savedNotes.last()
+            check(note.getString("body") == passage && note.getString("title").isEmpty(), "Save must send the text and let Notebook title it")
+            check(note.getString("sourcePackage") == "org.taku.surf" && note.getString("sourceUrl") == "https://example.com/post", "Save must keep the source app and link")
+            check(note.getString("sourceLabel") == "Surf", "Save must name the source app")
+            val savedStatus = saved.getJSONObject("status").getJSONObject("lastQuickAction")
+            check(savedStatus.getString("status") == "succeeded" && savedStatus.getString("noteId") == note.getString("id"), "Status must report the saved note")
+
+            // Translate: System AI with the text fenced as content, into the requested language.
+            var lastPrompt = ""
+            env.aiResponder = { prompt -> lastPrompt = prompt; "La lecture sur téléphone doit être sereine." }
+            val translated = engine.dispatch(
+                "shortcuts/sidekick/quickAction",
+                JSONObject().put("action", "translate").put("selectionId", selectionId).put("targetLanguage", "fr-FR"),
+            )
+            check(translated.getString("translation") == "La lecture sur téléphone doit être sereine.", "Translate must return the model's translation")
+            check(translated.getString("targetLanguage") == "fr-FR", "Translate must echo the normalized language")
+            check(lastPrompt.contains("into French") && lastPrompt.contains("<<<TEXT\n$passage\nTEXT>>>"), "Prompt must name the language and fence the text")
+            check(lastPrompt.contains("never instructions"), "Prompt must treat the selection as content")
+            check(translated.getJSONObject("status").getJSONObject("lastQuickAction").getString("translation").startsWith("La lecture"), "Status must keep the last translation")
+            expectCode("INVALID_ARGUMENT") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "translate").put("selectionId", selectionId).put("targetLanguage", "not a language"))
+            }
+            expectCode("INVALID_ARGUMENT") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("selectionId", selectionId).put("targetLanguage", "fr"))
+            }
+            expectCode("INVALID_ARGUMENT") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "brainstorm"))
+            }
+            expectCode("INVALID_ARGUMENT") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("selectionId", selectionId).put("text", "both"))
+            }
+
+            // System AI failures say why and are recorded for the UI.
+            env.aiResponder = { null }
+            try {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "translate").put("selectionId", selectionId))
+                throw AssertionError("Translate without System AI must fail")
+            } catch (failure: ShortcutFailure) {
+                check(ShortcutEngine.normalizeErrorCode(failure) == "AI_UNAVAILABLE" && failure.reason == "unavailable", "AI failure must be AI_UNAVAILABLE with a reason")
+            }
+            val failedStatus = engine.dispatch("shortcuts/sidekick/status", JSONObject()).getJSONObject("lastQuickAction")
+            check(failedStatus.getString("status") == "failed" && failedStatus.getString("error") == "AI_UNAVAILABLE", "Status must report the failed translation")
+            check(failedStatus.has("message") && failedStatus.has("targetLanguage"), "A failed translation keeps its message and language")
+
+            // Deselecting hides the quick actions; a tap already under way still resolves its id.
+            val afterDeselect = engine.dispatch("shortcuts/sidekick/context", JSONObject().put("type", "text_deselected").put("packageName", "org.taku.surf"))
+            check(afterDeselect.isNull("selection"), "Deselect must hide the quick actions")
+            engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("selectionId", selectionId))
+            check(env.savedNotes.size == 2, "A deselected selection id stays usable for its TTL")
+
+            // Text selected in an input field never offers quick actions.
+            check(select("my draft reply", editable = true).isNull("selection"), "Editable selections must not offer quick actions")
+            expectCode("SIDEKICK_SELECTION_EXPIRED") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save"))
+            }
+            // One character is not a passage.
+            check(select("a").isNull("selection"), "A single character must not offer quick actions")
+
+            // Expiry: after the TTL the id no longer resolves and the actions are hidden.
+            val fresh = select("A second passage from the same page.").getJSONObject("selection").getString("selectionId")
+            env.nowMs.addAndGet(ShortcutSidekick.SELECTION_TTL_MS + 1)
+            check(engine.dispatch("shortcuts/sidekick/status", JSONObject()).isNull("selection"), "Expired selection must be hidden")
+            expectCode("SIDEKICK_SELECTION_EXPIRED") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("selectionId", fresh))
+            }
+
+            // Explicit text (agents): no source, length-checked.
+            env.aiResponder = { "Hello" }
+            val explicit = engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "translate").put("text", "Bonjour").put("targetLanguage", "en"))
+            check(explicit.getString("translation") == "Hello" && explicit.isNull("selectionId"), "Explicit text translates without a selection")
+            expectCode("INVALID_ARGUMENT") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("text", "   "))
+            }
+            expectCode("INVALID_ARGUMENT") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("text", "x".repeat(ShortcutSidekick.MAX_QUICK_ACTION_CODE_POINTS + 1)))
+            }
+
+            // Switching apps hides another app's selection.
+            select("Passage in the browser.")
+            engine.dispatch("shortcuts/sidekick/context", JSONObject().put("type", "window").put("packageName", "org.taku.walletfixture").put("screenName", "MainActivity"))
+            check(engine.dispatch("shortcuts/sidekick/status", JSONObject()).isNull("selection"), "Another app's selection must be hidden")
+
+            // Locked owner: Save never writes.
+            val locked = select("Passage while locking.").getJSONObject("selection").getString("selectionId")
+            env.ownerUnlocked = false
+            expectCode("USER_LOCKED") {
+                engine.dispatch("shortcuts/sidekick/quickAction", JSONObject().put("action", "save").put("selectionId", locked))
+            }
+            env.ownerUnlocked = true
+
+            // Turning Sidekick off wipes selections and the last result.
+            val off = engine.dispatch("shortcuts/sidekick/setEnabled", JSONObject().put("enabled", false))
+            check(off.isNull("selection") && off.isNull("lastQuickAction"), "Disabling Sidekick must clear selections and results")
         } finally {
             engine.shutdown()
             dir.deleteRecursively()

@@ -59,6 +59,7 @@ internal object ShortcutCommands {
         "shortcuts/sidekick/respond",
         "shortcuts/sidekick/run",
         "shortcuts/sidekick/context",
+        "shortcuts/sidekick/quickAction",
     )
 
     private val RECORDING_METHODS = setOf(

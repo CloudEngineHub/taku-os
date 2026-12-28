@@ -304,7 +304,10 @@ internal object ShortcutEngineOnDevice {
          * Same consumer and route as [runSystemAi] (the assistant's Taku AI switch and "App text
          * processing"), but checks why it cannot run first, as notification AI actions do.
          */
-        override fun compileWithSystemAi(prompt: String, timeoutMs: Int, deadlineNanos: Long): String {
+        override fun compileWithSystemAi(prompt: String, timeoutMs: Int, deadlineNanos: Long): String =
+            answerWithSystemAi(prompt, timeoutMs, deadlineNanos, "compile flows")
+
+        override fun answerWithSystemAi(prompt: String, timeoutMs: Int, deadlineNanos: Long, purpose: String): String {
             fun unavailable(reason: String, detail: String): Nothing = throw ShortcutFailure("AI_UNAVAILABLE", reason, detail)
             val config = try {
                 SystemAi.config()
@@ -312,10 +315,10 @@ internal object ShortcutEngineOnDevice {
                 unavailable("unavailable", "System AI is unavailable right now.")
             }
             if (!config.optBoolean("enabled")) {
-                unavailable("paused", "Taku AI is paused. Resume it in Taku AI settings to compile flows.")
+                unavailable("paused", "Taku AI is paused. Resume it in Taku AI settings to $purpose.")
             }
             if (config.optJSONObject("apps")?.optBoolean(AI_CONSUMER, false) != true) {
-                unavailable("assistant_off", "Taku AI is off for Taku Assistant. Turn it on in Taku AI settings to compile flows.")
+                unavailable("assistant_off", "Taku AI is off for Taku Assistant. Turn it on in Taku AI settings to $purpose.")
             }
             val bound = try {
                 MagpieSettings.binding(AI_CONSUMER, "text").isNotEmpty()
@@ -323,7 +326,7 @@ internal object ShortcutEngineOnDevice {
                 false
             }
             if (!bound) unavailable("no_model", "No model is set for App text processing. Choose one in Taku AI settings.")
-            if (prompt.length > 7_800) unavailable("unavailable", "The goal is too long for System AI.")
+            if (prompt.length > 7_800) unavailable("unavailable", "The text is too long for System AI.")
             val text = try {
                 SystemAi.generate(JSONObject().put("consumer", AI_CONSUMER).put("role", "text").put("prompt", prompt))
                     .optString("text")
@@ -331,7 +334,7 @@ internal object ShortcutEngineOnDevice {
                 when (SystemAi.errorCode(e)) {
                     "rate_limited" -> unavailable("busy", "System AI is busy. Try again shortly.")
                     "timeout" -> unavailable("timeout", "System AI did not answer in time. Try again.")
-                    "disabled" -> unavailable("assistant_off", "Taku AI is off for Taku Assistant. Turn it on in Taku AI settings to compile flows.")
+                    "disabled" -> unavailable("assistant_off", "Taku AI is off for Taku Assistant. Turn it on in Taku AI settings to $purpose.")
                     else -> unavailable("unavailable", "System AI is unavailable right now.")
                 }
             }

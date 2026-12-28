@@ -25,6 +25,8 @@ internal class ShortcutEngine(
 ) {
     companion object {
         const val RUN_DEADLINE_MS = 45_000L
+        /** The Sidekick Translate quick action waits this long for System AI. */
+        const val SIDEKICK_TRANSLATE_TIMEOUT_MS = 20_000
         const val OBSERVATION_LIMIT_MS = 5_000L
         const val SELECTION_TOKEN_TTL_MS = 15_000L
         const val RECORDING_IDLE_MS = 10L * 60L * 1000L
@@ -50,7 +52,7 @@ internal class ShortcutEngine(
             "HTTP_FAILED", "CLIPBOARD_UNAVAILABLE", "STORAGE_FULL", "COMPILE_FAILED",
             "HTTPS_REQUIRED", "HOST_NOT_ALLOWED", "VAULT_UNAVAILABLE", "VAULT_DISABLED",
             "VAULT_ITEM_NOT_FOUND", "VAULT_FIELD_NOT_FOUND", "VAULT_LOCKED", "USER_CONFIRMATION_REQUIRED", "ADDRESS_NOT_ALLOWED",
-            "SIDEKICK_SUGGESTION_EXPIRED", "NOTEBOOK_UNAVAILABLE",
+            "SIDEKICK_SUGGESTION_EXPIRED", "SIDEKICK_SELECTION_EXPIRED", "NOTEBOOK_UNAVAILABLE",
         )
 
         private val VAULT_HTTP_PLACEHOLDER = java.util.regex.Pattern.compile(
@@ -200,6 +202,15 @@ internal class ShortcutEngine(
          */
         @Throws(IOException::class)
         fun compileWithSystemAi(prompt: String, timeoutMs: Int, deadlineNanos: Long): String =
+            answerWithSystemAi(prompt, timeoutMs, deadlineNanos, "compile flows")
+
+        /**
+         * One System AI answer on the same consumer and route as [compileWithSystemAi], for any
+         * feature that must say why it cannot run (the Sidekick Translate quick action).
+         * [purpose] completes the user-facing messages ("… settings to [purpose].").
+         */
+        @Throws(IOException::class)
+        fun answerWithSystemAi(prompt: String, timeoutMs: Int, deadlineNanos: Long, purpose: String): String =
             runSystemAi(prompt, timeoutMs, deadlineNanos)?.takeIf { it.isNotBlank() }
                 ?: throw ShortcutFailure("AI_UNAVAILABLE", "unavailable", "System AI is unavailable right now.")
 
@@ -401,6 +412,15 @@ internal class ShortcutEngine(
             executeForSidekick(record, revision, inputs, confirmedByUser)
         },
         clockMs = { env.clockMs() },
+        saveNote = { text, sourcePackage, sourceLabel, sourceUrl ->
+            env.requireOwnerUnlocked(env.nanoTime() + TimeUnit.SECONDS.toNanos(2))
+            // Notebook titles the card from the text and files it in its default list.
+            env.saveNotebookNote("", text, "", sourcePackage, sourceLabel, sourceUrl, env.nanoTime() + TimeUnit.SECONDS.toNanos(10))
+        },
+        askSystemAi = { prompt ->
+            env.requireOwnerUnlocked(env.nanoTime() + TimeUnit.SECONDS.toNanos(2))
+            env.answerWithSystemAi(prompt, SIDEKICK_TRANSLATE_TIMEOUT_MS, env.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SIDEKICK_TRANSLATE_TIMEOUT_MS + 2_000L), "translate text")
+        },
     )
 
     /** Performs Broker startup recovery: fails interrupted runs and reconciles abandoned hosts. */
@@ -511,6 +531,7 @@ internal class ShortcutEngine(
             "shortcuts/sidekick/respond" -> sidekickRespond(input)
             "shortcuts/sidekick/run" -> sidekickRun(input)
             "shortcuts/sidekick/context" -> sidekickContext(input)
+            "shortcuts/sidekick/quickAction" -> sidekickQuickAction(input)
             "recordings/start" -> recordingsStart(input)
             "recordings/preview" -> recordingsPreview(input)
             "recordings/inspect" -> recordingsInspect(input)
@@ -1106,9 +1127,19 @@ internal class ShortcutEngine(
     private fun sidekickContext(input: JSONObject): JSONObject {
         ShortcutJson.requireOnlyKeys(
             input,
-            setOf("type", "packageName", "appLabel", "screenName", "sourceUrl", "className", "resourceId", "elementText", "label", "selection", "text", "selector", "ts"),
+            setOf("type", "packageName", "appLabel", "screenName", "sourceUrl", "className", "resourceId", "elementText", "label", "selection", "text", "editable", "selector", "ts"),
         )
+        if (input.has("editable")) ShortcutJson.requireBoolean(input, "editable")
         return sidekick.onEvent(input)
+    }
+
+    private fun sidekickQuickAction(input: JSONObject): JSONObject {
+        ShortcutJson.requireOnlyKeys(input, setOf("action", "selectionId", "text", "targetLanguage"))
+        val action = ShortcutJson.requireString(input, "action")
+        val selectionId = if (input.has("selectionId") && !input.isNull("selectionId")) requireUuid(input, "selectionId") else null
+        val text = ShortcutJson.optionalString(input, "text")
+        val targetLanguage = ShortcutJson.optionalString(input, "targetLanguage")
+        return sidekick.quickAction(action, selectionId, text, targetLanguage)
     }
 
     private fun executeForSidekick(

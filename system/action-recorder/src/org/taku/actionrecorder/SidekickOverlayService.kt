@@ -1,49 +1,49 @@
 package org.taku.actionrecorder
 
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.RectF
-import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.text.TextUtils
-import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Right-edge floating **AI Sidekick Quick Action Bar** for Taku Shortcut Engine.
+ * The **AI Sidekick** overlay for the Taku Shortcut Engine, following the "Long Press" design
+ * (Figma 1064:1026).
  *
- * Polls authoritative Sidekick state from `taku_broker` (`shortcuts/sidekick/status`):
- * - Docks cleanly to the right edge of the screen with an active indicator dot + sparkle emblem.
- * - Shows shortcuts available for the active foreground app (e.g. Moon+ Reader) as crisp icons.
- * - Surfaces real-time context-aware suggestion cards (e.g. "Save highlighted passage to Taku
- *   Notebook?") when the user highlights text or interacts with an app element.
+ * It polls authoritative Sidekick state from `taku_broker` (`shortcuts/sidekick/status`) and shows:
+ * - an edge rail on the right with **Save** and **Translate** while text is selected outside an
+ *   input field (`status.selection`), with a glow around the screen; Save turns orange once that
+ *   selection is saved (`status.lastQuickAction`);
+ * - otherwise the Sidekick Shortcuts that match the foreground app (`status.matchedShortcuts`);
+ * - an island card at the top for results, failures and Shortcut suggestions
+ *   (`status.pendingSuggestion`).
+ *
+ * Every action goes through the same Broker methods agents use (`shortcuts/sidekick/quickAction`,
+ * `run` and `respond`).
  */
 class SidekickOverlayService : Service() {
     companion object {
@@ -51,11 +51,25 @@ class SidekickOverlayService : Service() {
         const val ACTION_STOP = "org.taku.actionrecorder.SIDEKICK_STOP"
         private const val CHANNEL_ID = "taku_ai_sidekick"
         private const val NOTIFICATION_ID = 4108
+        private const val POLL_MS = 450L
+        private const val FEEDBACK_MS = 3_200L
+        private const val SAVED_MS = 5_000L
+        private const val FAILURE_MS = 8_000L
+        private const val TRANSLATION_MS = 60_000L
+        private const val MAX_SHORTCUTS = 5
+        /** Figma places the resting rail 159dp down a 917dp screen. */
+        private const val RAIL_TOP_FRACTION = 159f / 917f
+        private const val KEY_SAVE = "quick:save"
+        private const val KEY_TRANSLATE = "quick:translate"
+        private const val KEY_SHORTCUT = "shortcut:"
+        private val NOTEBOOK = ComponentName("org.agentos.notebook", "org.agentos.notebook.NotebookLauncher")
 
         @Volatile
         var running: Boolean = false
             private set
     }
+
+    private enum class IslandKind { NONE, SUGGESTION, TRANSIENT }
 
     private val main = Handler(Looper.getMainLooper())
     private val pollIo = Executors.newSingleThreadExecutor { r -> Thread(r, "taku-sidekick-poll").apply { isDaemon = true } }
@@ -66,28 +80,31 @@ class SidekickOverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var style: RecorderStyle
 
-    private var rootRow: LinearLayout? = null
-    private var rootParams: WindowManager.LayoutParams? = null
-    private var railContainer: LinearLayout? = null
-    private var suggestionCard: LinearLayout? = null
-    private var feedbackChip: TextView? = null
-    private var hideFeedbackRunnable: Runnable? = null
+    private var glow: SidekickGlowView? = null
+    private var hint: SidekickPressHint? = null
+    private var rail: SidekickRail? = null
+    private var island: SidekickIsland? = null
+    private var hintParams: WindowManager.LayoutParams? = null
+    private var railParams: WindowManager.LayoutParams? = null
 
-    private var lastRenderSignature: String = ""
-    private var lastFeedbackAtMs: Long = 0L
-    private var barCollapsedIdle: Boolean = false
-    private var executing: Boolean = false
-    private var polling: Boolean = false
-
-    private var dragStartRawY = 0f
-    private var dragStartParamY = 0
-    private var dragMoved = false
+    private var railActions: List<RailAction> = emptyList()
+    private var selection: JSONObject? = null
+    /** The visible selection was saved: Save shows the confirmation again instead of a second card. */
+    private var selectionSaved = false
+    private var railTop: Int? = null
+    private var lastRenderSignature = ""
+    private var lastFeedbackAtMs = 0L
+    private var executing = false
+    private var polling = false
+    private var islandKind = IslandKind.NONE
+    private var islandSuggestionId = ""
+    private val hideIslandRunnable = Runnable { hideIsland() }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (!polling) return
             pollSidekick()
-            main.postDelayed(this, 450L)
+            main.postDelayed(this, POLL_MS)
         }
     }
 
@@ -141,100 +158,130 @@ class SidekickOverlayService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Taku AI Sidekick", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Active while AI Sidekick Quick Action Bar follows along"
+                NotificationChannel(CHANNEL_ID, getString(R.string.sidekick_channel), NotificationManager.IMPORTANCE_LOW).apply {
                     setShowBadge(false)
                 },
             )
         }
+        // The rail no longer has a badge to open Shortcuts; the notification does.
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, ActionRecorderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val notif = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("AI Sidekick active")
-            .setContentText("Watching app context for quick shortcut suggestions")
+            .setContentTitle(getString(R.string.sidekick_notification_title))
+            .setContentText(getString(R.string.sidekick_notification_text))
             .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentIntent(open)
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
-    private fun ensureOverlayAttached() {
-        if (rootRow != null) return
-        val row = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            clipChildren = false
-            clipToPadding = false
-        }
+    // ---- Windows ----
 
-        val feedback = TextView(overlayContext).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = style.medium
-            background = rounded(Color.parseColor("#161618"), 14f, Color.parseColor("#FF5A1F"), 1f)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            elevation = dp(6).toFloat()
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(10)
-            }
-        }
-        feedbackChip = feedback
-
-        val card = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#FFFFFF"), 20f, Color.parseColor("#E6E2D8"), 1f)
-            elevation = dp(10).toFloat()
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(dp(264), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(10)
-            }
-        }
-        suggestionCard = card
-
-        val rail = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(Color.parseColor("#F0161618"), 24f, Color.parseColor("#34343B"), 1f)
-            elevation = dp(8).toFloat()
-            setPadding(dp(6), dp(10), dp(6), dp(10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(6)
-            }
-        }
-        railContainer = rail
-
-        row.addView(feedback)
-        row.addView(card)
-        row.addView(rail)
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+    private fun overlayParams(width: Int, height: Int, touchable: Boolean, gravity: Int, title: String) =
+        WindowManager.LayoutParams(
+            width,
+            height,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            x = 0
-            y = 0
+            this.gravity = gravity
+            setFitInsetsTypes(0)
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            this.title = title
+            if (!touchable) markSystemOverlay(this)
         }
 
-        wm.addView(row, params)
-        rootRow = row
-        rootParams = params
-        renderIdleRail()
+    /** Added bottom to top: glow, press hint (behind the rail), rail, island. */
+    private fun ensureOverlayAttached() {
+        if (rail != null) return
+        val glowView = SidekickGlowView(overlayContext).apply { visibility = View.GONE }
+        val hintView = SidekickPressHint(overlayContext, style)
+        val railView = SidekickRail(overlayContext, object : SidekickRail.Listener {
+            override fun onPressedChanged(index: Int) {
+                hint?.show(index, railActions.getOrNull(index)?.label.orEmpty())
+            }
+
+            override fun onActivate(index: Int) {
+                railActions.getOrNull(index)?.let { activate(it) }
+            }
+
+            override fun onDrag(dy: Int) = moveRail(dy)
+        }).apply { visibility = View.GONE }
+        val islandView = SidekickIsland(overlayContext, style).apply { visibility = View.GONE }
+
+        // The rail shapes grow out of the right edge in every language.
+        val top = Gravity.TOP or Gravity.RIGHT
+        val glowLp = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, false, Gravity.TOP or Gravity.START, "Taku Sidekick Glow")
+        val hintLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, false, top, "Taku Sidekick Label")
+        val railLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true, top, "Taku Sidekick Rail")
+        val islandLp = overlayParams(islandWidth(), WindowManager.LayoutParams.WRAP_CONTENT, true, Gravity.TOP or Gravity.CENTER_HORIZONTAL, "Taku Sidekick Island").apply {
+            y = dp(SidekickIsland.TOP)
+        }
+        runCatching {
+            wm.addView(glowView, glowLp)
+            wm.addView(hintView, hintLp)
+            wm.addView(railView, railLp)
+            wm.addView(islandView, islandLp)
+        }.onFailure {
+            listOf(glowView, hintView, railView, islandView).forEach { v -> runCatching { wm.removeView(v) } }
+            return
+        }
+        glow = glowView
+        hint = hintView
+        rail = railView
+        island = islandView
+        hintParams = hintLp
+        railParams = railLp
     }
 
     private fun removeOverlay() {
-        rootRow?.let { v -> runCatching { wm.removeView(v) } }
-        rootRow = null
-        rootParams = null
-        railContainer = null
-        suggestionCard = null
-        feedbackChip = null
+        listOf(island, rail, hint, glow).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+        glow = null
+        hint = null
+        rail = null
+        island = null
+        hintParams = null
+        railParams = null
+        railActions = emptyList()
+        islandKind = IslandKind.NONE
+        islandSuggestionId = ""
+        lastRenderSignature = ""
     }
+
+    private fun screenHeight(): Int = wm.currentWindowMetrics.bounds.height()
+
+    private fun islandWidth(): Int =
+        minOf(dp(SidekickIsland.WIDTH), wm.currentWindowMetrics.bounds.width() - dp(16))
+
+    private fun systemBars() = wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
+
+    /** Places the rail (and the label frame 24dp above it), keeping it between the system bars. */
+    private fun placeRail(requestedTop: Int) {
+        val railLp = railParams ?: return
+        val hintLp = hintParams ?: return
+        val windowHeight = dp(RailGeometry.pressedHeight(railActions.size))
+        val bars = systemBars()
+        val top = requestedTop.coerceIn(bars.top, maxOf(bars.top, screenHeight() - bars.bottom - windowHeight))
+        railTop = top
+        railLp.y = top
+        hintLp.y = top - dp(SidekickPressHint.OUTSET)
+        rail?.let { runCatching { wm.updateViewLayout(it, railLp) } }
+        hint?.let { runCatching { wm.updateViewLayout(it, hintLp) } }
+    }
+
+    private fun moveRail(dy: Int) = placeRail((railTop ?: 0) + dy)
+
+    // ---- State ----
 
     private fun pollSidekick() {
         if (!pollInFlight.compareAndSet(false, true)) return
@@ -255,336 +302,139 @@ class SidekickOverlayService : Service() {
     }
 
     private fun renderState(data: JSONObject) {
-        val matched = data.optJSONArray("matchedShortcuts") ?: JSONArray()
-        val suggestion = data.optJSONObject("pendingSuggestion")
-        val lastExec = data.optJSONObject("lastExecution")
         val pausedForRec = data.optBoolean("pausedForRecording", false)
+        data.optJSONObject("lastExecution")?.let(::announceExecution)
 
-        if (lastExec != null) {
-            val doneAt = lastExec.optLong("completedAtMs", 0L)
-            if (doneAt > lastFeedbackAtMs && doneAt > 0L) {
-                lastFeedbackAtMs = doneAt
-                val st = lastExec.optString("status")
-                val title = lastExec.optString("title", "Shortcut")
-                if (st == "succeeded") {
-                    showFeedback("✓ $title")
-                } else if (st == "failed") {
-                    showFeedback("Failed: ${lastExec.optString("error", "error")}")
-                }
-            }
-        }
-
+        val nextSelection = data.optJSONObject("selection")
+        val nextMatched = data.optJSONArray("matchedShortcuts") ?: JSONArray()
+        val suggestion = data.optJSONObject("pendingSuggestion")
+        val saved = savedSelectionId(data.optJSONObject("lastQuickAction"))
         val sig = buildString {
             append(pausedForRec).append('|')
-            append(data.optString("activePackage")).append('|')
-            append(data.optString("activeScreen")).append('|')
-            append(matched.toString()).append('|')
+            append(nextSelection?.optString("selectionId").orEmpty()).append('|')
+            append(saved).append('|')
+            append(nextMatched.toString()).append('|')
             append(suggestion?.optString("suggestionId").orEmpty()).append('|')
             append(executing).append('|')
-            append(barCollapsedIdle)
+            append(islandKind)
         }
         if (sig == lastRenderSignature) return
         lastRenderSignature = sig
 
-        rootRow?.visibility = if (pausedForRec) View.GONE else View.VISIBLE
-        if (pausedForRec) return
-
-        renderRail(data.optString("activeAppLabel"), matched)
-        renderSuggestionCard(suggestion)
-    }
-
-    private fun renderIdleRail() {
-        val rail = railContainer ?: return
-        rail.removeAllViews()
-        rail.addView(buildSidekickHeaderBadge(compact = true))
-    }
-
-    private fun renderRail(appLabel: String, matched: JSONArray) {
-        val rail = railContainer ?: return
-        rail.removeAllViews()
-
-        if (matched.length() == 0) {
-            rail.background = rounded(Color.parseColor("#E0161618"), 20f, Color.parseColor("#34343B"), 1f)
-            rail.setPadding(dp(5), dp(10), dp(5), dp(10))
-            rail.addView(buildSidekickHeaderBadge(compact = true))
+        if (pausedForRec) {
+            selection = null
+            showRail(emptyList(), glowing = false)
+            hideIsland()
             return
         }
-
-        rail.background = rounded(Color.parseColor("#F2161618"), 24f, Color.parseColor("#383842"), 1f)
-        rail.setPadding(dp(6), dp(10), dp(6), dp(10))
-        rail.addView(buildSidekickHeaderBadge(compact = false))
-
-        // Hairline divider between active indicator and app shortcut icons
-        rail.addView(View(overlayContext).apply {
-            setBackgroundColor(Color.parseColor("#2F2F37"))
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(1)).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(8)
+        selection = nextSelection
+        selectionSaved = nextSelection != null && saved == nextSelection.optString("selectionId")
+        val actions = when {
+            nextSelection != null -> listOf(
+                RailAction(
+                    KEY_SAVE,
+                    getString(R.string.sidekick_action_save),
+                    drawable(if (selectionSaved) R.drawable.ic_sidekick_saved else R.drawable.ic_sidekick_save),
+                ),
+                RailAction(KEY_TRANSLATE, getString(R.string.sidekick_action_translate), drawable(R.drawable.ic_sidekick_translate)),
+            )
+            else -> (0 until minOf(nextMatched.length(), MAX_SHORTCUTS)).mapNotNull { i ->
+                val item = nextMatched.optJSONObject(i) ?: return@mapNotNull null
+                val title = item.optString("title", "Shortcut")
+                RailAction(
+                    KEY_SHORTCUT + item.optString("shortcutId"),
+                    item.optString("shortLabel").ifEmpty { title },
+                    shortcutIcon(item.optString("icon", "sparkles")),
+                )
             }
-        })
+        }
+        showRail(actions, glowing = nextSelection != null || executing)
+        renderSuggestion(suggestion)
+    }
 
-        val count = minOf(matched.length(), 5)
-        for (i in 0 until count) {
-            val item = matched.optJSONObject(i) ?: continue
-            val shortcutId = item.optString("shortcutId")
-            val iconName = item.optString("icon", "sparkles")
-            val title = item.optString("title", "Shortcut")
-            val shortLabel = item.optString("shortLabel", title.take(10))
+    /** The selection id the last successful Save stored, so its icon turns orange. */
+    private fun savedSelectionId(last: JSONObject?): String? =
+        last?.takeIf { it.optString("action") == "save" && it.optString("status") == "succeeded" }
+            ?.optString("selectionId")?.takeIf { it.isNotEmpty() && it != "null" }
 
-            val btnWrap = LinearLayout(overlayContext).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    if (i > 0) topMargin = dp(8)
-                }
-                contentDescription = title
-                setOnClickListener {
-                    if (executing) return@setOnClickListener
-                    executing = true
-                    showFeedback("Running $shortLabel…", autoHide = false)
-                    actionIo.execute {
-                        val res = client.sidekickRun(shortcutId)
-                        main.post {
-                            executing = false
-                            when (res) {
-                                is ShortcutClient.Result.Ok -> {
-                                    val exec = res.data.optJSONObject("execution")
-                                    when (exec?.optString("status")) {
-                                        "succeeded" -> showFeedback("✓ $title")
-                                        "queued", "running", "stopping" -> showFeedback("Running $shortLabel in background…")
-                                        "cancelled" -> showFeedback("Cancelled · $shortLabel")
-                                        else -> showFeedback("Failed: ${exec?.optString("error", "error")}")
-                                    }
-                                }
-                                is ShortcutClient.Result.Error -> showFeedback("Error: ${res.code}")
-                            }
-                            lastRenderSignature = ""
-                        }
-                    }
-                }
-            }
-            val iconCircle = SidekickGlyphView(overlayContext, iconName, Color.WHITE, Color.parseColor("#25252C")).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            }
-            btnWrap.addView(iconCircle)
-            btnWrap.addView(TextView(overlayContext).apply {
-                text = shortLabel.take(9)
-                setTextColor(Color.parseColor("#D4D2CC"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-                typeface = style.medium
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                gravity = Gravity.CENTER
-                setPadding(0, dp(3), 0, 0)
-            })
-            rail.addView(btnWrap)
+    private fun showRail(actions: List<RailAction>, glowing: Boolean) {
+        val railView = rail ?: return
+        val shapeChanged = actions.size != railActions.size
+        railActions = actions
+        railView.setActions(actions)
+        hint?.setActionCount(actions.size)
+        val visible = actions.isNotEmpty()
+        railView.visibility = if (visible) View.VISIBLE else View.GONE
+        // The hint shows itself only while an action is pressed.
+        if (!visible) hint?.show(-1, "")
+        if (visible && (shapeChanged || railTop == null)) {
+            val windowHeight = dp(RailGeometry.pressedHeight(actions.size))
+            val restingOffset = (windowHeight - dp(RailGeometry.restingHeight(actions.size))) / 2
+            val defaultTop = (screenHeight() * RAIL_TOP_FRACTION).roundToInt() - restingOffset
+            placeRail(railTop ?: defaultTop)
+        }
+        setGlow(glowing)
+    }
+
+    private fun setGlow(on: Boolean) {
+        val view = glow ?: return
+        val visible = view.visibility == View.VISIBLE
+        if (on == visible) return
+        view.animate().cancel()
+        if (on) {
+            view.alpha = 0f
+            view.visibility = View.VISIBLE
+            view.animate().alpha(1f).setDuration(if (ValueAnimator.areAnimatorsEnabled()) 220L else 0L).start()
+        } else {
+            view.animate().alpha(0f).setDuration(if (ValueAnimator.areAnimatorsEnabled()) 220L else 0L)
+                .withEndAction { view.visibility = View.GONE }.start()
         }
     }
 
-    private fun buildSidekickHeaderBadge(compact: Boolean): LinearLayout {
-        val touchSlop = ViewConfiguration.get(overlayContext).scaledTouchSlop
-        val col = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            contentDescription = "AI Sidekick active"
-        }
-        // Glowing orange active indicator dot
-        col.addView(View(overlayContext).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#FF5A1F"))
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-                bottomMargin = dp(5)
-            }
-        })
-        col.addView(SidekickGlyphView(overlayContext, "sparkles", Color.parseColor("#FF5A1F"), Color.parseColor("#2A221F")).apply {
-            val sz = if (compact) dp(28) else dp(34)
-            layoutParams = LinearLayout.LayoutParams(sz, sz)
-        })
-        if (!compact) {
-            col.addView(TextView(overlayContext).apply {
-                text = "SIDEKICK"
-                setTextColor(Color.parseColor("#FF8A5C"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
-                letterSpacing = 0.08f
-                typeface = style.medium
-                setPadding(0, dp(4), 0, 0)
-            })
-        }
+    private fun drawable(res: Int): Drawable = overlayContext.getDrawable(res)!!
 
-        // Allow smooth vertical dragging along the right edge; tap opens Shortcuts.
-        col.setOnTouchListener { _, ev ->
-            val lp = rootParams ?: return@setOnTouchListener false
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    dragStartRawY = ev.rawY
-                    dragStartParamY = lp.y
-                    dragMoved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dy = ev.rawY - dragStartRawY
-                    if (abs(dy) > touchSlop) dragMoved = true
-                    if (dragMoved) {
-                        lp.y = (dragStartParamY + dy.roundToInt()).coerceIn(-dp(280), dp(280))
-                        rootRow?.let { runCatching { wm.updateViewLayout(it, lp) } }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!dragMoved) {
-                        val open = Intent(this, ActionRecorderActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        }
-                        runCatching { startActivity(open) }
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-        return col
+    private fun shortcutIcon(name: String): Drawable = when (name) {
+        "bookmark" -> drawable(R.drawable.ic_sidekick_save)
+        "translate" -> drawable(R.drawable.ic_sidekick_translate)
+        "copy" -> drawable(R.drawable.ic_taku_copy).mutate().apply { setTint(android.graphics.Color.WHITE) }
+        "play" -> drawable(R.drawable.ic_taku_play).mutate().apply { setTint(android.graphics.Color.WHITE) }
+        "note" -> drawable(R.drawable.ic_taku_edit).mutate().apply { setTint(android.graphics.Color.WHITE) }
+        else -> SidekickGlyphDrawable(name, android.graphics.Color.WHITE)
     }
 
-    private fun renderSuggestionCard(suggestion: JSONObject?) {
-        val card = suggestionCard ?: return
-        if (suggestion == null) {
-            card.visibility = View.GONE
-            card.removeAllViews()
-            return
-        }
-        card.removeAllViews()
-        val suggestionId = suggestion.optString("suggestionId")
-        val title = suggestion.optString("title", "AI Sidekick")
-        val prompt = suggestion.optString("prompt", "Run this shortcut?")
-        val confirmLabel = suggestion.optString("confirmLabel", "Confirm")
-        val snippet = suggestion.optString("snippet")
+    // ---- Actions ----
 
-        // Header row: Orange Sidekick badge + Dismiss X
-        val header = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8)
+    private fun activate(action: RailAction) {
+        when {
+            action.key == KEY_SAVE -> {
+                val current = selection ?: return
+                if (selectionSaved) showSaved() else runQuickAction("save", current.optString("selectionId"))
             }
+            action.key == KEY_TRANSLATE -> selection?.let { runQuickAction("translate", it.optString("selectionId")) }
+            action.key.startsWith(KEY_SHORTCUT) -> runShortcut(action.key.removePrefix(KEY_SHORTCUT), action.label)
         }
-        header.addView(TextView(overlayContext).apply {
-            text = "●  AI SIDEKICK"
-            setTextColor(Color.parseColor("#FF5A1F"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            letterSpacing = 0.08f
-            typeface = style.medium
-            background = rounded(Color.parseColor("#FFF0EA"), 999f, null, 0f)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-        })
-        header.addView(View(overlayContext).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        header.addView(TextView(overlayContext).apply {
-            text = "×"
-            setTextColor(Color.parseColor("#67645E"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            setPadding(dp(8), 0, dp(2), 0)
-            contentDescription = "Dismiss suggestion"
-            setOnClickListener { respondToSuggestion(suggestionId, "dismiss", title) }
-        })
-        card.addView(header)
-
-        // Question prompt
-        card.addView(TextView(overlayContext).apply {
-            text = prompt
-            setTextColor(Color.parseColor("#18181B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            typeface = style.medium
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = if (snippet.isNotEmpty()) dp(8) else dp(12)
-            }
-        })
-
-        // Highlighted passage / context preview
-        if (snippet.isNotEmpty()) {
-            val quoteRow = LinearLayout(overlayContext).apply {
-                orientation = LinearLayout.HORIZONTAL
-                background = rounded(Color.parseColor("#F6F4EE"), 12f, Color.parseColor("#E6E2D8"), 1f)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(12)
-                }
-            }
-            quoteRow.addView(View(overlayContext).apply {
-                background = rounded(Color.parseColor("#FF5A1F"), 4f, null, 0f)
-                layoutParams = LinearLayout.LayoutParams(dp(3), ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                    marginEnd = dp(8)
-                }
-            })
-            quoteRow.addView(TextView(overlayContext).apply {
-                text = "“$snippet”"
-                setTextColor(Color.parseColor("#3E3C38"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                typeface = style.body
-                maxLines = 3
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            card.addView(quoteRow)
-        }
-
-        // Actions: Confirm (Taku Orange) + Not now
-        val actions = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        actions.addView(TextView(overlayContext).apply {
-            text = "Not now"
-            setTextColor(Color.parseColor("#67645E"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = style.medium
-            background = rounded(Color.parseColor("#EFECE4"), 12f, null, 0f)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setOnClickListener { respondToSuggestion(suggestionId, "dismiss", title) }
-        })
-        actions.addView(View(overlayContext).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
-        actions.addView(TextView(overlayContext).apply {
-            text = if (executing) "Saving…" else confirmLabel
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = style.medium
-            background = rounded(Color.parseColor("#FF5A1F"), 12f, null, 0f)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setOnClickListener { respondToSuggestion(suggestionId, "confirm", title) }
-        })
-        card.addView(actions)
-        card.visibility = View.VISIBLE
     }
 
-    private fun respondToSuggestion(suggestionId: String, action: String, title: String) {
-        if (executing) return
+    private fun runQuickAction(action: String, selectionId: String) {
+        if (executing || selectionId.isEmpty()) return
         executing = true
-        if (action == "confirm") {
-            showFeedback("Saving…", autoHide = false)
-        }
+        setGlow(true)
+        if (action == "translate") showTransient(getString(R.string.sidekick_translating), emptyList(), null)
+        val language = if (action == "translate") Locale.getDefault().toLanguageTag() else null
         actionIo.execute {
-            val res = client.sidekickRespond(suggestionId, action)
+            val res = client.sidekickQuickAction(action, selectionId, language)
             main.post {
                 executing = false
                 when (res) {
                     is ShortcutClient.Result.Ok -> {
-                        if (action == "confirm") {
-                            val exec = res.data.optJSONObject("execution")
-                            when (exec?.optString("status")) {
-                                "succeeded" -> showFeedback("✓ Saved · $title")
-                                "queued", "running", "stopping" -> showFeedback("Running $title in background…")
-                                "cancelled" -> showFeedback("Cancelled · $title")
-                                else -> showFeedback("Action failed (${exec?.optString("error", "error")})")
-                            }
-                        }
+                        if (action == "save") showSaved() else showTranslation(res.data.optString("translation"))
                         res.data.optJSONObject("status")?.let {
                             lastRenderSignature = ""
                             renderState(it)
                         }
                     }
                     is ShortcutClient.Result.Error -> {
-                        if (action == "confirm") showFeedback("Could not complete (${res.code})")
+                        showQuickActionFailure(action, selectionId, res)
                         lastRenderSignature = ""
                     }
                 }
@@ -592,116 +442,175 @@ class SidekickOverlayService : Service() {
         }
     }
 
-    private fun showFeedback(message: String, autoHide: Boolean = true) {
-        val chip = feedbackChip ?: return
-        hideFeedbackRunnable?.let { main.removeCallbacks(it) }
-        chip.text = message
-        chip.visibility = View.VISIBLE
-        if (autoHide) {
-            val r = Runnable { chip.visibility = View.GONE }
-            hideFeedbackRunnable = r
-            main.postDelayed(r, 3200L)
+    private fun showSaved() {
+        showTransient(
+            getString(R.string.sidekick_saved),
+            listOf(SidekickIsland.Chip(getString(R.string.sidekick_go_to_notebook)) {
+                hideIsland()
+                openNotebook()
+            }),
+            SAVED_MS,
+        )
+    }
+
+    private fun showTranslation(text: String) {
+        showTransient(
+            text,
+            listOf(
+                SidekickIsland.Chip(getString(R.string.sidekick_copy)) {
+                    getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText(getString(R.string.sidekick_action_translate), text))
+                    hideIsland()
+                },
+                SidekickIsland.Chip(getString(R.string.sidekick_done)) { hideIsland() },
+            ),
+            TRANSLATION_MS,
+        )
+    }
+
+    private fun showQuickActionFailure(action: String, selectionId: String, error: ShortcutClient.Result.Error) {
+        val expired = error.code == "SIDEKICK_SELECTION_EXPIRED"
+        val message = when {
+            expired -> getString(R.string.sidekick_selection_gone)
+            error.reason != null -> error.message
+            action == "save" -> getString(R.string.sidekick_save_failed)
+            else -> getString(R.string.sidekick_translate_failed)
         }
+        val chips = buildList {
+            if (!expired) add(SidekickIsland.Chip(getString(R.string.sidekick_try_again)) { runQuickAction(action, selectionId) })
+            add(SidekickIsland.Chip(getString(R.string.sidekick_done)) { hideIsland() })
+        }
+        showTransient(message, chips, FAILURE_MS)
+    }
+
+    private fun openNotebook() {
+        val opened = runCatching {
+            startActivity(Intent().setComponent(NOTEBOOK).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!opened) showTransient(getString(R.string.sidekick_notebook_unavailable), emptyList(), FEEDBACK_MS)
+    }
+
+    private fun runShortcut(shortcutId: String, label: String) {
+        if (executing) return
+        executing = true
+        showTransient(getString(R.string.sidekick_running, label), emptyList(), null)
+        actionIo.execute {
+            val res = client.sidekickRun(shortcutId)
+            main.post {
+                executing = false
+                when (res) {
+                    is ShortcutClient.Result.Ok -> announceStatus(res.data.optJSONObject("execution"), label)
+                    is ShortcutClient.Result.Error -> showTransient(getString(R.string.sidekick_failed, label, res.code), emptyList(), FEEDBACK_MS)
+                }
+                lastRenderSignature = ""
+            }
+        }
+    }
+
+    private fun respondToSuggestion(suggestionId: String, action: String, title: String) {
+        if (executing) return
+        executing = true
+        if (action == "confirm") showTransient(getString(R.string.sidekick_running, title), emptyList(), null) else hideIsland()
+        actionIo.execute {
+            val res = client.sidekickRespond(suggestionId, action)
+            main.post {
+                executing = false
+                when (res) {
+                    is ShortcutClient.Result.Ok -> {
+                        if (action == "confirm") announceStatus(res.data.optJSONObject("execution"), title)
+                        res.data.optJSONObject("status")?.let {
+                            lastRenderSignature = ""
+                            renderState(it)
+                        }
+                    }
+                    is ShortcutClient.Result.Error -> {
+                        if (action == "confirm") showTransient(getString(R.string.sidekick_failed, title, res.code), emptyList(), FEEDBACK_MS)
+                        lastRenderSignature = ""
+                    }
+                }
+            }
+        }
+    }
+
+    /** A Shortcut run finished elsewhere (an automatic Sidekick run): say how it went. */
+    private fun announceExecution(lastExec: JSONObject) {
+        val doneAt = lastExec.optLong("completedAtMs", 0L)
+        if (doneAt <= lastFeedbackAtMs || doneAt <= 0L) return
+        lastFeedbackAtMs = doneAt
+        if (islandKind == IslandKind.TRANSIENT) return
+        when (lastExec.optString("status")) {
+            "succeeded", "failed" -> announceStatus(lastExec, lastExec.optString("title", "Shortcut"))
+        }
+    }
+
+    private fun announceStatus(exec: JSONObject?, title: String) {
+        exec?.optLong("completedAtMs", 0L)?.takeIf { it > lastFeedbackAtMs }?.let { lastFeedbackAtMs = it }
+        val message = when (exec?.optString("status")) {
+            "succeeded" -> getString(R.string.sidekick_succeeded, title)
+            "queued", "running", "stopping" -> getString(R.string.sidekick_running_background, title)
+            "cancelled" -> getString(R.string.sidekick_cancelled, title)
+            else -> getString(R.string.sidekick_failed, title, exec?.optString("error", "error") ?: "error")
+        }
+        showTransient(message, emptyList(), FEEDBACK_MS)
+    }
+
+    // ---- Island ----
+
+    private fun renderSuggestion(suggestion: JSONObject?) {
+        if (islandKind == IslandKind.TRANSIENT) return
+        if (suggestion == null) {
+            if (islandKind == IslandKind.SUGGESTION) hideIsland()
+            return
+        }
+        val suggestionId = suggestion.optString("suggestionId")
+        if (islandKind == IslandKind.SUGGESTION && suggestionId == islandSuggestionId) return
+        val title = suggestion.optString("title", "AI Sidekick")
+        val prompt = suggestion.optString("prompt", "Run this shortcut?")
+        val snippet = suggestion.optString("snippet")
+        val body = if (snippet.isEmpty()) prompt else "$prompt\n“$snippet”"
+        showIsland(
+            body,
+            listOf(
+                SidekickIsland.Chip(suggestion.optString("confirmLabel", "Confirm")) { respondToSuggestion(suggestionId, "confirm", title) },
+                SidekickIsland.Chip(getString(R.string.sidekick_not_now)) { respondToSuggestion(suggestionId, "dismiss", title) },
+            ),
+            IslandKind.SUGGESTION,
+            null,
+        )
+        islandSuggestionId = suggestionId
+    }
+
+    private fun showTransient(text: CharSequence, chips: List<SidekickIsland.Chip>, autoHideMs: Long?) =
+        showIsland(text, chips, IslandKind.TRANSIENT, autoHideMs)
+
+    private fun showIsland(text: CharSequence, chips: List<SidekickIsland.Chip>, kind: IslandKind, autoHideMs: Long?) {
+        val view = island ?: return
+        main.removeCallbacks(hideIslandRunnable)
+        view.show(text, chips)
+        val wasHidden = view.visibility != View.VISIBLE
+        islandKind = kind
+        if (kind != IslandKind.SUGGESTION) islandSuggestionId = ""
+        view.visibility = View.VISIBLE
+        if (wasHidden && ValueAnimator.areAnimatorsEnabled()) {
+            view.alpha = 0f
+            view.scaleX = 0.94f
+            view.scaleY = 0.94f
+            view.pivotY = 0f
+            view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).start()
+        }
+        if (autoHideMs != null) main.postDelayed(hideIslandRunnable, autoHideMs)
+    }
+
+    private fun hideIsland() {
+        main.removeCallbacks(hideIslandRunnable)
+        island?.visibility = View.GONE
+        val wasTransient = islandKind == IslandKind.TRANSIENT
+        islandKind = IslandKind.NONE
+        islandSuggestionId = ""
+        if (!executing && selection == null) setGlow(false)
+        // A suggestion that waited behind a result shows again on the next poll.
+        if (wasTransient) lastRenderSignature = ""
     }
 
     private fun dp(v: Int): Int = style.dp(v)
-
-    private fun rounded(fill: Int, radiusDp: Float, stroke: Int?, strokeWidthDp: Float): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(fill)
-            cornerRadius = dp(radiusDp.roundToInt()).toFloat()
-            if (stroke != null && strokeWidthDp > 0f) {
-                setStroke(dp(strokeWidthDp.roundToInt()).coerceAtLeast(1), stroke)
-            }
-        }
-
-    /** Clean vector-drawn circular icon badge for Sidekick shortcuts (zero raster assets). */
-    private class SidekickGlyphView(
-        context: Context,
-        private val icon: String,
-        private val fgColor: Int,
-        private val bgColor: Int,
-    ) : View(context) {
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = fgColor
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = fgColor
-            style = Paint.Style.FILL
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = minOf(width, height) / 2f
-            canvas.drawCircle(cx, cy, r, bgPaint)
-            strokePaint.strokeWidth = (r * 0.13f).coerceAtLeast(2f)
-            val s = r * 0.48f
-
-            when (icon) {
-                "bookmark" -> {
-                    val p = Path().apply {
-                        moveTo(cx - s * 0.65f, cy - s * 0.85f)
-                        lineTo(cx + s * 0.65f, cy - s * 0.85f)
-                        lineTo(cx + s * 0.65f, cy + s * 0.85f)
-                        lineTo(cx, cy + s * 0.35f)
-                        lineTo(cx - s * 0.65f, cy + s * 0.85f)
-                        close()
-                    }
-                    canvas.drawPath(p, strokePaint)
-                }
-                "note" -> {
-                    canvas.drawRoundRect(RectF(cx - s * 0.7f, cy - s * 0.8f, cx + s * 0.7f, cy + s * 0.8f), s * 0.2f, s * 0.2f, strokePaint)
-                    canvas.drawLine(cx - s * 0.35f, cy - s * 0.25f, cx + s * 0.35f, cy - s * 0.25f, strokePaint)
-                    canvas.drawLine(cx - s * 0.35f, cy + s * 0.15f, cx + s * 0.2f, cy + s * 0.15f, strokePaint)
-                }
-                "search" -> {
-                    canvas.drawCircle(cx - s * 0.15f, cy - s * 0.15f, s * 0.55f, strokePaint)
-                    canvas.drawLine(cx + s * 0.25f, cy + s * 0.25f, cx + s * 0.75f, cy + s * 0.75f, strokePaint)
-                }
-                "copy" -> {
-                    canvas.drawRoundRect(RectF(cx - s * 0.2f, cy - s * 0.7f, cx + s * 0.7f, cy + s * 0.35f), s * 0.15f, s * 0.15f, strokePaint)
-                    canvas.drawRoundRect(RectF(cx - s * 0.7f, cy - s * 0.25f, cx + s * 0.25f, cy + s * 0.75f), s * 0.15f, s * 0.15f, strokePaint)
-                }
-                "play" -> {
-                    val p = Path().apply {
-                        moveTo(cx - s * 0.4f, cy - s * 0.65f)
-                        lineTo(cx + s * 0.65f, cy)
-                        lineTo(cx - s * 0.4f, cy + s * 0.65f)
-                        close()
-                    }
-                    canvas.drawPath(p, fillPaint)
-                }
-                "bolt" -> {
-                    val p = Path().apply {
-                        moveTo(cx + s * 0.1f, cy - s * 0.85f)
-                        lineTo(cx - s * 0.55f, cy + s * 0.1f)
-                        lineTo(cx, cy + s * 0.1f)
-                        lineTo(cx - s * 0.15f, cy + s * 0.85f)
-                        lineTo(cx + s * 0.55f, cy - s * 0.1f)
-                        lineTo(cx, cy - s * 0.1f)
-                        close()
-                    }
-                    canvas.drawPath(p, fillPaint)
-                }
-                else -> {
-                    // 4-point Taku sparkle star
-                    val p = Path().apply {
-                        moveTo(cx, cy - s * 0.9f)
-                        quadTo(cx + s * 0.14f, cy - s * 0.14f, cx + s * 0.9f, cy)
-                        quadTo(cx + s * 0.14f, cy + s * 0.14f, cx, cy + s * 0.9f)
-                        quadTo(cx - s * 0.14f, cy + s * 0.14f, cx - s * 0.9f, cy)
-                        quadTo(cx - s * 0.14f, cy - s * 0.14f, cx, cy - s * 0.9f)
-                        close()
-                    }
-                    canvas.drawPath(p, fillPaint)
-                }
-            }
-        }
-    }
 }

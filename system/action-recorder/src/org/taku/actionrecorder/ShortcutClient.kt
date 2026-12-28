@@ -273,6 +273,14 @@ internal class ShortcutClient(private val context: Context) {
             JSONObject().put("suggestionId", suggestionId).put("action", action),
         )
 
+    /** Selection quick action `save` or `translate` on the selection [selectionId] from status. */
+    fun sidekickQuickAction(action: String, selectionId: String, targetLanguage: String? = null): Result =
+        call(
+            "shortcuts/sidekick/quickAction",
+            JSONObject().put("action", action).put("selectionId", selectionId)
+                .apply { if (targetLanguage != null) put("targetLanguage", targetLanguage) },
+        )
+
     fun sidekickRun(shortcutId: String, inputs: JSONObject? = null): Result =
         call(
             "shortcuts/sidekick/run",
