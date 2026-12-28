@@ -7,11 +7,9 @@ from pathlib import Path
 import subprocess
 
 UPSTREAM = '25e3c9a1e8f697f1658a216dfb6999f4ea279cd8'
+REPOSITORY = 'packages/apps/Jelly'
 TARGET = 'app/src/main/java/org/lineageos/jelly/webview/WebViewExt.kt'
 PATCH = Path(__file__).resolve().parent / 'jelly' / 'selection.patch'
-BEFORE = '566b572fed6944f51d2a931180c127b662795bc4a02e768369333a1995507bf2'
-AFTER = 'c45d04ece4d914f65c21c34a05784a9c13626ddae7cff76824875210f2cec9f6'
-PATCH_SHA = '4d63d36a4f9b478436c73333cdb7a39ec6df3d61001a6fc9545c389e044acc18'
 
 
 def digest(path):
@@ -19,22 +17,28 @@ def digest(path):
 
 
 def apply(source_root, results_dir, verify_only=False):
-    repo = Path(source_root) / 'packages/apps/Jelly'
+    manifest = json.loads(PATCH.with_name('manifest.json').read_text())
+    entry, = manifest['files']
+    if (manifest['schema'] != 'taku.jelly-selection-patch/1' or manifest['upstreamCommit'] != UPSTREAM
+            or manifest['repository'] != REPOSITORY or manifest['patch'] != PATCH.name
+            or entry['path'] != TARGET or digest(PATCH) != manifest['patchSha256']):
+        raise ValueError('Unexpected Jelly patch contract')
+    repo = Path(source_root) / REPOSITORY
     target = repo / TARGET
     git = ['git', '-C', str(repo)]
     if subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip() != UPSTREAM:
         raise ValueError('Jelly source revision differs from platform.xml')
-    if digest(PATCH) != PATCH_SHA or target.resolve() != repo.resolve() / TARGET:
-        raise ValueError('Unexpected Jelly patch or target path')
+    if target.resolve() != repo.resolve() / TARGET:
+        raise ValueError('Unexpected Jelly target path')
     command = [*git, 'apply', '--whitespace=error']
-    if not verify_only and digest(target) == BEFORE:
+    if not verify_only and digest(target) == entry['beforeSha256']:
         subprocess.run([*command, '--check', str(PATCH)], check=True)
         subprocess.run([*command, str(PATCH)], check=True)
-    if digest(target) != AFTER:
+    if digest(target) != entry['afterSha256']:
         raise ValueError('Unexpected Jelly selection source. Preserve and inspect ' + str(target))
     subprocess.run([*command, '--reverse', '--check', str(PATCH)], check=True)
     record = {'schema': 'taku.jelly-selection/1', 'upstreamCommit': UPSTREAM,
-              'patchSha256': PATCH_SHA, 'sourcePatchVerified': True}
+              'patchSha256': manifest['patchSha256'], 'sourcePatchVerified': True}
     out = Path(results_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / 'jelly-selection.json').write_text(json.dumps(record, indent=2) + '\n')
