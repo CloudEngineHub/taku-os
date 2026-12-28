@@ -4,14 +4,13 @@ import {ListGroup, ListRow, SkeletonRow, TextField, space} from '../design-syste
 import {holdSecureScreen} from '../native/agent';
 import {agyView, type AgyStatus} from '../model/agyGemini';
 import {accountFailure} from './accountErrors';
+import {currentProblem, problemIn, signInLine, type AccountStatus, type SignInProblem} from './chatGptSignIn';
 import {DialogField, HIDDEN_KEY, InlineDialog, Note, SavedKeyDialog, SecretDialog, useOverlay, useSettings, type DialogFailure} from './kit';
 import {officialPage, planName, preferredName} from './model';
 import {GoogleMark} from './SignInMarks';
 import {CodeTile, ErrorLine, SignInStep, StepButton, StepLink, StepLinks, useCopy} from './signIn';
 import {createReadQueue, type ReadQueue} from './readQueue';
 
-/** `accounts/read`: `code` and `url` are present only while a sign-in is pending. */
-type AccountStatus = {connected: boolean; phase: string; kind: string; plan: string; code: string; url: string};
 type SavedKey = {id: string; ref: string; name: string; masked: string; provider: string};
 type SavedKeys = {keys?: SavedKey[]};
 
@@ -24,38 +23,50 @@ const officialHosts = ['auth.openai.com', 'chatgpt.com'];
 function usePolledRead<T>(read: () => Promise<T>, following: (value: T) => boolean) {
   const [value, setValue] = useState<T | null>(null);
   const [unavailable, setUnavailable] = useState(false);
-  const reading = useRef(false);
   const latest = useRef<T | null>(null);
-  const lastRead = useRef(0);
   const mounted = useRef(true);
-  const tickRef = useRef<(now?: boolean) => void>(() => undefined);
-  const show = useCallback((next: T) => {
+  const queue = useRef<ReadQueue | null>(null);
+  const apply = useCallback((next: T) => {
     if (!mounted.current) return;
     latest.current = next;
     setValue(next);
     setUnavailable(false);
   }, []);
+  /** Shows an action's reply, which any read still in flight is older than. */
+  const show = useCallback((next: T) => {
+    queue.current?.invalidate();
+    apply(next);
+  }, [apply]);
+  /** Reads the state as it is after this call, and returns what is then known. */
+  const reread = useCallback(async () => {
+    await queue.current?.read();
+    return latest.current;
+  }, []);
   useEffect(() => {
     mounted.current = true;
+    const reads = createReadQueue<T>(read, outcome => {
+      if ('value' in outcome) apply(outcome.value);
+      else if (mounted.current) setUnavailable(true);
+    });
+    queue.current = reads;
+    let lastRead = 0;
     let foreground = AppState.currentState === 'active';
     const tick = (now = false) => {
-      if (!foreground || reading.current) return;
+      if (!foreground) return;
       const follow = latest.current !== null && following(latest.current);
-      if (!now && !follow && Date.now() - lastRead.current < idlePollMs) return;
-      lastRead.current = Date.now();
-      reading.current = true;
-      void read().then(show, () => { if (mounted.current) setUnavailable(true); }).finally(() => { reading.current = false; });
+      if (!now && !follow && Date.now() - lastRead < idlePollMs) return;
+      lastRead = Date.now();
+      void reads.poll();
     };
-    tickRef.current = tick;
     tick(true);
     const timer = setInterval(() => tick(), 1000);
     const subscription = AppState.addEventListener('change', state => {
       foreground = state === 'active';
       if (foreground) tick(true);
     });
-    return () => { mounted.current = false; clearInterval(timer); subscription.remove(); };
-  }, [following, read, show]);
-  return {value, unavailable, show, reread: () => tickRef.current(true)};
+    return () => { mounted.current = false; reads.invalidate(); clearInterval(timer); subscription.remove(); };
+  }, [apply, following, read]);
+  return {value, unavailable, show, reread};
 }
 
 const chatGptFollowing = (status: AccountStatus) => signInPhases.includes(status.phase);
@@ -71,7 +82,7 @@ export function ChatGptAccount({onChanged}: {onChanged?: () => void}) {
   const {value: status, unavailable, show, reread} = usePolledRead(read, chatGptFollowing);
   const copyText = useCopy();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [problem, setProblem] = useState<SignInProblem | null>(null);
   const connected = useRef<boolean | null>(null);
   // Continue with ChatGPT opens the page itself once the runtime has it.
   const openWhenReady = useRef(false);
@@ -85,11 +96,13 @@ export function ChatGptAccount({onChanged}: {onChanged?: () => void}) {
   const command = (action: 'accounts/refresh' | 'accounts/login' | 'accounts/cancel', params: Record<string, unknown> = {}) => {
     if (busy) return;
     setBusy(true);
-    setError('');
+    setProblem(null);
     openWhenReady.current = params.type === 'chatgpt';
-    void call<AccountStatus>(action, params).then(show, problem => {
+    void call<AccountStatus>(action, params).then(show, async refusal => {
       openWhenReady.current = false;
-      setError(accountFailure(problem, t));
+      const now = await reread(), text = accountFailure(refusal, t);
+      // An unspecific refusal says less than the reason a failed account already gives.
+      setProblem(now?.phase === 'failed' && text === t('errorGeneric') ? null : problemIn(now, text));
     }).finally(() => setBusy(false));
   };
   // A sign-in that ends without a page (it failed, or the account connected) opens nothing later.
@@ -99,22 +112,23 @@ export function ChatGptAccount({onChanged}: {onChanged?: () => void}) {
   const page = challenge ? officialPage(challenge.url, officialHosts) : null;
   const copy = (value: string, done: 'codeCopied' | 'linkCopied') => copyText(value, t(done));
   const open = () => {
-    if (!page) { setError(t('pageUnavailable')); return; }
-    void Linking.openURL(page).catch(() => setError(t('browserRequired')));
+    if (!page) { setProblem(problemIn(status, t('pageUnavailable'))); return; }
+    void Linking.openURL(page).catch(() => setProblem(problemIn(status, t('browserRequired'))));
   };
   const deviceCode = challenge?.code;
   useEffect(() => {
     if (!page || deviceCode || !openWhenReady.current) return;
     openWhenReady.current = false;
-    void Linking.openURL(page).catch(() => setError(t('browserRequired')));
-  }, [deviceCode, page, t]);
+    void Linking.openURL(page).catch(() => setProblem(problemIn(status, t('browserRequired'))));
+  }, [deviceCode, page, status, t]);
 
   const title = t('chatGptTitle');
   const refresh = {label: t('refresh'), disabled: busy};
   if (!status) {
-    return unavailable ? <SignInStep title={title} line={t('statusUnavailable')} tone="destructive" refresh={{...refresh, onPress: reread}} />
+    return unavailable ? <SignInStep title={title} line={t('statusUnavailable')} tone="destructive" refresh={{...refresh, onPress: () => void reread()}} />
       : <ListGroup title={title}><SkeletonRow note /></ListGroup>;
   }
+  const error = currentProblem(status, problem);
   const errorLine = <ErrorLine text={error} />;
   if (status.connected) {
     return <View style={{gap: space.small}}>
@@ -146,12 +160,11 @@ export function ChatGptAccount({onChanged}: {onChanged?: () => void}) {
       <StepLinks left={cancel} />
     </SignInStep>;
   }
-  const failed = status.phase === 'failed';
-  return <SignInStep title={title} line={failed ? t('phaseFailed') : t('signInPrompt')} tone={failed ? 'destructive' : 'secondary'}
+  const {line, failed} = signInLine(status, problem, t);
+  return <SignInStep title={title} line={line} tone={failed ? 'destructive' : 'secondary'}
     refresh={failed ? {...refresh, onPress: () => command('accounts/refresh')} : undefined}>
     <StepButton label={t('chatGptContinue')} hierarchy="primary" disabled={busy} onPress={() => command('accounts/login', {type: 'chatgpt'})} />
     <StepButton label={t('otherDevice')} hierarchy="secondary" disabled={busy} onPress={() => command('accounts/login', {type: 'chatgptDeviceCode'})} />
-    {errorLine}
   </SignInStep>;
 }
 
@@ -280,7 +293,7 @@ export function AgyGeminiAccount({onChanged}: {onChanged?: () => void}) {
   }
   if (!view && unavailable) {
     return <View style={{gap: space.small}}>
-      <SignInStep title={title} line={t('statusUnavailable')} tone="destructive" refresh={{...refresh, onPress: reread}} />
+      <SignInStep title={title} line={t('statusUnavailable')} tone="destructive" refresh={{...refresh, onPress: () => void reread()}} />
       {intro}
     </View>;
   }

@@ -45,8 +45,7 @@ final class MemoryGen {
   c.invitationInput=claim;
   c.codexMemory=codexMemory;
   if(!NativeBridge.inbox.offer(c))throw new IOException("Runtime is busy. Please retry later");
-  try{return c.result.get(seconds,TimeUnit.SECONDS);}
-  catch(TimeoutException | InterruptedException cancelled){c.result.cancel(false);throw cancelled;}
+  try{return NativeBridge.await(c,seconds,TimeUnit.SECONDS);}
   catch(ExecutionException failed){
    if(failed.getCause() instanceof Exception cause)throw cause;
    throw failed;

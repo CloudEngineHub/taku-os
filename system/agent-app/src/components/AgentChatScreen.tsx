@@ -45,10 +45,11 @@ import {RoundButton} from '../chat/ChatOverlays';
 import {LocalAppCard} from '../chat/LocalAppCard';
 import {WebAppCard} from '../chat/WebAppCard';
 import {useDictation, type DictationFailure} from '../chat/useDictation';
-import {dictationFailureText, failureOf, insertDictation, type DraftSelection} from '../chat/dictationText';
+import {dictationFailureText, dictationSetupText, failureOf, insertDictation, type DictationSetup, type DraftSelection} from '../chat/dictationText';
 import {useReplySpeechState, useVoiceChatFocus} from '../chat/useVoiceChatFocus';
 import {stopReplySpeech} from '../native/voice';
 import {openAiSetup} from '../native/aiSetup';
+import {allowMicrophone} from '../native/deviceSettings';
 import {DictationBar} from './DictationBar';
 import {ChatSidebar} from '../chat/ChatSidebar';
 import {TakuBotAvatar, type TakuBotState} from '../chat/TakuBotAvatar';
@@ -174,10 +175,16 @@ export interface AgentChatScreenProps {
 }
 
 /** A missing fal key is fixable from the chat: the prompt opens the fal connection card (Figma 2-5). */
-function promptFalKey(ct: ReturnType<typeof chatText>, message: 'voiceFalKeyMissing') {
-  Alert.alert(ct('voiceFalKeyTitle'), ct(message), [
+const voiceSetup: Record<DictationSetup, () => void> = {
+  falKeyMissing: () => { openAiSetup('fal'); },
+  micPermission: () => { void allowMicrophone(); },
+};
+
+function promptVoiceSetup(ct: ReturnType<typeof chatText>, reason: DictationSetup) {
+  const {title, message, action} = dictationSetupText[reason];
+  Alert.alert(ct(title), ct(message), [
     {text: ct('cancel'), style: 'cancel'},
-    {text: ct('addFalKey'), onPress: () => { openAiSetup('fal'); }},
+    {text: ct(action), onPress: voiceSetup[reason]},
   ]);
 }
 
@@ -858,7 +865,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     latestDraftText.current = draft;
   }, [draftSessionId, draftRevision, draft]);
   const onVoiceFailure = (reason: DictationFailure) => {
-    if (reason === 'falKeyMissing') { promptFalKey(ct, 'voiceFalKeyMissing'); return; }
+    if (reason === 'falKeyMissing' || reason === 'micPermission') { promptVoiceSetup(ct, reason); return; }
     if (Platform.OS === 'android') ToastAndroid.show(ct(dictationFailureText[reason]), ToastAndroid.SHORT);
   };
   // Native voice knows conversations by thread: one without a thread is ''.
@@ -895,11 +902,12 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const [dismissedToastId, setDismissedToastId] = useState<string | null>(null);
   const [selectedCall, setSelectedCall] = useState<LiveCallRecord | null>(null);
   const toastSeq = useRef(0);
-  /** The tap-to-fix button of a Live toast: the fal key card, Taku Audio, or the assistant screenshots switch. */
+  /** The tap-to-fix button of a Live toast: the fal key card, the microphone permission, Taku Audio, or the assistant screenshots switch. */
   const liveToastFix = (info: LiveToastInfo): Pick<LiveToastPayload, 'actionLabel' | 'onAction'> => {
     const tChat = chatText(language);
     switch (info.action) {
       case 'fal': return {actionLabel: tChat('addFalKey'), onAction: () => { openAiSetup('fal'); }};
+      case 'microphone': return {actionLabel: tChat('allowMicrophone'), onAction: () => { void allowMicrophone(); }};
       case 'audioSettings': return {actionLabel: tChat('liveOpenAudioSettings'),
         onAction: () => router.push('/system-ai?section=voice')};
       case 'screenshotSettings': return {actionLabel: tChat('liveOpenScreenshotSettings'), onAction: () => router.push('/system-ai')};
@@ -912,7 +920,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     setManualToast({id: ++toastSeq.current, message: chatText(language)(info.key), ...liveToastFix(info)});
   };
   // A derived toast keeps one key, and one id, for as long as its cause lasts: later snapshots of the same
-  // state neither restart its 3 s timer nor bring it back once dismissed.
+  // state neither restart its timer nor bring it back once dismissed.
   const derivedToast: {key: string; payload: LiveToastPayload} | null = (() => {
     const s = live.state;
     if (!s) return null;

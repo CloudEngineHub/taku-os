@@ -62,9 +62,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -107,9 +109,9 @@ import kotlinx.coroutines.delay
 import org.agentos.agent.home.design.TakuIcon
 import org.agentos.agent.home.design.TakuIcons
 import org.agentos.agent.home.onboarding.Connection
-import org.agentos.agent.home.onboarding.AiAccess
 import org.agentos.agent.home.onboarding.OnboardingService
 import org.agentos.agent.home.onboarding.Services
+import org.agentos.agent.home.onboarding.SignInFailure
 import org.agentos.agent.home.ui.assistant.WorkingDots
 
 /**
@@ -124,8 +126,8 @@ fun BoxScope.OnboardingLayer(state: OnboardingRepository.State, repository: Onbo
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val actions = remember(repository) { OnboardingActions(context.applicationContext, repository, scope) }
-  // Why a ChatGPT sign-in or a saved Jev key did not connect, once per failure. Only while the AI
-  // step shows them: a reopened setup page (ServiceSetupActivity) speaks for itself.
+  // Why a saved Jev key did not connect, once per failure. Only while the AI step shows it: a
+  // reopened setup page (ServiceSetupActivity) speaks for itself.
   LaunchedEffect(repository, step) { if (step == OnboardingStep.CONNECT_AI) repository.notices.collect { actions.toast(it.text) } }
 
   HiddenStatusBar()
@@ -150,9 +152,12 @@ internal interface ServiceKeyActions {
 
 /** Runs card actions off the main thread, one at a time, through the shared repository. */
 @Stable
-private class OnboardingActions(val context: Context, val repository: OnboardingRepository, val scope: CoroutineScope) : ServiceKeyActions {
+internal class OnboardingActions(val context: Context, val repository: OnboardingRepository, val scope: CoroutineScope) : ServiceKeyActions {
   override var busy by mutableStateOf(false)
     private set
+  /** The sign-in this page is starting, apart from [busy]: leaving the page ends the wait, however long the start takes. */
+  private var startingSignIn by mutableStateOf<Long?>(null)
+  val isStartingSignIn: Boolean get() = startingSignIn != null
 
   fun perform(action: OnboardingAction, name: String? = null) = launchAction {
     withContext(Dispatchers.IO) { repository.perform(action, name) }
@@ -172,11 +177,24 @@ private class OnboardingActions(val context: Context, val repository: Onboarding
 
   /**
    * Starts device-code sign-in; Home stays in front and the ChatGPT page shows the official link
-   * and the code ([ChatGptPage]) until the account lands on the user's other device.
+   * and the code ([ChatGptPage]) until the account lands on the user's other device, or why the
+   * sign-in failed ([OnboardingRepository.State.signInFailure]), so nothing is reported here.
    */
-  fun connectChatGpt() = launchAction { withContext(Dispatchers.IO) { repository.connect(OnboardingService.CHATGPT) } }
+  fun connectChatGpt() {
+    if (isStartingSignIn) return
+    val begun = repository.beginSignIn()
+    startingSignIn = begun
+    scope.launch {
+      try { guarded(report = {}) { withContext(Dispatchers.IO) { repository.startSignIn(begun) } } }
+      finally { if (startingSignIn == begun) startingSignIn = null }
+    }
+  }
 
-  fun cancelSignIn() = launchAction { withContext(Dispatchers.IO) { repository.cancelSignIn() } }
+  /** Leaves the ChatGPT page: a sign-in under way is cancelled, and coming back starts a new one. */
+  fun leaveChatGpt() {
+    startingSignIn = null
+    repository.leaveSignIn()
+  }
 
   /**
    * Saves a pasted Jev (TypeSafe or OpenRouter) or Fal key through the same store as its settings
@@ -221,22 +239,23 @@ private class OnboardingActions(val context: Context, val repository: Onboarding
   private fun launchAction(onError: ((String) -> Unit)? = null, block: suspend () -> Unit) {
     if (busy) return
     busy = true
-    val report: (String) -> Unit = onError ?: { toast(it) }
     scope.launch {
-      try {
-        block()
-      } catch (e: OnboardingException) {
-        Log.w(TAG, "${e.code}: ${e.message}")
-        report(message(e.code))
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        // Anything unexpected is a failed action, never a crashed Home.
-        Log.w(TAG, "onboarding action failed", e)
-        report(message(""))
-      } finally {
-        busy = false
-      }
+      try { guarded(onError ?: { toast(it) }, block) } finally { busy = false }
+    }
+  }
+
+  private suspend fun guarded(report: (String) -> Unit, block: suspend () -> Unit) {
+    try {
+      block()
+    } catch (e: OnboardingException) {
+      Log.w(TAG, "${e.code}: ${e.message}")
+      report(message(e.code))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      // Anything unexpected is a failed action, never a crashed Home.
+      Log.w(TAG, "onboarding action failed", e)
+      report(message(""))
     }
   }
 
@@ -247,6 +266,14 @@ private class OnboardingActions(val context: Context, val repository: Onboarding
   private companion object {
     const val TAG = "TakuOnboarding"
   }
+}
+
+/** Why ChatGPT did not connect and what to do about it. */
+private fun signInFailureMessage(failure: SignInFailure) = when (failure) {
+  SignInFailure.NETWORK -> "Couldn’t reach ChatGPT. Check your network or VPN, then try again."
+  SignInFailure.EXPIRED -> "That code expired or wasn’t approved. Try again to get a new one."
+  SignInFailure.TASK_RUNNING -> onboardingMessage("TASK_RUNNING")
+  SignInFailure.UNAVAILABLE -> onboardingMessage("LOGIN_UNAVAILABLE")
 }
 
 /** The card's words for a repository failure code. */
@@ -411,11 +438,7 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
 
   fun open(next: AiPage) {
     when (next) {
-      // Arriving at ChatGPT asks for a device code right away, as the frame shows it, but only when
-      // there is no AI yet: starting a sign-in switches a working Magpie away (and is refused while
-      // a task runs), so with Magpie serving, Connect waits to be tapped.
-      AiPage.CHATGPT -> if (services.chatgpt == Connection.NOT_CONNECTED && state.signIn == null &&
-        state.facts.ai == AiAccess.UNAVAILABLE) actions.connectChatGpt()
+      AiPage.CHATGPT -> if (state.asksForCode) actions.connectChatGpt()
       // Arriving at Jev first tries a Jev model Magpie already serves (no key needed).
       AiPage.JEV -> if (services.jev == Connection.NOT_CONNECTED) actions.enableJev()
       else -> Unit
@@ -429,8 +452,7 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
   fun back() {
     when (page) {
       AiPage.CHATGPT -> {
-        // Leaving a sign-in in progress cancels it, as Cancel did; coming back starts a new one.
-        if (services.chatgpt == Connection.CONNECTING) actions.cancelSignIn()
+        actions.leaveChatGpt()
         pageId = AiPage.INTRO.name
       }
       AiPage.JEV -> pageId = AiPage.CHATGPT.name
@@ -602,16 +624,18 @@ private fun ServiceMark(service: OnboardingService) {
 /**
  * 1379:2331: ChatGPT device-code sign-in, with the broker's real link and one-time code. Arriving
  * here starts the sign-in; Connect stays disabled while it waits for approval on the user's other
- * device, and asks again if a sign-in failed or was never started. The page turns into the
- * connected state (1379:2454) when the account lands.
+ * device. The steps show only while a sign-in runs; otherwise the page says why the last one failed,
+ * if it did, and asks again. It turns into the connected state (1379:2454) when the account lands.
  */
 @Composable
 private fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingActions) {
   val chatgpt = state.services.chatgpt
-  val waiting = chatgpt == Connection.CONNECTING || actions.busy
+  val failure = state.signInFailure
+  val waiting = chatgpt == Connection.CONNECTING || actions.isStartingSignIn
   // After approval the broker verifies for a moment and no longer reports the code; keep the last
-  // one on screen until the account lands instead of flashing back to empty wells.
-  var lastSignIn by remember { mutableStateOf(state.signIn) }
+  // one on screen until the account lands instead of flashing back to empty wells. Once a
+  // sign-in has ended its code is spent, so the next one starts without it.
+  var lastSignIn by remember(chatgpt == Connection.NOT_CONNECTED) { mutableStateOf(state.signIn) }
   LaunchedEffect(state.signIn) { state.signIn?.let { lastSignIn = it } }
   val signIn = state.signIn ?: lastSignIn.takeIf { chatgpt == Connection.CONNECTING }
   var copied by remember(signIn) { mutableStateOf<String?>(null) }
@@ -620,19 +644,23 @@ private fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingAc
   val strong = TakuTheme.colors.islandTextStrong
 
   ServiceTitle(OnboardingService.CHATGPT, connected = false)
-  Step(1, "Open this link below") {
-    CopyWell("link", signIn?.displayUrl, type.bodyLg.copy(color = strong), copied == "link", waiting) {
-      if (signIn != null && actions.copy("Link", signIn.url)) copied = "link"
+  if (signIn != null || waiting) {
+    Step(1, "Open this link below") {
+      CopyWell("link", signIn?.displayUrl, type.bodyLg.copy(color = strong), copied == "link") {
+        if (signIn != null && actions.copy("Link", signIn.url)) copied = "link"
+      }
     }
-  }
-  Step(2, "Sign in to ChatGPT")
-  Step(3, "Enter the code and approve") {
-    CopyWell("code", signIn?.code, type.subHeadingLg.copy(color = strong), copied == "code", waiting) {
-      if (signIn != null && actions.copy("Code", signIn.code)) copied = "code"
+    Step(2, "Sign in to ChatGPT")
+    Step(3, "Enter the code and approve") {
+      CopyWell("code", signIn?.code, type.subHeadingLg.copy(color = strong), copied == "code") {
+        if (signIn != null && actions.copy("Code", signIn.code)) copied = "code"
+      }
     }
+  } else if (failure != null) {
+    BasicText(signInFailureMessage(failure), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyLg.copy(color = strong))
   }
   Row(Modifier.fillMaxWidth()) {
-    IslandButton("Connect", IslandButtonStyle.Primary, enabled = !waiting) { actions.connectChatGpt() }
+    IslandButton(if (failure == null) "Connect" else "Try again", IslandButtonStyle.Primary, enabled = !waiting) { actions.connectChatGpt() }
   }
 }
 
@@ -668,7 +696,7 @@ internal fun KeyPage(service: OnboardingService, connection: Connection, actions
 
   ServiceTitle(service, connected = false)
   Step(1, "Sign up or sign in to $who") {
-    CopyWell("link", keysUrl, type.bodyLg.copy(color = c.islandTextStrong), copied, waiting = false) {
+    CopyWell("link", keysUrl, type.bodyLg.copy(color = c.islandTextStrong), copied) {
       if (actions.copy("Link", keysUrl)) copied = true
     }
   }
@@ -765,15 +793,12 @@ private fun Well(modifier: Modifier = Modifier, content: @Composable RowScope.()
  * in until the value arrives; the button shows the white check disc for a moment once copied.
  */
 @Composable
-private fun CopyWell(what: String, value: String?, style: TextStyle, copied: Boolean, waiting: Boolean, onCopy: () -> Unit) {
+private fun CopyWell(what: String, value: String?, style: TextStyle, copied: Boolean, onCopy: () -> Unit) {
   val c = TakuTheme.colors
   Well {
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-      when {
-        value != null -> BasicText(value, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        waiting -> WorkingDots(ink = c.islandInk)
-        else -> BasicText("—", style = style.copy(color = c.islandPlaceholder), maxLines = 1)
-      }
+      if (value != null) BasicText(value, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      else WorkingDots(ink = c.islandInk)
     }
     Box(
       Modifier

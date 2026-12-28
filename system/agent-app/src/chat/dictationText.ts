@@ -15,9 +15,16 @@ export function failureOf(code: string | null | undefined): DictationFailure {
   return 'unavailable';
 }
 
-/** The toast for each failure; a missing fal key opens its own prompt instead. */
-export const dictationFailureText: Record<Exclude<DictationFailure, 'falKeyMissing'>, ChatTextKey> = {
-  disabled: 'voiceDisabled', micPermission: 'dictationMicPermission', busy: 'voiceBusy', unavailable: 'voiceUnavailable',
+/** Failures one tap fixes: their dialog offers that tap instead of a toast. */
+export type DictationSetup = 'falKeyMissing' | 'micPermission';
+export const dictationSetupText: Record<DictationSetup, {title: ChatTextKey; message: ChatTextKey; action: ChatTextKey}> = {
+  falKeyMissing: {title: 'voiceFalKeyTitle', message: 'voiceFalKeyMissing', action: 'addFalKey'},
+  micPermission: {title: 'voiceMicPermissionTitle', message: 'voiceMicPermission', action: 'allowMicrophone'},
+};
+
+/** The toast for every other failure. */
+export const dictationFailureText: Record<Exclude<DictationFailure, DictationSetup>, ChatTextKey> = {
+  disabled: 'voiceDisabled', busy: 'voiceBusy', unavailable: 'voiceUnavailable',
   draftChanged: 'dictationDraftChanged', draftFull: 'dictationDraftFull',
 };
 
