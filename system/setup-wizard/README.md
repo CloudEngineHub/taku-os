@@ -111,6 +111,9 @@ fails twice in a row is skipped on the next start, and drawing any other page en
 After five failures, or when the failing page is the last one, the wizard shows a plain screen
 built only from framework widgets: Finish setup (the same completion path as page 14, so factory
 reset protection and the unlock checks still apply), Skip this step, Retry and Emergency call.
+A page that fails to build becomes the saved page (`taku_setup_step`) with its failure, even when
+it was entered from another page, so Retry reopens it, Skip moves past it and a restart counts
+the streak against it.
 Restricting the status bar is best effort. If navigation can't be restored in place, the wizard
 process ends after the handoff, which releases its status bar token. Failing to retire the Google
 setup HOME never blocks retiring Taku Setup's own HOME.

@@ -46,3 +46,18 @@ internal fun resumeAfterFailures(saved: Page, failures: SetupFailures, available
     val next = saved.move(true, available)
     return if (next == saved) Resume.Safe else Resume.Show(next)
 }
+
+/** The page the safe screen's Skip opens: the next available page after [page], or none. */
+internal fun skipTarget(page: Page?, available: (Page) -> Boolean): Page? {
+    if (page == null || page == Page.READY) return null
+    return page.move(true, available).takeIf { it != page }
+}
+
+/**
+ * [failed] could not render. It becomes the saved page with its failure recorded, so Retry
+ * reopens it, Skip moves past it (not past the page the user left) and a restart counts the
+ * streak against the same page.
+ */
+internal data class RenderFailure(val progress: String, val failures: SetupFailures)
+
+internal fun renderFailed(failed: Page, failures: SetupFailures) = RenderFailure(failed.id, failures.record(failed.id))

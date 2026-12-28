@@ -294,7 +294,17 @@ private fun checkFailureRecovery() {
     check(resumeAfterFailures(Page.WELCOME, SetupFailures(null, 0, SetupFailures.SAFE_AFTER), all) == Resume.Safe)
     check(resumeAfterFailures(Page.WELCOME, SetupFailures("01", 2, 2), all) == Resume.Show(Page.LANGUAGE))
     check(SetupFailures.decode("03:99999:99999") == SetupFailures("03", 1000, 1000))
-    println("Setup recovery: crash streaks, skip, plain finish screen and encoding passed")
+    // Moving from 06 to 07 and 07 failing to build: 07 is saved, not 06. Retry and a restart
+    // reopen 07, Skip opens 08, and a second failure of 07 skips it on restart.
+    val first = renderFailed(Page.LOCATION, none)
+    check(first == RenderFailure("07", SetupFailures("07", 1, 1)))
+    check(skipTarget(Page.restore(first.progress, all), all) == Page.DIAGNOSTICS)
+    check(resumeAfterFailures(Page.restore(first.progress, all), first.failures, all) == Resume.Show(Page.LOCATION))
+    val second = renderFailed(Page.restore(first.progress, all), first.failures)
+    check(resumeAfterFailures(Page.restore(second.progress, all), second.failures, all) == Resume.Show(Page.DIAGNOSTICS))
+    check(skipTarget(Page.READY, all) == null && skipTarget(null, all) == null)
+    check(skipTarget(Page.NAVIGATION) { it != Page.READY } == null)
+    println("Setup recovery: crash streaks, skip, render failure, plain finish screen and encoding passed")
 }
 
 private fun checkFrpSignals() {

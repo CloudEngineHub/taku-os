@@ -166,32 +166,30 @@ class SetupWizardActivity : Activity() {
     }
 
     // A broken layout or temporary service failure must not put the HOME process in a crash loop.
-    private fun fallback(reason: Int) {
+    private fun fallback(reason: Int, failed: Page? = null) {
         ui?.dispose()
         ui = null
         if (verifying || reason == R.string.verification_required) {
             plainScreen(getString(reason), null, listOf(R.string.setup_retry_button to { verifying = false; advance(false) }))
             return
         }
-        safeScreen(reason)
+        safeScreen(reason, failed)
     }
 
     /**
      * The last-resort screen: framework widgets only, no motion, no design-system views, so it still
      * works when a page cannot. Finish setup goes through the normal completion checks (including
-     * factory reset protection); everything skipped can be set later in Settings.
+     * factory reset protection); everything skipped can be set later in Settings. [failed] is a page
+     * that could not render: Skip moves past it, not past the page the user left.
      */
-    private fun safeScreen(reason: Int?) {
+    private fun safeScreen(reason: Int?, failed: Page? = null) {
         ui?.dispose()
         ui = null
         safeMode = true
-        val page = currentPage()
+        val page = failed ?: currentPage()
         val actions = mutableListOf<Pair<Int, () -> Unit>>()
         actions += R.string.setup_finish_now to { finishFromSafeScreen() }
-        if (page != null && page != Page.READY) {
-            val next = page.move(true, ::available)
-            if (next != page) actions += R.string.setup_skip_step to { safeMode = false; show(next) }
-        }
+        skipTarget(page, ::available)?.let { next -> actions += R.string.setup_skip_step to { safeMode = false; show(next) } }
         actions += R.string.setup_retry_button to {
             safeMode = false
             runCatching { Settings.Secure.putString(contentResolver, FAILURES, null) }
@@ -370,8 +368,10 @@ class SetupWizardActivity : Activity() {
             }
         } catch (failure: Throwable) {
             Log.e(TAG, "Cannot render " + page.name, failure)
-            recordFailure(page)
-            fallback(R.string.setup_unavailable)
+            val recorded = renderFailed(page, failures())
+            runCatching { Settings.Secure.putString(contentResolver, PROGRESS, recorded.progress) }
+            runCatching { Settings.Secure.putString(contentResolver, FAILURES, recorded.failures.encode()) }
+            fallback(R.string.setup_unavailable, page)
         }
     }
 
