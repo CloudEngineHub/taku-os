@@ -3,7 +3,7 @@ import type {PermissionErrorCode, PermissionMode, PermissionScope, RelativeTime}
 
 const en = {
   title: 'App access', back: 'Back', close: 'Close', cancel: 'Cancel', retry: 'Try again',
-  entrySubtitle: 'Third-party access to memory, Taku modules and Root', entryAllowed: '{n} allowed', entryRootForAll: 'Root for all apps',
+  entrySubtitle: 'Third-party access to memory, Taku modules and Root', entryAllowed: '{n} allowed',
   loading: 'Reading permissions…', updating: 'Updating…',
   readFailed: 'Couldn’t read app permissions', refreshFailed: 'Couldn’t refresh. Showing the last read.', updateFailed: 'Couldn’t update',
   errorUnavailable: 'The system permission service isn’t connected.', errorUnsupported: 'Update Taku to manage app permissions.',
@@ -13,8 +13,8 @@ const en = {
   'mode.deny': 'Block third-party apps', 'mode.deny.body': 'Only Taku system apps, the main Agent and ADB have access.',
   'mode.manual': 'Manual approval', 'mode.manual.body': 'You allow each app yourself. Agent can’t grant access for you.',
   'mode.auto': 'Agent auto-review', 'mode.auto.body': 'Agent grants memory read and Taku modules to safe apps. Memory changes, AI actions and Root still need you.',
-  'mode.yolo': 'Open access', 'mode.yolo.body': 'All installed apps share memory, Taku modules and AI actions automatically.',
-  rootForAll: 'Allow Root execution for all apps', rootForAllOff: 'Root still needs approval for each app.', rootForAllOn: 'Every app has full control of this device.',
+  'mode.yolo': 'Open access', 'mode.yolo.body': 'All installed apps share memory, Taku modules and AI actions automatically. Approve Root separately for each app below.',
+  errorRootRetired: 'Root must be approved separately for each app. Select an app below.',
   recentSection: 'Recent requests', blocked: 'Blocked', allowed: 'Allowed', agentBlocked: 'Blocked by Agent', agentAllowed: 'Allowed by Agent', notInstalled: 'Not installed',
   appsSection: 'Third-party apps', search: 'Search apps or package names', clearSearch: 'Clear search',
   'filter.all': 'All', 'filter.allowed': 'Allowed', 'filter.custom': 'Customized', 'filter.root': 'Root',
@@ -28,14 +28,13 @@ const en = {
   'scope.taku.control.hint': 'Use Home cards, voice and AI requests.', 'scope.taku.root.hint': 'Run any command with full control of this device.',
   'scope.taku.agent.invoke.hint': 'Its notification buttons can ask Taku Agent to draft a reply or answer about that notification with your AI model. Taku only writes text; nothing is sent for you.',
   highRisk: 'High risk', version: 'Version',
-  'note.rootForAll': 'All apps have Root in Open access.', 'note.savedPaused': 'Saved. Not active in this mode.',
+  'note.savedPaused': 'Saved. Not active in this mode.',
   'note.blockException': 'You allowed this app. Everything else stays blocked. Turn off to block it again.',
   'note.byAgent': 'Allowed by Agent.', 'note.byOpenAccess': 'Allowed for all apps in Open access.', 'note.needsYou': 'Only you can allow this.',
   agentAssessment: 'Agent assessment', denyBanner: 'Third-party apps are blocked. Switch to manual approval to allow this app.', switchToManual: 'Allow manual approval',
   resetToMode: 'Reset to mode default',
   confirmRootTitle: 'Allow Root for {app}?', confirmRootBody: '{app} will be able to run any command as root, with full control of this device and all of its data. Allow only if you trust its developer.', confirmRootAction: 'Allow Root',
-  confirmRootAllTitle: 'Allow Root for all apps?', confirmRootAllBody: 'Every installed app, and any you install later, gets full control of this device, including all data and any command.', confirmRootAllAction: 'Allow Root for all',
-  confirmYoloTitle: 'Open access for all apps?', confirmYoloBody: 'Every app will be able to read and change your personal memory and use Taku modules and AI. Root stays off.', confirmYoloAction: 'Open access',
+  confirmYoloTitle: 'Open access for all apps?', confirmYoloBody: 'Every app will be able to read and change your personal memory and use Taku modules and AI. Root still requires per-app approval.', confirmYoloAction: 'Open access',
   justNow: 'Just now', minutesAgo: '{n} min ago', appCountOne: '1 app', appCount: '{n} apps',
 } as const;
 
@@ -43,7 +42,7 @@ export type PermissionTextKey = keyof typeof en;
 
 const zh: Record<PermissionTextKey, string> = {
   title: '应用访问权限', back: '返回', close: '关闭', cancel: '取消', retry: '重试',
-  entrySubtitle: '管理第三方应用对记忆、Taku 模块与 Root 的访问', entryAllowed: '{n} 个应用已允许', entryRootForAll: '所有应用可用 Root',
+  entrySubtitle: '管理第三方应用对记忆、Taku 模块与 Root 的访问', entryAllowed: '{n} 个应用已允许',
   loading: '正在读取权限…', updating: '正在更新…',
   readFailed: '无法读取应用权限', refreshFailed: '刷新失败，当前显示上次读取的状态。', updateFailed: '未能更新',
   errorUnavailable: '系统权限服务尚未连接。', errorUnsupported: '请更新 Taku 系统后管理应用权限。',
@@ -53,8 +52,8 @@ const zh: Record<PermissionTextKey, string> = {
   'mode.deny': '禁止第三方应用', 'mode.deny.body': '仅 Taku 系统应用、主 Agent 与 ADB 可以访问。',
   'mode.manual': '手动授权', 'mode.manual.body': '每个第三方应用都需你逐项允许，Agent 无权代为授权。',
   'mode.auto': 'Agent 自动评估', 'mode.auto.body': 'Agent 为安全应用授予记忆读取与 Taku 模块，修改记忆、AI 操作与 Root 仍需你批准。',
-  'mode.yolo': '完全开放', 'mode.yolo.body': '所有已安装应用自动共享记忆、Taku 模块与 AI 操作。',
-  rootForAll: '允许所有应用执行 Root 命令', rootForAllOff: 'Root 仍需逐个应用批准。', rootForAllOn: '所有应用都能完全控制这台设备。',
+  'mode.yolo': '完全开放', 'mode.yolo.body': '所有已安装应用自动共享记忆、Taku 模块与 AI 操作。Root 仍需逐个授权，请在下方选择应用。',
+  errorRootRetired: '不支持统一开启 Root，请在应用详情中单独授权。',
   recentSection: '最近请求', blocked: '已拦截', allowed: '已允许', agentBlocked: 'Agent 已拦截', agentAllowed: 'Agent 已允许', notInstalled: '已卸载',
   appsSection: '第三方应用', search: '搜索应用名称或包名', clearSearch: '清除搜索',
   'filter.all': '全部', 'filter.allowed': '已允许', 'filter.custom': '已自定义', 'filter.root': 'Root',
@@ -68,14 +67,13 @@ const zh: Record<PermissionTextKey, string> = {
   'scope.taku.control.hint': '可使用桌面卡片、语音与 AI 请求。', 'scope.taku.root.hint': '可执行任意命令，完全控制这台设备。',
   'scope.taku.agent.invoke.hint': '它的通知按钮可让 Taku Agent 用你的 AI 模型根据该通知起草回复或给出解答。Taku 只生成文字，不会替你发送任何内容。',
   highRisk: '高风险', version: '版本',
-  'note.rootForAll': '完全开放模式下所有应用均可使用 Root。', 'note.savedPaused': '已保存，当前模式下不生效。',
+  'note.savedPaused': '已保存，当前模式下不生效。',
   'note.blockException': '你已允许此应用使用，其他访问仍被禁止。关闭即可重新禁止。',
   'note.byAgent': '由 Agent 评估后允许。', 'note.byOpenAccess': '完全开放模式下对所有应用允许。', 'note.needsYou': '仅可由你手动允许。',
   agentAssessment: 'Agent 评估', denyBanner: '第三方应用当前全部被禁止。切换到手动授权后才能允许此应用。', switchToManual: '切换到手动授权',
   resetToMode: '恢复跟随全局模式',
   confirmRootTitle: '允许 {app} 使用 Root？', confirmRootBody: '{app} 将能以 Root 身份执行任意命令，完全控制这台设备及其全部数据。仅在你信任其开发者时允许。', confirmRootAction: '允许 Root',
-  confirmRootAllTitle: '允许所有应用使用 Root？', confirmRootAllBody: '所有已安装及之后安装的应用都将完全控制这台设备，包括读取全部数据和执行任意命令。', confirmRootAllAction: '全部允许 Root',
-  confirmYoloTitle: '对所有应用完全开放？', confirmYoloBody: '所有应用都能读取和修改你的个人记忆，并使用 Taku 模块与 AI。Root 仍保持关闭。', confirmYoloAction: '完全开放',
+  confirmYoloTitle: '对所有应用完全开放？', confirmYoloBody: '所有应用都能读取和修改你的个人记忆，并使用 Taku 模块与 AI。Root 仍需逐个应用授权。', confirmYoloAction: '完全开放',
   justNow: '刚刚', minutesAgo: '{n} 分钟前', appCountOne: '1 个应用', appCount: '{n} 个应用',
 };
 
@@ -110,7 +108,7 @@ export function permissionTextFor(language: Language): PermissionText {
   t.modeBody = mode => t(`mode.${mode}.body`);
   t.scope = scope => t(`scope.${scope}`);
   t.scopeHint = scope => t(`scope.${scope}.hint`);
-  t.error = code => t(code === 'UNSUPPORTED' ? 'errorUnsupported' : code === 'UNAVAILABLE' ? 'errorUnavailable' : code === 'INVALID_RESPONSE' ? 'errorInvalid'
+  t.error = code => t(code === 'ROOT_FOR_ALL_UNSUPPORTED' ? 'errorRootRetired' : code === 'UNSUPPORTED' ? 'errorUnsupported' : code === 'UNAVAILABLE' ? 'errorUnavailable' : code === 'INVALID_RESPONSE' ? 'errorInvalid'
     : code === 'PERMISSION_DENIED' ? 'errorDenied' : code === 'NOT_FOUND' ? 'errorNotFound' : code === 'CONFLICT' ? 'errorConflict' : 'errorGeneric');
   t.time = time => time.kind === 'now' ? t('justNow') : time.kind === 'minutes' ? t('minutesAgo', {n: time.value}) : time.kind === 'time' ? time.value
     : language === 'zh' ? `${time.month}月${time.day}日` : `${months[time.month - 1]} ${time.day}`;

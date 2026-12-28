@@ -1,5 +1,6 @@
 const scheme = 'taku-agent://';
 const sections = {connection: true, account: true, usage: true, jev: true, routing: true, voice: true, 'voice-input': true,
+  'live-provider': true, 'voice-keys': true,
   'video-translation': true, 'call-translation': true, reading: true, 'audio-status': true, keyboard: true, 'app-access': true, workspaces: true};
 const threadIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const screenKeyPattern = /^task-[a-f0-9]{20}$/;
@@ -38,6 +39,8 @@ export function redirectSystemPath({path}: {path: string; initial: boolean}): st
       const section = one(params, 'section');
       if (section === 'taku' || section && Object.hasOwn(sections, section)) fields.set('section', section);
       if (section === 'taku' && one(params, 'from') === 'connectors') fields.set('from', 'connectors');
+      const provider = one(params, 'from');
+      if (section === 'voice-keys' && provider && ['moss', 'fal', 'gemini'].includes(provider)) fields.set('from', provider);
       const open = one(params, 'open');
       if (open && /^[0-9]{1,20}$/.test(open)) fields.set('open', open);
       const result = fields.toString();

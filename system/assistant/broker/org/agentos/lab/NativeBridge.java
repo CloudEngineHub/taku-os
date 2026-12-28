@@ -101,6 +101,10 @@ final class NativeBridge {
   return enqueuePrepared(call);
  }
  private static boolean enqueuePrepared(Call call)throws Exception {
+  if ("turn/interrupt".equals(call.method) && call.params != null && NativePollTask.interrupt(call.params)) {
+   call.result.complete(new JSONObject());
+   return true;
+  }
   call.admission=admissions.queue(call.method,call.params==null?"":call.params.optString("threadId"),call.workspaceRequestId);
   if (call.workspaceHandback && call.admission != null) call.admission.handback = true;
   if (call.params != null && Set.of("turn/interrupt","turn/steer","thread/read","thread/resume").contains(call.method)) {
@@ -693,6 +697,8 @@ final class NativeBridge {
     if(outboundWebResource(input))throw new IOException("OUTBOUND_ACTION_REQUIRES_CONVERSATION");
     if(matchesTool(input.getString("tool"),"shopping_compare"))
      throw new IOException("SHOPPING_COMPARE_REQUIRES_CONVERSATION");
+    if(matchesTool(input.getString("tool"),"dining_place")||matchesTool(input.getString("tool"),"dining_nearby"))
+     throw new IOException("DINING_LOOKUP_REQUIRES_CONVERSATION");
     String turn = UUID.randomUUID().toString();
     PhoneGestures.startTurn(thread, turn);
     JSONObject arguments = input.optJSONObject("arguments");
@@ -1384,6 +1390,8 @@ final class NativeBridge {
  private static String paidSearchName(String tool){
   if(matchesTool(tool,"public_discussion"))return "Reddit search";
   if(matchesTool(tool,"shopping_compare"))return "product comparison";
+  if(matchesTool(tool,"dining_place"))return "restaurant lookup";
+  if(matchesTool(tool,"dining_nearby"))return "nearby restaurant search";
   return null;
  }
  private static String paidSearchRefusal(String search,String thread,String mode){
@@ -1400,7 +1408,8 @@ final class NativeBridge {
  private static boolean outboundWebResource(JSONObject params){
   String tool=params.optString("tool");
   JSONObject args=params.optJSONObject("arguments");
-  return matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
+  return matchesTool(tool,"location")&&args!=null&&"dining_area".equals(args.optString("action"))
+      ||matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
       ||matchesTool(tool,"fetch_card_image")||matchesTool(tool,"surf")&&args!=null
       &&"webapp_inspect".equals(args.optString("action"));
  }
@@ -1430,6 +1439,8 @@ final class NativeBridge {
   if(matchesTool(tool,"recorder")&&args!=null)return RecorderBridge.approvalReason(args);
   if(matchesTool(tool,"camera")&&args!=null)return CameraBridge.approvalReason(args);
   if(matchesTool(tool,"media")&&args!=null)return MediaBridge.approvalReason(args);
+  if(matchesTool(tool,"location")&&args!=null&&"dining_area".equals(args.optString("action")))
+   return "Allow Android’s geocoder to resolve your approximate location to a city for dining? It may use a network service.";
   if(matchesTool(tool,"weather")&&args!=null)return WeatherBridge.approvalReason(args);
   if(matchesTool(tool,"notifications")&&args!=null)return NotificationsBridge.approvalReason(args);
   if(matchesTool(tool,"surf")){
@@ -1451,6 +1462,10 @@ final class NativeBridge {
   if(matchesTool(tool,"library_write"))return "Allow this change to your Taku Memory library?";
   if(matchesTool(tool,"notebook_save_note"))return "Allow saving this text/link note to Notebook?";
   if(matchesTool(tool,"shopping_compare"))return "Allow sending this product query through Taku to Google Shopping? This search may use Taku credits.";
+  if(matchesTool(tool,"dining_place"))return args!=null&&args.has("yelpFields")
+      ? "Allow sending this restaurant lookup through Taku to Yelp? This search may use Taku credits."
+      : "Allow sending this restaurant lookup through Taku to Yelp and public restaurant/map sources? This search may use Taku credits.";
+  if(matchesTool(tool,"dining_nearby"))return "Allow sending this nearby restaurant search through Taku to Yelp? This search may use Taku credits.";
   if(matchesTool(tool,"notebook_open"))return args!=null&&args.optString("destination").equals("source")
       ? "Allow opening the original post for this Notebook item on the main screen?"
       : "Allow opening this Notebook item on the main screen?";
@@ -2121,6 +2136,7 @@ final class NativeBridge {
   endAcpTools(thread,turn);
   for(Map.Entry<String,Set<Thread>> entry:phoneWorkers.entrySet())if(entry.getKey().equals(thread+"\n"+turn) || (turn.isEmpty()&&entry.getKey().startsWith(thread+"\n")))for(Thread worker:entry.getValue())worker.interrupt();
   PhoneSurf.turnEnded(thread,turn);
+  PhoneNativeTools.actionTurnEnded(thread,turn);
   VaultSecretScrubber.clearTurn(thread,turn);
   ShortcutEngineOnDevice.shared().cancelTurnRuns(thread,turn);
  } }

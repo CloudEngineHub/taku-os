@@ -13,7 +13,13 @@ import org.json.JSONObject
 
 /** Local, non-interactive designer animation. No microphone, network or JS/native interfaces. */
 class VoiceEffectView(context: Context) : android.widget.FrameLayout(context) {
+  private val waveform = VoiceWaveform(context)
   var kind = "light"
+    set(value) {
+      if (field == value) return
+      field = value
+      if (isAttachedToWindow) attachRenderer()
+    }
   var target = "listen"
   var level = 0f
   var flat = false
@@ -22,6 +28,17 @@ class VoiceEffectView(context: Context) : android.widget.FrameLayout(context) {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    attachRenderer()
+  }
+
+  private fun attachRenderer() {
+    if (kind == "wave") {
+      releaseBrowser()
+      if (waveform.parent == null) addView(waveform, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+      update()
+      return
+    }
+    if (waveform.parent != null) removeView(waveform)
     if (browser != null) return
     val view = WebView(context)
     browser = view
@@ -48,6 +65,10 @@ class VoiceEffectView(context: Context) : android.widget.FrameLayout(context) {
   }
 
   fun update() {
+    if (kind == "wave") {
+      waveform.update(level, flat, target == "live")
+      return
+    }
     if (!loaded) return
     val props = JSONObject().put("kind", if (kind == "wave") "wave" else "light")
       .put("target", if (target == "live") "live" else "listen")
@@ -58,10 +79,13 @@ class VoiceEffectView(context: Context) : android.widget.FrameLayout(context) {
   }
 
   override fun onWindowVisibilityChanged(visibility: Int) { super.onWindowVisibilityChanged(visibility); update() }
-  override fun onDetachedFromWindow() {
+  private fun releaseBrowser() {
     loaded = false
     browser?.let { removeView(it); it.stopLoading(); it.destroy() }
     browser = null
+  }
+  override fun onDetachedFromWindow() {
+    releaseBrowser()
     super.onDetachedFromWindow()
   }
 }

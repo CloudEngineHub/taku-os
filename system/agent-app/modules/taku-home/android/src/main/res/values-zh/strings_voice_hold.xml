@@ -4,4 +4,9 @@
     <string name="voice_hold_keep_talking">继续说</string>
     <string name="voice_hold_starting_mic">正在启动麦克风…</string>
     <string name="voice_hold_speak_now">请说话</string>
+    <string name="voice_entry_hint">轻点两下打字，按住说话</string>
+    <string name="voice_release_send">松开发送</string>
+    <string name="voice_release_cancel">松开取消</string>
+    <string name="voice_release_live">松开开始实时通话</string>
+    <string name="voice_live_disclosure">实时通话会将你的语音、当前对话和任务详情发送给「设置 › 语音」中选择的实时通话服务商。</string>
 </resources>

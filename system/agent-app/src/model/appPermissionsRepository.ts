@@ -46,7 +46,7 @@ export function createNativeAppPermissionsRepository(call: CallPermissionGateway
     async setMode(mode, allowRootInYolo) {
       if (!isPermissionMode(mode)) return permissionFailure('INVALID_ARGUMENT', 'Unknown permission mode');
       if (allowRootInYolo !== undefined && typeof allowRootInYolo !== 'boolean') return permissionFailure('INVALID_ARGUMENT', 'allowRootInYolo must be a boolean');
-      if (allowRootInYolo === true && mode !== 'yolo') return permissionFailure('INVALID_ARGUMENT', 'Root for all apps requires Open access');
+      if (allowRootInYolo === true) return permissionFailure(mode === 'yolo' ? 'ROOT_FOR_ALL_UNSUPPORTED' : 'INVALID_ARGUMENT');
       return run('setAppPermissionMode', allowRootInYolo === undefined ? {mode} : {mode, allowRootInYolo});
     },
     async setScope(packageName, scope, allowed) {
