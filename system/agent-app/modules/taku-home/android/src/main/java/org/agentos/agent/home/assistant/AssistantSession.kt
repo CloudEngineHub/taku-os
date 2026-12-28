@@ -191,6 +191,41 @@ class AssistantSession private constructor(private val context: Context, private
   private var liveLaunchJob: Job? = null
   private var handoffOperation: Long? = null
   private var handoffActivityLaunched = false
+  private var liveCover: android.view.View? = null
+
+  // An existing MainActivity can still be showing Settings when Android brings it
+  // forward. Cover its stale content until the matching call's first layout.
+  private fun coverPreviousPage(host: android.app.Activity) {
+    if (!flow.value.liveTransition || !handoffActivityLaunched || liveCover != null) return
+    val parent = host.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+    val density = host.resources.displayMetrics.density
+    val cover = android.widget.FrameLayout(host).apply {
+      setBackgroundColor(android.graphics.Color.rgb(14, 15, 18))
+      isClickable = true
+      val wave = org.agentos.agent.home.VoiceWaveform(host)
+      wave.update(0f, false, true)
+      addView(wave, android.widget.FrameLayout.LayoutParams((66 * density).toInt(), (28 * density).toInt(),
+        android.view.Gravity.CENTER))
+    }
+    liveCover = cover
+    parent.addView(cover, -1, -1)
+    // Never trap the user behind the cover if the chat host fails to render.
+    cover.postDelayed({ if (liveCover === cover) removeLiveCover() }, 3000)
+  }
+
+  private fun removeLiveCover() {
+    val cover = liveCover ?: return
+    liveCover = null
+    (cover.parent as? android.view.ViewGroup)?.removeView(cover)
+  }
+
+  internal fun livePresented(id: String) {
+    if (liveFlow.value?.sessionId != id || !flow.value.liveTransition) return
+    val cover = liveCover
+    if (cover != null) cover.postOnAnimation { if (liveCover === cover) removeLiveCover() }
+    flow.update { it.copy(liveTransition = false) }
+  }
+
   private var handoffEditor: Editor? = null
   private val startedChats = mutableSetOf<android.app.Activity>()
   private var screenOffHandled = false
@@ -221,6 +256,7 @@ class AssistantSession private constructor(private val context: Context, private
   @Volatile private var liveLockedReads = false
   private var liveLockedReadsJob: Job? = null
   private val live = LiveTalk(context, scope, liveDelivery, { snapshot ->
+    if (!snapshot.open) removeLiveCover()
     val paused = snapshot.open && snapshot.muted
     if (flow.value.voiceContinuous != snapshot.open || flow.value.voicePaused != paused)
       flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused, liveTransition = snapshot.open && it.liveTransition) }
@@ -288,10 +324,15 @@ class AssistantSession private constructor(private val context: Context, private
     // shared host onPause/AppState signal is too early for this cross-activity handoff.
     (context.applicationContext as? android.app.Application)?.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
       override fun onActivityStarted(activity: android.app.Activity) {
-        if (activity.javaClass.name == CHAT_ACTIVITY) { startedChats.add(activity); refreshLiveIsland() }
+        if (activity.javaClass.name == CHAT_ACTIVITY) {
+          coverPreviousPage(activity)
+          startedChats.add(activity)
+          refreshLiveIsland()
+        }
       }
       override fun onActivityStopped(activity: android.app.Activity) {
         if (activity.javaClass.name != CHAT_ACTIVITY) return
+        removeLiveCover()
         if (flow.value.liveTransition) flow.update { it.copy(liveTransition = false) }
         startedChats.remove(activity)
         if (!activity.isChangingConfigurations && startedChats.isEmpty()) releaseLiveHost()

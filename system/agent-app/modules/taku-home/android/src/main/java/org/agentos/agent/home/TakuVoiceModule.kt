@@ -71,6 +71,9 @@ class TakuVoiceModule : Module() {
     }
     OnStopObserving("onReplySpeech") { speechWatcher?.cancel(); speechWatcher = null }
 
+    AsyncFunction("livePresented") { sessionId: String ->
+      AssistantSession.get(context).livePresented(sessionId)
+    }.runOnQueue(Queues.MAIN)
     Function("pendingHandoff") { AssistantSession.pendingHandoff() }
     AsyncFunction("liveState") { AssistantSession.get(context).liveSnapshotJson().toString() }.runOnQueue(Queues.MAIN)
     AsyncFunction("liveAction") { method: String, params: String ->

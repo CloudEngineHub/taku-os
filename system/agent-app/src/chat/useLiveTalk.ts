@@ -70,12 +70,17 @@ export type LiveTalkState = {
 };
 type Snapshot = {liveTalk: LiveTalkState | null};
 type Bridge = {
+  livePresented?(sessionId: string): Promise<void>;
   pendingHandoff?(): string | null;
   liveState(): Promise<string>;
   liveAction(method: string, params: string): Promise<string>;
   addListener(event: 'onLiveTalk', listener: (event: {json: string}) => void): {remove(): void};
 };
 const native = requireOptionalNativeModule<Bridge>('TakuVoice');
+
+export function livePresented(sessionId: string) {
+  void native?.livePresented?.(sessionId).catch(() => {});
+}
 
 /**
  * The answers `assistant/live-start` gives only before it begins a call, so no thread comes of it.

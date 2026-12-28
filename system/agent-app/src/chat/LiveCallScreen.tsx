@@ -11,6 +11,7 @@ import {
 import {EdgeBlur} from '../native/EdgeBlur';
 import {VoiceEffect} from '../native/VoiceEffect';
 import {chatText} from './chatText';
+import {livePresented} from './useLiveTalk';
 import {liveLightStyle} from './liveGlow';
 import {formatCallDuration, liveVideoLabel, liveVideoSupported, nextVideoSource} from './liveVideo';
 import {LiveHangupIcon, LiveMicOffIcon} from './LiveCallIcons';
@@ -118,7 +119,7 @@ export function LiveCallScreen({
 
   const chinese = language === 'zh';
   return (
-    <View accessibilityViewIsModal testID="live-call-screen" style={styles.root}>
+    <View accessibilityViewIsModal testID="live-call-screen" style={styles.root} onLayout={() => livePresented(voice.sessionId)}>
       {/* Spec B 2.6: fullscreen Live ONLY mounts the bottom voice-light-field; never screen-edge-glow. */}
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <VoiceEffect kind="light" target="live" level={liveLevel} style={liveLightStyle(screenWidth)} />
