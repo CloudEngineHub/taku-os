@@ -46,7 +46,9 @@ public final class AgentOpenAccessPolicy {
             // The Shortcuts home screen loads these four lists alongside the Sidekick switch.
             "shortcuts/list", "shortcuts/runs", "shortcuts/triggers/list", "recordings/drafts",
             "shortcuts/sidekick/status", "shortcuts/sidekick/setEnabled", "shortcuts/sidekick/respond",
-            "shortcuts/sidekick/run", "shortcuts/sidekick/quickAction");
+            "shortcuts/sidekick/run", "shortcuts/sidekick/quickAction",
+            "shortcuts/sidekick/config/get", "shortcuts/sidekick/config/set",
+            "shortcuts/sidekick/show", "shortcuts/sidekick/capture");
 
     private static final Set<String> TRUSTED_TASKS = Set.of("interrupt", "cancelQueued", "readTaskDetail",
             "nativeFigurineDelivery", "nativeFigurineReady", "figurine/read", "figurine/view", "figurine/island");

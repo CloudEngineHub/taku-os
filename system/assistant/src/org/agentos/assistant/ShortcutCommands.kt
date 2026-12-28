@@ -54,6 +54,10 @@ internal object ShortcutCommands {
         "shortcuts/clipboardSet",
         "shortcuts/delegate",
         "shortcuts/openThread",
+        "shortcuts/sidekick/config/get",
+        "shortcuts/sidekick/config/set",
+        "shortcuts/sidekick/show",
+        "shortcuts/sidekick/capture",
         "shortcuts/sidekick/status",
         "shortcuts/sidekick/setEnabled",
         "shortcuts/sidekick/respond",
@@ -96,9 +100,24 @@ internal object ShortcutCommands {
     }
 
     @JvmStatic
+    fun canCall(context: Context, uid: Int, method: String): Boolean {
+        val pm = context.packageManager
+        if (method == "shortcuts/sidekick/capture") {
+            val systemUi = "com.android.systemui"
+            return AppPermissionCatalog.isPlatformSigned(pm, systemUi) &&
+                pm.getPackagesForUid(uid)?.contains(systemUi) == true
+        }
+        if (!isTrustedCaller(context, uid)) return false
+        if (method.startsWith("shortcuts/sidekick/config/") || method == "shortcuts/sidekick/show") {
+            return AppPermissionCatalog.isSystemOrShellUid(uid) || pm.getPackagesForUid(uid)?.singleOrNull() == "org.agentos.agent"
+        }
+        return true
+    }
+
+    @JvmStatic
     @Throws(Exception::class)
     fun call(context: Context, method: String, rawArg: String?, callerUid: Int): JSONObject {
-        if (!isTrustedCaller(context, callerUid)) throw IOException("PERMISSION_DENIED")
+        if (!canCall(context, callerUid, method)) throw IOException("PERMISSION_DENIED")
         if (method !in SHORTCUT_METHODS && method !in RECORDING_METHODS) {
             throw IOException("INVALID_ARGUMENT")
         }
@@ -140,9 +159,45 @@ internal object ShortcutCommands {
         if (method == "recordings/preview") {
             launchRecorderPreview(context, result)
         } else if (method == "shortcuts/sidekick/setEnabled") {
-            syncSidekickOverlay(context, result.optBoolean("enabled", false))
+            val enabled = result.getBoolean("enabled")
+            applySidekickState(context, enabled)
+        } else if (method == "shortcuts/sidekick/show" || method == "shortcuts/sidekick/capture") {
+            if (!result.optBoolean("pending")) syncSidekickOverlay(context, true)
+        } else if (method == "shortcuts/sidekick/quickAction" && result.has("delivery")) {
+            return SidekickDelivery.execute(result, image = { value ->
+                val uri = android.net.Uri.parse(value)
+                val mime = context.contentResolver.getType(uri) ?: throw IOException("ATTACHMENT_UNAVAILABLE")
+                val input = context.contentResolver.openInputStream(uri) ?: throw IOException("ATTACHMENT_UNAVAILABLE")
+                SidekickDelivery.attachment(TaskRuntime.ROOT, mime, input)
+            }, notebook = { plan ->
+                val response = context.contentResolver.call(android.net.Uri.parse("content://org.agentos.notebook"),
+                    "sidekickAction", plan.toString(), null)?.getString("result") ?: throw IOException("NOTEBOOK_UNAVAILABLE")
+                val envelope = JSONObject(response)
+                if (!envelope.optBoolean("ok")) throw IOException(envelope.optString("error", "NOTEBOOK_UNAVAILABLE"))
+                envelope.getJSONObject("result")
+            }, create = { ComposerDelivery.createThread() }, submit = { prompt, label, thread, options ->
+                TaskRequests.submit(prompt, label, null, thread, options) {}
+            }, open = { AgentFrontendLauncher.openThread(context, it) })
         }
         return result
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun restoreSidekick(context: Context) {
+        val status = call(context, "shortcuts/sidekick/status", "{}", android.os.Process.myUid())
+        val enabled = status.getBoolean("enabled")
+        if (enabled || android.provider.Settings.Secure.getInt(context.contentResolver, "taku_sidekick_enabled", 0) != 0) {
+            applySidekickState(context, enabled)
+        }
+    }
+
+    @Synchronized
+    private fun applySidekickState(context: Context, enabled: Boolean) {
+        if (!android.provider.Settings.Secure.putInt(context.contentResolver, "taku_sidekick_enabled", if (enabled) 1 else 0)) {
+            throw IOException("SIDEKICK_CONFIG_UNAVAILABLE")
+        }
+        syncSidekickOverlay(context, enabled)
     }
 
     private fun syncSidekickOverlay(context: Context, enabled: Boolean) {
@@ -152,11 +207,11 @@ internal object ShortcutCommands {
         ).setClassName(RECORDER_PACKAGE, "org.taku.actionrecorder.SidekickOverlayService")
         runCatching {
             if (enabled) {
-                context.startForegroundService(intent)
+                context.startForegroundService(intent) ?: throw IOException("SIDEKICK_SERVICE_UNAVAILABLE")
             } else {
                 context.stopService(intent)
             }
-        }
+        }.getOrElse { throw IOException("SIDEKICK_SERVICE_UNAVAILABLE", it) }
     }
 
     private fun delegateToAgent(context: Context, input: JSONObject): JSONObject {

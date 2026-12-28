@@ -34,13 +34,8 @@ import org.json.JSONObject
  * The **AI Sidekick** overlay for the Taku Shortcut Engine, following the "Long Press" design
  * (Figma 1064:1026).
  *
- * It polls authoritative Sidekick state from `taku_broker` (`shortcuts/sidekick/status`) and shows:
- * - an edge rail on the right with **Save** and **Translate** while text is selected outside an
- *   input field (`status.selection`), with a glow around the screen; Save turns orange once that
- *   selection is saved (`status.lastQuickAction`);
- * - otherwise the Sidekick Shortcuts that match the foreground app (`status.matchedShortcuts`);
- * - an island card at the top for results, failures and Shortcut suggestions
- *   (`status.pendingSuggestion`).
+ * Broker status supplies the context, ordered actions and physical edge. The island is reserved
+ * for feedback and suggestions, never a second screenshot menu.
  *
  * Every action goes through the same Broker methods agents use (`shortcuts/sidekick/quickAction`,
  * `run` and `respond`).
@@ -59,8 +54,7 @@ class SidekickOverlayService : Service() {
         private const val MAX_SHORTCUTS = 5
         /** Figma places the resting rail 159dp down a 917dp screen. */
         private const val RAIL_TOP_FRACTION = 159f / 917f
-        private const val KEY_SAVE = "quick:save"
-        private const val KEY_TRANSLATE = "quick:translate"
+        private const val KEY_QUICK = "quick:"
         private const val KEY_SHORTCUT = "shortcut:"
         private val NOTEBOOK = ComponentName("org.agentos.notebook", "org.agentos.notebook.NotebookLauncher")
 
@@ -91,6 +85,10 @@ class SidekickOverlayService : Service() {
     private var selection: JSONObject? = null
     /** The visible selection was saved: Save shows the confirmation again instead of a second card. */
     private var selectionSaved = false
+    private var savedId: String? = null
+    private var edge = Gravity.RIGHT
+    private var actionGeneration = 0
+    private var pollFailed = false
     private var railTop: Int? = null
     private var lastRenderSignature = ""
     private var lastFeedbackAtMs = 0L
@@ -219,8 +217,7 @@ class SidekickOverlayService : Service() {
         }).apply { visibility = View.GONE }
         val islandView = SidekickIsland(overlayContext, style).apply { visibility = View.GONE }
 
-        // The rail shapes grow out of the right edge in every language.
-        val top = Gravity.TOP or Gravity.RIGHT
+        val top = Gravity.TOP or edge
         val glowLp = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, false, Gravity.TOP or Gravity.START, "Taku Sidekick Glow")
         val hintLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, false, top, "Taku Sidekick Label")
         val railLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true, top, "Taku Sidekick Rail")
@@ -233,6 +230,7 @@ class SidekickOverlayService : Service() {
             wm.addView(railView, railLp)
             wm.addView(islandView, islandLp)
         }.onFailure {
+            android.widget.Toast.makeText(this, R.string.sidekick_unavailable, android.widget.Toast.LENGTH_SHORT).show()
             listOf(glowView, hintView, railView, islandView).forEach { v -> runCatching { wm.removeView(v) } }
             return
         }
@@ -288,13 +286,28 @@ class SidekickOverlayService : Service() {
         pollIo.execute {
             try {
                 val res = client.sidekickStatus()
-                if (res !is ShortcutClient.Result.Ok) return@execute
+                if (res !is ShortcutClient.Result.Ok) {
+                    main.post {
+                        if (!polling) return@post
+                        if (selection != null && !pollFailed && res is ShortcutClient.Result.Error &&
+                            res.code !in setOf("USER_LOCKED", "USER_UNAVAILABLE", "ANDROID_USER_CHANGED")) {
+                            showTransient(failureMessage(res), emptyList(), FAILURE_MS)
+                        } else if (!pollFailed) hideIsland()
+                        actionGeneration++
+                        executing = false
+                        pollFailed = true
+                        selection = null
+                        showRail(emptyList(), false)
+                        lastRenderSignature = ""
+                    }
+                    return@execute
+                }
                 val data = res.data
                 if (!data.optBoolean("enabled", false)) {
                     main.post { stopCleanly() }
                     return@execute
                 }
-                main.post { renderState(data) }
+                main.post { if (polling) { pollFailed = false; renderState(data) } }
             } finally {
                 pollInFlight.set(false)
             }
@@ -302,17 +315,20 @@ class SidekickOverlayService : Service() {
     }
 
     private fun renderState(data: JSONObject) {
-        val pausedForRec = data.optBoolean("pausedForRecording", false)
+        val hidden = data.optBoolean("pausedForRecording") || data.optBoolean("suppressed") ||
+            data.optBoolean("capturePending")
         data.optJSONObject("lastExecution")?.let(::announceExecution)
 
         val nextSelection = data.optJSONObject("selection")
         val nextMatched = data.optJSONArray("matchedShortcuts") ?: JSONArray()
         val suggestion = data.optJSONObject("pendingSuggestion")
-        val saved = savedSelectionId(data.optJSONObject("lastQuickAction"))
+        val saved = savedId?.takeIf { it == nextSelection?.optString("selectionId") } ?: savedSelectionId(data.optJSONObject("lastQuickAction"))
+        val buttons = data.optJSONArray("actions") ?: JSONArray()
+        val nextEdge = if (data.optString("position") == "left") Gravity.LEFT else Gravity.RIGHT
         val sig = buildString {
-            append(pausedForRec).append('|')
+            append(hidden).append('|')
             append(nextSelection?.optString("selectionId").orEmpty()).append('|')
-            append(saved).append('|')
+            append(saved).append('|').append(nextEdge).append('|').append(buttons).append('|')
             append(nextMatched.toString()).append('|')
             append(suggestion?.optString("suggestionId").orEmpty()).append('|')
             append(executing).append('|')
@@ -321,23 +337,41 @@ class SidekickOverlayService : Service() {
         if (sig == lastRenderSignature) return
         lastRenderSignature = sig
 
-        if (pausedForRec) {
+        if (hidden) {
+            actionGeneration++
+            executing = false
             selection = null
             showRail(emptyList(), glowing = false)
             hideIsland()
             return
         }
+        if (nextSelection != null && nextSelection.optString("selectionId") != selection?.optString("selectionId")) {
+            actionGeneration++
+            rail?.cancelPress()
+            executing = false
+            hideIsland()
+        }
+        if (edge != nextEdge) {
+            edge = nextEdge
+            val left = edge == Gravity.LEFT
+            rail?.mirror(left)
+            hint?.mirror(left)
+            glow?.scaleX = if (left) -1f else 1f
+            railParams?.gravity = Gravity.TOP or edge
+            hintParams?.gravity = Gravity.TOP or edge
+            railTop = null
+        }
         selection = nextSelection
         selectionSaved = nextSelection != null && saved == nextSelection.optString("selectionId")
         val actions = when {
-            nextSelection != null -> listOf(
-                RailAction(
-                    KEY_SAVE,
-                    getString(R.string.sidekick_action_save),
-                    drawable(if (selectionSaved) R.drawable.ic_sidekick_saved else R.drawable.ic_sidekick_save),
-                ),
-                RailAction(KEY_TRANSLATE, getString(R.string.sidekick_action_translate), drawable(R.drawable.ic_sidekick_translate)),
-            )
+            nextSelection != null -> (0 until buttons.length()).map { index ->
+                val button = buttons.getJSONObject(index)
+                val id = button.getString("id")
+                val label = button.getString(if (Locale.getDefault().language == "zh") "labelZh" else "label")
+                val icon = if (id == "save" && selectionSaved) drawable(R.drawable.ic_sidekick_saved)
+                    else shortcutIcon(button.getString("icon"))
+                RailAction(KEY_QUICK + id, label, icon)
+            }
             else -> (0 until minOf(nextMatched.length(), MAX_SHORTCUTS)).mapNotNull { i ->
                 val item = nextMatched.optJSONObject(i) ?: return@mapNotNull null
                 val title = item.optString("title", "Shortcut")
@@ -349,7 +383,7 @@ class SidekickOverlayService : Service() {
             }
         }
         showRail(actions, glowing = nextSelection != null || executing)
-        renderSuggestion(suggestion)
+        renderSuggestion(if (nextSelection == null) suggestion else null)
     }
 
     /** The selection id the last successful Save stored, so its icon turns orange. */
@@ -359,6 +393,7 @@ class SidekickOverlayService : Service() {
 
     private fun showRail(actions: List<RailAction>, glowing: Boolean) {
         val railView = rail ?: return
+        if (actions.map { it.key } != railActions.map { it.key }) railView.cancelPress()
         val shapeChanged = actions.size != railActions.size
         railActions = actions
         railView.setActions(actions)
@@ -406,11 +441,11 @@ class SidekickOverlayService : Service() {
 
     private fun activate(action: RailAction) {
         when {
-            action.key == KEY_SAVE -> {
+            action.key.startsWith(KEY_QUICK) -> {
                 val current = selection ?: return
-                if (selectionSaved) showSaved() else runQuickAction("save", current.optString("selectionId"))
+                val id = action.key.removePrefix(KEY_QUICK)
+                if (id == "save" && selectionSaved) showSaved() else runQuickAction(id, current.getString("selectionId"))
             }
-            action.key == KEY_TRANSLATE -> selection?.let { runQuickAction("translate", it.optString("selectionId")) }
             action.key.startsWith(KEY_SHORTCUT) -> runShortcut(action.key.removePrefix(KEY_SHORTCUT), action.label)
         }
     }
@@ -419,19 +454,31 @@ class SidekickOverlayService : Service() {
         if (executing || selectionId.isEmpty()) return
         executing = true
         setGlow(true)
+        val generation = ++actionGeneration
+        if (action == "extract_text") showTransient(getString(R.string.sidekick_extracting), emptyList(), null)
         if (action == "translate") showTransient(getString(R.string.sidekick_translating), emptyList(), null)
         val language = if (action == "translate") Locale.getDefault().toLanguageTag() else null
         actionIo.execute {
             val res = client.sidekickQuickAction(action, selectionId, language)
             main.post {
+                if (generation != actionGeneration || !polling) return@post
                 executing = false
                 when (res) {
                     is ShortcutClient.Result.Ok -> {
-                        if (action == "save") showSaved() else showTranslation(res.data.optString("translation"))
-                        res.data.optJSONObject("status")?.let {
-                            lastRenderSignature = ""
-                            renderState(it)
+                        when {
+                            res.data.has("note") -> {
+                                savedId = selectionId
+                                showSaved()
+                            }
+                            res.data.has("translation") -> showTranslation(res.data.getString("translation"))
+                            res.data.has("extractedText") -> showTranslation(res.data.getString("extractedText"))
+                            res.data.has("opened") && !res.data.getBoolean("opened") ->
+                                showTransient(getString(R.string.sidekick_sent_not_opened), emptyList(), FAILURE_MS)
+                            else -> hideIsland()
                         }
+                        // Re-poll instead of rendering a stale status bundled with a slow action.
+                        lastRenderSignature = ""
+                        pollSidekick()
                     }
                     is ShortcutClient.Result.Error -> {
                         showQuickActionFailure(action, selectionId, res)
@@ -468,16 +515,22 @@ class SidekickOverlayService : Service() {
         )
     }
 
+    private fun failureMessage(error: ShortcutClient.Result.Error): String =
+        when (SidekickFeedback.from(error.code, error.reason)) {
+            SidekickFeedback.EXPIRED -> getString(R.string.sidekick_selection_gone)
+            SidekickFeedback.TIMEOUT -> getString(R.string.sidekick_timeout)
+            SidekickFeedback.AI_OFF -> getString(R.string.sidekick_ai_off)
+            SidekickFeedback.DENIED -> getString(R.string.sidekick_denied)
+            SidekickFeedback.NO_TEXT -> getString(R.string.sidekick_no_text)
+            SidekickFeedback.DETAIL -> error.message
+            SidekickFeedback.UNAVAILABLE -> getString(R.string.sidekick_unavailable)
+        }
+
     private fun showQuickActionFailure(action: String, selectionId: String, error: ShortcutClient.Result.Error) {
         val expired = error.code == "SIDEKICK_SELECTION_EXPIRED"
-        val message = when {
-            expired -> getString(R.string.sidekick_selection_gone)
-            error.reason != null -> error.message
-            action == "save" -> getString(R.string.sidekick_save_failed)
-            else -> getString(R.string.sidekick_translate_failed)
-        }
+        val message = failureMessage(error)
         val chips = buildList {
-            if (!expired) add(SidekickIsland.Chip(getString(R.string.sidekick_try_again)) { runQuickAction(action, selectionId) })
+            if (!expired && action != "send_to_agent") add(SidekickIsland.Chip(getString(R.string.sidekick_try_again)) { runQuickAction(action, selectionId) })
             add(SidekickIsland.Chip(getString(R.string.sidekick_done)) { hideIsland() })
         }
         showTransient(message, chips, FAILURE_MS)

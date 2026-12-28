@@ -1561,6 +1561,54 @@ object AndroidUiAccess {
         return node.className?.substringAfterLast('.') ?: "control"
     }
 
+    private fun unsafeSidekickField(node: AccessibilityNodeInfo): Boolean =
+        node.isPassword || node.isAccessibilityDataSensitive || node.isEditable ||
+            node.className?.toString()?.endsWith("EditText") == true ||
+            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+
+    private fun bookmarkEvent(pkg: String, node: AccessibilityNodeInfo): JSONObject? {
+        val target = climbToActionable(node, wantClickable = true)
+        if (unsafeSidekickField(target) || !target.isVisibleToUser) return null
+        val name = (target.contentDescription ?: node.contentDescription ?: target.text)?.toString().orEmpty()
+        if (!SidekickBookmark.clicked(pkg, target.viewIdResourceName.orEmpty(), name,
+                target.isSelected || target.isChecked)) return null
+        var parent = target.parent
+        repeat(6) {
+            val box = parent ?: return null
+            if (unsafeSidekickField(box) || box.isScrollable || box.childCount > 40 ||
+                box.className?.toString()?.endsWith("RecyclerView") == true) return null
+            val fields = mutableListOf<SidekickBookmark.Field>()
+            val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(box)
+            var budget = 90
+            var controls = 0
+            while (queue.isNotEmpty() && budget-- > 0) {
+                val current = queue.removeFirst()
+                if (current.packageName?.toString() != pkg || !current.isVisibleToUser || unsafeSidekickField(current)) continue
+                val id = current.viewIdResourceName.orEmpty().substringAfterLast('/')
+                val value = (current.text ?: current.contentDescription)?.toString()?.trim().orEmpty()
+                if (SidekickBookmark.clicked(pkg, id, value, true)) {
+                    if (++controls > 1) return null
+                    continue
+                }
+                if (value.isNotBlank() && (!current.isClickable || id.contains("username") || value.length >= 24)) {
+                    fields.add(SidekickBookmark.Field(id, value.take(4000)))
+                    (current.text as? android.text.Spanned)?.let { text ->
+                        text.getSpans(0, text.length, android.text.style.URLSpan::class.java).take(4).forEach {
+                            fields.add(SidekickBookmark.Field("link", it.url))
+                        }
+                    }
+                }
+                for (i in 0 until minOf(32, current.childCount)) current.getChild(i)?.let { queue.add(it) }
+            }
+            val post = SidekickBookmark.post(pkg, fields)
+            if (post != null && (post.optString("author").isNotBlank() || post.optString("sourceUrl").isNotBlank() ||
+                    fields.any { it.id.contains("caption") || it.id == "tweet_text" })) return post
+            parent = box.parent
+        }
+        return null
+    }
+
     private fun handleLiveAccessibilityEvent(
         automation: UiAutomation,
         clearCache: java.lang.reflect.Method,
@@ -1635,8 +1683,14 @@ object AndroidUiAccess {
                 )
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                if (now - state.lastTouchClickMs < 400L && pkg == state.lastTouchClickPkg) return
                 val src = event.source
+                // A motion-based recording may already have consumed this tap. The accessibility
+                // click still carries the post subtree, so inspect it before deduplicating clicks.
+                if (src != null && !event.isPassword && !unsafeSidekickField(src) &&
+                    pkg in setOf("com.twitter.android", "com.instagram.android")) {
+                    bookmarkEvent(pkg, src)?.let { emit(it.put("kind", "event").put("ts", now)) }
+                }
+                if (now - state.lastTouchClickMs < 400L && pkg == state.lastTouchClickPkg) return
                 if (src == null) {
                     val fallbackText = event.text.firstOrNull()?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                     val fallbackDesc = event.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -1761,26 +1815,41 @@ object AndroidUiAccess {
             }
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
                 val src = event.source
-                if (src != null && (src.isPassword || src.isAccessibilityDataSensitive)) return
-                val fullText = src?.text?.toString()?.takeIf { it.isNotEmpty() }
-                    ?: event.text.firstOrNull()?.toString().orEmpty()
-                val from = event.fromIndex
-                val to = event.toIndex
-                val editable = src?.isEditable == true
-                if (from < 0 || to <= from || to > fullText.length) {
-                    // A collapsed selection in read-only text (a page or a book) ends the quick
-                    // actions. Cursor moves in an input field are never reported.
-                    if (!editable && state.selectionReportedPkg == pkg) {
+                val webBridge = pkg in setOf("org.taku.surf", "org.lineageos.jelly") &&
+                    event.className?.toString() == "android.webkit.WebView"
+                if (event.isPassword || event.isAccessibilityDataSensitive || src == null ||
+                    SensitiveAppPolicy.isSensitivePackage(pkg) || src.packageName?.toString() != pkg ||
+                    generateSequence(src) { it.parent }.take(6).any(::unsafeSidekickField)) {
+                    state.selectionReportedPkg = ""
+                    emit(JSONObject().put("kind", "event").put("type", "text_deselected")
+                        .put("sensitive", true).put("packageName", pkg).put("ts", now))
+                    return
+                }
+                val fullText = if (webBridge) event.text.firstOrNull()?.toString().orEmpty()
+                    else src.text?.toString()?.takeIf { it.isNotEmpty() } ?: event.text.firstOrNull()?.toString().orEmpty()
+                val from = minOf(event.fromIndex, event.toIndex)
+                val to = maxOf(event.fromIndex, event.toIndex)
+                val selected = if (from >= 0 && to > from && to <= fullText.length) fullText.substring(from, to).trim() else ""
+                if (selected.isEmpty()) {
+                    if (state.selectionReportedPkg == pkg) {
                         state.selectionReportedPkg = ""
                         emit(JSONObject().put("kind", "event").put("type", "text_deselected").put("packageName", pkg).put("ts", now))
                     }
                     return
                 }
-                val selected = fullText.substring(from, to).trim()
-                if (selected.isEmpty()) return
-                if (!editable) state.selectionReportedPkg = pkg
+                state.selectionReportedPkg = pkg
                 val screenName = event.contentDescription?.toString()?.trim().orEmpty().take(180)
-                val maybeUrl = if (event.text.size >= 2) event.text[1]?.toString()?.trim().orEmpty() else ""
+                val maybeUrl = when {
+                    webBridge && event.text.size >= 2 -> event.text[1]?.toString()?.trim().orEmpty()
+                    pkg == "com.android.chrome" -> {
+                        val top = topAppWindowOnDefaultDisplay(automation)?.root
+                        val address = top?.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar")
+                            ?.firstOrNull { !it.isFocused && !it.isPassword && !it.isAccessibilityDataSensitive }
+                            ?.text?.toString().orEmpty()
+                        if ('.' in address && "://" !in address) "https://$address" else address
+                    }
+                    else -> ""
+                }
                 val sourceUrl = if (maybeUrl.startsWith("http://") || maybeUrl.startsWith("https://")) {
                     maybeUrl.take(1024)
                 } else ""
@@ -1789,9 +1858,9 @@ object AndroidUiAccess {
                     .put("type", "text_selected")
                     .put("packageName", pkg)
                     .put("className", event.className?.toString().orEmpty())
-                    .put("resourceId", src?.viewIdResourceName.orEmpty())
-                    .put("text", selected.take(1024))
-                    .put("editable", editable)
+                    .put("resourceId", src.viewIdResourceName.orEmpty())
+                    .put("text", selected.take(4000))
+                    .put("editable", false)
                     .put("ts", now)
                 if (screenName.isNotEmpty()) payload.put("screenName", screenName)
                 if (sourceUrl.isNotEmpty()) payload.put("sourceUrl", sourceUrl)

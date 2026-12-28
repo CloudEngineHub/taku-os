@@ -19,8 +19,8 @@ import org.json.JSONObject
  * context-aware suggestions (e.g. "Save highlighted passage to Taku Notebook?"), and executes
  * confirmed or manually tapped Quick Action Bar shortcuts with live context inputs.
  *
- * Text selected outside an editable field (a reading app or a browser) also offers the built-in
- * selection quick actions [quickAction]: **Save** (to Taku Notebook) and **Translate** (System AI).
+ * Built-in [quickAction] handlers and layouts are selected by [SidekickActions] for a
+ * read-only selection, screenshot, post bookmark or manual invocation.
  */
 internal class ShortcutSidekick(
     private val stateFile: File,
@@ -46,7 +46,6 @@ internal class ShortcutSidekick(
         const val MAX_QUICK_ACTION_CODE_POINTS = 4000
         private const val MIN_SELECTION_CODE_POINTS = 2
         private const val MAX_RECENT_SELECTIONS = 4
-        val QUICK_ACTIONS = listOf("save", "translate")
         private val LANGUAGE_TAG = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}")
         private val IGNORED_PACKAGES = setOf(
             "org.taku.actionrecorder",
@@ -117,15 +116,20 @@ internal class ShortcutSidekick(
         val editable: Boolean,
         val atMs: Long,
         val cleared: Boolean = false,
+        val scene: String = SidekickActions.TEXT,
+        val imageUri: String = "",
+        val author: String = "",
     ) {
-        fun toJson(): JSONObject = JSONObject()
+        fun toJson(actions: List<SidekickActions.Action>): JSONObject = JSONObject()
+            .put("scene", scene)
+            .put("author", author)
             .put("selectionId", selectionId)
             .put("text", text)
             .put("packageName", packageName)
             .put("appLabel", appLabel)
             .put("sourceUrl", sourceUrl)
             .put("selectedAtMs", atMs)
-            .put("actions", JSONArray(QUICK_ACTIONS))
+            .put("actions", JSONArray(actions.map { it.id }))
     }
 
     private val lock = Any()
@@ -147,6 +151,12 @@ internal class ShortcutSidekick(
     private var pendingSuggestion: Suggestion? = null
     private var lastExecution: JSONObject? = null
     private val recentSelections = ArrayDeque<SelectionSnapshot>(MAX_RECENT_SELECTIONS)
+    private var config = SidekickActions.Config()
+    private var latestCaptureOrder = -1L
+    private var pendingCaptureAt: Long? = null
+    private var selectionCollapsed = false
+    private var suppressed = false
+    @Volatile private var blocked = emptySet<String>()
     private var lastQuickAction: JSONObject? = null
     private val dismissedCooldowns = ConcurrentHashMap<String, Long>()
 
@@ -162,8 +172,8 @@ internal class ShortcutSidekick(
     fun setEnabled(next: Boolean): JSONObject {
         val fg = if (next) runCatching { resolveForegroundApp() }.getOrNull() else null
         synchronized(lock) {
+            persist(next, config)
             enabled = next
-            persistEnabled(next)
             if (next) {
                 if (fg != null) {
                     val fgPkg = fg.optString("packageName").trim()
@@ -192,8 +202,8 @@ internal class ShortcutSidekick(
 
     /** Purges captured context for blocked packages. */
     fun onPackagesBlocked(blockedPackages: Set<String>) {
-        if (blockedPackages.isEmpty()) return
         synchronized(lock) {
+            blocked = blockedPackages.toSet()
             if (activePackage in blockedPackages || lastSelectionPackage in blockedPackages) {
                 lastSelection = ""
                 lastSelectionPackage = ""
@@ -220,6 +230,9 @@ internal class ShortcutSidekick(
     }
 
     private fun clearContextLocked() {
+        suppressed = false
+        pendingCaptureAt = null
+        selectionCollapsed = false
         activePackage = ""
         activeScreen = ""
         activeAppLabel = ""
@@ -240,6 +253,7 @@ internal class ShortcutSidekick(
 
     fun pauseForLiveRecording() {
         synchronized(lock) {
+            clearContextLocked()
             pausedForRecording = true
             stopWatcherLocked()
         }
@@ -258,12 +272,81 @@ internal class ShortcutSidekick(
         }
     }
 
+    fun configuration(input: JSONObject, update: Boolean): JSONObject = synchronized(lock) {
+        if (update) {
+            val next = config.update(input)
+            persist(enabled, next)
+            config = next
+        } else ShortcutJson.requireOnlyKeys(input, emptySet())
+        config.describe()
+    }
+
+    /** Accepted only from the privileged screenshot bridge, never via a text context event. */
+    fun capture(input: JSONObject): JSONObject {
+        ShortcutJson.requireOnlyKeys(input, setOf("uri", "packageName", "order", "capturedAt"))
+        // A begin notification invalidates the old id while MediaStore is still exporting.
+        // The final notification can also arrive first if SystemUI's workers are reordered.
+        val uri = if (input.has("uri")) ShortcutJson.requireString(input, "uri") else null
+        val pkg = ShortcutJson.requireString(input, "packageName")
+        val order = input.optLong("order", -1)
+        val at = input.optLong("capturedAt", -1)
+        if ((uri != null && !Regex("content://media/(external|external_primary)/images/media/[1-9][0-9]{0,18}").matches(uri)) ||
+            order <= 0 || clockMs() - at !in -1000L..SELECTION_TTL_MS) SidekickActions.invalid()
+        val label = resolveAppLabel(pkg)
+        synchronized(lock) {
+            if (!enabled || pausedForRecording || order < latestCaptureOrder ||
+                (order == latestCaptureOrder && (pendingCaptureAt != at || uri == null))) {
+                throw IOException("SIDEKICK_SELECTION_EXPIRED")
+            }
+            latestCaptureOrder = order
+            val url = if (activePackage == pkg) activeSourceUrl else ""
+            clearContextLocked()
+            if (protected(pkg)) throw IOException("PERMISSION_DENIED")
+            activePackage = pkg
+            activeAppLabel = label
+            activeSourceUrl = url
+            pendingCaptureAt = at.takeIf { uri == null }
+            if (uri == null) return JSONObject().put("pending", true)
+            recentSelections.addLast(SelectionSnapshot(UUID.randomUUID().toString(), "", pkg, label, url,
+                false, at, scene = SidekickActions.SHOT, imageUri = uri))
+        }
+        return JSONObject().put("accepted", true)
+    }
+
+    fun show(input: JSONObject): JSONObject {
+        ShortcutJson.requireOnlyKeys(input, emptySet())
+        val foreground = resolveForegroundApp()?.optString("packageName").orEmpty()
+        synchronized(lock) {
+            if (!enabled || pausedForRecording) throw IOException("SIDEKICK_SELECTION_EXPIRED")
+            val now = clockMs()
+            val existing = visibleSelectionLocked(now)
+            if (existing == null || existing.scene !in setOf(SidekickActions.TEXT, SidekickActions.SHOT) ||
+                (existing.scene == SidekickActions.TEXT && foreground.isNotBlank() && foreground != existing.packageName)) {
+                val pkg = foreground.ifBlank { activePackage }
+                if (protected(pkg) || (suppressed && pkg == activePackage)) throw IOException("PERMISSION_DENIED")
+                activePackage = pkg
+                activeAppLabel = resolveAppLabel(pkg)
+                suppressed = false
+                selectionCollapsed = false
+                recentSelections.clear()
+                recentSelections.addLast(SelectionSnapshot(UUID.randomUUID().toString(), "", pkg,
+                    activeAppLabel, "", false, now, scene = SidekickActions.MANUAL))
+            }
+        }
+        return status()
+    }
+
+    private fun protected(pkg: String) = pkg in blocked || SensitiveAppPolicy.isSensitivePackage(pkg)
+
     fun status(): JSONObject {
         val now = clockMs()
         val records = listShortcuts()
         return synchronized(lock) {
             expireSuggestionLocked(now)
-            val matched = matchShortcutsLocked(records, activePackage, activeScreen)
+            val visible = visibleSelectionLocked(now)
+            val scene = visible?.scene ?: SidekickActions.MANUAL
+            val actions = config.actions(scene, visible?.packageName ?: activePackage)
+            val matched = if (selectionCollapsed || suppressed || protected(activePackage)) emptyList() else matchShortcutsLocked(records, activePackage, activeScreen)
             val matchedArr = JSONArray()
             for (rec in matched) {
                 val sk = rec.definition.sidekick
@@ -295,7 +378,12 @@ internal class ShortcutSidekick(
                 .put("pendingSuggestion", pendingSuggestion?.toJson() ?: JSONObject.NULL)
                 .put("recentInteractions", recentArr)
                 .put("lastExecution", lastExecution ?: JSONObject.NULL)
-                .put("selection", visibleSelectionLocked(now)?.toJson() ?: JSONObject.NULL)
+                .put("selection", visible?.toJson(actions) ?: JSONObject.NULL)
+                .put("scene", scene)
+                .put("capturePending", pendingCaptureAt?.let { now - it < 5000 } == true && visible == null)
+                .put("suppressed", suppressed || protected(activePackage))
+                .put("position", config.position(scene))
+                .put("actions", JSONArray(actions.map { it.json() }))
                 .put("lastQuickAction", lastQuickAction?.let { JSONObject(it.toString()) } ?: JSONObject.NULL)
         }
     }
@@ -310,6 +398,23 @@ internal class ShortcutSidekick(
         val type = event.optString("type").trim()
         val pkg = event.optString("packageName").trim()
         if (pkg.isEmpty() || pkg in IGNORED_PACKAGES) return status()
+        val selector = event.optJSONObject("selector")
+        val className = event.optString("className").ifEmpty { selector?.optString("className").orEmpty() }
+        if (protected(pkg) || listOf("selection", "text", "elementText", "author", "label", "sourceUrl").any {
+                VaultSecretScrubber.sidekickSensitive(event.optString(it))
+            } || VaultSecretScrubber.sidekickSensitive(selector?.optString("text").orEmpty()) ||
+            event.optBoolean("sensitive") || event.optBoolean("isPassword") || event.optBoolean("editable") ||
+            selector?.optBoolean("editable") == true || selector?.optBoolean("isPassword") == true ||
+            (type == "text_selected" && className.endsWith("EditText"))) {
+            synchronized(lock) {
+                if (enabled) {
+                    clearContextLocked()
+                    activePackage = pkg
+                    suppressed = true
+                }
+            }
+            return status()
+        }
         if (type == "text_deselected") {
             synchronized(lock) {
                 if (enabled) clearSelectionLocked(pkg)
@@ -318,8 +423,6 @@ internal class ShortcutSidekick(
         }
         val editable = type == "text_selected" && event.optBoolean("editable", false)
 
-        val selector = event.optJSONObject("selector")
-        val className = event.optString("className").ifEmpty { selector?.optString("className").orEmpty() }
         val resourceId = event.optString("resourceId").ifEmpty { selector?.optString("resourceId").orEmpty() }
         val rawScreen = event.optString("screenName").ifEmpty {
             if (type == "window" && className.isNotEmpty()) className.substringAfterLast('.') else ""
@@ -343,13 +446,18 @@ internal class ShortcutSidekick(
         var priorClipSnapshot = ""
 
         synchronized(lock) {
-            if (!enabled) return@synchronized
+            if (!enabled || pausedForRecording) return@synchronized
+            if (type == "text_selected" || type == "bookmark" || pkg != activePackage) {
+                suppressed = false
+                selectionCollapsed = false
+            }
             expireSuggestionLocked(now)
 
             val explicitAppLabel = event.optString("appLabel").trim()
-            val rawSourceUrl = event.optString("sourceUrl").trim()
+            val rawSourceUrl = org.agentos.ai.NotebookSocialSource.verifiedWebUrl(event.optString("sourceUrl").trim()).orEmpty()
             val packageChanged = pkg != activePackage
             if (packageChanged) {
+                if (recentSelections.peekLast()?.scene != SidekickActions.SHOT) recentSelections.clear()
                 activePackage = pkg
                 activeAppLabel = explicitAppLabel.ifEmpty { resolveAppLabel(pkg) }
                 activeScreen = rawScreen.ifEmpty { activeScreen.takeIf { !packageChanged }.orEmpty() }
@@ -368,6 +476,16 @@ internal class ShortcutSidekick(
             }
             if (rawSourceUrl.isNotEmpty()) {
                 activeSourceUrl = rawSourceUrl
+            }
+            if (type == "bookmark") {
+                if (pkg !in setOf("com.twitter.android", "com.instagram.android") || elementText.isBlank()) SidekickActions.invalid()
+                val author = event.optString("author").take(160)
+                val post = listOf(author, elementText).filter { it.isNotEmpty() }.joinToString("\n").take(4000)
+                pendingSuggestion = null
+                recentSelections.clear()
+                recentSelections.addLast(SelectionSnapshot(UUID.randomUUID().toString(), post, pkg,
+                    activeAppLabel, rawSourceUrl, false, now, scene = SidekickActions.POST, author = author))
+                return@synchronized
             }
             if (selection.isNotEmpty()) {
                 lastSelection = selection
@@ -610,18 +728,17 @@ internal class ShortcutSidekick(
     }
 
     /**
-     * Runs a built-in selection quick action: `save` (to Taku Notebook, with the selection's app
-     * and page link) or `translate` (System AI, into [targetLanguage], default the phone's language).
-     * The text is the selection [selectionId] (from `status.selection`, valid for
-     * [SELECTION_TTL_MS] even after it is deselected), explicit [text], or else the visible selection.
+     * Resolve a context before executing a local action or issuing a private provider delivery.
+     * A deselected text id remains valid for a tap already in flight. A replaced screenshot never does.
      */
     @Throws(IOException::class)
     fun quickAction(action: String, selectionId: String?, text: String?, targetLanguage: String?): JSONObject {
         val normalized = action.trim().lowercase(Locale.US)
-        if (normalized !in QUICK_ACTIONS || (selectionId != null && text != null)) throw IOException("INVALID_ARGUMENT")
+        val actionSpec = SidekickActions.registry[normalized] ?: SidekickActions.invalid()
+        if (selectionId != null && text != null) SidekickActions.invalid()
         if (normalized != "translate" && targetLanguage != null) throw IOException("INVALID_ARGUMENT")
         val now = clockMs()
-        val source = synchronized(lock) {
+        val selected = synchronized(lock) {
             when {
                 text != null -> {
                     val trimmed = text.trim()
@@ -635,6 +752,19 @@ internal class ShortcutSidekick(
                 else -> visibleSelectionLocked(now) ?: throw IOException("SIDEKICK_SELECTION_EXPIRED")
             }
         }
+        if (selected.selectionId.isNotEmpty() && (protected(selected.packageName) ||
+                VaultSecretScrubber.sidekickSensitive(selected.text))) throw IOException("PERMISSION_DENIED")
+        if (!actionSpec.supports(selected.scene, selected.packageName)) SidekickActions.invalid()
+        val source = if (selected.scene == SidekickActions.MANUAL) {
+            // Read only after an explicit tap. The live inspector enforces target, FLAG_SECURE and node protections.
+            val live = synchronized(lock) { watcher } ?: throw IOException("UI_INSPECT_UNAVAILABLE")
+            val snapshot = live.inspect(selected.packageName, System.nanoTime() + 2_000_000_000L).snapshot
+            val body = snapshot.nodes.asSequence().filter { !it.editable && !it.supportsSetText }
+                .mapNotNull { it.text?.trim()?.takeIf(String::isNotBlank) }.distinct().joinToString("\n").take(4000)
+            if (VaultSecretScrubber.sidekickSensitive(body)) throw IOException("PERMISSION_DENIED")
+            if (body.isBlank() || snapshot.packageName != selected.packageName) throw IOException("UI_INSPECT_UNAVAILABLE")
+            selected.copy(text = body)
+        } else selected
         val language = if (normalized == "translate") normalizeLanguage(targetLanguage) else null
         val record = JSONObject()
             .put("action", normalized)
@@ -642,7 +772,15 @@ internal class ShortcutSidekick(
             .put("packageName", source.packageName)
         val result = JSONObject().put("action", normalized).put("selectionId", record.get("selectionId"))
         try {
-            if (normalized == "save") {
+            if (source.scene == SidekickActions.SHOT || actionSpec.handler == SidekickActions.Handler.AGENT) {
+                // Private, synchronous return to ShortcutCommands. No URI or attachment supplied by the caller.
+                val delivery = JSONObject().put("scene", source.scene).put("packageName", source.packageName)
+                    .put("appLabel", source.appLabel).put("sourceUrl", source.sourceUrl).put("text", source.text)
+                    .put("author", source.author).put("capturedAt", source.atMs).put("imageUri", source.imageUri)
+                    .put("handler", actionSpec.handler.name).put("targetLanguage", language)
+                return result.put("delivery", delivery)
+            }
+            if (actionSpec.handler == SidekickActions.Handler.SAVE) {
                 val note = saveNote(source.text, source.packageName, source.appLabel, source.sourceUrl)
                 record.put("noteId", note.optString("id")).put("noteTitle", note.optString("title"))
                 result.put("note", note)
@@ -693,7 +831,7 @@ internal class ShortcutSidekick(
         if (trimmed.isEmpty()) return
         val url = sourceUrl.ifEmpty { if (pkg == activePackage) activeSourceUrl else "" }
         val last = recentSelections.peekLast()
-        if (last != null && last.text == trimmed && last.packageName == pkg && last.editable == editable && !last.cleared) {
+        if (last != null && last.scene == SidekickActions.TEXT && last.text == trimmed && last.packageName == pkg && last.editable == editable && !last.cleared) {
             recentSelections.pollLast()
             recentSelections.addLast(last.copy(atMs = now, sourceUrl = url.ifEmpty { last.sourceUrl }))
             return
@@ -715,7 +853,11 @@ internal class ShortcutSidekick(
     /** The app cleared its selection: hide the quick actions. A tap already under way keeps its id. */
     private fun clearSelectionLocked(pkg: String) {
         val last = recentSelections.peekLast() ?: return
-        if (last.packageName != pkg || last.cleared) return
+        if (last.packageName != pkg || last.cleared || last.scene != SidekickActions.TEXT) return
+        lastSelection = ""
+        lastSelectionPackage = ""
+        pendingSuggestion = null
+        selectionCollapsed = true
         recentSelections.pollLast()
         recentSelections.addLast(last.copy(cleared = true))
     }
@@ -723,9 +865,10 @@ internal class ShortcutSidekick(
     private fun visibleSelectionLocked(now: Long): SelectionSnapshot? {
         if (!enabled || pausedForRecording) return null
         val last = recentSelections.peekLast() ?: return null
-        if (last.cleared || last.editable || last.packageName != activePackage) return null
+        if (last.cleared || last.editable || suppressed || protected(last.packageName)) return null
+        if (last.scene != SidekickActions.SHOT && last.packageName != activePackage) return null
         if (now - last.atMs > SELECTION_TTL_MS) return null
-        if (last.text.codePointCount(0, last.text.length) < MIN_SELECTION_CODE_POINTS) return null
+        if (last.scene == SidekickActions.TEXT && last.text.codePointCount(0, last.text.length) < MIN_SELECTION_CODE_POINTS) return null
         return last
     }
 
@@ -923,23 +1066,27 @@ internal class ShortcutSidekick(
     private fun readPersistedEnabled(): Boolean {
         if (!stateFile.isFile) return false
         return runCatching {
-            JSONObject(stateFile.readText(StandardCharsets.UTF_8)).optBoolean("enabled", false)
+            val state = JSONObject(stateFile.readText(StandardCharsets.UTF_8))
+            config = SidekickActions.Config(state.optJSONObject("config") ?: JSONObject())
+            state.optBoolean("enabled", false)
         }.getOrDefault(false)
     }
 
-    private fun persistEnabled(value: Boolean) {
-        runCatching {
+    private fun persist(value: Boolean, layout: SidekickActions.Config) {
+        try {
             stateFile.parentFile?.mkdirs()
             val tmp = File(stateFile.parentFile, "${stateFile.name}.tmp")
             FileOutputStream(tmp).use { out ->
-                out.write(JSONObject().put("enabled", value).put("updatedAtMs", clockMs()).toString().toByteArray(StandardCharsets.UTF_8))
+                out.write(JSONObject().put("enabled", value).put("config", layout.stored()).put("updatedAtMs", clockMs()).toString().toByteArray(StandardCharsets.UTF_8))
                 out.fd.sync()
             }
             tmp.setReadable(false, false)
             tmp.setReadable(true, true)
             tmp.setWritable(false, false)
             tmp.setWritable(true, true)
-            tmp.renameTo(stateFile)
+            if (!tmp.renameTo(stateFile)) throw IOException("SIDEKICK_CONFIG_UNAVAILABLE")
+        } catch (e: IOException) {
+            throw IOException("SIDEKICK_CONFIG_UNAVAILABLE", e)
         }
     }
 }

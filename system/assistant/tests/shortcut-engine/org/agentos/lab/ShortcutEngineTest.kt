@@ -50,6 +50,28 @@ object ShortcutEngineTest {
         testHttpDestinationAddresses()
         testAiSidekickMoonReaderToNotebook()
         testAiSidekickSelectionQuickActions()
+        runTest("Sidekick layouts, actions, delivery, screenshot isolation, post controls and sensitive contexts") {
+            val env = FakeEnv()
+            env.aiResponder = { "Translated" }
+            val live = object : ShortcutEngine.Environment by env {
+                override val uiBackend = object : AndroidUiAccess.Backend by env.uiBackend {
+                    override fun startLiveWatch(onEvent: (JSONObject) -> Unit) = object : AndroidUiAccess.LiveWatcher {
+                        override fun inspect(expectedPackage: String, deadlineNanos: Long): AndroidUiAccess.SnapshotResult {
+                            val sample = walletSnapshot()
+                            val safe = sample.nodes.first { !it.text.isNullOrBlank() && !it.editable }
+                            val snap = sample.copy(packageName = expectedPackage,
+                                nodes = listOf(safe.copy(text = "Visible article"),
+                                    safe.copy(id = 100, text = "private input", editable = true),
+                                    safe.copy(id = 101, text = "editable child", supportsSetText = true)))
+                            return AndroidUiAccess.SnapshotResult(snapshotToInspectJson(snap), snap)
+                        }
+
+                        override fun close() {}
+                    }
+                }
+            }
+            SidekickTest(live, env.nowMs).verify()
+        }
         println("ALL $passed SHORTCUT ENGINE TESTS PASSED")
     }
 

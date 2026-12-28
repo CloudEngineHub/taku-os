@@ -46,6 +46,9 @@ public final class NotebookProvider extends ContentProvider {
     public Bundle call(String method, String arg, Bundle extras) {
         enforceNotebookAccess();
         int caller = Binder.getCallingUid();
+        if ("sidekickAction".equals(method) && caller != Process.SYSTEM_UID) {
+            throw new SecurityException("Only the system Assistant can deliver a Sidekick screenshot");
+        }
         if ("backgroundSourceUi".equals(method) && caller != Process.ROOT_UID && caller != Process.SYSTEM_UID) {
             throw new SecurityException("Notebook background UI requires the system broker");
         }
@@ -228,15 +231,13 @@ public final class NotebookProvider extends ContentProvider {
                     data = entry.toJson();
                     break;
                 }
-                case "save": {
-                    if (input.length() != 0) {
-                        return error("INVALID_ARGUMENT");
-                    }
-                    NotebookStore.Entry entry = NotebookScreenshotService.savePending();
-                    if (entry == null) return error("NO_PENDING_SCREENSHOT");
-                    data = entry.toJson();
+                case "sidekickAction":
+                    data = NotebookScreenshotService.sidekickAction(getContext(), input);
                     break;
-                }
+                case "save":
+                case "runAction":
+                    // No ambient "pending" screenshot. Use the selectionId from Sidekick status.
+                    return error("NO_PENDING_SCREENSHOT");
                 case "attachSource": {
                     if (input.length() != 2 || !(input.opt("id") instanceof String)
                             || !(input.opt("url") instanceof String)) {
@@ -251,14 +252,6 @@ public final class NotebookProvider extends ContentProvider {
                     if (entry.summary.isEmpty()) NotebookFilingJob.schedule(getContext());
                     else NotebookSourceJob.schedule(getContext());
                     data = entry.toJson();
-                    break;
-                }
-                case "runAction": {
-                    if (input.length() != 1 || !(input.opt("action") instanceof String)
-                           ) return error("INVALID_ARGUMENT");
-                    String action = input.getString("action");
-                    NotebookScreenshotService.runPendingAction(action);
-                    data = new JSONObject().put("action", action);
                     break;
                 }
                 case "status":

@@ -1,0 +1,216 @@
+package org.agentos.lab
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import org.agentos.assistant.SidekickDelivery
+import org.taku.actionrecorder.SidekickFeedback
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Exercises the same JSON dispatch, persistent store, delivery plan and file writer as the phone. */
+internal class SidekickTest(private val env: ShortcutEngine.Environment, private val now: AtomicLong) {
+    private val dir = Files.createTempDirectory("sidekick-contract").toFile()
+    private fun engine() = ShortcutEngine(ShortcutStore(dir) { now.get() }, env)
+    private var engine = engine()
+    private fun call(name: String, args: JSONObject = JSONObject()) = engine.dispatch("shortcuts/sidekick/$name", args)
+    private fun context() = call("status").getJSONObject("selection")
+    private fun id() = context().getString("selectionId")
+    private fun actions() = context().getJSONArray("actions").toString()
+    private fun set(json: String) = call("config/set", JSONObject(json))
+    private fun run(action: String, key: String = id()) =
+        call("quickAction", JSONObject().put("action", action).put("selectionId", key))
+
+    private fun rejects(code: String, block: () -> Unit) {
+        try { block(); error("Expected $code") } catch (e: IOException) { check(e.message == code) { e.toString() } }
+    }
+
+    private fun select(text: String = "Read this passage", pkg: String = "org.taku.surf", flag: String? = null) {
+        val data = JSONObject().put("type", "text_selected").put("packageName", pkg)
+            .put("appLabel", "Surf").put("text", text).put("sourceUrl", "https://example.org/notes")
+        if (flag != null) data.put(flag, true)
+        call("context", data)
+    }
+
+    private fun capture(n: Int, pkg: String = "com.discord") {
+        call("capture", JSONObject().put("packageName", pkg).put("order", n).put("capturedAt", now.get())
+            .put("uri", "content://media/external/images/media/$n"))
+    }
+
+    fun verify() {
+        try {
+            call("setEnabled", JSONObject().put("enabled", true))
+            check(SidekickFeedback.from("AI_TIMEOUT", null) == SidekickFeedback.TIMEOUT)
+            check(SidekickFeedback.from("AI_UNAVAILABLE", "timeout") == SidekickFeedback.TIMEOUT)
+            check(SidekickFeedback.from("AI_DISABLED", null) == SidekickFeedback.AI_OFF)
+            check(SidekickFeedback.from("AI_UNAVAILABLE", "paused") == SidekickFeedback.AI_OFF)
+            check(SidekickFeedback.from("AI_UNAVAILABLE", "assistant_off") == SidekickFeedback.AI_OFF)
+            check(SidekickFeedback.from("PERMISSION_DENIED", null) == SidekickFeedback.DENIED)
+            check(SidekickFeedback.from("NO_TEXT", null) == SidekickFeedback.NO_TEXT)
+            check(SidekickFeedback.from("SOURCE_UNAVAILABLE", null) == SidekickFeedback.UNAVAILABLE)
+            configuration()
+            actionsAndIsolation()
+            social()
+            sensitive()
+        } finally {
+            engine.shutdown()
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun configuration() {
+        select()
+        check(actions() == """["save","translate"]""")
+        check(call("status").getString("position") == "right")
+        set("""{"position":"left","actions":["translate","save","send_to_agent"]}""")
+        check(actions() == """["translate","save","send_to_agent"]""")
+        check(call("status").getJSONArray("actions").getJSONObject(2).getString("labelZh") == "发给 Taku")
+        set("""{"scene":"selection","actions":["send_to_agent"]}""")
+        check(actions() == """["send_to_agent"]""")
+        val stored = call("config/get").getJSONObject("overrides").toString()
+        for (json in listOf("""{"position":"bottom"}""", """{"actions":[]}""", """{"actions":[false]}""",
+            """{"actions":["save","save"]}""", """{"scene":"selection","actions":["edit"]}""",
+            """{"scene":"invalid","actions":["save"]}""", """{"actions":["unknown"]}""", """{"extra":42}""",
+            """{"actions":["translate","save","send_to_agent","share","edit","extract_text"]}""")) {
+            rejects("INVALID_ARGUMENT") { set(json) }
+        }
+        check(call("config/get").getJSONObject("overrides").toString() == stored)
+        engine.shutdown()
+        engine = engine()
+        engine.recoverOnStartup()
+        select()
+        check(actions() == """["send_to_agent"]""" && call("status").getString("position") == "left")
+        check(call("show").getString("scene") == "selection")
+        set("""{"scene":"selection","reset":true}""")
+        set("""{"reset":true}""")
+        call("context", JSONObject().put("type", "text_deselected").put("packageName", "org.taku.surf"))
+        check(call("status").isNull("selection"))
+        check(call("show").getString("scene") == "manual")
+        check(actions() == """["save","translate"]""")
+        check(run("send_to_agent").getJSONObject("delivery").getString("text") == "Visible article")
+        check(run("save").has("note") && run("translate").has("translation"))
+    }
+
+    private fun actionsAndIsolation() {
+        select()
+        val imageRoot = File(dir, "runtime")
+        val sent = mutableListOf<String>()
+        var opened = ""
+        val received = mutableListOf<String>()
+        fun execute(result: JSONObject): JSONObject = SidekickDelivery.execute(result, image = { uri ->
+            check(uri.endsWith("/2"))
+            SidekickDelivery.attachment(imageRoot, "image/png", byteArrayOf(2, 3, 5).inputStream())
+        }, notebook = { plan ->
+            check(plan.getString("imageUri").endsWith("/2"))
+            val handler = plan.getString("handler")
+            received.add(handler)
+            when (handler) {
+                "EXTRACT" -> JSONObject().put("extractedText", "words")
+                "TRANSLATE" -> JSONObject().put("translation", "文本")
+                "SAVE" -> JSONObject().put("note", JSONObject().put("id", "second"))
+                else -> JSONObject().put("opened", true)
+            }
+        }, create = { JSONObject().put("threadId", UUID.randomUUID().toString()) },
+        submit = { prompt, _, thread, options ->
+            check(!options.getBoolean("includeScreenshot"))
+            if (options.has("attachments")) {
+                val attachment = options.getJSONArray("attachments").getJSONObject(0)
+                val file = File(attachment.getString("path"))
+                check(file.readBytes().contentEquals(byteArrayOf(2, 3, 5)))
+                check(file.parentFile == File(imageRoot, "composer-attachments"))
+                check(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE !in Files.getPosixFilePermissions(file.toPath()))
+                check(!prompt.contains("content://"))
+            } else check(prompt.contains("Read this passage") && prompt.contains("Surf") && prompt.contains("https://example.org/notes"))
+            check(thread !in sent)
+            sent.add(thread)
+            "task"
+        }, open = { opened = it; true })
+        check(execute(run("send_to_agent")).getString("threadId") == opened)
+        rejects("INVALID_ARGUMENT") { run("extract_text") }
+        capture(1, "com.example.reader")
+        val first = id()
+        check(actions() == """["save","send_to_agent"]""")
+        rejects("INVALID_ARGUMENT") { run("share") }
+        rejects("INVALID_ARGUMENT") { run("edit") }
+        val begin = JSONObject().put("order", 2).put("capturedAt", now.get()).put("packageName", "com.discord")
+        check(call("capture", begin).getBoolean("pending"))
+        check(call("status").getBoolean("capturePending"))
+        check(call("status").isNull("selection"))
+        rejects("SIDEKICK_SELECTION_EXPIRED") { run("save", first) }
+        capture(2)
+        rejects("SIDEKICK_SELECTION_EXPIRED") { call("capture", begin) }
+        rejects("SIDEKICK_SELECTION_EXPIRED") { capture(2) }
+        check(id() != first && call("show").getString("scene") == "screenshot")
+        rejects("SIDEKICK_SELECTION_EXPIRED") { capture(1) }
+        rejects("SIDEKICK_SELECTION_EXPIRED") { run("save", first) }
+        set("""{"scene":"screenshot","position":"left","actions":["edit","extract_text","share","translate","save"]}""")
+        check(actions() == """["edit","extract_text","share","translate","save"]""")
+        check(execute(run("send_to_agent")).getString("threadId") == opened && sent.size == 2)
+        check(execute(run("save")).getJSONObject("note").getString("id") == "second")
+        check(execute(run("translate")).getString("translation") == "文本")
+        check(execute(run("extract_text")).getString("extractedText") == "words")
+        check(execute(run("share")).getBoolean("opened") && execute(run("edit")).getBoolean("opened"))
+        check(received == listOf("SAVE", "TRANSLATE", "EXTRACT", "SHARE", "EDIT"))
+        rejects("ATTACHMENT_UNAVAILABLE") { SidekickDelivery.attachment(imageRoot, "text/html", byteArrayOf(1).inputStream()) }
+        rejects("ATTACHMENT_UNAVAILABLE") { SidekickDelivery.attachment(imageRoot, "image/png", byteArrayOf().inputStream()) }
+        capture(3, "com.example.reader")
+        check(actions() == """["extract_text","translate","save"]""")
+        val stale = id()
+        now.addAndGet(60_001L)
+        rejects("SIDEKICK_SELECTION_EXPIRED") { run("extract_text", stale) }
+        rejects("INVALID_ARGUMENT") {
+            call("capture", JSONObject().put("packageName", "com.discord").put("order", 4)
+                .put("capturedAt", now.get()).put("uri", "file:///other"))
+        }
+    }
+
+    private fun social() {
+        val x = "com.twitter.android"
+        val ig = "com.instagram.android"
+        check(!SidekickBookmark.clicked(x, "", "Remove bookmark", false))
+        check(!SidekickBookmark.clicked(ig, "", "Like", false))
+        check(!SidekickBookmark.clicked("org.other", "bookmark", "Save", true))
+        check(!SidekickBookmark.clicked("org.other", "bookmark", "Unsave", true))
+        for ((pkg, link) in listOf(x to "https://x.com/clara/status/1234567", ig to "https://www.instagram.com/p/AbCdef123/")) {
+            check(SidekickBookmark.clicked(pkg, if (pkg == x) "bookmark" else "row_feed_button_save", "", false))
+            val event = SidekickBookmark.post(pkg, listOf(SidekickBookmark.Field("username", "@clara"),
+                SidekickBookmark.Field("caption", "My new post"), SidekickBookmark.Field("link", link)))!!
+            call("context", event)
+            check(actions() == """["save","translate"]""")
+            val plan = run("send_to_agent").getJSONObject("delivery")
+            check(plan.getString("text").contains("@clara") && plan.getString("text").contains("My new post"))
+            check(plan.getString("sourceUrl").isNotBlank())
+            check(run("save").has("note"))
+            check(run("translate").has("translation"))
+        }
+    }
+
+    private fun sensitive() {
+        for (flag in listOf("editable", "isPassword", "sensitive")) {
+            select()
+            select("private data", flag = flag)
+            val status = call("status")
+            check(status.isNull("selection") && !status.toString().contains("private data"))
+        }
+        select()
+        call("context", JSONObject().put("type", "text_selected").put("packageName", "org.taku.surf")
+            .put("selector", JSONObject().put("className", "android.widget.EditText")).put("text", "hidden"))
+        check(call("status").getBoolean("suppressed") && call("status").isNull("selection"))
+        select("password manager", "org.taku.vault")
+        check(call("status").isNull("selection"))
+        VaultSecretScrubber.registerSecrets("test", listOf("sensitive-secret"))
+        try {
+            select("value sensitive-secret")
+            check(call("status").isNull("selection"))
+        } finally { VaultSecretScrubber.clearTurn("test", null) }
+        select()
+        engine.onPackagesBlocked(setOf("org.taku.surf"))
+        select()
+        check(call("status").isNull("selection"))
+        engine.onOwnerUnavailable()
+        call("setEnabled", JSONObject().put("enabled", false))
+        rejects("SIDEKICK_SELECTION_EXPIRED") { capture(5) }
+    }
+}

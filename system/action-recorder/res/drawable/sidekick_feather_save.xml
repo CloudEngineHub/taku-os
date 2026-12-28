@@ -5,6 +5,6 @@
     android:viewportWidth="200"
     android:viewportHeight="346.667">
     <path
-        android:fillColor="#FFFFFFFF"
+        android:fillColor="@color/taku_surface"
         android:pathData="M176 24C159.5 46.1667 114.4 42.6667 114.4 61.3333C114.4 73 48.4 68.3333 48.4 108C48.4 147.667 114.4 140.667 114.4 164V269C114.4 299.333 159.5 299.333 176 322.667V24Z"/>
 </vector>

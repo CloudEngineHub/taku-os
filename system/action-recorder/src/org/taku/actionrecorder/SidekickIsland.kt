@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.RoundedCorner
@@ -29,15 +28,19 @@ internal class SidekickIsland(context: Context, private val style: RecorderStyle
     data class Chip(val label: String, val onClick: () -> Unit)
 
     private val density = resources.displayMetrics.density
+    // The island always uses the inverse content scale on its black surface.
+    private fun inverseContent(token: Int) = Color.argb(Color.alpha(context.getColor(token)), 255, 255, 255)
+
     private val body = TextView(context).apply {
         // Hanken Grotesk/Body/18 Tall, Labels/Secondary (dark).
         typeface = style.body
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         setLineHeight(TypedValue.COMPLEX_UNIT_SP, 18f * 1.55f)
         letterSpacing = -0.01f
-        setTextColor(BODY_COLOR)
-        maxLines = MAX_BODY_LINES
-        ellipsize = TextUtils.TruncateAt.END
+        setTextColor(inverseContent(R.color.taku_content_800))
+        maxHeight = minOf(dp(320), resources.displayMetrics.heightPixels / 3)
+        isVerticalScrollBarEnabled = true
+        movementMethod = android.text.method.ScrollingMovementMethod.getInstance()
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val chipRow = LinearLayout(context).apply {
@@ -89,6 +92,7 @@ internal class SidekickIsland(context: Context, private val style: RecorderStyle
 
     fun show(text: CharSequence, chips: List<Chip>) {
         body.text = text
+        body.scrollTo(0, 0)
         chipRow.removeAllViews()
         chips.forEachIndexed { index, chip ->
             chipRow.addView(chip(chip), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply {
@@ -108,12 +112,12 @@ internal class SidekickIsland(context: Context, private val style: RecorderStyle
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         setLineHeight(TypedValue.COMPLEX_UNIT_SP, 24f)
         letterSpacing = -0.01f
-        setTextColor(CHIP_LABEL_COLOR)
+        setTextColor(inverseContent(R.color.taku_content_900))
         gravity = Gravity.CENTER
         maxLines = 1
         setPadding(dp(12), 0, dp(12), 0)
         background = GradientDrawable().apply {
-            setColor(CHIP_COLOR)
+            setColor(inverseContent(R.color.taku_content_200))
             cornerRadius = dp(9999).toFloat()
         }
         isFocusable = true
@@ -126,10 +130,6 @@ internal class SidekickIsland(context: Context, private val style: RecorderStyle
         /** Dynamic Island/Expanded Width; narrower screens keep 8dp on each side. */
         const val WIDTH = 396
         const val TOP = 8
-        private const val MAX_BODY_LINES = 8
-        private const val BODY_COLOR = 0xCCFFFFFF.toInt()
-        private const val CHIP_COLOR = 0x14FFFFFF
-        private const val CHIP_LABEL_COLOR = 0xEBFFFFFF.toInt()
     }
 }
 

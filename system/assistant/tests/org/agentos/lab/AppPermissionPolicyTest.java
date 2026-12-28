@@ -47,7 +47,7 @@ public final class AppPermissionPolicyTest {
                 throw new AssertionError("Trusted credential access must not depend on a scope grant: " + method);
             }) == null, "trusted credential access must remain available: " + method);
         }
-        for (String name : new String[]{"status", "setEnabled", "respond", "run", "quickAction"}) {
+        for (String name : new String[]{"status", "setEnabled", "respond", "run", "quickAction", "config/get", "config/set", "show", "capture"}) {
             String method = "shortcuts/sidekick/" + name;
             check(AgentOpenAccessPolicy.denial(method, true, scope -> false) == null, "trusted UI: " + name);
             check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(method, false, scope -> true)),

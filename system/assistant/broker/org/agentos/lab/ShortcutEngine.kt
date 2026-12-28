@@ -52,7 +52,7 @@ internal class ShortcutEngine(
             "HTTP_FAILED", "CLIPBOARD_UNAVAILABLE", "STORAGE_FULL", "COMPILE_FAILED",
             "HTTPS_REQUIRED", "HOST_NOT_ALLOWED", "VAULT_UNAVAILABLE", "VAULT_DISABLED",
             "VAULT_ITEM_NOT_FOUND", "VAULT_FIELD_NOT_FOUND", "VAULT_LOCKED", "USER_CONFIRMATION_REQUIRED", "ADDRESS_NOT_ALLOWED",
-            "SIDEKICK_SUGGESTION_EXPIRED", "SIDEKICK_SELECTION_EXPIRED", "NOTEBOOK_UNAVAILABLE",
+            "SIDEKICK_CONFIG_UNAVAILABLE", "SIDEKICK_SUGGESTION_EXPIRED", "SIDEKICK_SELECTION_EXPIRED", "NOTEBOOK_UNAVAILABLE",
         )
 
         private val VAULT_HTTP_PLACEHOLDER = java.util.regex.Pattern.compile(
@@ -456,9 +456,9 @@ internal class ShortcutEngine(
 
     /** Called when workspace policy blocks packages: evicts cached outputs and cancels affected runs. */
     fun onPackagesBlocked(blockedPackages: Set<String>) {
+        sidekick.onPackagesBlocked(blockedPackages)
         if (blockedPackages.isEmpty()) return
         store.evictOutputsForPackages(blockedPackages)
-        sidekick.onPackagesBlocked(blockedPackages)
         for (run in activeRuns.values) {
             val receipt = store.getReceipt(run.runId)
             if ((receipt != null && receipt.packageName in blockedPackages) ||
@@ -526,6 +526,10 @@ internal class ShortcutEngine(
             "shortcuts/kv/get" -> kvGet(input)
             "shortcuts/kv/set" -> kvSet(input)
             "shortcuts/kv/delete" -> kvDelete(input)
+            "shortcuts/sidekick/config/get" -> sidekick.configuration(input, false)
+            "shortcuts/sidekick/config/set" -> sidekick.configuration(input, true)
+            "shortcuts/sidekick/show" -> sidekick.show(input)
+            "shortcuts/sidekick/capture" -> sidekick.capture(input)
             "shortcuts/sidekick/status" -> sidekickStatus(input)
             "shortcuts/sidekick/setEnabled" -> sidekickSetEnabled(input)
             "shortcuts/sidekick/respond" -> sidekickRespond(input)
@@ -1127,9 +1131,9 @@ internal class ShortcutEngine(
     private fun sidekickContext(input: JSONObject): JSONObject {
         ShortcutJson.requireOnlyKeys(
             input,
-            setOf("type", "packageName", "appLabel", "screenName", "sourceUrl", "className", "resourceId", "elementText", "label", "selection", "text", "editable", "selector", "ts"),
+            setOf("type", "packageName", "appLabel", "screenName", "sourceUrl", "className", "resourceId", "elementText", "label", "selection", "text", "editable", "selector", "ts", "author", "sensitive", "isPassword"),
         )
-        if (input.has("editable")) ShortcutJson.requireBoolean(input, "editable")
+        for (flag in listOf("editable", "sensitive", "isPassword")) if (input.has(flag)) ShortcutJson.requireBoolean(input, flag)
         return sidekick.onEvent(input)
     }
 

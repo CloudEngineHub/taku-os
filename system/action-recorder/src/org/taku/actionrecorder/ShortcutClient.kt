@@ -49,6 +49,8 @@ internal class ShortcutClient(private val context: Context) {
                 val msg = envelope.optString("message", code)
                 Result.Error(code, msg, envelope.optJSONArray("candidates"), envelope.optString("reason").ifEmpty { null })
             }
+        } catch (_: SecurityException) {
+            Result.Error("PERMISSION_DENIED", "Permission denied")
         } catch (failure: Exception) {
             Result.Error("SOURCE_UNAVAILABLE", failure.message ?: "Request failed")
         }
@@ -273,7 +275,7 @@ internal class ShortcutClient(private val context: Context) {
             JSONObject().put("suggestionId", suggestionId).put("action", action),
         )
 
-    /** Selection quick action `save` or `translate` on the selection [selectionId] from status. */
+    /** Always pin the context shown at tap time, including screenshots. */
     fun sidekickQuickAction(action: String, selectionId: String, targetLanguage: String? = null): Result =
         call(
             "shortcuts/sidekick/quickAction",

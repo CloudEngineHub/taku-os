@@ -86,6 +86,11 @@ internal class SidekickRail(context: Context, private val listener: Listener) : 
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    fun mirror(left: Boolean) {
+        scaleX = if (left) -1f else 1f
+        icons.forEach { it.scaleX = scaleX }
+    }
+
     fun setActions(next: List<RailAction>) {
         val sameShape = next.size == actions.size && next.map { it.key } == actions.map { it.key }
         actions = next
@@ -114,6 +119,7 @@ internal class SidekickRail(context: Context, private val listener: Listener) : 
             requestLayout()
         }
         next.forEachIndexed { index, action ->
+            icons[index].scaleX = scaleX
             icons[index].setImageDrawable(action.icon)
             rows[index].contentDescription = action.label
         }
@@ -138,7 +144,17 @@ internal class SidekickRail(context: Context, private val listener: Listener) : 
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
 
+    private var cancelled = false
+
+    fun cancelPress() {
+        cancelled = true
+        dragging = false
+        setPressedIndex(-1)
+    }
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) cancelled = false
+        if (cancelled) return true
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val index = indexAt(ev.y)
@@ -232,7 +248,7 @@ internal class SidekickPressHint(context: Context, style: RecorderStyle) : Frame
         // Hanken Grotesk/Label/16 Tall, Labels/Primary (light).
         typeface = style.medium
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        setTextColor(LABEL_COLOR)
+        setTextColor(context.getColor(R.color.taku_content_900))
         letterSpacing = -0.01f
         setLineHeight(TypedValue.COMPLEX_UNIT_SP, 24f)
         maxLines = 1
@@ -248,6 +264,12 @@ internal class SidekickPressHint(context: Context, style: RecorderStyle) : Frame
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(feather, LayoutParams(dp(FEATHER_WIDTH), dp(FEATHER_HEIGHT)))
         addView(label, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(RailGeometry.ROW_PRESSED), Gravity.TOP or Gravity.END))
+    }
+
+    fun mirror(left: Boolean) {
+        scaleX = if (left) -1f else 1f
+        label.scaleX = scaleX
+        label.gravity = Gravity.CENTER_VERTICAL or (if (left) Gravity.LEFT else Gravity.RIGHT)
     }
 
     fun setActionCount(count: Int) {
@@ -293,7 +315,6 @@ internal class SidekickPressHint(context: Context, style: RecorderStyle) : Frame
         private const val FEATHER_ALPHA = 0.82f
         /** The label ends 20dp into the rail (52dp from the frame's right edge), left of the pressed bulge. */
         private const val LABEL_END = RailGeometry.WIDTH - 20
-        private const val LABEL_COLOR = 0xEB000000.toInt()
     }
 }
 
@@ -323,6 +344,19 @@ internal class SidekickGlyphDrawable(private val icon: String, color: Int) : Dra
             "search" -> {
                 canvas.drawCircle(cx - s * 0.15f, cy - s * 0.15f, s * 0.55f, stroke)
                 canvas.drawLine(cx + s * 0.25f, cy + s * 0.25f, cx + s * 0.75f, cy + s * 0.75f, stroke)
+            }
+            "chat" -> {
+                canvas.drawRoundRect(cx - s, cy - s * .8f, cx + s * .7f, cy + s * .55f, s * .35f, s * .35f, stroke)
+                canvas.drawLine(cx - s * .45f, cy + s * .55f, cx - s * .78f, cy + s, stroke)
+                canvas.drawLine(cx - s * .5f, cy - s * .12f, cx + s * .2f, cy - s * .12f, stroke)
+                canvas.drawLine(cx - s * .15f, cy - s * .47f, cx - s * .15f, cy + s * .23f, stroke)
+            }
+            "share" -> {
+                for (dy in listOf(-.72f, .72f)) {
+                    canvas.drawCircle(cx + s * .6f, cy + s * dy, s * .24f, stroke)
+                    canvas.drawLine(cx - s * .45f, cy + s * dy / 6, cx + s * .38f, cy + s * dy * .82f, stroke)
+                }
+                canvas.drawCircle(cx - s * .67f, cy, s * .24f, stroke)
             }
             "bolt" -> canvas.drawPath(Path().apply {
                 moveTo(cx + s * 0.1f, cy - s * 0.85f)
