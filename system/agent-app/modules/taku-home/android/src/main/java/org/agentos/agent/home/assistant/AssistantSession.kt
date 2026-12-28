@@ -1419,7 +1419,8 @@ class AssistantSession private constructor(private val context: Context, private
   /**
    * Without Taku Audio's microphone permission nothing is recorded: a hold ends here, so it neither
    * shows the voice page nor hands over to a Live Talk that cannot start, and the island asks for
-   * the permission. Dictation keeps its text field.
+   * the permission. Dictation keeps its text field. Every refusal asks SystemUI to expand the card
+   * again, since the user may have folded it after the previous one.
    */
   private fun refuseWithoutMicrophone(target: VoiceTarget): Boolean {
     if (!MicrophoneAccess.missing(context)) return false
@@ -1428,6 +1429,7 @@ class AssistantSession private constructor(private val context: Context, private
       val s = if (target == VoiceTarget.Hold) current.consumeSettledTurn() else current
       s.copy(activityId = s.activityId ?: UUID.randomUUID().toString(), hintExpanded = false,
         island = if (s.island == IslandMode.Hidden || s.island == IslandMode.Collapsed) IslandMode.Expanded else s.island,
+        expansionRequest = ++expansionSequence,
         error = voiceError(MicrophoneAccess.DENIED), voiceFailure = MicrophoneAccess.DENIED, retainedVoice = null)
     }
     return true

@@ -920,7 +920,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     setManualToast({id: ++toastSeq.current, message: chatText(language)(info.key), ...liveToastFix(info)});
   };
   // A derived toast keeps one key, and one id, for as long as its cause lasts: later snapshots of the same
-  // state neither restart its 3 s timer nor bring it back once dismissed.
+  // state neither restart its timer nor bring it back once dismissed.
   const derivedToast: {key: string; payload: LiveToastPayload} | null = (() => {
     const s = live.state;
     if (!s) return null;

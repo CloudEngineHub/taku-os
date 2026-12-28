@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 
 /**
  * Taku Audio's microphone permission. Taku Audio records for a hold, dictation and Live Talk alike,
@@ -22,4 +24,7 @@ internal object MicrophoneAccess {
   /** Android's dialog for Taku Audio, or its App info once Android will not ask again. */
   fun request(): Intent = Intent().setClassName(AUDIO_PACKAGE, "$AUDIO_PACKAGE.AudioPermissionActivity")
     .putExtra("permissions", arrayOf(Manifest.permission.RECORD_AUDIO))
+
+  /** Taku Audio's App info, where the user can enable it and allow the microphone by hand. */
+  fun appInfo(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$AUDIO_PACKAGE"))
 }

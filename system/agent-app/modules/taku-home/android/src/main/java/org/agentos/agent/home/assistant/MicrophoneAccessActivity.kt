@@ -1,6 +1,7 @@
 package org.agentos.agent.home.assistant
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -13,8 +14,19 @@ internal class MicrophoneAccessActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     AssistantSession.get(this).clearVoiceSetupError(AssistantSession.VOICE_PERMISSION_REQUIRED)
-    startActivity(MicrophoneAccess.request())
+    requestMicrophone()
     finish()
+  }
+
+  /** A disabled Taku Audio, or one older than its permission page, cannot ask: its App info can still allow it. */
+  private fun requestMicrophone() {
+    try {
+      startActivity(MicrophoneAccess.request())
+    } catch (_: ActivityNotFoundException) {
+      startActivity(MicrophoneAccess.appInfo())
+    } catch (_: SecurityException) {
+      startActivity(MicrophoneAccess.appInfo())
+    }
   }
 
   companion object {
