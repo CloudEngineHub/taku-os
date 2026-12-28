@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveTalkEndpointTest {
+  @Test fun silentHandoffReleasesLeaseOnlyAfterKeepTalking() {
+    val endpoint = LiveTalkEndpoint()
+    endpoint.handoff(100)
+    assertFalse(endpoint.shouldFinish(749))
+    assertTrue(endpoint.shouldFinish(750))
+    endpoint.reset()
+    assertFalse(endpoint.shouldFinish(50_000))
+    endpoint.handoff(100)
+    endpoint.observe(0.6f, 600)
+    assertFalse(endpoint.shouldFinish(750))
+    assertTrue(endpoint.shouldFinish(3600))
+  }
+
   @Test fun silenceDoesNotSubmitAnEmptyRecording() {
     val endpoint = LiveTalkEndpoint()
     endpoint.observe(0.01f, 100)

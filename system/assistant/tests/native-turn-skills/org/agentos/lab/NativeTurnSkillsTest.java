@@ -28,7 +28,7 @@ public final class NativeTurnSkillsTest {
     private static final String FIGMA_MOTION = "taku-figma-motion";
     private static final List<String> BUILTINS = List.of("taku-app-development", "taku-system-ai-settings", "taku-slack",
             NAME, "taku-plugin-creator", FIGMA_MOTION, LIBTV, "taku-capcut-editing", HIGGSFIELD, MUSIC_WIDGETS, "taku-calendar",
-            "taku-tiktok", HYPER3D, FIGURINE, PRINTER, CLAW, "taku-venmo", SPOTIFY, "taku-gmail", INSTAGRAM);
+            "taku-tiktok", HYPER3D, FIGURINE, PRINTER, CLAW, "taku-venmo", SPOTIFY, "taku-gmail", INSTAGRAM, "taku-yelp");
     private static int checks;
 
     private static void check(boolean value, String message) {
@@ -387,6 +387,15 @@ public final class NativeTurnSkillsTest {
             MemoryBridge.context = new JSONObject().put("state", "matched").put("recallMs", 7)
                     .put("items", new JSONArray().put(fact)).put("profile", card).put("board", card);
             HarnessContext.prepare(rig.server, rig.thread, request);
+            String injected = rig.requests("thread/inject_items").toString();
+            int explicit = injected.indexOf("Honor an explicit meeting area");
+            int device = injected.indexOf("Otherwise call location", explicit);
+            int ask = injected.indexOf("Ask for a city only", device);
+            check(explicit >= 0 && explicit < device && device < ask && injected.contains("dining_area"),
+                    "group meals resolve chat and device before asking");
+            check(injected.contains("call dining_nearby first with groupMeal:true")
+                    && injected.contains("Never open Yelp for group meals") && !injected.contains("use_yelp_default"),
+                    "group meal instructions exclude screen fallback");
             check(MemoryBridge.prompt.equals("Dinner suggestions?"), "actual prompt reaches Memory");
             JSONObject state = HarnessContext.read(rig.thread);
             JSONObject evidence = state.getJSONObject("current").getJSONObject("memoryEvidence");
@@ -557,6 +566,14 @@ public final class NativeTurnSkillsTest {
 
     private static void composerKeepsBuildDisplay() throws Exception {
         try (Rig rig = new Rig(false, "")) {
+            File poll = new File(rig.root, "composer-poll");
+            TaskBroker.write(new File(poll, "request.json"), new JSONObject().put("id", "101")
+                    .put("conversationId", rig.thread).put("prompt", "fixture")
+                    .put("pollSendIntentId", "registered-id").toString());
+            TaskBroker.write(new File(poll, "ready"), "1");
+            TaskExecution.run(poll, args -> { throw new AssertionError("poll entered generic setup"); });
+            check(TaskBroker.read(new File(poll, "done")).equals("native-poll") && rig.requests("turn/start").isEmpty(),
+                    "registered poll bypasses model planning");
             File task = new File(rig.root, "composer-display");
             TaskBroker.write(new File(task, "request.json"), new JSONObject().put("id", "102")
                     .put("prompt", "fixture").put("conversationId", rig.thread).toString());

@@ -41,6 +41,7 @@ export function LiveToast({
   return (
     <View style={[styles.wrap, {top}]} pointerEvents="box-none">
       <Pressable
+        key={toast.message}
         testID="live-toast"
         accessibilityRole={toast.onAction ? 'button' : 'alert'}
         accessibilityLiveRegion="polite"
@@ -50,10 +51,10 @@ export function LiveToast({
           action?.();
         }}
         style={({pressed}) => [styles.pill, pressed && styles.pressed]}>
-        <Text numberOfLines={2} style={styles.text}>
+        <Text numberOfLines={4} style={styles.text}>
           {toast.message}
         </Text>
-        {!!toast.actionLabel && <Text style={styles.action}>{toast.actionLabel}</Text>}
+        {!!toast.actionLabel && <Text numberOfLines={1} style={styles.action}>{toast.actionLabel}</Text>}
       </Pressable>
     </View>
   );
@@ -74,7 +75,7 @@ const styles = StyleSheet.create({
     maxWidth: 340,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: 999,
+    borderRadius: 22,
     backgroundColor: 'rgba(26, 27, 32, 0.96)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
@@ -89,6 +90,7 @@ const styles = StyleSheet.create({
   },
   text: {
     flexShrink: 1,
+    minWidth: 0,
     color: '#FFFFFF',
     fontSize: 13,
     lineHeight: 18,
@@ -96,6 +98,7 @@ const styles = StyleSheet.create({
   },
   action: {
     flexShrink: 0,
+    paddingHorizontal: 3,
     color: '#7BB6FF',
     fontSize: 13,
     lineHeight: 18,

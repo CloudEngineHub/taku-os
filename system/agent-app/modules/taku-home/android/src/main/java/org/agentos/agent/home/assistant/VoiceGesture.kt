@@ -63,3 +63,24 @@ class VoiceGesture(private val rememberStart: (Long) -> Unit = {}, lastStart: Lo
   }
   fun expired(now: Long) = held && now - updatedAt > 3_000
 }
+
+/**
+ * What the hold overlay says under the waveform, so host tests pin it. Over Keep Talking, and
+ * while a continuous (Live Talk) hold connects, the data-sharing notice stays next to the
+ * gesture hint: releasing there starts a session that sends more than the dictation audio.
+ */
+data class HoldNotice(val hint: Hint?, val liveDisclosure: Boolean) {
+  enum class Hint { SpeakNow, ReleaseToSend, ReleaseToCancel, ReleaseToLive }
+
+  companion object {
+    fun of(zone: VoiceGesture.Zone, continuous: Boolean, starting: Boolean, finishing: Boolean, transcript: Boolean): HoldNotice {
+      val live = continuous || zone == VoiceGesture.Zone.KeepTalking
+      val hint = if (continuous || starting || finishing) null else when (zone) {
+        VoiceGesture.Zone.None -> if (transcript) Hint.ReleaseToSend else Hint.SpeakNow
+        VoiceGesture.Zone.Cancel -> Hint.ReleaseToCancel
+        VoiceGesture.Zone.KeepTalking -> Hint.ReleaseToLive
+      }
+      return HoldNotice(hint, live)
+    }
+  }
+}
