@@ -6,6 +6,17 @@ import org.agentos.audio.AudioClient
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
+// The observer ticks every 900 ms, but a busy host can resume it later.
+// Wait for the expected IPC event before inspecting the snapshot and payload.
+private fun awaitCall(method: String, matches: (AudioClient.Call) -> Boolean = { true }) {
+  val client = AudioClient.latest
+  runBlocking {
+    withTimeout(5_000) {
+      while (client.calls.none { it.method == method && matches(it) }) delay(10)
+    }
+  }
+}
+
 private fun live(client: AudioClient, value: JSONObject) {
   client.listener.event(JSONObject().put("type", "event").put("data", JSONObject().put("sessionId", "engine")
     .put("kind", "Live").put("live", value)).toString())
@@ -128,8 +139,7 @@ fun main() {
       .put("text", "打开小红书应用并进入首页").put("args", "{}"))
     check(del.submitted.last().text == "打开小红书应用并进入首页") { "expected synthesized text, got ${del.submitted.last().text}" }
 
-    // Wait one observe tick so live progress is observed and sent as silent context.
-    runBlocking { delay(1000) }
+    awaitCall("audio.live.context") { it.params.getString("text").contains("Opening 小红书") }
     check(liveTalk.snapshot!!.task?.progress == "Opening 小红书") { "snapshot progress=${liveTalk.snapshot!!.task?.progress}" }
     val ctx1 = AudioClient.latest.calls.filter { it.method == "audio.live.context" }
     check(ctx1.any { it.params.getString("text").contains("Opening 小红书") }) { "progress context missing: $ctx1" }
@@ -155,7 +165,7 @@ fun main() {
     // The phone is in VIBRATE mode; a blank reply must STILL announce the fallback completion.
     taskStatus = JSONObject().put("taskId", "t-1").put("turnId", "turn-1").put("state", "completed")
       .put("terminal", true).put("needsUser", false).put("reply", "")
-    runBlocking { delay(1050) }
+    awaitCall("audio.live.result")
     val resultCall = AudioClient.latest.calls.lastOrNull { it.method == "audio.live.result" }
     check(resultCall != null && resultCall.params.getString("text").contains("completed", ignoreCase = true)) {
       "vibrate+steer+empty-reply failed to announce: $resultCall"
@@ -178,7 +188,7 @@ fun main() {
     check(del.submitted.last().text == "打开小红书") { "blank tool text fallback failed: ${del.submitted.last().text}" }
     org.agentos.agent.home.ScreenState.isUsable = false
     android.app.NotificationManager.currentFilter = android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
-    runBlocking { delay(1050) }
+    awaitCall("audio.live.result")
     val notice = AudioClient.latest.calls.lastOrNull { it.method == "audio.live.result" }
     check(notice != null && !notice.params.getString("text").contains("已打开小红书")) { "locked: a notice without the result: $notice" }
     live(AudioClient.latest, JSONObject().put("kind", "TaskResult").put("offerId", notice.params.getString("offerId")).put("sent", true))

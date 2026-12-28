@@ -5,12 +5,15 @@ Each named package.json script is a plain `a && b && c` chain; its commands are 
 and run as separate processes, longest first by the durations in
 scripts/check-durations.json (unknown commands count as long), one per core. Each
 command's output is printed whole when it finishes. The run fails if any command fails,
-and every command still runs so one failure does not hide another.
+and every command still runs so one failure does not hide another. A command named by
+more than one script runs once. --shard K/N runs only the K-th of N parts, balanced by the
+same durations, so N machines share one run (CI does).
 
-  python3 scripts/run-checks.py test check:images          # what `npm run verify` runs
+  python3 scripts/run-checks.py verify                     # what `npm run verify` runs
   python3 scripts/run-checks.py --jobs 1 check:ota         # one at a time
   python3 scripts/run-checks.py --shuffle check:images     # random order: flushes shared state
   python3 scripts/run-checks.py --record check:images      # also rewrite the durations file
+  python3 scripts/run-checks.py --shard 2/4 verify         # the second of four CI parts
   python3 scripts/run-checks.py --cwd system/agent-app --cmd 'npm audit signatures' typecheck lint
 """
 import argparse
@@ -18,6 +21,7 @@ import concurrent.futures
 import json
 import os
 import random
+import shlex
 import subprocess
 import sys
 import time
@@ -25,16 +29,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DURATIONS = ROOT / 'scripts/check-durations.json'
+# A command without a recorded duration is planned as this long when splitting into shards.
+UNKNOWN = 30.0
 
 
-def commands(names, cwd):
-    scripts = json.loads((cwd / 'package.json').read_text(encoding='utf-8'))['scripts']
+def expand(names, scripts):
+    """(script, command) pairs; a script that is itself this runner (verify) adds its scripts."""
     found = []
     for name in names:
         if name not in scripts:
             raise SystemExit(f'No package.json script: {name}')
-        found += [(name, part.strip()) for part in scripts[name].split(' && ')]
+        words = shlex.split(scripts[name])
+        if words[:2] == ['python3', 'scripts/run-checks.py'] and not any(w.startswith('-') for w in words[2:]):
+            found += expand(words[2:], scripts)
+        else:
+            found += [(name, part.strip()) for part in scripts[name].split(' && ')]
     return found
+
+
+def commands(names, cwd):
+    scripts = json.loads((cwd / 'package.json').read_text(encoding='utf-8'))['scripts']
+    found = expand(names, scripts)
+    seen = set()
+    return [item for item in found if not (item[1] in seen or seen.add(item[1]))]
+
+
+def shard(todo, known, index, count):
+    """The index-th (1-based) of count parts: longest first, each to the lightest part."""
+    loads = [0.0] * count
+    parts = [[] for _ in range(count)]
+    for item in sorted(todo, key=lambda item: (-known.get(item[1], UNKNOWN), item[1])):
+        lightest = loads.index(min(loads))
+        loads[lightest] += known.get(item[1], UNKNOWN)
+        parts[lightest].append(item)
+    return parts[index - 1]
 
 
 def run(command, cwd):
@@ -53,10 +81,16 @@ def main():
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     parser.add_argument('--shuffle', action='store_true')
     parser.add_argument('--record', action='store_true')
+    parser.add_argument('--shard', metavar='K/N', help='run only part K of N')
     args = parser.parse_args()
     cwd = (ROOT / args.cwd).resolve()
     known = json.loads(DURATIONS.read_text(encoding='utf-8')) if DURATIONS.exists() and cwd == ROOT else {}
     todo = commands(args.scripts, cwd) + [('cmd', command) for command in args.cmd]
+    if args.shard:
+        index, count = (int(x) for x in args.shard.split('/'))
+        if not 1 <= index <= count:
+            raise SystemExit(f'Bad shard: {args.shard}')
+        todo = shard(todo, known, index, count)
     if not todo:
         raise SystemExit('Nothing to run')
     if args.shuffle:
