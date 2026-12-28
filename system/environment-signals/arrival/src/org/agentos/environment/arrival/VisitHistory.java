@@ -25,7 +25,7 @@ final class VisitHistory extends SQLiteOpenHelper {
     private long lookupGeneration;
 
     VisitHistory(Context context) {
-        super(context, "visits.db", null, 3);
+        super(context, "visits.db", null, 4);
         this.context = context;
     }
 
@@ -33,20 +33,30 @@ final class VisitHistory extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE policy(enabled INTEGER, since INTEGER, days INTEGER, lookup INTEGER)");
         db.execSQL("INSERT INTO policy VALUES(0,0,30,0)");
         createRevision(db);
-        db.execSQL("CREATE TABLE places(id TEXT PRIMARY KEY, lat REAL, lon REAL, label TEXT, area TEXT, retry INTEGER DEFAULT 0)");
-        db.execSQL("CREATE TABLE visits(id TEXT PRIMARY KEY, place TEXT, start INTEGER, last INTEGER, state TEXT, trimmed INTEGER DEFAULT 0)");
+        db.execSQL("CREATE TABLE places(id TEXT PRIMARY KEY, lat REAL, lon REAL, label TEXT, area TEXT, retry INTEGER DEFAULT 0, streetChecked INTEGER DEFAULT 0, street TEXT)");
+        db.execSQL("CREATE TABLE visits(id TEXT PRIMARY KEY, place TEXT, start INTEGER, last INTEGER, state TEXT, trimmed INTEGER DEFAULT 0, approximate INTEGER DEFAULT 0)");
         db.execSQL("CREATE INDEX visit_order ON visits(start DESC)");
         db.execSQL("CREATE INDEX visit_place ON visits(place)");
         db.execSQL("CREATE INDEX visit_last ON visits(last)");
         db.execSQL("CREATE TABLE track(start INTEGER, lat REAL, lon REAL, seen INTEGER, inside INTEGER, " +
-                "departure INTEGER, outlat REAL, outlon REAL, samples INTEGER)");
+                "departure INTEGER, outlat REAL, outlon REAL, samples INTEGER, outsideSamples INTEGER, provider TEXT, anchorAccuracy REAL)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) createRevision(db);
-        db.execSQL("ALTER TABLE visits ADD COLUMN trimmed INTEGER DEFAULT 0");
-        db.execSQL("CREATE INDEX IF NOT EXISTS visit_place ON visits(place)");
-        db.execSQL("CREATE INDEX IF NOT EXISTS visit_last ON visits(last)");
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE visits ADD COLUMN trimmed INTEGER DEFAULT 0");
+            db.execSQL("CREATE INDEX IF NOT EXISTS visit_place ON visits(place)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS visit_last ON visits(last)");
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE track ADD COLUMN outsideSamples INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE track ADD COLUMN provider TEXT DEFAULT 'gps'");
+            db.execSQL("ALTER TABLE places ADD COLUMN streetChecked INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE places ADD COLUMN street TEXT");
+            db.execSQL("ALTER TABLE visits ADD COLUMN approximate INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE track ADD COLUMN anchorAccuracy REAL DEFAULT 1");
+        }
     }
 
     private static void createRevision(SQLiteDatabase db) {
@@ -69,9 +79,9 @@ final class VisitHistory extends SQLiteOpenHelper {
     private Track read(SQLiteDatabase db) {
         try (Cursor c = db.rawQuery("SELECT * FROM track", null)) {
             if (!c.moveToFirst()) return null;
-            return new Track(new Fix(c.getLong(0), c.getDouble(1), c.getDouble(2), 1),
+            return new Track(new Fix(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getFloat(11)),
                     c.getLong(3), c.getLong(4), c.getLong(5) == 0 ? null :
-                    new Fix(c.getLong(5), c.getDouble(6), c.getDouble(7), 1), c.getInt(8));
+                    new Fix(c.getLong(5), c.getDouble(6), c.getDouble(7), 1), c.getInt(8), c.getInt(9), c.getString(10));
         }
     }
 
@@ -84,9 +94,9 @@ final class VisitHistory extends SQLiteOpenHelper {
     private static void write(SQLiteDatabase db, Track t) {
         db.delete("track", null, null);
         Fix p = t.anchor(), q = t.outside();
-        db.execSQL("INSERT INTO track VALUES(?,?,?,?,?,?,?,?,?)", new Object[]{p.time(), p.lat(), p.lon(),
+        db.execSQL("INSERT INTO track VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", new Object[]{p.time(), p.lat(), p.lon(),
                 t.seen(), t.inside(), q == null ? 0 : q.time(), q == null ? null : q.lat(),
-                q == null ? null : q.lon(), t.samples()});
+                q == null ? null : q.lon(), t.samples(), t.outsideSamples(), t.provider(), p.accuracy()});
         if (!t.confirmed()) return;
         if (db.update("visits", last(t.inside()), "state='active'", null) > 0) return;
         String place = null;
@@ -103,8 +113,8 @@ final class VisitHistory extends SQLiteOpenHelper {
             db.execSQL("INSERT INTO places(id,lat,lon) VALUES(?,?,?)", new Object[]{place,
                     Math.rint(p.lat()*2000)/2000, Math.rint(p.lon()*2000)/2000});
         }
-        db.execSQL("INSERT INTO visits(id,place,start,last,state) VALUES(?,?,?,?,'active')",
-                new Object[]{UUID.randomUUID().toString(),place,p.time(),t.inside()});
+        db.execSQL("INSERT INTO visits(id,place,start,last,state,approximate) VALUES(?,?,?,?,'active',?)",
+                new Object[]{UUID.randomUUID().toString(),place,p.time(),t.inside(),p.approximate() ? 1 : 0});
     }
 
     private static android.content.ContentValues last(long time) {
@@ -150,8 +160,8 @@ final class VisitHistory extends SQLiteOpenHelper {
             if (available && p.enabled && fix != null && fix.hasAccuracy()) {
                 long age = SystemClock.elapsedRealtime() - fix.getElapsedRealtimeNanos() / 1_000_000L;
                 long time = now - age;
-                if (age >= 0 && age <= 120_000 && time >= p.since) {
-                    Step step = sample(t, new Fix(time,fix.getLatitude(),fix.getLongitude(),fix.getAccuracy()));
+                if (fix.getElapsedRealtimeNanos() > 0 && age >= 0 && age <= 120_000 && time >= p.since) {
+                    Step step = sample(t, new Fix(time,fix.getLatitude(),fix.getLongitude(),fix.getAccuracy()), fix.getProvider());
                     if (step.closedAt() > 0) finish(db, step.closedAt(), step.interrupted());
                     if (step.track() != t && step.track() != null) write(db, step.track());
                     t = step.track();
@@ -230,7 +240,14 @@ final class VisitHistory extends SQLiteOpenHelper {
                 result.put("revision",c.getString(0));
             }
             p = policy(db);
-            result.put("enabled",p.enabled).put("available",available).put("lookup",p.lookup).put("days",p.days);
+            Track track = read(db);
+            boolean waiting = track == null || track.seen() > now || now - track.seen() > 180_000;
+            String signal = !p.enabled ? "off" : !available ? "unavailable" : waiting ? "waiting" : track.provider();
+            result.put("enabled",p.enabled).put("available",available).put("lookup",p.lookup).put("days",p.days)
+                    .put("signal",signal);
+            boolean approximate = !waiting && track.anchor().approximate();
+            result.put("approximateSignal", approximate);
+            if (result.has("to")) result.put("partial",(waiting || approximate) && result.getLong("to") >= now - 180_000);
             db.setTransactionSuccessful();
             return result;
         } finally { db.endTransaction(); }
@@ -294,12 +311,15 @@ final class VisitHistory extends SQLiteOpenHelper {
         JSONArray rows = new JSONArray();
         int count = 0;
         long duration = 0;
-        try (Cursor c = db.rawQuery("SELECT v.id,v.start,v.last,v.state,p.id,p.label,p.area " +
+        try (Cursor c = db.rawQuery("SELECT v.id,v.start,v.last,v.state,p.id,p.label,p.area,p.street,v.approximate " +
                 "FROM visits v JOIN places p ON p.id=v.place WHERE v.start<? AND v.last>? " +
                 "ORDER BY v.start DESC,v.id", new String[]{Long.toString(to),Long.toString(from)})) {
             while (c.moveToNext()) {
                 String place = c.getString(4);
-                String label = c.isNull(5) ? c.getString(6) : c.getString(5);
+                boolean approximate = c.getInt(8) != 0;
+                String label = c.isNull(5)
+                        ? VisitLabel.area(approximate ? null : c.getString(7), null, c.getString(6), null)
+                        : c.getString(5);
                 if (!placeId.isEmpty() && !place.equals(placeId)) continue;
                 if (!query.isEmpty() && (label == null || !label.toLowerCase(Locale.ROOT).contains(query))) continue;
                 long start = c.getLong(1), end = c.getLong(2);
@@ -312,7 +332,7 @@ final class VisitHistory extends SQLiteOpenHelper {
                         .put("labelSource",!c.isNull(5) ? "user" : label == null ? "unknown" : "area")
                         .put("startMs",start).put("lastMs",end).put("state",state)
                         .put("endMs",state.equals("complete") ? end : JSONObject.NULL)
-                        .put("durationMs",span));
+                        .put("durationMs",span).put("approximate",approximate));
             }
         }
         return new JSONObject().put("items",rows).put("from",from).put("to",to).put("total",count)
@@ -327,7 +347,7 @@ final class VisitHistory extends SQLiteOpenHelper {
         if (!p.lookup || !p.enabled || !Geocoder.isPresent()) return;
         String id;
         double lat, lon;
-        try (Cursor c = db.rawQuery("SELECT id,lat,lon FROM places WHERE label IS NULL AND area IS NULL " +
+        try (Cursor c = db.rawQuery("SELECT id,lat,lon FROM places WHERE label IS NULL AND streetChecked=0 " +
                 "AND retry<=? ORDER BY retry LIMIT 1", new String[]{Long.toString(now)})) {
             if (!c.moveToFirst()) return;
             id = c.getString(0); lat = c.getDouble(1); lon = c.getDouble(2);
@@ -337,24 +357,19 @@ final class VisitHistory extends SQLiteOpenHelper {
         long generation = ++lookupGeneration;
         try {
             new Geocoder(context).getFromLocation(lat,lon,1,new Geocoder.GeocodeListener() {
-                @Override public void onError(String ignored) { done(null); }
+                @Override public void onError(String ignored) {}
                 @Override public void onGeocode(List<Address> addresses) {
-                    String area = null;
-                    if (!addresses.isEmpty()) {
-                        Address a = addresses.get(0);
-                        area = a.getSubLocality() != null ? a.getSubLocality() : a.getLocality();
-                        if (area == null) area = a.getAdminArea();
-                    }
-                    done(area);
-                }
-                private void done(String area) {
+                    if (addresses.isEmpty()) return;
+                    Address a = addresses.get(0);
+                    String street = VisitLabel.clean(a.getThoroughfare());
+                    String area = VisitLabel.area(null, a.getSubLocality(), a.getLocality(), a.getAdminArea());
                     synchronized (VisitHistory.this) {
                         if (lookupGeneration != generation) return;
-                        if (area == null || area.isBlank() || area.length() > 100) return;
+                        if (area == null && street == null) return;
                         try {
                             Policy latest = policy(db);
                             if (latest.lookup && latest.enabled && latest.since == p.since)
-                                db.execSQL("UPDATE places SET area=? WHERE id=? AND label IS NULL",new Object[]{area,id});
+                                db.execSQL("UPDATE places SET area=coalesce(?,area),street=?,streetChecked=1 WHERE id=? AND label IS NULL",new Object[]{area,street,id});
                         } catch (android.database.SQLException ignored) { /* Retry after the cooldown. */ }
                     }
                 }

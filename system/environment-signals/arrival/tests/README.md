@@ -72,3 +72,19 @@ setting and removes confirmed test records. Use only a disposable AVD.
 The replay does not exercise a foreign network, actual radio reception or power
 consumption. For fast offline boundary tests run
 `bash system/environment-signals/arrival/test-visits.sh`.
+
+To test history when GPS goes quiet, run the following on a clean disposable
+AVD for each scenario. The scripts temporarily grant mock location to the
+emulator shell, replace the GPS, network and fused providers and restore
+the defaults. Do not use an AVD with existing mock-provider overrides.
+
+```sh
+python3 system/environment-signals/arrival/tests/visits.py "$SERIAL" "$AVD" --adb "$ADB" --source network
+python3 system/environment-signals/arrival/tests/visits.py "$SERIAL" "$AVD" --adb "$ADB" --source fused
+```
+
+The network case uses 32 m accuracy and needs about six minutes. The fused
+case uses 100 m accuracy and needs about nine minutes. Both verify that an
+empty result before a usable fix is partial, an inaccurate outlier is ignored
+and GPS recovery keeps the original visit. Only the weak case should report
+an approximate visit and partial timeline.

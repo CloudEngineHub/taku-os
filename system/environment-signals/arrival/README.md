@@ -21,26 +21,53 @@ for arguments, time windows and error handling.
 
 | Method | Result |
 | --- | --- |
-| `visits/status` | enabled, available, lookup, days and opaque revision |
+| `visits/status` | enabled, available, lookup, days, current signal and opaque revision |
 | `visits/configure` | Set enabled, lookup or days. Shortening retention takes effect immediately. |
 | `visits/list` | Newest stops, place IDs, labels, duration, counts and paging |
 | `visits/rename` | Rename a place across its visits |
 | `visits/delete` | Delete selected whole visits, return deleted count |
 | `visits/events` | Local pull interface for memory or reminders. Filter by event time in [from,to). Page by limit and offset and deduplicate by eventId. Re-read a lookback window to include late confirmations. No notification or upload is triggered. |
 
-The detector needs three usable fixes within 100 m spanning five minutes.
-It ignores accuracy worse than 65 m, stale and out-of-order fixes. Two fixes
-beyond 150 m plus reported uncertainty, at least two minutes apart, close a
-stop at the first outside fix. A ten-minute signal gap interrupts a visit.
-Unknown departures never emit a left event. The detector retains a single
-pending cluster (anchor and possible first outside fix), no route. Retained
-places use a coarse grid. Area lookup uses the system geocoder only on opt-in.
-The phone may sleep or lose GPS indoors. Durations are estimates. A normal
-one-shot watch retains its sampling cadence. With only history active the
-requested interval is 60 seconds, 120 while stationary. Background delivery
-depends on the image location policy. No GPS request is kept for history alone
-when disabled. Queries and location updates prune by age, with a non-wakeup
-alarm for idle periods. A sleeping device can defer physical cleanup.
+History requests GPS, balanced fused and low-power network updates when
+available. The latter two never trigger one-shot arrival watches. Fresh GPS
+takes priority for 135 seconds, and fused takes priority over network for
+75 seconds. No cached location is queried to reconstruct a visit. The
+`signal` field reports `off`, `unavailable`, `waiting`, `gps`, `fused` or
+`network`. Without a usable fix in the last three minutes, current list
+and event queries ending within those three minutes report `partial: true`.
+The `approximateSignal` flag indicates a recent coarse cluster. Recent queries
+are also partial for that cluster. These flags do not establish coverage
+for a past date. A timeline containing an interrupted or approximate visit
+also reports partial results.
+
+A normal stop needs three fixes within 100 m spanning five minutes, each
+with reported accuracy of 65 m or better. Ignore fixes older than two minutes,
+out-of-order timestamps and accuracy worse than 100 m. Only fused and
+network providers may supply coarser observations (over 65 m through 100 m).
+These require five readings within 50 m of the anchor spanning at least
+eight minutes. The resulting visit carries `approximate: true` and no
+automatic street label. Coarse observations alone cannot establish a
+departure. A location just outside the normal radius has 25 m of extra
+margin once stationary. Departure needs two fixes beyond
+150 m plus the reported uncertainty at least two minutes apart. For a direct
+jump to a stable cluster within 400 m of the anchor, wait for three outside
+samples spanning seven minutes instead. A return during this delay cancels
+that candidate. A real brief stop nearby can therefore be missed. The first
+outside fix is the estimated departure, and the next arrival only when the
+outside points cluster. A gap over ten minutes interrupts the visit without
+a departure event.
+
+The detector retains one cluster and a possible first outside fix, no route.
+Place coordinates are rounded to a coarse grid. With area lookup enabled,
+the system geocoder may resolve a nearby street and area. These are estimates,
+not evidence of a visit to a business. A user label always wins. Existing
+area labels remain visible while an opted-in device refreshes them.
+
+An active GPS watch keeps its sampling cadence. Visit requests use 60 seconds,
+120 while stationary. Background delivery depends on the image location policy.
+Pausing removes all history-only requests. Queries and location updates prune
+by age, with a non-wakeup alarm for idle periods. A sleeping device can defer
+physical cleanup.
 
 ## Access
 

@@ -36,7 +36,7 @@ final class ArrivalRuntime {
     private final ArrivalStore store;
     private final LocationManager location;
     private final AlarmManager alarms;
-    private long samplingInterval;
+    private final Map<String,Long> samplingIntervals = new HashMap<>();
     private final VisitHistory history;
     private long historyInterval;
 
@@ -133,7 +133,9 @@ final class ArrivalRuntime {
 
     private boolean available() {
         return foreground() && access.hasBackgroundLocation(context.getPackageName())
-                && location.isLocationEnabled() && location.hasProvider(LocationManager.GPS_PROVIDER);
+                && location.isLocationEnabled() && (location.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || location.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+                    || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
     }
 
     private void updateHistory(long now, Location fix, boolean reset) {
@@ -154,6 +156,7 @@ final class ArrivalRuntime {
         if (access.hasBackgroundLocation(context.getPackageName())) return true;
         store.clear();
         schedule(Long.MAX_VALUE);
+        historyInterval = 0;
         syncSampling(0);
         return false;
     }
@@ -161,6 +164,8 @@ final class ArrivalRuntime {
     private void reconcile(long now, Owner authorizedCaller, Location fix) {
         updateHistory(now,fix,false);
         if (!hostLocationGranted()) return;
+        // An opt-in visit fix must never trigger an unrelated, GPS-only one-shot watch.
+        if (fix != null && !LocationManager.GPS_PROVIDER.equals(fix.getProvider())) fix = null;
         store.expire(now);
         List<Watch> watches = store.watches();
         Map<Owner, ArrivalAccess.Verdict> verdicts = new HashMap<>();
@@ -245,10 +250,18 @@ final class ArrivalRuntime {
         return owner.equals(access.identify(owner.uid())) ? access.check(owner) : ArrivalAccess.Verdict.DENIED;
     }
 
-    private void syncSampling(long interval) {
+    private void syncSampling(long gpsInterval) {
+        syncProvider(LocationManager.GPS_PROVIDER, 1, gpsInterval, LocationRequest.QUALITY_HIGH_ACCURACY);
+        // Distinct PendingIntents keep registrations and cancellation independent.
+        syncProvider(LocationManager.FUSED_PROVIDER, 4, historyInterval, LocationRequest.QUALITY_BALANCED_POWER_ACCURACY);
+        syncProvider(LocationManager.NETWORK_PROVIDER, 5, historyInterval, LocationRequest.QUALITY_LOW_POWER);
+    }
+
+    private void syncProvider(String provider, int code, long interval, int quality) {
         try {
-            if (interval == 0) {
-                PendingIntent registered = target(LOCATION_UPDATE, 1, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_NO_CREATE);
+            if (interval == 0 || !location.isProviderEnabled(provider)) {
+                // Also remove registrations left alive by the previous host process.
+                PendingIntent registered = target(LOCATION_UPDATE, code, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_NO_CREATE);
                 if (registered != null) {
                     try {
                         location.removeUpdates(registered);
@@ -256,17 +269,15 @@ final class ArrivalRuntime {
                         registered.cancel();
                     }
                 }
-                samplingInterval = 0;
-            } else if (interval != samplingInterval) {
-                LocationRequest request = new LocationRequest.Builder(interval)
-                        .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build();
-                location.requestLocationUpdates(LocationManager.GPS_PROVIDER, request,
-                        target(LOCATION_UPDATE, 1, PendingIntent.FLAG_MUTABLE));
-                samplingInterval = interval;
+                samplingIntervals.remove(provider);
+            } else if (samplingIntervals.getOrDefault(provider, 0L) != interval) {
+                LocationRequest request = new LocationRequest.Builder(interval).setQuality(quality).build();
+                location.requestLocationUpdates(provider, request, target(LOCATION_UPDATE, code, PendingIntent.FLAG_MUTABLE));
+                samplingIntervals.put(provider,interval);
             }
         } catch (SecurityException | IllegalArgumentException unavailable) {
-            samplingInterval = 0;
-            Log.w("TakuArrival", "GPS updates are unavailable", unavailable);
+            samplingIntervals.remove(provider);
+            Log.w("TakuArrival", provider + " updates are unavailable");
         }
     }
 

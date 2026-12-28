@@ -337,6 +337,20 @@ public final class ActivityHistoryStoreTest {
         check(!merged.toString().contains("private"),"No precise location, note text, URL or task prompt");
         check(rows.getJSONObject(0).getString("domain").equals("example.com"),"Bookmark first");
         check(rows.getJSONObject(3).isNull("endMs"),"Unknown departure stays unknown");
+        JSONObject coarse = ActivityHistoryStore.query(request("visit"),
+                (name,from,to,limit,offset,pkg) -> {
+                    JSONObject page = events.page(name,from,to,limit,offset,pkg);
+                    JSONObject visit = new JSONObject(page.getJSONArray("items").getJSONObject(0).toString());
+                    return page.put("items",new JSONArray().put(visit.put("approximate",true))).put("partial",true);
+                });
+        check(coarse.getBoolean("partial") && coarse.getJSONArray("items").getJSONObject(0).getBoolean("approximate"),
+                "Preserve coarse visit qualifier in timeline");
+        JSONObject noFix = ActivityHistoryStore.query(request("visit"),
+                (name,from,to,limit,offset,pkg) -> new JSONObject().put("items",new JSONArray())
+                        .put("nextOffset",JSONObject.NULL).put("partial",true));
+        check(noFix.getBoolean("partial") && noFix.getJSONArray("items").length()==0
+                && noFix.getJSONObject("sources").getJSONObject("visits").getString("status").equals("partial"),
+                "No reliable fix is not a complete empty history");
         JSONObject subset = ActivityHistoryStore.query(request("task_completed"),
                 (name,from,to,limit,offset,pkg) -> events.page(name,from,to,limit,offset,pkg).put("partial",true));
         check(subset.getBoolean("partial") && subset.getJSONArray("items").length()==1

@@ -13,7 +13,7 @@ TIMELINE = 'org.agentos.assistant.activity-history'
 KEY = 'location_background_throttle_package_whitelist'
 
 
-def verify(adb, serial, name):
+def verify(adb, serial, name, source):
     def device(*args):
         return subprocess.check_output([adb, '-s', serial, *args], text=True, timeout=40).strip()
 
@@ -51,10 +51,56 @@ def verify(adb, serial, name):
     assert request('visits/list', {})['code'] == 'HISTORY_DISABLED'
     previous = shell('settings', 'get', 'global', KEY)
     ids = set()
+    mocks = []
+    restore_mock = False
     try:
+        if source != 'gps':
+            mode = shell('cmd', 'appops', 'get', 'com.android.shell', 'android:mock_location')
+            if not (mode.startswith('No operations.') or mode.startswith('MOCK_LOCATION: default')):
+                raise SystemExit('Use a clean disposable AVD with no shell mock-location override')
+            shell('cmd', 'appops', 'set', 'com.android.shell', 'android:mock_location', 'allow')
+            restore_mock = True
+            for provider in ('gps', 'fused', 'network'):
+                shell('cmd', 'location', 'providers', 'add-test-provider', provider)
+                mocks.append(provider)
+                shell('cmd', 'location', 'providers', 'set-test-provider-enabled', provider, 'true')
         shell('settings', 'put', 'global', KEY, HOST)
         visits('configure', enabled=True)
         assert visits('list')['total'] == 0, 'Existing visits, aborting'
+        if source != 'gps':
+            def inject(provider, accuracy):
+                shell('cmd', 'location', 'providers', 'set-test-provider-location', provider,
+                      '--location', '37.7955,-122.3935', '--accuracy', str(accuracy))
+
+            assert visits('list')['partial'] and timeline()['partial']
+            inject(source, 180)
+            time.sleep(2)
+            assert visits('status')['signal'] == 'waiting'
+            weak = source == 'fused'
+            deadline = time.monotonic() + (790 if weak else 580)
+            while time.monotonic() < deadline:
+                inject(source, 100 if weak else 32)
+                time.sleep(10)
+                result = visits('list')
+                assert result['signal'] in ('waiting', source)
+                if result['items']:
+                    break
+            else:
+                raise TimeoutError('fallback ' + source)
+            stop, = result['items']
+            ids.add(stop['id'])
+            assert stop['durationMs'] >= (480000 if weak else 300000)
+            assert stop['approximate'] == weak and result['partial'] == weak
+            page = timeline()
+            row, = page['items']
+            assert row['resourceId'] == stop['id'] and row.get('approximate', False) == weak
+            assert page['partial'] == weak
+            print('PASS', source, 'visit, duration ms', stop['durationMs'], 'partial', weak, flush=True)
+            inject('gps', 8)
+            time.sleep(3)
+            assert visits('status')['signal'] == 'gps' and visits('list')['total'] == 1
+            print('PASS GPS resumed without duplicating the stop')
+            return
         for index, (lon, lat) in enumerate([('-122.3932', '37.7931'), ('-122.4132', '37.8131'),
                                             ('-122.3932', '37.7931')], 1):
             deadline = time.monotonic() + 650
@@ -95,6 +141,10 @@ def verify(adb, serial, name):
             for visit_id in ids:
                 visits('delete', id=visit_id, confirm=True)
         finally:
+            for provider in mocks:
+                shell('cmd', 'location', 'providers', 'remove-test-provider', provider)
+            if restore_mock:
+                shell('cmd', 'appops', 'set', 'com.android.shell', 'android:mock_location', 'default')
             if previous == 'null':
                 shell('settings', 'delete', 'global', KEY)
             else:
@@ -106,5 +156,6 @@ if __name__ == '__main__':
     parser.add_argument('serial')
     parser.add_argument('avd')
     parser.add_argument('--adb', default=os.environ.get('ADB', 'adb'))
+    parser.add_argument('--source', choices=('gps', 'network', 'fused'), default='gps')
     args = parser.parse_args()
-    verify(args.adb, args.serial, args.avd)
+    verify(args.adb, args.serial, args.avd, args.source)

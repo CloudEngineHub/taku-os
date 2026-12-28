@@ -140,7 +140,7 @@ final class ActivityHistoryStore {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 JSONArray items = page.getJSONArray("items");
                 checkPage(page, items.length());
-                if (name.equals("tasks") && page.optBoolean("partial")) info.put("status","partial");
+                if (page.optBoolean("partial")) info.put("status","partial");
                 if (name.equals("app_usage")) {
                     info.put("coverage", page.getString("coverage")).put("scope", page.getString("scope"));
                 }
@@ -214,6 +214,7 @@ final class ActivityHistoryStore {
                 };
                 item.put("type",type).put("timeMs",time).put("resourceId",record);
                 if (source.equals("visits")) {
+                    if (row.optBoolean("approximate")) item.put("approximate",true);
                     for (String field : List.of("placeId","label","labelSource","startMs","lastMs","endMs","durationMs","state"))
                         item.put(field,row.get(field));
                 } else if (!source.equals("tasks")) {

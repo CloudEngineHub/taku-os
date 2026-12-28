@@ -177,6 +177,8 @@ public final class VisitActivity extends Activity {
                     : new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
         }
         if (enabled && status.optBoolean("available")) {
+            if ("waiting".equals(status.optString("signal"))) text(controls,getString(R.string.waiting),14);
+            else if (status.optBoolean("approximateSignal")) text(controls,getString(R.string.weak),14);
             toggle(controls,"lookup",R.string.lookup,R.string.lookup_info,status.optBoolean("lookup"));
             int[] options = {1,7,14,30};
             String[] names = new String[options.length];
@@ -246,6 +248,7 @@ public final class VisitActivity extends Activity {
             default -> getString(R.string.gap,last);
         };
         text(panel,label,18);
+        if (row.optBoolean("approximate")) text(panel,getString(R.string.approximate),14);
         text(panel,time(row.optLong("startMs")) + " – " + status + "  ·  " +
                 getString(R.string.duration,row.optLong("durationMs")/60000),14);
         panel.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(label)

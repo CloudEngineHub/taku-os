@@ -38,10 +38,12 @@ final class HistoryRecords {
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                     var result = call(context,blocked,authority,owner,visits ? "visits/list" : "queryEntries",
                             input.put("offset",offset));
+                    if (visits && result.optBoolean("partial")) partial = true;
                     JSONArray items = result.getJSONArray("items");
                     for (int i=0;i<items.length();i++) {
                         var row = items.getJSONObject(i);
                         if (visits) {
+                            if (row.optBoolean("approximate") || "incomplete".equals(row.optString("state"))) partial = true;
                             rows.add(row.put("timeMs",Math.max(from,row.getLong("startMs")))
                                     .put("revision",result.getString("revision")));
                         } else if (!blocked.contains(row.optString("sourcePackage"))) {

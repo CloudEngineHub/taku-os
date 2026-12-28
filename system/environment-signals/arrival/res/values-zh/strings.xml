@@ -3,7 +3,10 @@
     <string name="track">记录到访</string>
     <string name="tracking_info">停留约 5 分钟后记录一次到访，锁屏后也会记录。数据在本机最多保存 30 天，询问时 Taku 可读取。</string>
     <string name="lookup">查询附近区域</string>
-    <string name="lookup_info">Android 可能向定位服务发送大致坐标。区域名称仅供参考。</string>
+    <string name="lookup_info">Android 可能向定位服务发送大致坐标。附近街道和区域名称仅供参考。</string>
+    <string name="weak">定位较弱。连续稳定至少 8 分钟后，只记录大致区域。</string>
+    <string name="approximate">仅能确定大致区域</string>
+    <string name="waiting">正在等待可靠定位，期间可能漏记到访。</string>
     <string name="permissions">检查定位权限</string>
     <string name="access">请打开系统定位，并允许此应用始终使用精确位置。</string>
     <string name="empty">当天没有到访记录。</string>

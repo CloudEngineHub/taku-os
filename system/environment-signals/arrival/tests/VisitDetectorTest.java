@@ -29,6 +29,55 @@ public final class VisitDetectorTest {
             check(t.confirmed() == (s >= 300), "drift or threshold " + s);
         }
         Track original = t;
+        // A stationary phone can jump to the same bad point for several minutes.
+        for (int seconds=60; seconds<=360; seconds+=60) {
+            Step bad = sample(t,at(32400+seconds,275));
+            check(bad.closedAt()==0, "nearby drift must not split a stationary visit");
+            t=bad.track();
+        }
+        Step back = sample(t,at(32820,5));
+        check(back.track().confirmed() && back.track().outside()==null
+                && back.track().anchor().equals(original.anchor()), "back from drift");
+        Step move = sample(t,at(32880,276));
+        check(move.closedAt()==at(32460,275).time() && move.track().confirmed(),
+                "stable nearby move keeps actual time");
+        Track edge = original;
+        for (int seconds=60; seconds<=720; seconds+=60) {
+            edge = sample(edge,at(32400+seconds,110)).track();
+            check(edge.anchor().equals(original.anchor()), "edge jitter should not create a new place");
+        }
+        Track weak = null;
+        for (int seconds=0; seconds<=480; seconds+=60) {
+            weak = sample(weak,new Fix(START+1000L*seconds,37.79,-122.39,100),"fused").track();
+            check(weak.confirmed()==(seconds==480), "8 minutes of stable coarse fixes");
+        }
+        check(sample(weak,new Fix(START+540000,37.8,-122.39,100),"network").track()==weak,
+                "a weak jump cannot close or extend a stop");
+        check(sample(null,new Fix(START,37.8,-122.39,101),"network").track()==null,"unusable network");
+        check(sample(null,new Fix(START,37.8,-122.39,100),"gps").track()==null,"GPS threshold");
+        Track unstable = null;
+        for(int i=0;i<15;i++){
+            unstable = sample(unstable,new Fix(START+i*60000L,37.79+(i%2)*0.001,-122.39,100),"fused").track();
+            check(!unstable.confirmed(),"unstable weak fixes cannot start a visit");
+        }
+        Track wifi = sample(null,at(10,0),"network").track();
+        wifi = sample(wifi,at(100,5),"network").track();
+        wifi = sample(wifi,at(310,8),"fused").track();
+        check(wifi.confirmed(), "indoor visit without GPS");
+        check(sample(wifi,at(311,500),"network").track()==wifi, "network shadowed by fused");
+        check(sample(wifi,at(312,5),"gps").track().provider().equals("gps"), "GPS recovery");
+        check(sample(original,at(32530,500),"network").track()==original, "GPS priority");
+        check(sample(original,at(32536,3),"network").track().provider().equals("network"), "GPS timeout");
+        check(sample(original,at(32537,1),"passive").track()==original, "unexpected source");
+        check(VisitLabel.area("Ferry Building",null,"San Francisco","CA").equals("Ferry Building, San Francisco"),
+                "street and city");
+        check(VisitLabel.area("Music Concourse Drive",null,"San Francisco","CA").startsWith("Music Concourse"),
+                "another street in same city");
+        check(VisitLabel.area(" 8204 ","  ","Paris","FR").equals("Paris"), "no numeric street");
+        check(VisitLabel.area("Broadway","Manhattan","New York","NY").equals("Broadway, Manhattan"), "district");
+        check(VisitLabel.area("Paris","PARIS",null,null).equals("Paris"), "no duplicate area");
+        check(VisitLabel.area(null,null,null,null)==null, "missing geocoder");
+        t=original;
         check(t.stale(t.seen()-1), "clock reversal");
         check(!t.stale(t.seen()+GAP), "exact gap boundary");
         check(t.stale(t.seen()+GAP+1), "over gap");
