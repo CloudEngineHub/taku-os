@@ -500,6 +500,21 @@ public final class StoreTests extends Instrumentation {
   check(!store.explicitAction("remember",message,false).getBoolean("created"),"same plan exactly once");
   JSONObject moved=new JSONObject(when.toString()).put("start",day+"18:30");
   fails(()->store.explicitAction("remember",new JSONObject(message.toString()).put("schedule",moved),false),"same request cannot silently change time");
+  var add=new JSONObject().put("operationId","direct-plan").put("text","Weekly catch-up")
+          .put("schedule",when).put("allowUse",false);
+  JSONObject direct=store.explicitAction("explicitSave",add,false);
+  check(!direct.getBoolean("allowUse") && direct.has("schedule")
+          && !store.explicitAction("explicitSave",add,false).getBoolean("created"),"private manual plan is idempotent");
+  fails(()->store.explicitAction("explicitSave",new JSONObject(add.toString()).put("schedule",moved),false),"plan retry changed time");
+  fails(()->store.explicitAction("explicitSave",new JSONObject(add.toString()).put("operationId","forbidden")
+          .put("allowUse",true),false),"a manual plan cannot silently grant access");
+  var change=new JSONObject().put("id",direct.getString("id")).put("action","edit")
+          .put("text",add.getString("text")).put("schedule",moved).put("revision",1);
+  fails(()->store.explicitAction("explicitManage",change,false),"management cannot confirm a new time");
+  var updated=store.explicitAction("explicitManage",change,true);
+  check(updated.getInt("revision")==2 && updated.getJSONObject("schedule").getString("start").equals(moved.getString("start")),
+          "a time-only edit from the device keeps the text");
+  store.explicitAction("explicitManage",change.put("action","forget").put("revision",2),true);
   long now=java.time.Instant.parse("2032-08-13T09:00:00Z").toEpochMilli();
   invitationLifecycle(store,id,when);
   new NotificationDecisionTests(this,store,when).run();

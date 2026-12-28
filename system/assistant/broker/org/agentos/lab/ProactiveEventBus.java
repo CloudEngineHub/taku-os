@@ -420,6 +420,20 @@ final class ProactiveEventBus {
         return false;
     }
 
+    // Setup needs only a count, never subscriber instructions, conversation IDs or the original events.
+    // Sender filters still apply on actual delivery, so this is a possible overlap.
+    synchronized int invitationSubscriptions(String source) throws Exception {
+        JSONObject bindings=state.getJSONObject("bindings");
+        int count=0;
+        for(Iterator<String> keys=bindings.keys();keys.hasNext();){
+            JSONObject row=bindings.getJSONObject(keys.next());
+            if(!row.optBoolean("enabled") || !"notification".equals(row.optString("source")))continue;
+            String key=row.optString("matchKey");
+            if(ANY_KEY.equals(key) || source.equals(key))count++;
+        }
+        return count;
+    }
+
     synchronized JSONArray listBindings(Caller caller, String threadFilter) throws Exception {
         List<JSONObject> rows = new ArrayList<>();
         JSONObject bindings = state.getJSONObject("bindings");

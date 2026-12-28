@@ -23,6 +23,22 @@ internal class RuntimeRegistry(
     private val threadsDir = File(runtimeRoot, "threads")
 
     @Synchronized
+    fun decisionRevision(): Long = readState().optLong("decisionRevision", 0)
+
+    // Keep a generation for the selected destination, never export endpoints or account material.
+    private fun advanceDecisionRoute(state: JSONObject) {
+        state.put("decisionRevision", state.optLong("decisionRevision", 0) + 1)
+    }
+
+    private fun accountChanged(id: String) {
+        val state = readState()
+        if (id == state.optString("active", CODEX_ID)) {
+            advanceDecisionRoute(state)
+            writeState(state)
+        }
+    }
+
+    @Synchronized
     fun activeRuntimeId(): String {
         val state = readState()
         val active = state.optString("active", CODEX_ID)
@@ -109,6 +125,7 @@ internal class RuntimeRegistry(
         val target = profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
         requireSelectable(target)
         val state = readState()
+        if (target.id != state.optString("active", CODEX_ID)) advanceDecisionRoute(state)
         state.put("active", target.id).put("updatedAt", System.currentTimeMillis())
         writeState(state)
         return target
@@ -158,6 +175,7 @@ internal class RuntimeRegistry(
         }
 
         val state = readState()
+        if (state.optString("active") == id) advanceDecisionRoute(state)
         if (isBuiltInEditable) {
             val overrides = state.optJSONObject("overrides") ?: JSONObject().also { state.put("overrides", it) }
             overrides.put(
@@ -525,6 +543,7 @@ internal class RuntimeRegistry(
             .put("subscriptionPhase", subPhase)
             .put("subscriptionPlan", existingMeta.optString("subscriptionPlan"))
             .put("updatedAt", System.currentTimeMillis())
+        accountChanged(id)
         writeSecretFile(accountMetaFile(id), meta.toString())
         return accountStatus(id)
     }
@@ -587,6 +606,7 @@ internal class RuntimeRegistry(
             .put("subscriptionCode", code)
             .put("subscriptionUrl", url)
             .put("updatedAt", System.currentTimeMillis())
+        accountChanged(id)
         writeSecretFile(accountMetaFile(id), meta.toString())
         return accountStatus(id)
     }
@@ -595,6 +615,7 @@ internal class RuntimeRegistry(
     fun clearAccount(id: String): JSONObject {
         val target = profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
         if (target.id == CODEX_ID) throw IOException("INVALID_RUNTIME_CONFIG")
+        accountChanged(id)
         apiKeyFile(id).let { if (it.exists()) it.delete() }
         accountMetaFile(id).let { if (it.exists()) it.delete() }
         return accountStatus(id)

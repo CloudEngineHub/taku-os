@@ -419,11 +419,17 @@ public final class CodexAppServer implements AutoCloseable {
         prepareExecution(call.method, call.params);
         if (call.workspaceGuard != null) call.workspaceGuard.check();
         TakuChatMemory.request(call.method, call.params, call.userWords, call.result);
+        sendNative(call);
+    }
+
+    // Resolve an invitation only after acquiring the same writer monitor as send().
+    private synchronized void sendNative(NativeBridge.Call call) throws Exception {
+        JSONObject outbound = call.dispatchParams();
         int id = nextId.incrementAndGet();
         NativeBridge.admissions.beforeSend(id, call.admission);
         NativeBridge.calls.put(id, call);
         JSONObject request = new JSONObject().put("id", id).put("method", call.method);
-        if (call.params != null) request.put("params", call.params);
+        if (outbound != null) request.put("params", outbound);
         call.nativeSent = true;
         send(request);
         starting(id, call.method, call.params);

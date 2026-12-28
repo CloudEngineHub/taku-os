@@ -107,6 +107,21 @@ public final class AgentOpenAccessProvider extends ContentProvider {
             out.putString("result", error(denied).toString());
             return out;
         }
+        if (method.startsWith("decisions/")) {
+            // Memory owns the grant and the current evidence. Keep one contract for CLI and UI.
+            long identity = Binder.clearCallingIdentity();
+            try {
+                Bundle response = ctx.getContentResolver().call(android.net.Uri.parse("content://org.agentos.memory.open-access"),
+                        method, arg, null);
+                if (response != null) return response;
+            } catch (IllegalArgumentException unavailable) {
+                // Older images may not have the Memory authority.
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+            }
+            out.putString("result", error("MEMORY_UNAVAILABLE").toString());
+            return out;
+        }
         if (method.startsWith(VaultOpenAccess.PREFIX)) {
             try {
                 return transport(out, VaultOpenAccess.call(ctx, method, arg), caller);

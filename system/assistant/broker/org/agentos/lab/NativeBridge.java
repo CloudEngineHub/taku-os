@@ -25,12 +25,22 @@ final class NativeBridge {
  static final MagpieDecisions decisions=new MagpieDecisions();
  static final class Call {
   interface Guard { void check()throws Exception; }
+  // Keep the queued request and the in-flight correlation table free of notification text.
+  java.util.concurrent.Callable<String> invitationInput;
+  JSONObject dispatchParams() throws Exception {
+   if(invitationInput==null)return params;
+   if(result.isDone() || !MemoryGen.owns(params.getString("threadId")))throw new java.util.concurrent.CancellationException();
+   JSONObject outbound=new JSONObject(params.toString());
+   outbound.getJSONArray("input").getJSONObject(0).put("text",invitationInput.call());
+   if(result.isDone())throw new java.util.concurrent.CancellationException();
+   return outbound;
+  }
   final String method; JSONObject params; final CompletableFuture<JSONObject> result=new CompletableFuture<>();
   WorkspaceAdmissions.Ticket admission;
   String workspaceRequestId="";
   volatile boolean nativeSent,responseReceived;
   Guard workspaceGuard;
-  boolean cleanup, workspaceHandback;
+  boolean cleanup, workspaceHandback, codexMemory;
   /**
    * The Taku app marked this request as the user's own words ("userWords" on the rpc request: the Agent UI's composer and
    * gateway steers), honoured only from the assistant process ({@link NativeBridge#userWords}). Other bridge callers
@@ -461,7 +471,7 @@ final class NativeBridge {
  // Only the assistant's signature-gated MemoryGatewayProvider forwards settings from Taku Memory.
  // Do not let other system processes set the recorder state or advance its settings generation.
  static boolean memoryCaller(int uid,java.util.function.Supplier<String> peerDomain,JSONObject input) {
-  return !Set.of("chatsSwitch","shadowChanged").contains(input.optString("action")) || assistantPeer(uid,peerDomain.get());
+  return !Set.of("chatsSwitch","shadowChanged","compareInvitation","decisionSubscriptions").contains(input.optString("action")) || assistantPeer(uid,peerDomain.get());
  }
  static final Set<String> ASSISTANT_DOMAINS = Set.of("taku_system_app", "system_app");
  /** The SELinux domain of a socket's peer ("taku_system_app" from "u:r:taku_system_app:s0:c512,c768"), or null if unreadable. */
@@ -721,7 +731,7 @@ final class NativeBridge {
   * workspace preflight) still pumps provider events but never starts another inbox call. */
  static void tick()throws Exception {if(initializing||CodexAppServer.booting||draining)return;draining=true;try{drainInbox();}finally{draining=false;}}
  private static boolean draining;
- private static void drainInbox()throws Exception {for(int n=0;n<4;n++){Call call=inbox.poll();if(call==null)break;if(call.result.isDone())continue;try{if(call.method.equals("taku/modelConnection")){call.result.complete(ModelConnection.control(call.params));continue;}if(call.method.equals("taku/liveTask")){call.result.complete(CodexAppServer.liveTask(call.params));continue;}if(call.method.equals("thread/start")&&!RuntimeManager.isActiveCodex()){call.result.complete(RuntimeManager.createAcpThread());continue;}if(Set.of("turn/start","turn/steer","thread/realtime/start").contains(call.method)&&call.params!=null&&!DedicatedScreensOnDevice.shared().agentAdmitted(call.params.optString("threadId")))throw new IOException("SCREEN_AGENT_PAUSED");initializing=true;CodexAppServer server;try{server=CodexAppServer.shared();}finally{initializing=false;}if(call.method.equals("thread/start")){JSONObject p=call.params;if(p==null)p=new JSONObject();if(!p.has("cwd"))p.put("cwd","/data/local/agentos/work");if(!p.has("approvalPolicy"))p.put("approvalPolicy","never");if(!p.has("sandbox"))p.put("sandbox","danger-full-access");if(!p.has("dynamicTools"))p.put("dynamicTools",toolDefinitions());call.params=p;}server.nativeRequest(call);}catch(Exception e){admissions.failedBeforeSend(call.admission);call.result.completeExceptionally(e);}}}
+ private static void drainInbox()throws Exception {for(int n=0;n<4;n++){Call call=inbox.poll();if(call==null)break;if(call.result.isDone())continue;try{if(call.method.equals("taku/modelConnection")){call.result.complete(ModelConnection.control(call.params));continue;}if(call.method.equals("taku/liveTask")){call.result.complete(CodexAppServer.liveTask(call.params));continue;}if(call.method.equals("thread/start")&&!RuntimeManager.isActiveCodex()){if(call.codexMemory)throw new IOException("RUNTIME_CHANGED");call.result.complete(RuntimeManager.createAcpThread());continue;}if(Set.of("turn/start","turn/steer","thread/realtime/start").contains(call.method)&&call.params!=null&&!DedicatedScreensOnDevice.shared().agentAdmitted(call.params.optString("threadId")))throw new IOException("SCREEN_AGENT_PAUSED");initializing=true;CodexAppServer server;try{server=CodexAppServer.shared();}finally{initializing=false;}if(call.method.equals("thread/start")){JSONObject p=call.params;if(p==null)p=new JSONObject();if(!p.has("cwd"))p.put("cwd","/data/local/agentos/work");if(!p.has("approvalPolicy"))p.put("approvalPolicy","never");if(!p.has("sandbox"))p.put("sandbox","danger-full-access");if(!p.has("dynamicTools"))p.put("dynamicTools",toolDefinitions());call.params=p;}server.nativeRequest(call);}catch(Exception e){admissions.failedBeforeSend(call.admission);call.result.completeExceptionally(e);}}}
  static void acceptedSongSteer(Call call) {
   if(!"turn/steer".equals(call.method)||call.params==null)return;
   String thread=call.params.optString("threadId"),turn=call.params.optString("expectedTurnId");
