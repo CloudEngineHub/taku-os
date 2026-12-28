@@ -6,12 +6,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import com.longbridge.nsh.NshHostReply
 import com.longbridge.nsh.NshView
 import kotlin.math.abs
-import kotlin.math.ceil
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -313,63 +311,8 @@ internal class RenderHostSession(
     }
 
     private fun computeContentHeightPx(): Int {
-        val hostH = view.height
-        if (hostH <= 0 || view.childCount == 0) return 0
-        val density = context.resources.displayMetrics.density
-        val maxSymPadPx = (24f * density).toInt()
-        val safetyPadPx = ceil(2f * density).toInt()
-
-        // Depth 0 inside NshView is NshView's full-viewport root screen Box.
-        var maxBottom = 0
-        var matchedHostFlex = false
-        for (i in 0 until view.childCount) {
-            val screenChild = view.getChildAt(i)
-            if (screenChild.visibility == View.GONE) continue
-            val rootGroup = screenChild as? ViewGroup
-            if (rootGroup != null && rootGroup.childCount > 0 && abs(screenChild.bottom - hostH) <= 2) {
-                for (j in 0 until rootGroup.childCount) {
-                    val appRoot = rootGroup.getChildAt(j)
-                    if (appRoot.visibility == View.GONE) continue
-                    val appTop = screenChild.top + appRoot.top
-                    val appBottom = screenChild.top + appRoot.bottom
-                    if (appBottom <= appTop) continue
-                    if (appRoot is ViewGroup && appRoot.childCount > 0 && abs(appBottom - hostH) <= 2) {
-                        // Full-height container (e.g. flex-1 TakuSurface, or an already-fitted root card):
-                        // measure its actual children + bottom padding so we never grow past real content.
-                        var innerMaxBottom = 0
-                        var firstChildTop = Int.MAX_VALUE
-                        for (k in 0 until appRoot.childCount) {
-                            val item = appRoot.getChildAt(k)
-                            if (item.visibility == View.GONE || item.height <= 0) continue
-                            innerMaxBottom = maxOf(innerMaxBottom, appTop + item.bottom)
-                            firstChildTop = minOf(firstChildTop, item.top)
-                        }
-                        if (innerMaxBottom > 0) {
-                            val pad = if (appRoot.paddingBottom > 0) {
-                                appRoot.paddingBottom
-                            } else if (firstChildTop < Int.MAX_VALUE) {
-                                firstChildTop.coerceIn(0, maxSymPadPx)
-                            } else {
-                                0
-                            }
-                            val contentFit = innerMaxBottom + pad
-                            if (contentFit <= hostH) {
-                                matchedHostFlex = true
-                                maxBottom = maxOf(maxBottom, contentFit)
-                                continue
-                            }
-                        }
-                        matchedHostFlex = true
-                    }
-                    maxBottom = maxOf(maxBottom, appBottom)
-                }
-            } else if (screenChild.bottom > screenChild.top) {
-                maxBottom = maxOf(maxBottom, screenChild.bottom)
-            }
-        }
-        if (maxBottom <= 0) return 0
-        // Never add safetyPadPx on top of a container that already matched hostH (prevents +2dp feedback creep).
-        return if (matchedHostFlex) maxBottom else maxBottom + safetyPadPx
+        val screens = (0 until view.childCount).map(view::getChildAt).filter { it.visibility != View.GONE }.map(ContentHeight::frame)
+        return ContentHeight.of(screens, view.height, context.resources.displayMetrics.density)
     }
 
     fun destroy() {

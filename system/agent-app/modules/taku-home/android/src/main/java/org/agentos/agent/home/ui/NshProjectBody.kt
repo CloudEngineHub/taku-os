@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,8 +34,9 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
  * its card, gets a fresh attempt.
  * [behind] is what is drawn behind the body where its surface covers it, see [CardGround].
  *
- * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
- * ends the render session whenever it is parked or dropped.
+ * The view belongs to its card: without an `onReset` a lazy list makes a new one for the next card, because
+ * a surface that is used again keeps the crop of the card before. A view the list parks has left the window,
+ * which ends its render session; [NshGenUiHostView.clear] lets go of the rest once it is dropped.
  */
 @Composable
 internal fun NshProjectBody(
@@ -56,17 +58,18 @@ internal fun NshProjectBody(
   val ground = CardGround(TakuTheme.colors.isDark, behind.toArgb())
   Column(modifier) {
     Box(Modifier.weight(1f)) {
-      AndroidView(
-        factory = ::NshGenUiHostView,
-        update = { host ->
-          host.listener = listener
-          host.actions = actions
-          host.show(project, surface, ground)
-        },
-        onReset = NshGenUiHostView::clear,
-        onRelease = NshGenUiHostView::clear,
-        modifier = Modifier.fillMaxSize(),
-      )
+      key(project.presentationRef, surface) {
+        AndroidView(
+          factory = ::NshGenUiHostView,
+          update = { host ->
+            host.listener = listener
+            host.actions = actions
+            host.show(project, surface, ground)
+          },
+          onRelease = NshGenUiHostView::clear,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
       FadingStandIn(shown = state == NshBodyState.LOADING) { standIn(NshBodyState.LOADING) }
     }
     footer()

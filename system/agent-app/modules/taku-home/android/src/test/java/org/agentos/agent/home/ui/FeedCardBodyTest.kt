@@ -1,6 +1,7 @@
 package org.agentos.agent.home.ui
 
 import android.os.Looper
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -171,8 +173,12 @@ class FeedCardBodyTest {
     assertNotNull(host())
   }
 
-  @Test fun scrollingReusesViewsAndKeepsOnlyTheVisibleCardsRunning() {
+  private fun surfaceOf(host: NshGenUiHostView) = host.getChildAt(0) as SurfaceView
+
+  /** The platform keeps cropping a surface view that is used again to the card before. */
+  @Test fun scrollingGivesNoCardTheSurfaceOfAnotherAndKeepsOnlyTheVisibleCardsRunning() {
     val list = LazyListState()
+    val cardOf = mutableMapOf<SurfaceView, String>()
     val made = mutableSetOf<NshGenUiHostView>()
     controller.get().setContent {
       TakuTheme {
@@ -184,16 +190,35 @@ class FeedCardBodyTest {
       }
     }
     settle()
-    for (index in 0..27) {
+    for (index in (0..27) + (26 downTo 0)) {
       list.requestScrollToItem(index)
       settle()
-      made += views().filterIsInstance<NshGenUiHostView>()
+      val shown = views().filterIsInstance<NshGenUiHostView>().sortedBy { host -> IntArray(2).also(host::getLocationInWindow)[1] }
+      made += shown
+      shown.forEachIndexed { row, host ->
+        val card = "note-${list.layoutInfo.visibleItemsInfo[row].index}"
+        assertEquals("one surface, one card", card, cardOf.getOrPut(surfaceOf(host)) { card })
+      }
     }
     val visible = views().filterIsInstance<NshGenUiHostView>()
     assertTrue("${visible.size} attached", visible.size in 3..5)
     assertTrue(visible.all { it.listener != null && it.actions != null })
-    assertTrue((made - visible.toSet()).all { it.listener == null && it.actions == null && !it.isAttachedToWindow })
-    assertTrue("${made.size} views for 30 cards", made.size < 15)
+    assertTrue("out of the window a view has no session", (made - visible.toSet()).none { it.isAttachedToWindow })
+    controller.get().setContent {}
+    settle()
+    assertTrue("nothing outlives the list", made.all { it.listener == null && it.actions == null })
+  }
+
+  @Test fun anotherCardInTheSamePlaceGetsAViewOfItsOwn() {
+    show(nsh())
+    val first = host()!!
+    card = nsh(revision = 2)
+    settle()
+    assertTrue("a new version stays in its view", host() === first)
+    card = nsh("other")
+    settle()
+    assertFalse(host() === first)
+    assertNull("the one before is let go", first.listener)
   }
 
   @Test fun aRemovedCardReleasesItsView() {

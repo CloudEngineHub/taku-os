@@ -55,8 +55,8 @@ import kotlin.math.ceil
  *
  * It binds `org.agentos.nshgenui/.InlineRenderService`, which mounts the project in a non-privileged
  * [SurfaceControlViewHost], and attaches the returned [SurfaceControlViewHost.SurfacePackage] to its
- * [SurfaceView]. [show] is idempotent, so a recycled view may call it on every update; [clear] ends
- * the session and leaves the view ready for another project.
+ * [SurfaceView]. [show] is idempotent, so its owner may call it on every update; [clear] ends the session
+ * and leaves the view ready for another project, which gets a [SurfaceView] of its own.
  *
  * A project that ends before its first frame never replaces one that worked: [NshMountLedger] decides
  * when the project itself is to blame, [NshReceipts] tells Taku Assistant, and the view shows the version
@@ -78,6 +78,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private data class Shown(val project: NshProject, val surface: NshSurface, val ground: CardGround, val grantsJson: String) {
     /** Everything but the data and the color behind, which a mounted project takes without mounting again. */
     val mountKey get() = Triple(project.copy(paramsJson = ""), surface, ground.dark)
+    val surfaceOnTop get() = surface == NshSurface.PANELS
   }
 
   /**
@@ -112,7 +113,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private val instanceId = UUID.randomUUID().toString()
   private val mainHandler = Handler(Looper.getMainLooper())
   private var shown: Shown? = null
-  private var surfaceOnTop = false
+  /** Where the shown card is drawn, and the card it was made for. */
+  private var surfaceView: SurfaceView? = null
+  private var surfaceCard: Pair<String, NshSurface>? = null
   private var surfaceReady = false
   private var serviceMessenger: Messenger? = null
   private var bound = false
@@ -130,15 +133,6 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** The shown project will not be mounted again; only another one is. */
   private var refused = false
   private val firstFrameDeadline = Runnable(::onFirstFrameDeadline)
-
-  private val surfaceView = SurfaceView(context).apply {
-    setZOrderOnTop(false)
-    holder.setFormat(PixelFormat.TRANSLUCENT)
-    setBackgroundColor(Color.TRANSPARENT)
-    isClickable = true
-    isFocusable = true
-    layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-  }
 
   /**
    * Hides the hole [surfaceView] cuts in the window until the card has drawn into it. Only this view is
@@ -171,32 +165,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   init {
-    addView(surfaceView)
     addView(veil)
-    surfaceView.setOnTouchListener { view, event ->
-      val card = mount
-      if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null || !handGestureTo(card)) return@setOnTouchListener false
-      card.touches.onHandedOver()
-      view.parent?.requestDisallowInterceptTouchEvent(true)
-      true
-    }
-    surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
-      override fun surfaceCreated(holder: SurfaceHolder) {
-        surfaceReady = true
-        attempts = Attempts()
-        maybeMount(force = true)
-      }
-
-      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (width <= 0 || height <= 0) return
-        if (mount != null) sendRelayout(width, height) else maybeMount(force = false)
-      }
-
-      override fun surfaceDestroyed(holder: SurfaceHolder) {
-        surfaceReady = false
-        endSession()
-      }
-    })
   }
 
   /**
@@ -217,7 +186,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       attempts = Attempts()
       refused = false
       shown = next
-      placeSurface(onTop = next.surface == NshSurface.PANELS)
+      placeSurface(next)
       conceal()
       maybeMount(force = false)
       return
@@ -234,7 +203,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   fun clear() {
     endSession()
     unbind()
-    dropSurfacePackage()
+    removeSurface()
     shown = null
     rollback = null
     listener = null
@@ -331,7 +300,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     }
     attempts = Attempts()
     if (Build.VERSION.SDK_INT >= 35) current.inputToken = pkg.inputTransferToken
-    surfaceView.setChildSurfacePackage(pkg)
+    surfaceView?.setChildSurfacePackage(pkg)
     current.attached = true
     ledger.attached(project, current.identity.key)
   }
@@ -350,11 +319,12 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   /** A surface on top cuts no hole, and what is behind a transparent ground is to be seen. */
   private fun conceal() {
-    val ground = shown?.ground?.argb ?: return
+    val current = shown ?: return
+    val ground = current.ground.argb
     veil.animate().cancel()
     veil.setBackgroundColor(ground)
     veil.alpha = 1f
-    veil.visibility = if (surfaceOnTop || Color.alpha(ground) == 0) GONE else VISIBLE
+    veil.visibility = if (current.surfaceOnTop || Color.alpha(ground) == 0) GONE else VISIBLE
   }
 
   /** Where the user turned animations off, the platform gives this no duration and the card is there at once. */
@@ -502,21 +472,78 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** Gives the gesture that just started to the card's own window; false keeps it in this one. */
   private fun handGestureTo(card: Mount): Boolean {
     if (Build.VERSION.SDK_INT < 35) return false
-    val hostToken = surfaceView.rootSurfaceControl?.inputTransferToken ?: return false
+    val hostToken = surfaceView?.rootSurfaceControl?.inputTransferToken ?: return false
     val childToken = card.inputToken ?: return false
     return runCatching {
       context.getSystemService(WindowManager::class.java)?.transferTouchGesture(hostToken, childToken) == true
     }.getOrDefault(false)
   }
 
-  private fun placeSurface(onTop: Boolean) {
-    if (onTop == surfaceOnTop) return
-    surfaceOnTop = onTop
+  /**
+   * Gives [card] a surface view nobody else has drawn in. One that is attached again for another card keeps
+   * cropping its layer to the size of the card before, on Android 16 and later, and leaves the rest black.
+   */
+  private fun placeSurface(card: Shown) {
+    val owner = card.project.presentationRef to card.surface
+    if (owner == surfaceCard) return
+    removeSurface()
+    surfaceCard = owner
+    val placed = newSurface(card.surfaceOnTop)
+    surfaceView = placed
+    addView(placed, 0)
+    // React Native lets no layout request through, and the size of this view may never change again.
+    if (width > 0 && height > 0) {
+      placed.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+      placed.layout(0, 0, width, height)
+    }
+  }
+
+  private fun removeSurface() {
+    val removed = surfaceView ?: return
+    dropSurfacePackage()
+    // Forgotten first, so what it still reports on its way out is not taken for the next one's.
+    surfaceView = null
+    surfaceCard = null
+    surfaceReady = false
+    removeView(removed)
+  }
+
+  private fun newSurface(onTop: Boolean) = SurfaceView(context).apply {
     // The order is read when the surface view attaches.
-    removeView(surfaceView)
-    surfaceView.setZOrderOnTop(onTop)
-    surfaceView.holder.setFormat(PixelFormat.TRANSLUCENT)
-    addView(surfaceView, 0)
+    setZOrderOnTop(onTop)
+    holder.setFormat(PixelFormat.TRANSLUCENT)
+    setBackgroundColor(Color.TRANSPARENT)
+    isClickable = true
+    isFocusable = true
+    layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+    setOnTouchListener { view, event ->
+      val card = mount
+      if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null || !handGestureTo(card)) return@setOnTouchListener false
+      card.touches.onHandedOver()
+      view.parent?.requestDisallowInterceptTouchEvent(true)
+      true
+    }
+    holder.addCallback(SurfaceEvents(this))
+  }
+
+  private inner class SurfaceEvents(private val source: SurfaceView) : SurfaceHolder.Callback {
+    override fun surfaceCreated(holder: SurfaceHolder) {
+      if (source !== surfaceView) return
+      surfaceReady = true
+      attempts = Attempts()
+      maybeMount(force = true)
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+      if (source !== surfaceView || width <= 0 || height <= 0) return
+      if (mount != null) sendRelayout(width, height) else maybeMount(force = false)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+      if (source !== surfaceView) return
+      surfaceReady = false
+      endSession()
+    }
   }
 
   private fun ensureBound() {
@@ -567,6 +594,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   private fun maybeMount(force: Boolean) {
     val target = shown ?: return
+    val surfaceView = surfaceView ?: return
     if (!surfaceReady || refused) return
     if (ledger.refused(target.project)) return refuse("PROJECT_REFUSED", "This build did not draw before")
     val lost = ledger.lost(target.project)
@@ -658,7 +686,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   private fun dropSurfacePackage() {
-    if (Build.VERSION.SDK_INT >= 36) surfaceView.clearChildSurfacePackage()
+    if (Build.VERSION.SDK_INT >= 36) surfaceView?.clearChildSurfacePackage()
   }
 
   private fun sendToSession(what: Int, fill: Bundle.() -> Unit) {

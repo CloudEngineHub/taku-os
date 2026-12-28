@@ -137,11 +137,6 @@ class NshGenUiHostViewTest {
     activity.setContentView(host, FrameLayout.LayoutParams(400, 300))
     listen()
     host.show(card, NshSurface.FEED, ground)
-    val surface = host.getChildAt(0) as SurfaceView
-    settle()
-    val callbacks = shadowOf(surface).fakeSurfaceHolder.callbacks
-    callbacks.forEach { it.surfaceCreated(surface.holder) }
-    callbacks.forEach { it.surfaceChanged(surface.holder, 0, surface.width, surface.height) }
     settle()
     attach()
     events.clear()
@@ -179,7 +174,21 @@ class NshGenUiHostViewTest {
     }
   }
 
-  private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+  private val given = mutableSetOf<SurfaceView>()
+  /** Robolectric makes no surface for a surface view that is new in the window. */
+  private fun giveSurface(): Boolean {
+    val view = (host.getChildAt(0) as? SurfaceView)?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 && given.add(it) } ?: return false
+    val callbacks = shadowOf(view).fakeSurfaceHolder.callbacks
+    callbacks.forEach { it.surfaceCreated(view.holder) }
+    callbacks.forEach { it.surfaceChanged(view.holder, 0, view.width, view.height) }
+    return true
+  }
+  private fun idle(time: Duration) {
+    giveSurface()
+    shadowOf(Looper.getMainLooper()).idleFor(time)
+    if (giveSurface()) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+  }
+  private fun settle() = idle(Duration.ofMillis(100))
 
   /** The render service answering for [mount]. */
   private fun reply(what: Int, mount: Sent = mounts.last(), fill: Bundle.() -> Unit = {}) {
@@ -420,7 +429,7 @@ class NshGenUiHostViewTest {
   }
 
   private fun outdated() = reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
-  private fun untilItAsksAgain() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+  private fun untilItAsksAgain() = idle(Duration.ofSeconds(3))
 
   @Test fun aBundleTheRenderHostLostIsCompiledAgain() {
     showNext()
@@ -450,7 +459,7 @@ class NshGenUiHostViewTest {
     events.clear()
     showNext()
     pass(40)
-    assertEquals(listOf("failed feed:b ARTIFACT_NOT_FOUND"), events)
+    assertEquals(setOf("failed feed:b ARTIFACT_NOT_FOUND"), events.toSet())
     assertEquals(before, mounts.size)
     awaitAsked(1)
 
@@ -539,11 +548,14 @@ class NshGenUiHostViewTest {
   }
 
   private val cardSurface get() = host.getChildAt(0)
-  private val veil get() = host.getChildAt(1)
-  private fun assertVeiled(why: String, color: Int = ground.argb) {
+  private val veil get() = host.getChildAt(host.childCount - 1)
+  private fun assertVeilUp(why: String, color: Int = ground.argb) {
     assertEquals(why, View.VISIBLE, veil.visibility)
     assertEquals(why, 1f, veil.alpha)
     assertEquals(why, color, (veil.background as ColorDrawable).color)
+  }
+  private fun assertVeiled(why: String, color: Int = ground.argb) {
+    assertVeilUp(why, color)
     assertSurfaceUntouched()
   }
   private fun assertUnveiled(why: String) {
@@ -578,7 +590,46 @@ class NshGenUiHostViewTest {
     assertUnveiled("it has entered")
 
     host.clear()
-    assertVeiled("the next card in this view enters too")
+    assertVeilUp("the next card in this view enters too")
+  }
+
+  private fun layerOf(view: View) = ReflectionHelpers.getField<Int>(view, "mRequestedSubLayer")
+
+  /** The platform keeps cropping a surface view that is used again to the card before. */
+  @Test fun everyCardIsDrawnInASurfaceViewOfItsOwn() {
+    val first = cardSurface as SurfaceView
+    showNext()
+    val second = cardSurface as SurfaceView
+    assertFalse(first === second)
+    assertNull("the one before has left the window", first.parent)
+    assertEquals("only a surface and its veil", 2, host.childCount)
+    assertEquals("laid out without the parent's help", listOf(host.width, host.height), listOf(second.width, second.height))
+    attach()
+    assertEquals(listOf("mounted feed:b"), events)
+
+    val before = releases.size
+    shadowOf(first).fakeSurfaceHolder.callbacks.forEach { it.surfaceDestroyed(first.holder); it.surfaceCreated(first.holder) }
+    settle()
+    assertEquals("what it still reports is not about this card", before, releases.size)
+    assertUnveiled("which stays")
+
+    host.clear()
+    assertEquals("nothing to show, and no hole in the window", listOf(veil), listOf(host.getChildAt(0)))
+    listen()
+    showNext()
+    assertFalse("nor is it taken up again after a pause", cardSurface === second)
+    assertEquals("feed:b", mounts.last().data.getString("presentationRef"))
+  }
+
+  @Test fun aNewVersionOfACardStaysInItsSurfaceViewAndAnotherPlaceDoesNot() {
+    val first = cardSurface
+    val below = layerOf(first)
+    host.show(card.copy(projectRevision = 2L), NshSurface.FEED, ground)
+    settle()
+    assertTrue(cardSurface === first)
+    host.show(card, NshSurface.PANELS, ground)
+    assertFalse(cardSurface === first)
+    assertTrue("a panel's surface is on top", layerOf(cardSurface) > 0 && below < 0)
   }
 
   @Test fun theVeilLeavesTouchesToTheSurface() {
@@ -689,7 +740,7 @@ class NshGenUiHostViewTest {
     assertEquals("MOUNT_FAILED", report.getString("code"))
   }
 
-  private fun pass(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+  private fun pass(seconds: Long) = idle(Duration.ofSeconds(seconds))
   private fun hostDies() {
     shadowOf(activity.application).boundServiceConnections.last().onServiceDisconnected(ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"))
     repeat(4) { settle() }

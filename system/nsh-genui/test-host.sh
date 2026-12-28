@@ -46,12 +46,13 @@ compile_jvm "$work/classes" "$ANDROID_JAR:$work/nsh.jar" \
   "$module"/src/org/agentos/nshgenui/*.kt "$module"/src/org/agentos/nshgenui/activation/*.kt \
   system/agent-app/contract/genui/org/agentos/genui/*.kt
 "$JDK/bin/javac" --release 17 -cp "$JSON_JAR:$work/classes:$KOTLIN_LIB/kotlin-stdlib.jar" -d "$work/tests" $(find "$module/tests/host" -name '*.java')
-for test in CompiledArtifactsTest FirstFrameTest JsxSourceNormalizerTest CardStatesTest; do
+for test in CompiledArtifactsTest FirstFrameTest ContentHeightTest JsxSourceNormalizerTest CardStatesTest; do
   "$JDK/bin/java" -cp "$work/tests:$work/classes:$JSON_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" "org.agentos.nshgenui.$test"
 done
-# The first frame is told by classes of the runtime that are not public API.
+# The first frame and the height are told by classes of the runtime that are not public API.
 "$JDK/bin/jar" tf "$work/nsh.jar" > "$work/runtime-classes"
 painted=$(sed -n 's/.*PAINTED = setOf(\(.*\))$/\1/p' "$module/src/org/agentos/nshgenui/FirstFrameEvidence.kt" | tr -d '" ' | tr ',.' '\n/')
-[ -n "$painted" ]
-for name in $painted; do grep -qx "$name.class" "$work/runtime-classes" || { echo "The pinned NSH runtime has no $name" >&2; exit 1; }; done
+layout=$(sed -n 's/.*LAYOUT = "\(.*\)"$/\1/p' "$module/src/org/agentos/nshgenui/ContentHeight.kt" | tr '.' '/')
+[ -n "$painted" ] && [ -n "$layout" ]
+for name in $painted $layout; do grep -qx "$name.class" "$work/runtime-classes" || { echo "The pinned NSH runtime has no $name" >&2; exit 1; }; done
 if [ -n "${NSH_CLI:-}" ]; then python3 -B "$module/tests/check-tsx.py"; fi
