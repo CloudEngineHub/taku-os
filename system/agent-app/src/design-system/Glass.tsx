@@ -171,7 +171,8 @@ export function FloatingControlGlass({diameter, backdropBlurred = false, pill = 
       {/* Chat's EdgeBlur already frosts the whole header. Avoid recording the list again per button. */}
       {backdropBlurred ? <View style={[StyleSheet.absoluteFill, {borderRadius: r, backgroundColor: surface}]} />
         : <GlassLayer optics={optics} surface={surface} radius={r} rim={false} />}
-      {span > 0 && <Svg width={span} height={diameter}>
+      {/* react-native-svg truncates numeric viewport widths to whole dp. Keep the pill's fractional width so the right rim fits. */}
+      {span > 0 && <Svg width={pill ? '100%' : diameter} height={diameter}>
         <Defs>
           <LinearGradient id={id + '-tint'} {...axis}>
             <Stop offset="0" {...gradientStop(tintStart)} />
