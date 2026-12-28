@@ -67,12 +67,18 @@ final class TryOnDevkitClient {
     }
 
     static boolean isSignedIn(Context context) {
-        if (!providerTrusted(context)) return false;
+        return Boolean.TRUE.equals(signInStatus(context));
+    }
+
+    // Only a confirmed sign-out can authorize the saved-key fallback.
+    static Boolean signInStatus(Context context) {
+        if (!providerTrusted(context)) return null;
         try {
             Bundle reply = context.getContentResolver().call(ENDPOINT, "status", null, new Bundle());
-            return reply != null && reply.getBoolean("ok", false) && reply.getBoolean("signedIn", false);
+            if (reply == null || !reply.getBoolean("ok", false)) return null;
+            return reply.get("signedIn") instanceof Boolean value ? value : null;
         } catch (RuntimeException unavailable) {
-            return false;
+            return null;
         }
     }
 

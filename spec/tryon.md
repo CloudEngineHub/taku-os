@@ -79,7 +79,15 @@ A setting change, reference import, or status read never starts the camera or a
 provider session. The explicit start path validates camera and overlay
 permissions, source expiry, configured credentials and exclusive ownership.
 Provider credentials use bounded write-only pipes and encrypted device storage.
-For XMax reference preparation, save or remove the independent fal matting key
+The UI and `configure` accept a source per mode. Both JSON and extras support
+`source=taku` or `source=byok`. Read `source` and `effectiveSource` in each mode's
+status. Taku XMax uses Global. A confirmed sign-out with a saved provider key
+allows the own-key fallback. An unavailable account check does not.
+Vidu and explicit BYOK use only personal keys, including the fal key for meeting
+images and a separate fal matting key where required. The video session lasts
+up to three minutes or the shorter provider limit.
+
+For XMax BYOK reference preparation, save or remove the independent fal matting key
 in Try-On settings. Agents write it to `content://org.taku.tryon.api/credentials/matting`
 or remove it with `clearCredential` using `provider=matting`. Both surfaces use
 the same store and show its configured state as `mattingKeyConfigured` in the

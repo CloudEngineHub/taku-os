@@ -348,6 +348,11 @@ Supply mode and optionally a garment target (top, shirt, suit, jacket, cardigan,
 
 Leave the thumbnail or crop for the user. A single garment can be preselected; multiple or uncertain items need tapping or cropping. No camera or paid work before the user's Try on. Preparing uses the system working dots. The first result stays in a floating preview. A meeting remains private until the user explicitly applies it.
 
+When asked to inspect settings, read `status` at `content://org.taku.tryon.api`.
+Each mode reports `provider`, `region`, `source` and `effectiveSource`. Vidu uses
+personal keys. A missing generation or matting key in BYOK requires the user's
+own fal credential. Do not change the billing source to work around a missing key.
+
 ### Open-access boundary and request behavior
 
 Audio, Feed events, widget actions, alarms/media and voice can expose personal data or act on the device. Check the per-provider permission policy and Android runtime restrictions. Gesture IDs only sequence operations. SystemUI supplies the native island; `listeningHeaderHost:"unavailable"` means its ROM provider is absent. Use `cmd statusbar island state` for renderer/native readiness, visible text and suggestion count, and `cmd statusbar island action 'KEY' '{"id":"ID"}'` for card actions that allow Agent access.

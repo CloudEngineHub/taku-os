@@ -33,6 +33,23 @@ public final class TryOnDevkitConfigTest {
         check(RealtimeCallConfiguration.resolveEffectiveSource(false, RealtimeCallConfiguration.Source.TAKU, true, true)
                 == RealtimeCallConfiguration.Source.BYOK, "unsupported provider (Vidu) always uses BYOK");
 
+        TryOnDevkitClient.status = true;
+        RealtimeCallConfiguration own = new RealtimeCallConfiguration(RealtimeCallConfiguration.Provider.XMAX,
+                RealtimeCallConfiguration.GLOBAL, RealtimeCallConfiguration.Source.BYOK);
+        check(def.canPrepareReference(null, false) && def.canPrepareReference(null, true), "signed-in Taku reference");
+        for (RealtimeCallConfiguration byok : new RealtimeCallConfiguration[]{own, vidu}) {
+            check(!byok.canPrepareReference(null, false), "signed-in BYOK generation needs own fal key");
+            check(!byok.canPrepareReference(null, true), "signed-in BYOK matting needs own matting key");
+        }
+        org.taku.tryon.data.FalKeyStore.key = true;
+        check(own.canPrepareReference(null, false) && !own.canPrepareReference(null, true), "separate generation key");
+        org.taku.tryon.data.FalKeyStore.matte = true;
+        check(vidu.canPrepareReference(null, true), "BYOK matting key");
+        TryOnDevkitClient.status = null;
+        check(!def.canPrepareReference(null, false), "unavailable status must not silently bill fal");
+        check(RealtimeCallConfiguration.resolveEffectiveSource(true, RealtimeCallConfiguration.Source.TAKU, null, true)
+                == RealtimeCallConfiguration.Source.TAKU, "status failure is not a sign-out");
+
         // 3b. Effective region pins Taku-account XMax to Global even if leftover BYOK China preference was stored.
         RealtimeCallConfiguration xmaxChinaTaku = new RealtimeCallConfiguration(
                 RealtimeCallConfiguration.Provider.XMAX, RealtimeCallConfiguration.CHINA,

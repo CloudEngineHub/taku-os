@@ -166,7 +166,7 @@ internal fun OutfitConfirmation(
     Spacer(Modifier.height(TakuSpacing.md))
     if (state.mode == TryOnMode.Character) BasicText("Costume and accessories only. Keep your identity.",
       style = TakuTheme.type.bodyMd.copy(color = TakuTheme.colors.islandText))
-    BasicText("Cloud AI uses this image and your front camera video for up to 60 seconds. Charges may apply.",
+    BasicText("Cloud AI uses this image and your front camera video for up to 3 minutes. Charges may apply.",
       style = TakuTheme.type.bodyMd.copy(color = TakuTheme.colors.islandText, lineBreak = LineBreak.Heading))
     OutfitActions("Not now", cancel, "Try on") { confirm(Rect(crop)) }
   }

@@ -138,8 +138,9 @@ public final class RealtimeCallConfiguration {
      * - Signed-out user with TAKU source who saved their own key automatically runs in BYOK mode.
      */
     public Source effectiveSource(Context context) {
+        if (source == Source.BYOK) return Source.BYOK;
         return resolveEffectiveSource(supportsTakuAccount(), source,
-                TryOnDevkitClient.isSignedIn(context), hasOwnKey(context));
+                TryOnDevkitClient.signInStatus(context), hasOwnKey(context));
     }
 
     /**
@@ -157,17 +158,24 @@ public final class RealtimeCallConfiguration {
     }
 
     static Source resolveEffectiveSource(boolean supportsTaku, Source configured,
-            boolean takuSignedIn, boolean hasOwnKey) {
+            Boolean takuSignedIn, boolean hasOwnKey) {
         if (!supportsTaku || configured == Source.BYOK) return Source.BYOK;
-        if (takuSignedIn) return Source.TAKU;
+        if (!Boolean.FALSE.equals(takuSignedIn)) return Source.TAKU;
         return hasOwnKey ? Source.BYOK : Source.TAKU;
     }
 
     public boolean hasKey(Context context) {
-        boolean signedIn = TryOnDevkitClient.isSignedIn(context);
+        if (source == Source.BYOK) return hasOwnKey(context);
+        Boolean signedIn = TryOnDevkitClient.signInStatus(context);
         boolean ownKey = hasOwnKey(context);
         Source active = resolveEffectiveSource(supportsTakuAccount(), source, signedIn, ownKey);
-        return active == Source.TAKU ? signedIn : ownKey;
+        return active == Source.TAKU ? Boolean.TRUE.equals(signedIn) : ownKey;
+    }
+
+    /** Generation uses the Lucy fal key. Matting has a separate credential. */
+    boolean canPrepareReference(Context context, boolean matting) {
+        if (effectiveSource(context) == Source.TAKU) return TryOnDevkitClient.isSignedIn(context);
+        return (matting ? FalKeyStore.forMatting(context) : new FalKeyStore(context)).hasKey();
     }
 
     public String label() { return englishLabel(); }

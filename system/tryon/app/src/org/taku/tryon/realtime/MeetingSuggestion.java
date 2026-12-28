@@ -8,7 +8,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import java.util.function.Consumer;
 import org.taku.tryon.contract.OutfitContract;
-import org.taku.tryon.data.FalKeyStore;
 
 /** A generated proposal belongs only to the visible meeting editor. Never writes to a gallery or draft. */
 final class MeetingSuggestion implements AutoCloseable {
@@ -37,12 +36,7 @@ final class MeetingSuggestion implements AutoCloseable {
 
     static boolean canGenerate(Activity page) {
         RealtimeCallConfiguration config = TryOnController.configuration(page, TryOnController.MEETING);
-        boolean signedIn = TryOnDevkitClient.isSignedIn(page);
-        boolean hasFalKey = new FalKeyStore(page).hasKey();
-        if (config.source == RealtimeCallConfiguration.Source.BYOK) {
-            return hasFalKey || signedIn;
-        }
-        return signedIn || hasFalKey;
+        return config.canPrepareReference(page, false);
     }
 
     // The caller displays the billing disclosure and checks foreground focus before the tap.
@@ -55,9 +49,7 @@ final class MeetingSuggestion implements AutoCloseable {
             default -> "Try another color palette and a different silhouette.";
         };
         RealtimeCallConfiguration config = TryOnController.configuration(page, TryOnController.MEETING);
-        boolean hasFalKey = new FalKeyStore(page).hasKey();
-        boolean preferDevkit = !(config.source == RealtimeCallConfiguration.Source.BYOK && hasFalKey)
-                && TryOnDevkitClient.isSignedIn(page);
+        boolean preferDevkit = config.effectiveSource(page) == RealtimeCallConfiguration.Source.TAKU;
         MeetingLookGarmentImageClient request = new MeetingLookGarmentImageClient(page);
         job = request;
         refresh.run();

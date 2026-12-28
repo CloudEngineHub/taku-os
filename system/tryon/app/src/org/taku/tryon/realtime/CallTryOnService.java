@@ -259,8 +259,7 @@ public final class CallTryOnService extends Service {
             cropped = read.readBytes(this, request.reference, TikTokReferenceMatting.MAX_INPUT);
             read.close();
             String garment = TikTokOutfitPrompt.garmentDescription(request.prompt);
-            boolean useDevkit = request.configuration.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU
-                    || (!FalKeyStore.forMatting(this).hasKey() && TryOnDevkitClient.isSignedIn(this));
+            boolean useDevkit = request.configuration.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU;
             matte = useDevkit
                     ? TikTokReferenceMatting.prepareLiveGarmentViaDevkit(this, cropped, garment, deadline)
                     : TikTokReferenceMatting.prepareLiveGarment(cropped, garment, FalKeyStore.forMatting(this).get(), deadline);

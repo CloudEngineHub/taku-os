@@ -97,9 +97,9 @@ public final class DirectCosplayActivity extends Activity {
             return;
         }
         if (selected.provider == RealtimeCallConfiguration.Provider.XMAX) {
-            if (!TryOnDevkitClient.isSignedIn(this) && !FalKeyStore.forMatting(this).hasKey()) {
+            if (!selected.canPrepareReference(this, true)) {
                 Arrays.fill(screenshot, (byte) 0);
-                fail("Sign in to your Taku account or add your fal matting key in AI try-on, then ask again from the current image.");
+                fail("Check your selected account or fal matting key in AI try-on, then ask again from the current image.");
                 return;
             }
             prepareXMax(screenshot, selected, request.sourcePackage());
@@ -158,8 +158,7 @@ public final class DirectCosplayActivity extends Activity {
         try {
             if (canPrepare(job)) {
                 long originalRevision = TryOnController.draft(this, null).getLong("revision");
-                boolean useDevkit = job.configuration.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU
-                        || (!FalKeyStore.forMatting(this).hasKey() && TryOnDevkitClient.isSignedIn(this));
+                boolean useDevkit = job.configuration.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU;
                 if (canPrepare(job)) {
                     matte = useDevkit
                             ? TikTokReferenceMatting.prepareViaDevkit(this, screenshot, job.expires, job.sourcePackage)
@@ -204,7 +203,7 @@ public final class DirectCosplayActivity extends Activity {
         } else if (SystemClock.elapsedRealtime() >= job.expires) {
             mattingTimeout.run();
         } else if (!unlocked() || !previewReady(job.configuration)
-                || (!TryOnDevkitClient.isSignedIn(this) && !FalKeyStore.forMatting(this).hasKey())) {
+                || !job.configuration.canPrepareReference(this, true)) {
             fail(NOT_READY);
         } else if (imported == null) {
             fail(failure == null ? "Could not prepare the outfit reference. Ask again from the current image." : failure);
@@ -215,7 +214,7 @@ public final class DirectCosplayActivity extends Activity {
 
     private boolean previewReady(RealtimeCallConfiguration selected) {
         RealtimeCallConfiguration current = TryOnController.configuration(this, TryOnController.CHARACTER);
-        return current.provider == selected.provider && current.environment.equals(selected.environment)
+        return current.provider == selected.provider && current.source == selected.source && current.environment.equals(selected.environment)
                 && LegacyCosplayGateway.ready(this) && !LegacyCosplayGateway.voiceOnly(this);
     }
 

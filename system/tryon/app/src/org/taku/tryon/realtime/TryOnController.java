@@ -274,8 +274,7 @@ public final class TryOnController {
         if (request.preparedTikTokOutfit() && (request.preparedTikTokRevision != draft(context,null).getLong("revision")
                 || !"xmax".equals(request.configuration.providerId()))) return result(false,"invalid_request");
         if (!request.configuration.hasKey(context)) return result(false,"missing_key");
-        if (request.matteLiveReference() && !TryOnDevkitClient.isSignedIn(context)
-                && !FalKeyStore.forMatting(context).hasKey())
+        if (request.matteLiveReference() && !request.configuration.canPrepareReference(context, true))
             return result(false,"matting_key_required");
         long generation=CallTryOnService.reserve();if(generation==0)return result(false,"busy");
         try {

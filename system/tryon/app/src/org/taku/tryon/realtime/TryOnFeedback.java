@@ -16,7 +16,7 @@ final class TryOnFeedback {
             case "invalid_prompt" -> "Use 2,000 characters or fewer.";
             case "busy" -> "Wait for the current preview to finish.";
             case "missing_key" -> "Sign in to your Taku account or add your own key in Settings.";
-            case "matting_key_required" -> "Sign in to your Taku account or add a fal matting key in Settings.";
+            case "matting_key_required" -> "Add a fal matting key for your own API key in Settings.";
             case "taku_not_signed_in" -> "Sign in to your Taku account or add your own API key in Settings.";
             case "taku_insufficient_credits" -> "Your Taku Credits balance is too low. Top up or use your own API key.";
             case "taku_daily_cap_exceeded" -> "Today’s free preview limit has been reached. Try again tomorrow.";

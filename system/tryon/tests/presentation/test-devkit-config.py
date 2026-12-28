@@ -28,8 +28,11 @@ public class SharedPreferences {
     "org/taku/tryon/data/FalKeyStore.java": """package org.taku.tryon.data;
 import android.content.Context;
 public class FalKeyStore {
+    public static boolean key, matte;
+    boolean forMatte;
     public FalKeyStore(Context c) {}
-    public boolean hasKey() { return false; }
+    public static FalKeyStore forMatting(Context c) { FalKeyStore store=new FalKeyStore(c); store.forMatte=true; return store; }
+    public boolean hasKey() { return forMatte ? matte : key; }
 }
 """,
     "org/taku/tryon/data/XmaxKeyStore.java": """package org.taku.tryon.data;
@@ -49,7 +52,9 @@ public class ViduKeyStore {
     "org/taku/tryon/realtime/TryOnDevkitClient.java": """package org.taku.tryon.realtime;
 import android.content.Context;
 final class TryOnDevkitClient {
-    static boolean isSignedIn(Context c) { return false; }
+    static Boolean status;
+    static Boolean signInStatus(Context c) { return status; }
+    static boolean isSignedIn(Context c) { return Boolean.TRUE.equals(status); }
 }
 """,
 }

@@ -289,8 +289,8 @@ public class TryOnActivity extends Activity {
     }
 
     private void renderSettings(boolean cameraAllowed, boolean overlayAllowed, boolean hasKey) {
-        boolean takuXmax = config.provider == RealtimeCallConfiguration.Provider.XMAX
-                && config.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU;
+        boolean useTaku = config.effectiveSource(this) == RealtimeCallConfiguration.Source.TAKU;
+        boolean takuXmax = config.provider == RealtimeCallConfiguration.Provider.XMAX && useTaku;
         boolean regional = !"lucy".equals(config.providerId()) && !takuXmax;
         if (regional != showRegion) {
             models.removeAllRows();
@@ -308,7 +308,7 @@ public class TryOnActivity extends Activity {
             sourceLabel = "My own API key";
         } else if (takuSignedIn) {
             sourceLabel = "Taku account (Signed in)";
-        } else if (config.hasOwnKey(this)) {
+        } else if (!useTaku) {
             sourceLabel = "Own API key (Signed out)";
         } else {
             sourceLabel = "Taku account (Sign in)";
@@ -317,7 +317,7 @@ public class TryOnActivity extends Activity {
         provider.setValue(config.displayName());
         region.setValue("china".equals(config.environment) ? "China" : "Global");
         key.setValue(config.hasOwnKey(this) ? "Saved" : "Add key");
-        matting.setValue(FalKeyStore.forMatting(this).hasKey() ? "Saved" : (takuSignedIn ? "Taku account" : "Add key"));
+        matting.setValue(useTaku && takuSignedIn ? "Taku account" : (FalKeyStore.forMatting(this).hasKey() ? "Saved" : "Add key"));
         for (TakuListRow row : List.of(sourceRow, provider, region, key, matting)) row.setEnabled(!busy);
         camera.setValue(cameraAllowed ? "Allowed" : "Allow");
         overlay.setValue(overlayAllowed ? "Allowed" : "Allow");
@@ -412,7 +412,7 @@ public class TryOnActivity extends Activity {
         }
         boolean needsGenAuth = !ready && !MeetingSuggestion.canGenerate(this);
         boolean canSignIn = config.supportsTakuAccount() && config.source == RealtimeCallConfiguration.Source.TAKU && !takuSignedIn;
-        primary.setText(needsGenAuth ? (takuSignedIn ? "Try on" : "Sign in or add fal key")
+        primary.setText(needsGenAuth ? (canSignIn ? "Sign in or add fal key" : "Add fal key")
                 : !hasKey ? (canSignIn ? "Sign in or add key" : "Add provider key")
                 : !cameraAllowed ? "Allow camera access" : !overlayAllowed ? "Allow display over other apps" : "Try on");
         status(TakuStatusTone.IDLE, ready ? "Review your outfit" : "Private meeting look",
@@ -432,7 +432,7 @@ public class TryOnActivity extends Activity {
         if (suggestion.loading()) { suggestion.close(); render(); return; }
         if (stale()) { render(); return; }
         if (suggestion.image() == null && !MeetingSuggestion.canGenerate(this)) {
-            if (!takuSignedIn) dialogs.connectChoice(MEETING, true);
+            if (!takuSignedIn && config.source == RealtimeCallConfiguration.Source.TAKU) dialogs.connectChoice(MEETING, true);
             else dialogs.key("lucy", false);
             return;
         }
