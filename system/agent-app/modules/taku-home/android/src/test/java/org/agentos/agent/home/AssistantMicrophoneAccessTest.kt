@@ -135,6 +135,17 @@ class AssistantMicrophoneAccessTest {
     assertTrue(session.gesture.held)
   }
 
+  @Test fun allowMicrophoneAsksThroughTakuAudioAndClearsThePrompt() {
+    session.beginDesktopHold()
+    val page = Robolectric.buildActivity(MicrophoneAccessActivity::class.java, MicrophoneAccessActivity.intent(app)).create().get()
+    val request = shadowOf(page).nextStartedActivity
+    assertEquals(ComponentName(AUDIO, "$AUDIO.AudioPermissionActivity"), request.component)
+    assertArrayEquals(arrayOf(Manifest.permission.RECORD_AUDIO), request.getStringArrayExtra("permissions"))
+    assertTrue(page.isFinishing)
+    assertNull(state.error)
+    assertEquals(IslandMode.Hidden, state.island)
+  }
+
   @Test fun anAbsentTakuAudioIsNotAMissingPermission() {
     shadowOf(app.packageManager).deletePackage(AUDIO)
     shadowOf(app.packageManager).removeService(ComponentName(AUDIO, "$AUDIO.AudioEngineService"))

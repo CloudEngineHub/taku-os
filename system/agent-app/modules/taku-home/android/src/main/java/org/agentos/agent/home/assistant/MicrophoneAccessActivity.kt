@@ -1,0 +1,23 @@
+package org.agentos.agent.home.assistant
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+
+/**
+ * Where the island's "Allow microphone" leads: the prompt has done its job and leaves the island,
+ * and Taku Audio asks for its permission over whatever was on screen. No window of its own.
+ */
+internal class MicrophoneAccessActivity : Activity() {
+  override fun onCreate(state: Bundle?) {
+    super.onCreate(state)
+    AssistantSession.get(this).clearVoiceSetupError(AssistantSession.VOICE_PERMISSION_REQUIRED)
+    startActivity(MicrophoneAccess.request())
+    finish()
+  }
+
+  companion object {
+    fun intent(context: Context): Intent = Intent(context, MicrophoneAccessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  }
+}

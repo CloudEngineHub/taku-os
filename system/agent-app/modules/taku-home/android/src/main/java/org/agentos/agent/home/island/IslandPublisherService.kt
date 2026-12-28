@@ -356,11 +356,11 @@ class IslandPublisherService : Service() {
       prefs.edit().putString("thread", state.threadId).putLong("created", System.currentTimeMillis()).apply()
     }
     val holdStarting = state.entry == EntryMode.Voice && voice.startingHold
-    val falKeyMissing = state.error == AssistantSession.VOICE_FAL_KEY_MISSING
     val poll = pollSendPresentation(state, observation).takeUnless { voice.listening }
+    val voiceSetup = VoiceSetupPrompt.of(state.error).takeIf { poll == null }
     val title = when {
       poll != null -> "Taku"
-      falKeyMissing -> "fal API key missing"
+      voiceSetup != null -> voiceSetup.title
       state.error != null -> "Taku couldn’t finish"
       state.needsUser -> "Taku needs your confirmation"
       // Only once the microphone records (Capturing), never while it is still starting.
@@ -384,12 +384,14 @@ class IslandPublisherService : Service() {
       add(id, label, pollAction(id, state, poll.owner))
       if (actions.containsKey(id)) suggestions.put(id)
     }
-    // Voice needs a fal key: tapping the prompt (or its action) opens the fal setup page directly.
-    val falSetup = if (!falKeyMissing || poll != null) null else PendingIntent.getActivity(this, ID + 2,
-      org.agentos.agent.home.onboarding.ServiceSetup.intent(this, org.agentos.agent.home.onboarding.OnboardingService.FAL),
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    if (falSetup != null) add("falKey", "Add fal key", falSetup)
-    val open = falSetup ?: PendingIntent.getActivity(this, ID, Intent().setClassName(packageName, "org.agentos.agent.MainActivity")
+    // Tapping the prompt (or its action) opens what fixes it: the fal setup page or Android's microphone dialog.
+    val setUp = voiceSetup?.let { prompt ->
+      PendingIntent.getActivity(this, ID + 2, when (prompt) {
+        VoiceSetupPrompt.FalKey -> org.agentos.agent.home.onboarding.ServiceSetup.intent(this, org.agentos.agent.home.onboarding.OnboardingService.FAL)
+        VoiceSetupPrompt.Microphone -> org.agentos.agent.home.assistant.MicrophoneAccessActivity.intent(this)
+      }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE).also { add(prompt.actionId, prompt.actionLabel, it) }
+    }
+    val open = setUp ?: PendingIntent.getActivity(this, ID, Intent().setClassName(packageName, "org.agentos.agent.MainActivity")
       .putExtra("threadId", state.threadId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     add("open", "Open conversation", action("open", thread, state.activityId))
@@ -414,7 +416,7 @@ class IslandPublisherService : Service() {
     val steps = JSONArray(state.turn?.steps.orEmpty().takeLast(8).map { step ->
       JSONObject().put("kind", step.kind.name.lowercase()).put("text", bounded(step.text, 120)).put("running", step.running)
     })
-    val primary = if (falSetup != null) "falKey" else "open"
+    val primary = voiceSetup?.actionId ?: "open"
     val payload: JSONObject = JSONObject().put("version", 2).put("timeoutS", 28800)
       .put("expanded", JSONObject().put("template", "assistant")
         .put("title", title).put("body", bounded(body, 1200)).put("steps", if (listening || poll != null) JSONArray() else steps)
