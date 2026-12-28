@@ -105,14 +105,6 @@ final class ImmediateRecall {
     private static final Pattern PERSONAL = Pattern.compile(
             "我|之前|上次|当时|记得|记录|笔记|清单|原来|"
             + "(?i)\\b(i|me|my|we|our|remember|previously|notes?)\\b");
-    private static final String SKIP_ZH =
-            "(?:(?<![分特区])别|不要|不用|不使用|无需|不必|忽略).{0,8}";
-    private static final String SKIP_EN =
-            "(?i)\\b(?:ignore|without|skip|don['’]t use|do not use)\\b.{0,24}\\b";
-    private static final Pattern SKIP_MEMORY = Pattern.compile(
-            SKIP_ZH + "(?:记忆|历史记录)|" + SKIP_EN + "(?:memory|memories|history)\\b");
-    private static final Pattern SKIP_PREFERENCES = Pattern.compile(
-            SKIP_ZH + "(?:偏好|习惯)|" + SKIP_EN + "preferences?\\b");
 
     private record SavedQuestion(Set<String> terms, boolean personal) {
         static SavedQuestion from(String prompt) {
@@ -357,9 +349,10 @@ final class ImmediateRecall {
         return new JSONObject().put("state", "applied");
     }
 
-    JSONObject context(String prompt) throws Exception {
+    JSONObject context(RecallRequest request) throws Exception {
         long started = SystemClock.elapsedRealtime();
-        boolean useMemory = !SKIP_MEMORY.matcher(prompt).find();
+        String prompt = request.text();
+        boolean useMemory = !request.skipMemory();
         boolean history = useMemory && store.prefs.getBoolean("queryEnabled", false);
         boolean profile = useMemory && chatCitationsEnabled();
         boolean shared = useMemory && store.explicit.shared();
@@ -370,7 +363,7 @@ final class ImmediateRecall {
         String state = profile || shared ? "no_match" : "disabled";
         float[] vector = null;
         if ((profile || shared) && !prompt.isBlank() && !ChatTurn.sensitive(prompt)
-                && !SKIP_PREFERENCES.matcher(prompt).find()) {
+                && !request.skipPreferences()) {
             Embedder encoder = Recall.embedder(store.context);
             if (encoder == null) state = "unavailable";
             else {

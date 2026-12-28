@@ -92,7 +92,7 @@ final class PersonalDecisions {
             "一起|一[块塊][儿兒]?|搭[个個]?伴|咱[们們俩倆]|碰(?:[个個]?[面头頭]|一下)|[见見][个個]?面|"
             + "要不要|想不想|来不来|[来來]我|[过過][来來]一趟|[约約][个個你]|有空|吃[饭飯]|聚餐|聊聊|来参加|你来|你过来|出来坐|"
             + "(?i)\\b(?:let['’]?s|come over|want to|wanna|can we|could we|are you (?:free|available)|"
-            + "meet|join|lunch|coffee|dinner|catch[ -]up|grab a|hang out|see you)\\b");
+            + "meet|join|please\\s+attend|lunch|coffee|dinner|catch[ -]up|grab a|hang out|see you)\\b");
     private static final Pattern POSSIBLE=Pattern.compile(
             "[?吗嗎]|方便|邀[约約请請]|参加|參加|開會|开会|请到|請到|打球|"
             + "(?i)\\b(?:invit(?:e[ds]?|ation)|meeting|available|free|how about|can you)\\b");
@@ -108,6 +108,11 @@ final class PersonalDecisions {
     private static final Pattern REPLACEMENT=Pattern.compile(
             "改[到成在为為]|换[到成]|重新[约約]|(?i)\\b(?:instead|reschedul\\w*|moved to)\\b");
     private static final Pattern NEXT_CLAUSE=Pattern.compile("[。！？!?；;\\n]|\\.\\s");
+    private static final Pattern CANCEL_CLAUSE=Pattern.compile(
+            NEXT_CLAUSE.pattern()+"|,|因为|既然|由于|(?i)\\b(?:now that|because|since)\\b");
+    private static final Pattern SAME_PLAN=Pattern.compile(
+            "你|大家|算了|临时|因故|还是|现在|已经|已|刚刚|决定|"
+            + "(?i)(?:it(?:'s| is| was| has been)?\\s*)?(?:now|already|just|unfortunately)?");
     private static final Pattern NEW_QUESTION=Pattern.compile("[?吗嗎]|方便|(?i)\\b(?:how about|can you)\\b");
     private static final Pattern NOTICE=Pattern.compile(
             "送达|配送|签收|取件|取快递|出票|已发货|开售|抢购|营业时间|系统维护|例行维护|"
@@ -116,12 +121,27 @@ final class PersonalDecisions {
             + "(?i)\\b(?:deliver(?:ed|y)|shipp(?:ed|ing)|package|trial ends?|invoice|"
             + "submit|deadline|(?:send|email)\\b.{0,48}\\bby)\\b");
 
-    // If the same post asks about a new time after a cancellation or quote,
-    // leave the choice of which clause is current to the model.
+    private static boolean hasTime(String text, int offset){
+        return Proactive.CLOCK.matcher(text).find(offset) || Proactive.CLOCK_EN.matcher(text).find(offset)
+                || SPOKEN_TIME.matcher(text).find(offset);
+    }
+
     private static boolean followUp(String text, int offset){
         if(DIRECT.matcher(text).find(offset))return true;
-        return NEW_QUESTION.matcher(text).find(offset) && (Proactive.CLOCK.matcher(text).find(offset)
-                || Proactive.CLOCK_EN.matcher(text).find(offset) || SPOKEN_TIME.matcher(text).find(offset));
+        return NEW_QUESTION.matcher(text).find(offset) && hasTime(text,offset);
+    }
+
+    // A timed proposal may precede the reason it became possible. A comma alone
+    // doesn't separate two events ("Dinner at 7pm, cancelled"), nor do two
+    // clocks in a single cancelled interval.
+    private static boolean proposalBeforeCancellation(String before){
+        var boundary=CANCEL_CLAUSE.matcher(before);
+        int split=-1;
+        while(boundary.find())split=boundary.start();
+        if(split<0)return false;
+        if(before.charAt(split)==',' && SAME_PLAN.matcher(before.substring(split+1).strip()).matches())return false;
+        String proposal=before.substring(0,split);
+        return hasTime(proposal,0) && (DIRECT.matcher(proposal).find() || NEW_QUESTION.matcher(proposal).find());
     }
 
     static boolean candidate(String message){
@@ -140,10 +160,8 @@ final class PersonalDecisions {
         }
         var cancelled=CANCEL.matcher(text);
         if(cancelled.find()){
-            // A single cancelled range has two clocks but no new proposal.
-            var boundary=NEXT_CLAUSE.matcher(text);
             return followUp(text,cancelled.end())
-                    || (boundary.find() && boundary.start()<cancelled.start() && DIRECT.matcher(text).find());
+                    || proposalBeforeCancellation(text.substring(0,cancelled.start()));
         }
         if(DIRECT.matcher(text).find())return true;
         return (multiple || POSSIBLE.matcher(text).find()) && !NOTICE.matcher(text).find();

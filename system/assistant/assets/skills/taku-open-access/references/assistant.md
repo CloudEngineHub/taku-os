@@ -214,6 +214,8 @@ Trusted callers can inspect the same selection with the following read.
 taku_call "$M" context '{"text":"Where should we go for dinner?"}'
 ```
 
+The Broker checks the full user message for instructions to skip memory before limiting the retrieval text to 500 UTF-16 units. For a trusted `context` call, `skipMemory:true` suppresses the board, profile and excerpts. `skipPreferences:true` suppresses the immediate excerpts and habits while allowing separately authorized board and people context. These flags apply to one read and never grant access. A direct call with just `text` also checks for these instructions.
+
 The result contains `state`, `items`, `recallMs`, `revokedAt` and optional `profile` and `board`. Each item has `id`, `revision`, `kind`, `source`, `seenAt`, `updatedAt` and `body`. A `matched` preference may appear only on the card, without a source ID. Never invent one. `disabled` means no eligible access, `no_match` means no selected preference, and `unavailable` means selection failed. Provide no unsupported personalized explanation. General history and `agentProfile` must both be enabled to select user chat or card preferences. Separately shared entries remain eligible according to their own grants. The board requires general history and `agentBoard`.
 
 #### Confirmed plans and invitation checks

@@ -598,6 +598,10 @@ public final class StoreTests extends Instrumentation {
           && !answer.has("profile") && !answer.has("board"),"direct saved fact without a history grant");
   check(context(s,"不要使用我的记忆，我的折叠画板收在哪里？").getJSONArray("items").length()==0,
           "this turn may decline saved context");
+  check(context(s,"不要忽略我的记忆，我的折叠画板在哪里？").getJSONArray("items").getJSONObject(0)
+          .getString("id").equals(fact.getString("id")),"asking not to ignore memory keeps the matching fact");
+  check(context(s,"不要忽略我的记忆，但这次不要使用我的记忆。"+question).getJSONArray("items").length()==0,
+          "a separate opt-out is still honored");
   check(context(s,"什么时候出现了第一部电影？").getJSONArray("items").length()==0,"unrelated factual request");
   s.explicitAction("explicitManage",fact.put("action","use").put("allowUse",false),true);
   check(context(s,question).getJSONArray("items").length()==0,"a direct question never restores a grant");
@@ -606,6 +610,10 @@ public final class StoreTests extends Instrumentation {
   JSONObject shared=s.explicitAction("explicitManage",grant,true);
   String id=shared.getString("id");
   toolEligibility(s,id,"餐厅",true);
+  check(context(s,"别忘了我的偏好，推荐一个餐厅").getJSONArray("items").getJSONObject(0)
+          .getString("id").equals(id),"asking to remember preferences keeps recommendations");
+  check(context(s,"不要使用我的偏好，推荐一个餐厅").getJSONArray("items").length()==0,
+          "explicit preference opt-out suppresses recommendations");
   for(String text:List.of(prompt,paraphrase,"晚饭去哪里合适？")){
    JSONObject view=context(s,text);
    check(!view.has("board")&&!view.has("profile"),"per-entry grant never opens the library");
@@ -651,6 +659,29 @@ public final class StoreTests extends Instrumentation {
   JSONObject dup=s.explicitAction("explicitSave",manual.put("allowUse",true).put("operationId","copy"),true);
   selected=context(s,prompt).getJSONArray("items");
   check(selected.length()==1 && selected.toString().contains(dup.getString("id")),"prefer a single saved copy");
+  s.saveBoard(s.now(),new JSONObject().put("active",new JSONArray()).put("done",new JSONArray()));
+  s.saveProfile(s.now(),new JSONObject().put("me",new JSONArray()).put("people",new JSONArray()
+          .put(new JSONObject().put("name","婷婷").put("relation","朋友").put("closeness","核心"))));
+  String prefix=prompt+" ".repeat(510);
+  String full=prefix+"Don't use my memory.";
+  // Send the same serialized, bounded query the Broker hands to the provider.
+  JSONObject request=new JSONObject(RecallRequest.forTurn(full).toString());
+  check(request.getBoolean("skipMemory") && request.getString("text").isEmpty(),
+          "late opt-out sends no query text");
+  for(JSONObject query:List.of(request,new JSONObject().put("text",full))){
+   JSONObject skipped=s.agentQuery("context",query);
+   check(!skipped.has("board") && !skipped.has("profile") && skipped.getJSONArray("items").length()==0,
+           "late memory opt-out suppresses all modules through Broker and direct reads");
+   JSONObject next=s.agentQuery("context",RecallRequest.forTurn(prompt));
+   check(next.has("board") && next.getJSONObject("profile").getString("text").contains("婷婷")
+           && next.getJSONArray("items").getJSONObject(0).getString("id").equals(dup.getString("id")),
+           "next turn restores all three authorized modules");
+  }
+  JSONObject noPreferences=s.agentQuery("context",RecallRequest.forTurn(prefix+"不要使用我的偏好"));
+  check(noPreferences.has("board") && noPreferences.has("profile") && noPreferences.getJSONArray("items").length()==0,
+          "late preference-only instruction preserves board and people");
+  check(RecallRequest.forTurn("x".repeat(499)+"🍵").getString("text").length()==499,
+          "a bounded query cannot end in half a surrogate pair");
   s.saveProfile(s.now(),new JSONObject().put("me",new JSONArray().put(new JSONObject().put("item",quiet)
           .put("applies","选餐厅"))).put("people",new JSONArray()));
   JSONObject dedup=context(s,prompt);
@@ -658,7 +689,6 @@ public final class StoreTests extends Instrumentation {
   // Revoking only this grant preserves the independent source. Forgetting covers
   // automatic copies too (MemoryValidityTests.copies).
   s.explicitAction("explicitManage",dup.put("action","use").put("allowUse",false),true);
-  s.saveBoard(s.now(),new JSONObject().put("active",new JSONArray()).put("done",new JSONArray()));
   for(String skip:List.of("这次不用记忆。","Don't use my memory. ")){
    JSONObject omitted=context(s,skip+prompt);
    check(!omitted.has("board")&&!omitted.has("profile")&&omitted.getJSONArray("items").length()==0,

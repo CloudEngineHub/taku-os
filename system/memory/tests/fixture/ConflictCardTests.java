@@ -248,6 +248,11 @@ final class ConflictCardTests {
                     "Are you available tomorrow?","No changes today","优惠券将在明天八点过期",
                     "外卖预计18:35送达，方便签收吗？","Forwarded: Meet at 8 pm tonight?",
                     "明晚19:30到20:30一起排练的计划取消了","Our 7pm dinner is cancelled.",
+                    "今晚七点一起吃饭的计划，临时取消了。","今晚七点一起吃饭吧，算了取消吧。",
+                    "Please attend the 7pm workshop, now cancelled.",
+                    "The 6pm to 7pm dinner has been cancelled.",
+                    "Dinner at 7pm, cancelled because of rain.",
+                    "今晚七点聚餐不办了，别来了。",
                     "取消通知：明天09:00到10:00培训取消，无需参加。",
                     "Free shipping today from 9am to 10am","Can you email the report by 8pm?")){
                 test.check(!PersonalDecisions.candidate(ordinary),"skip routine or untimed: "+ordinary);
@@ -260,6 +265,13 @@ final class ConflictCardTests {
                     "原定的会取消了，改到明天10点碰头吧","Dinner cancelled. Meet at 7pm for coffee?",
                     "明晚七点见面聊发票吧","Can we meet at noon to discuss the deadline?",
                     "下午的会议取消了，晚上七点方便吗？","明天七点一起吃饭，别取消了",
+                    "今晚七点一起吃饭吧，之前那场会议取消了。",
+                    "今晚七点一起吃饭吧，我的乐队排练取消了。",
+                    "Can we meet at 7pm now that my 6pm call was cancelled?",
+                    "Please attend the workshop at 7pm","Please attend at half past three",
+                    "今晚七点一起吃饭吧，因为之前的安排取消了。","今晚七点方便吗，原来的会议取消了。",
+                    "Please attend at 8pm, the 6pm session was cancelled.",
+                    "My 6pm call was cancelled, can we meet at 7pm?",
                     "Tonight's 8pm dinner is not cancelled. Are you coming?",
                     "Forwarded: they cancelled. Want to meet tomorrow at 8pm?")){
                 test.check(PersonalDecisions.candidate(invite),"keep possible invitation: "+invite);
