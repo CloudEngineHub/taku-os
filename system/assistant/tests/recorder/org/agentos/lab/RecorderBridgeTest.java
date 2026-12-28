@@ -43,8 +43,13 @@ public final class RecorderBridgeTest {
         var approval=RecorderBridge.prepareApproval(start);
         check(MemoryBridge.command==null,"Approval does not open microphone");
         check(approval.arguments().getInt("maxDurationSeconds")==300&&!start.has("maxDurationSeconds"),"Freeze default without mutation");
-        check(approval.arguments().getString("title").equals("  Exact title😀  ")&&approval.details().toString().contains("Exact title😀"),"Freeze/show exact title");
-        check(approval.details().toString().contains("microphone")&&approval.details().toString().contains("Recordings/")&&approval.details().toString().contains("300"),"Microphone notice, folder, duration");
+        check(approval.arguments().getString("title").equals("  Exact title😀  "), "Freeze exact title");
+        check(RecorderBridge.approvalReason(start).equals("Open the microphone and start a voice recording? A visible notification will remain active until stopped."),
+                "Recording prompt explains microphone use and persistent notification");
+        check(approval.details().length() == 3 && approval.details().getString(0).equals("Title: " + start.getString("title"))
+                && approval.details().getString(1).equals("Maximum duration: 300 seconds")
+                && approval.details().getString(2).startsWith("Target folder: Recordings/"),
+                "Recording details show only the title, duration and folder");
         start.put("title","changed").put("maxDurationSeconds",3600);
         JSONObject startFrozen=approval.arguments();
         fails("RECORDER_CONFIRMATION_REQUIRED",()->RecorderBridge.control(startFrozen));
