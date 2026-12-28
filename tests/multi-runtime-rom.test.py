@@ -58,6 +58,18 @@ class PrepareRomTests(unittest.TestCase):
             write_text(tree / entry, 'module.exports = {};\n')
         return tree
 
+    def test_emulator_pin_is_exactly_the_opencode_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('node', 'modules.tar.gz', 'claude', 'opencode'):
+                (root / name).write_text(name)
+            PR.write_downloads(root, [{'path': 'claude-bin', 'bytes': 6,
+                                       'sha256': PR.sha256(root / 'claude'),
+                                       'url': 'https://downloads.claude.ai/fixture'}])
+            rows = (root / 'downloads.txt').read_text().splitlines()
+            self.assertEqual([row.split()[0] for row in rows], ['node', 'modules.tar.gz', 'claude', 'opencode'])
+            self.assertEqual((root / 'opencode.txt').read_text().splitlines(), [rows[-1]])
+
     def test_zod_dedup_targeted_pruning_and_staging_gates(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

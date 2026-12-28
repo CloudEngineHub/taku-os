@@ -32,6 +32,10 @@ TAKU_SERIAL=emulator-5680 bash adapters/multi-runtime/install.sh
 Nightly records `acpPreinstall: false` in the Pixel run input. The builder
 exports `TAKU_PREINSTALL_ACP=false` for that image. Emulator and offline QA
 builds keep their original preinstalled ARM64 runtimes. Codex stays installed.
+The ARM64 emulator also packages the download host, verified runner and
+OpenCode launcher. Its `opencode.txt` contains only the OpenCode row from
+`downloads.txt`, so Claude Code and DSH continue to launch from the ROM.
+The x86_64 emulator does not include these ARM64 components.
 The standalone development installer above does not manage on-demand profiles.
 
 The sealed input includes the original executables and archive so the publisher
