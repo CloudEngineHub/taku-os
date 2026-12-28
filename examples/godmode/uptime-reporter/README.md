@@ -4,8 +4,9 @@ A God Mode plugin with one tool, `uptime.get`, which returns how long the device
 has been running. The same tool can be run as a pass or fail check, so the
 manifest declares both the `tool-provider` and `check-provider` roles.
 
-This is the finished plugin from the tutorial
-[How to build your first God Mode plugin for Taku OS](https://dev.to/studio1hq/how-to-build-your-first-god-mode-plugin-for-taku-os-fci).
+This is the plugin from the tutorial
+[How to build your first God Mode plugin for Taku OS](https://dev.to/studio1hq/how-to-build-your-first-god-mode-plugin-for-taku-os-fci),
+with stricter argument checking.
 
 ## Package contents
 
@@ -39,6 +40,10 @@ To run it as a check, pass the minimum uptime in seconds. The result contains
 taku-plugin godmode run-check com.example.uptime-reporter uptime.get '{"minSeconds":3600}'
 ```
 
+`minSeconds` defaults to 0 when it is left out. If it is supplied, it must be a
+whole number from 0 to 2147483647. Any other value, including a string, a
+negative number or a fraction, returns a `-32602` error instead of a result.
+
 Remove it with `taku-plugin godmode remove com.example.uptime-reporter`.
 
 ## Development checks
@@ -46,6 +51,7 @@ Remove it with `taku-plugin godmode remove com.example.uptime-reporter`.
 ```sh
 node sdk/plugins/validate.mjs examples/godmode/uptime-reporter/manifest.json
 node --test tests/godmode-manifest.test.mjs
+python3 system/plugins/tests/uptime-reporter-test.py
 ```
 
 ## Tested on
@@ -58,7 +64,5 @@ reloads are in the
 ## Not covered
 
 - Physical devices.
-- `server.sh` matches requests by text to keep the example short. It is not a
-  general JSON parser and does not reject malformed arguments.
 - The package has no Skill, so nothing tells Agent when to call the tool. See
   [`hello-world`](../hello-world) for a plugin that includes one.
