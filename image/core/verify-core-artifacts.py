@@ -45,7 +45,7 @@ def load_config(path=CONFIG):
 
 # --- 16 KB page alignment -------------------------------------------------
 
-def elf_alignment(raw):
+def elf_alignment(raw, *, musl=False):
     """Return None for non-ARM64 content, else a list of alignment problems."""
     if len(raw) < 64 or raw[:4] != b'\x7fELF':
         return None
@@ -64,6 +64,17 @@ def elf_alignment(raw):
     loads = 0
     for index in range(count):
         kind, _, p_offset, p_vaddr, _, p_filesz, _, p_align = struct.unpack_from('<IIQQQQQQ', raw, offset + index * size)
+        if musl and kind == 2:  # PT_DYNAMIC, read by musl instead of Android's linker.
+            if p_filesz % 16 or p_offset + p_filesz > len(raw):
+                problems.append('invalid dynamic section')
+                continue
+            for tag, _ in struct.iter_unpack('<QQ', raw[p_offset:p_offset + p_filesz]):
+                if tag == 0:
+                    break
+                # DT_ANDROID_REL, DT_ANDROID_RELA and DT_ANDROID_RELR.
+                if tag in (0x6000000f, 0x60000011, 0x6fffe000):
+                    problems.append('Android packed relocations are incompatible with musl')
+                    break
         if kind != 1:
             continue
         loads += 1
@@ -91,7 +102,7 @@ def zip_data_offset(stream, info):
 
 def scan_native(name, raw, findings, depth=0):
     """Scan one file (recursing into APK/JAR/ZIP and tar archives)."""
-    problems = elf_alignment(raw)
+    problems = elf_alignment(raw, musl=name.endswith('/libtaku_acp_compat.so'))
     if problems is not None:
         findings['elf'] += 1
         for problem in problems:
@@ -488,7 +499,7 @@ def verify_archive(archive, config=None, expected_platform_sha256=None, root=ROO
     native = native_report((entry, archive.read(entry)) for entry in core_entries
                            if entry != 'SYSTEM_EXT/etc/taku-acp/modules.tar.gz')
     if native['violations']:
-        raise CoreViolation('Core ARM64 ELF is not 16 KB page aligned:\n  ' + '\n  '.join(native['violations']))
+        raise CoreViolation('Core ARM64 ELF validation failed:\n  ' + '\n  '.join(native['violations']))
     signatures = verify_signatures(archive, names, config, expected_platform_sha256)
     core_bytes = sum(archive.getinfo(entry).file_size for entry in core_entries)
     return {'schema': 'taku.core-verification/1', 'coreEntries': len(core_entries), 'coreBytes': core_bytes,
