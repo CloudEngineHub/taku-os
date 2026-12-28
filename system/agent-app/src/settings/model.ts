@@ -164,7 +164,13 @@ export type AgentRuntime = {
     busy: boolean;
   };
 };
-export type RuntimeList = {active: string; runtimes: AgentRuntime[]; autoUpdate?: boolean};
+export type RuntimeList = {
+  active: string;
+  runtimes: AgentRuntime[];
+  autoUpdate?: boolean;
+  lastUpdateCheckAt?: number;
+  nextAutoUpdateCheckAt?: number;
+};
 
 export const CODEX = 'codex';
 

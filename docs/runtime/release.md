@@ -15,6 +15,10 @@ factory versions or the ROM asset or npm locks to ship a channel candidate.
 
 ## Configure the first compatible ROM
 
+Use the [channel tool](channel.md) to validate the approved public key and
+prepare a build overlay. Set up the [daily monitor](monitor.md) to audit
+the published catalog, its expiry and upstream drift after promotion.
+
 Before building an image that accepts updates, provision a dedicated RSA signing
 key of at least 2048 bits in the protected release environment. Set `publicKey`
 in [runtime-channel.json](../../adapters/multi-runtime/runtime-channel.json) to

@@ -6,6 +6,11 @@ use one broker. Custom executables and remote bridges do not participate.
 [Upstream checks](upstream.md) run separately from [release promotion](release.md).
 A new model may require server-side or account access after the CLI has changed.
 
+[Pixel 9 example](../assets/runtime-updates/pixel-schedule.png) shows the
+automatic schedule on a development channel with three installed runtimes.
+The scheduled time is the next eligible check. A sleeping or offline phone
+may run it later.
+
 ## Ownership of a version
 
 The ROM configuration records factory versions. The publisher builds one reviewed
@@ -55,11 +60,26 @@ images that reject those paths, withhold promotion until a supported executable
 delivery mechanism is available. A failed verification, execution or handshake
 leaves the running version available. Never disable SELinux to qualify a build.
 
+## How a release reaches users
+
+The [daily monitor](monitor.md) compares upstream releases with the signed
+catalog and the factory versions. It runs on release infrastructure even
+when no phone is online. A new upstream version triggers regression checks.
+The [publisher](release.md) promotes reviewed, device-tested packages to the
+[signed channel](channel.md). A compatible device downloads those packages
+without waiting for the next ROM. Phones never install a raw upstream release.
+An unconfigured channel requires initial provisioning before either update
+mode can deliver packages.
+
 ## Device lifecycle
 
 - Manual check only refreshes offers. Automatic updates are off by default.
   Once enabled, the broker checks without opening Settings, then every 24 hours
-  after success. A failed catalog fetch backs off for an hour.
+  after success. Settings shows the last successful catalog check and the
+  next scheduled check. The schedule survives broker and phone restarts.
+  A failed automatic check or interrupted automatic download retries after
+  1, 2, 4, 8 and then 24 hours. A successful automatic pass resets the delay.
+  A manual check does not move the next automatic check.
 - The signed catalog fixes each file, vendor URL, size, revision, protocol,
   data schema and native dependencies. Expired catalogs cannot introduce new
   code. Earlier accepted releases can still run or roll back offline.

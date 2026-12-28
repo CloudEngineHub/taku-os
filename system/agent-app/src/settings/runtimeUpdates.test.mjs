@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {settingsTextFor} from '../i18n/settings.ts';
-import {acceptsUpdateQuote, runtimeUpdateInFlight, runtimeUpdateView} from './runtimeUpdates.ts';
+import {acceptsUpdateQuote, runtimeUpdateInFlight, runtimeUpdateView, updateScheduleNote} from './runtimeUpdates.ts';
 
 const en = settingsTextFor('en');
 const zh = settingsTextFor('zh');
@@ -134,5 +134,19 @@ test('a required ROM can be a full release label or a bare version in both langu
       assert.equal(view.note.match(/Taku OS/g).length, 1);
       assert.equal(view.action, undefined);
     }
+  }
+});
+
+test('show confirmed check times only, in the Settings language, independent of manual updates', () => {
+  const now = Date.UTC(2026, 11, 28, 8);
+  const list = {autoUpdate: true, lastUpdateCheckAt: now - 10, nextAutoUpdateCheckAt: now + 100};
+  const text = updateScheduleNote(list, en, 'en', now);
+  assert.match(text, /^Last checked .+\nNext check .+$/u);
+  assert.match(updateScheduleNote(list, zh, 'zh', now), /^上次检查 .+\n下次检查 .+$/u);
+  assert.match(updateScheduleNote({...list, autoUpdate: false}, en, 'en', now), /^Last checked .+$/u);
+  assert.match(updateScheduleNote(list, en, 'en', now + 150), /Automatic check due$/u);
+  assert.equal(updateScheduleNote({}, zh, 'zh'), undefined);
+  for (const invalid of [0, -1, NaN, Infinity, 9e15, 'test']) {
+    assert.equal(updateScheduleNote({autoUpdate: true, lastUpdateCheckAt: invalid, nextAutoUpdateCheckAt: invalid}, en, 'en'), undefined);
   }
 });

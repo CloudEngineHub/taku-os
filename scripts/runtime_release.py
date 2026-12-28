@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import re
@@ -346,7 +347,9 @@ def readback(url, size, digest):
             count += len(chunk)
             require(count <= size, 'Oversized public asset')
             actual.update(chunk)
-        require((count, actual.hexdigest()) == (size, digest), 'Public readback failed')
+        if count < size:
+            raise http.client.IncompleteRead(b'', size - count)
+        require(actual.hexdigest() == digest, 'Public readback failed')
 
 
 def publish(store, release, files, private, public_der, serial):
@@ -459,6 +462,6 @@ if __name__ == '__main__':
     try:
         main()
     except (ValueError, KeyError, TypeError, IndexError, StopIteration, OSError, NightlyError,
-            tarfile.TarError, struct.error, subprocess.SubprocessError) as exc:
+            http.client.HTTPException, tarfile.TarError, struct.error, subprocess.SubprocessError) as exc:
         raise SystemExit(str(exc) if isinstance(exc, ValueError) else
                          f'{type(exc).__name__}: check verified inputs, signing keys and delivery status') from None

@@ -1,6 +1,10 @@
 # Tracking upstream runtimes (TAKU-597)
 
-The **Runtime upstream preflight** job runs at 00:17 UTC daily after
+Deploy the [Linux daily monitor](monitor.md) to run checks independently of
+GitHub Actions and phone availability. The timer also catches missed runs,
+retries transient errors and audits signed artifacts when provisioned.
+
+Alternatively, the **Runtime upstream preflight** job runs at 00:17 UTC daily after
 `.github/workflows/runtime-upstream.yml` reaches `main`. The
 [review copy](runtime-upstream.yml.example) alone has no schedule. On the
 default branch, run the job manually from Actions to verify delivery.
@@ -24,7 +28,9 @@ python3 -B scripts/runtime_upstream.py --output /tmp/runtime-report.json
 The report separates the ROM pin, the independently published signed version
 and upstream. The `current`, `new` and `older` statuses compare upstream to
 the signed version if present, falling back to the ROM pin for each missing
-runtime. A phone can be running an earlier revision. Host libraries always
+runtime. If a probe fails before it discovers a version, its row remains
+visible with status `unavailable` and a blank upstream value. A phone can
+be running an earlier revision. Host libraries always
 use the ROM pin. For Claude Code and DSH, the signed package graph includes
 the adapter, SDK and Node versions. Node appears twice when the two profiles
 have different baselines.

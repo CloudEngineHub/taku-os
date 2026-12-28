@@ -311,6 +311,54 @@ class RuntimeUpstream(unittest.TestCase):
                 self.assertTrue(report['changed'])
                 self.assertTrue(all(row['published'] is None for row in report['components']))
 
+    def test_checked_live_channel_supplies_the_signed_baseline_once(self):
+        approved = (Path('/etc/approved'), 'f' * 64, 7)
+        def checked(overlay, fingerprint, minimum, info):
+            self.assertEqual((overlay, fingerprint, minimum), approved)
+            info.update(status='expiring', serial=7, verifiedArtifacts=1,
+                        runtimes={'codex': dict(published=self.codex, versions={'Codex': self.codex})})
+        with patch('runtime_channel.check', side_effect=checked) as check, patch.object(rt, 'fetch', self.fetch):
+            report = rt.audit(ROOT, check_channel=approved)
+        check.assert_called_once()
+        self.assertEqual('stable-v2', report['channel']['source'])
+        self.assertEqual(self.codex, report['components'][0]['published'])
+        self.assertIn('renew', report['blockers'][0])
+        self.assertFalse(report['retryable'])
+
+    def test_failed_live_readback_cannot_supply_a_baseline_or_bypass_approval(self):
+        def failed(overlay, fingerprint, minimum, info):
+            info.update(stage='artifacts', runtimes={'codex': dict(published='99.0.0')})
+            raise TimeoutError('never print this diagnostic')
+        with patch('runtime_channel.check', side_effect=failed), patch.object(rt, 'fetch', self.fetch):
+            report = rt.audit(ROOT, check_channel=(None, None, 1))
+        self.assertEqual({'source': 'rejected', 'stage': 'artifacts'}, report['channel'])
+        self.assertTrue(all(row['published'] is None for row in report['components']))
+        self.assertTrue(report['retryable'])
+        self.assertNotIn('never print', str(report))
+        with patch('runtime_channel.check', side_effect=lambda *args: args[-1].update(status='unconfigured')):
+            self.assertEqual('unconfigured', rt.audited_channel(None, None, 1)[1]['source'])
+            self.assertEqual('rejected', rt.audited_channel(Path('/overlay'), 'f' * 64, 1)[1]['source'])
+            self.assertEqual('rejected', rt.audited_channel(None, None, 8)[1]['source'])
+
+    def test_outage_keeps_all_managed_runtimes_visible_without_claiming_currency(self):
+        with patch.object(rt, 'fetch', side_effect=rt.RetryLater('rate limited')):
+            report = self.audit_rom()
+        self.assertEqual(set(rt.CLI.values()), {row['component'] for row in report['components']})
+        for row in report['components']:
+            self.assertIsNone(row['upstream'])
+            self.assertEqual('unavailable', row['status'])
+            self.assertTrue(row['pinned'])
+        self.assertTrue(report['retryable'])
+        self.assertFalse(report['preflightComplete'])
+
+    def test_only_transient_failures_request_another_attempt(self):
+        for code in (408, 429, 503, 404):
+            error = rt.urllib.error.HTTPError('https://example.test', code, '', {}, None)
+            with patch.object(rt, 'fetch', side_effect=error):
+                self.assertEqual(code != 404, self.audit_rom()['retryable'])
+        with patch.object(rt, 'fetch', side_effect=rt.Rejected('integrity mismatch')):
+            self.assertFalse(self.audit_rom()['retryable'])
+
     def test_reject_invalid_versions_artifacts_and_duplicates(self):
         catalog = self.catalog()
         item = catalog['releases'][0]

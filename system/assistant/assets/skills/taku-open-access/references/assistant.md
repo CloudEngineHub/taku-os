@@ -404,7 +404,9 @@ Settings → Agent shares these controls with trusted callers (root, system, she
 platform-signed components). Ordinary apps get `PERMISSION_DENIED` on update commands,
 even with a `taku.root` grant. Reads follow the usual `runtime/list` and `runtime/read` policy.
 
-- `runtime/list` reports the device's `autoUpdate` preference. On supported images, inspect
+- `runtime/list` reports `autoUpdate`, `lastUpdateCheckAt` and `nextAutoUpdateCheckAt`.
+  Times are Unix milliseconds. Omitted or zero values mean unknown or unscheduled.
+  Only report a next check when automatic updates are enabled. On supported images, inspect
   each installed built-in runtime's `version` and `update` fields here or via `runtime/read`.
   The current version stays in `version` during transfer. `update.version` identifies the offer.
 - `runtime/update/check` takes `{}` and checks the Taku channel. It never installs an absent runtime.

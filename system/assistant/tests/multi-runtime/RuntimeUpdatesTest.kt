@@ -107,6 +107,7 @@ internal object RuntimeUpdatesTest {
         check(RuntimeManager.updatable(RuntimeRegistry.builtInProfiles().first { it.id == "codex" }))
         var raw = feed(1)
         testCheckParticipants(root, channel, raw, now)
+        testAutomaticSchedule(root, channel, raw, now)
         val present = mutableSetOf("codex", "dsh")
         val builtIn = RuntimeProfile("dsh", "DSH", RuntimeProfile.TRANSPORT_ACP_STDIO, "/system_ext/bin/dsh-acp", builtIn = true)
         check(RuntimeManager.updatable(builtIn))
@@ -308,6 +309,170 @@ internal object RuntimeUpdatesTest {
         checkAll()
         check(store.active("codex") == null && state() == "current")
         println("Runtime updates passed: trust, expiry, anti-downgrade, four profiles, serial queue, automatic/manual, idle, offline, ENOSPC, corrupt, preflight rejection, restart, crash rollback, quarantine and install races")
+    }
+
+    private fun testAutomaticSchedule(root: File, channel: RuntimeChannel, raw: String, start: Long) {
+        val list = RuntimeManager.control(JSONObject().put("action", "list"))
+        check(!list.getBoolean("autoUpdate") && list.getLong("lastUpdateCheckAt") == 0L)
+        check(list.getLong("nextAutoUpdateCheckAt") == 0L && list.getJSONArray("runtimes").length() > 0)
+        val hour = 3_600_000L
+        val day = 24 * hour
+        val jobs = Jobs()
+        val dir = File(root, "schedule")
+        val interrupted = File(root, "transfer-interrupted")
+        var now = start
+        var offline = false
+        var timeout = false
+        var checks = 0
+        var lateProgress: ((Long) -> Unit)? = null
+        val installs = mutableListOf<String>()
+        fun open(folder: File = dir, source: RuntimeChannel = channel) = RuntimeUpdates(folder, source,
+            installed = { it == "codex" || it == "opencode" },
+            stage = { release, _, progress ->
+                lateProgress = progress
+                installs.add(release.id)
+                if (timeout && release.id == "codex") {
+                    if (!interrupted.exists()) File(folder, "state.json").copyTo(File(interrupted, "state.json"))
+                    throw java.net.SocketTimeoutException()
+                }
+            },
+            fetch = { checks++; if (offline) throw IOException(); raw }, now = { now }, worker = jobs)
+        var store = open()
+        fun expect(last: Long, next: Long) {
+            val status = store.scheduleStatus()
+            check(status.getBoolean("autoUpdate") == (next != 0L)) { status }
+            check(status.getLong("lastUpdateCheckAt") == last) { status }
+            check(status.getLong("nextAutoUpdateCheckAt") == next) { status }
+        }
+        fun tick() { repeat(4) { store.schedule() } }
+
+        expect(0, 0)
+        tick()
+        check(jobs.queue.isEmpty())
+        store.check()
+        jobs.drain()
+        expect(start, 0)
+        check(installs.isEmpty())
+
+        // The first automatic check is immediate even after a manual check.
+        // A later successful sibling must not mask a failed transfer.
+        now += hour
+        timeout = true
+        store.enable(true)
+        check(jobs.queue.size == 1)
+        store.enable(true)
+        tick()
+        store.check()
+        check(jobs.queue.size == 1)
+        jobs.queue.remove().run()
+        check(jobs.queue.size == 2)
+        tick()
+        val duplicate = jobs.queue.last()
+        jobs.drain()
+        duplicate.run()
+        lateProgress!!(1L)
+        check(checks == 2 && installs == listOf("codex", "opencode"))
+        check(store.pending() == listOf("opencode"))
+        check(store.status("opencode").getString("state") == "pending")
+        expect(now, now + hour)
+        store = open(interrupted)
+        expect(now, now + hour)
+        check(store.status("codex").getString("error") == "RUNTIME_DOWNLOAD_FAILED")
+        tick()
+        check(jobs.queue.isEmpty())
+
+        // A restart and a manual refresh cannot erase the retry or escalate
+        // its frequency. Catalog and transfer failures share one budget.
+        var last = now
+        for ((index, delay) in listOf(1, 2, 4, 8, 24, 24).withIndex()) {
+            val deadline = now + delay * hour
+            store = open()
+            expect(last, deadline)
+            now = deadline - 1
+            tick()
+            check(jobs.queue.isEmpty())
+            if (index == 0) {
+                store.check()
+                jobs.drain()
+                expect(now, deadline)
+                check(installs.size == 2)
+                last = now
+            }
+            now = deadline
+            offline = index == 0
+            timeout = index != 5
+            tick()
+            check(jobs.queue.size == 1)
+            jobs.drain()
+            if (!offline) last = now
+        }
+        check(installs.count { it == "opencode" } == 1)
+        check(store.pending().toSet() == setOf("codex", "opencode"))
+        val daily = now + day
+        store = open()
+        expect(now, daily)
+        now += hour
+        store.check()
+        jobs.drain()
+        expect(now, daily)
+        store = open()
+        tick()
+        check(jobs.queue.isEmpty())
+        last = now
+        now = daily
+        offline = true
+        tick()
+        jobs.drain()
+        expect(last, now + hour) // successful batch reset the retry budget
+        store.enable(false)
+        now += 2 * day
+        store = open()
+        tick()
+        expect(last, 0)
+        check(jobs.queue.isEmpty())
+
+        // Old callbacks cannot start transfers or schedule the next day
+        // after disabling, including when the switch has since been re-enabled.
+        offline = false
+        store = open(File(root, "switches"))
+        val before = installs.size
+        store.enable(true)
+        val stale = jobs.queue.remove()
+        store.enable(false)
+        store.enable(true)
+        stale.run()
+        tick()
+        stale.run()
+        check(jobs.queue.size == 1)
+        jobs.queue.remove().run()
+        check(jobs.queue.size == 2)
+        store.enable(false)
+        jobs.drain()
+        expect(now, 0)
+        check(installs.size == before)
+
+        val legacy = File(root, "old-schedule").apply { mkdirs() }
+        File(legacy, "state.json").writeText("""{"auto":true,"checkedAt":$now}""")
+        store = open(legacy)
+        expect(now, now + day)
+        store = open(legacy, RuntimeChannel(JSONObject()))
+        expect(now, 0)
+        check(runCatching { store.enable(true) }.exceptionOrNull()?.message == "RUNTIME_UPDATE_UNAVAILABLE")
+        tick()
+        check(jobs.queue.isEmpty())
+
+        // A full disk must leave the recovery deadline in place and must not
+        // let an exception escape the worker's transfer completion callback.
+        val full = File(root, "schedule-full")
+        store = RuntimeUpdates(full, channel, installed = { it == "opencode" },
+            stage = { _, _, _ -> File(full, ".next").apply { mkdir(); File(this, "occupied").createNewFile() } },
+            fetch = { raw }, now = { now }, worker = jobs)
+        store.enable(true)
+        jobs.drain()
+        check(store.status("opencode").getString("error") == "RUNTIME_STORAGE_ERROR")
+        store = open(full)
+        expect(now, now + hour)
+        println("Automatic schedule passed: enrollment, manual checks, deadlines, restarts, interrupted transfer, retry budget, stale callbacks and disabled channel")
     }
 
     private fun testCheckParticipants(root: File, channel: RuntimeChannel, raw: String, now: Long) {

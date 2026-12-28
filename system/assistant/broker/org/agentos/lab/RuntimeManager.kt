@@ -363,9 +363,8 @@ internal object RuntimeManager {
         for (profile in registry.profiles()) {
             arr.put(describeProfile(profile))
         }
-        return JSONObject()
+        return updates.scheduleStatus()
             .put("active", active)
-            .put("autoUpdate", updates.auto())
             .put("runtimes", arr)
     }
 

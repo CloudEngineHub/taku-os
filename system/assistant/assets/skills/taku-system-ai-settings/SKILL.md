@@ -44,7 +44,7 @@ and remove inactive downloads with `runtime/uninstall`. Only pass `id` (`dsh`, `
 If `RUNTIME_COST_CHANGED` occurs, confirm the new size first. See the runtime section in
 `taku-open-access/references/assistant.md` for states and errors.
 
-In Settings → Agent, use `runtime/list` for `autoUpdate` and each built-in runtime's
+In Settings → Agent, background updates check daily when enabled. To report the schedule, use the last successful check (`lastUpdateCheckAt`) and next automatic check (`nextAutoUpdateCheckAt`) from `runtime/list`. Convert positive Unix milliseconds to local time. Never infer a scheduled check from missing or zero values. Use `runtime/list` for `autoUpdate` and each built-in runtime's
 `version`. Check with `runtime/update/check` and `{}`. Confirm `update.version` and
 `update.totalBytes` before calling `runtime/update` with an installed built-in ID
 and the exact `update.quote` as `quote`. For `RUNTIME_UPDATE_CHANGED`, show the new

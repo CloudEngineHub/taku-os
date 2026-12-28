@@ -168,7 +168,10 @@ const en = {
   // Agent: the runtime (harness) and its model, then the models Taku's features use
   rtUpdates: 'Runtime updates',
   rtUpdateAuto: 'Automatic updates',
-  rtUpdateAutoNote: 'Download updates for installed runtimes in the background. Updates take effect after tasks finish.',
+  rtUpdateAutoNote: 'Check daily and download verified updates in the background. Switch after tasks finish.',
+  rtUpdateLastCheck: 'Last checked {time}',
+  rtUpdateNextCheck: 'Next check {time}',
+  rtUpdateDue: 'Automatic check due',
   rtUpdateCheck: 'Check for updates',
   rtUpdateChecking: 'Checking for updates…',
   rtUpdateCurrent: 'Up to date',
@@ -729,7 +732,10 @@ const zh: Record<keyof typeof en, string> = {
 
   rtUpdates: '运行时更新',
   rtUpdateAuto: '自动更新',
-  rtUpdateAutoNote: '在后台下载已安装运行时的更新，任务结束后生效。',
+  rtUpdateAutoNote: '每天自动检查，在后台下载已验证的更新，等任务结束后再切换。',
+  rtUpdateLastCheck: '上次检查 {time}',
+  rtUpdateNextCheck: '下次检查 {time}',
+  rtUpdateDue: '已到自动检查时间',
   rtUpdateCheck: '检查更新',
   rtUpdateChecking: '正在检查更新…',
   rtUpdateCurrent: '已是最新版本',

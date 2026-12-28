@@ -1,5 +1,5 @@
 import type {SettingsText, SettingsTextKey} from '../i18n/settings';
-import {runtimeSize, type AgentRuntime} from './model';
+import {runtimeSize, type AgentRuntime, type RuntimeList} from './model';
 
 /** Shared by synchronous gateway errors and failures reported later by runtime/list. */
 export const runtimeErrorKeys: Record<string, SettingsTextKey> = {
@@ -22,6 +22,23 @@ export const runtimeErrorKeys: Record<string, SettingsTextKey> = {
   RUNTIME_UPDATE_BUSY: 'rtUpdateBusy',
   RUNTIME_UPDATE_CHANGED: 'rtUpdateChanged',
 };
+
+/** Only show times confirmed by the broker. An offline or older broker may have none. */
+export function updateScheduleNote(list: RuntimeList, t: SettingsText, language: string, now = Date.now()) {
+  const format = (value?: number) => {
+    if (!value || !Number.isSafeInteger(value) || value < 0 || value > 8.64e15) return '';
+    return new Date(value).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US', {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+  };
+  const last = format(list.lastUpdateCheckAt);
+  const next = list.autoUpdate && format(list.nextAutoUpdateCheckAt);
+  const lines = [];
+  if (last) lines.push(t('rtUpdateLastCheck', {time: last}));
+  if (next) lines.push((list.nextAutoUpdateCheckAt ?? 0) > now
+    ? t('rtUpdateNextCheck', {time: next}) : t('rtUpdateDue'));
+  return lines.join('\n') || undefined;
+}
 
 export function runtimeUpdateInFlight(runtime: AgentRuntime) {
   return !!runtime.update && ['checking', 'queued', 'downloading', 'pending'].includes(runtime.update.state);

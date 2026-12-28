@@ -29,18 +29,28 @@ internal class RuntimeUpdates(
     private var journal = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
     private val views = mutableMapOf<String, JSONObject>()
     private val offers = mutableMapOf<String, Release>()
-    private val queued = mutableMapOf<String, Boolean>()
+    private class Transfer(var automatic: Boolean)
+    private val queued = mutableMapOf<String, Transfer>()
     private val selected = mutableMapOf<String, Release>()
     private var dirtyRollback = false
-    private class Check(var automatic: Boolean) {
+    private class Check(val epoch: Int?) {
         val ids = runtimeIds.toMutableSet()
         var ready = false
+        var checkedAt = 0L
+        var transfers = 0
+        var retry = false
     }
     private var checking: Check? = null
-    private var nextCheck = 0L
     private var autoEpoch = 0
 
     init {
+        // Older images saved only the last automatic check. A partial transfer
+        // was due immediately, even if the catalog had just been fetched.
+        if (auto() && !journal.has("nextAutoUpdateCheckAt")) {
+            val last = journal.optLong("checkedAt")
+            val due = if (last > 0 && runtimeIds.none { entry(it).has("transfer") }) last + DAY else now()
+            journal.put("nextAutoUpdateCheckAt", due)
+        }
         for (id in runtimeIds) {
             val entry = entry(id)
             restore(id, "active")?.let { selected[id] = it }
@@ -105,14 +115,31 @@ internal class RuntimeUpdates(
         }
     }
 
-    @Synchronized fun auto() = journal.optBoolean("auto", false)
+    @Synchronized fun auto() = journal.optBoolean("auto", false) && channel.configured()
 
-    @Synchronized fun enable(value: Boolean) {
-        if (auto() == value) return
-        if (value && !channel.configured()) updateError("UPDATE_UNAVAILABLE")
-        save { it.put("auto", value) }
-        autoEpoch++
-        if (value) nextCheck = 0
+    private fun nextCheck(at: Long): Long {
+        if (!auto()) return 0L
+        val due = journal.optLong("nextAutoUpdateCheckAt")
+        // A wall-clock correction must not strand the updater for months.
+        return if (due <= 0 || due > at + DAY) at else due
+    }
+
+    @Synchronized fun scheduleStatus(): JSONObject = JSONObject()
+        .put("autoUpdate", auto())
+        .put("lastUpdateCheckAt", journal.optLong("lastUpdateCheckAt", journal.optLong("checkedAt")))
+        .put("nextAutoUpdateCheckAt", nextCheck(now()))
+
+    fun enable(value: Boolean) {
+        synchronized(this) {
+            if (value && !channel.configured()) updateError("UPDATE_UNAVAILABLE")
+            if (journal.optBoolean("auto", false) == value) return
+            save {
+                it.put("auto", value).put("nextAutoUpdateCheckAt", if (value) now() else 0L)
+                it.remove("autoRetry")
+            }
+            autoEpoch++
+        }
+        if (value) schedule()
     }
 
     @Synchronized fun active(id: String) = selected[id]
@@ -140,24 +167,25 @@ internal class RuntimeUpdates(
                 save { }
                 dirtyRollback = false
             }
-            if (!auto() || checking != null || now() < nextCheck) return
-            val elapsed = now() - journal.optLong("checkedAt")
-            if (elapsed in 0 until DAY && !runtimeIds.any { entry(it).has("transfer") }) {
-                nextCheck = now() + DAY - elapsed
-                return
-            }
-            nextCheck = now() + HOUR
         }
         check(true)
     }
 
     fun check(background: Boolean = false) {
         val round = synchronized(this) {
-            checking?.let {
-                it.automatic = it.automatic || background
-                return
+            if (checking != null) return
+            if (background) {
+                val at = now()
+                if (!auto() || queued.isNotEmpty() || at < nextCheck(at)) return
+                // Reserve one retry for the whole batch before any I/O. If the
+                // broker dies during fetch, queueing or staging, this survives.
+                val attempt = journal.optInt("autoRetry").coerceIn(0, BACKOFF.lastIndex)
+                save {
+                    it.put("autoRetry", minOf(attempt + 1, BACKOFF.lastIndex))
+                    it.put("nextAutoUpdateCheckAt", at + BACKOFF[attempt])
+                }
             }
-            Check(background).also { round ->
+            Check(if (background) autoEpoch else null).also { round ->
                 round.ids.removeAll { it in queued || entry(it).has("pending") }
                 checking = round
             }
@@ -177,6 +205,13 @@ internal class RuntimeUpdates(
         }
         worker.execute {
             try {
+                synchronized(this) {
+                    if (checking !== round) return@execute
+                    if (background && round.epoch != autoEpoch) {
+                        checking = null
+                        return@execute
+                    }
+                }
                 val raw = fetch()
                 val catalog = channel.read(raw)
                 val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).hex()
@@ -184,9 +219,10 @@ internal class RuntimeUpdates(
                     val serial = journal.optLong("serial")
                     if (serial > catalog.serial || (serial == catalog.serial && digest != journal.optString("digest")))
                         updateError("UPDATE_SIGNATURE")
+                    round.checkedAt = now()
                     save { state ->
                         state.put("serial", catalog.serial).put("digest", digest)
-                        if (round.automatic) state.put("checkedAt", now())
+                        state.put("lastUpdateCheckAt", round.checkedAt)
                         for (id in round.ids) state.optJSONObject(id)?.remove("transfer")
                     }
                     for (id in round.ids) {
@@ -205,9 +241,13 @@ internal class RuntimeUpdates(
                                 view("available", target)
                             }
                         }
-                        if (round.automatic && auto() && id in offers) enqueue(id, true)
                     }
-                    if (round.automatic) nextCheck = now() + DAY
+                    if (round.epoch == autoEpoch) {
+                        val downloads = round.ids.filter { it in offers }
+                        round.transfers = downloads.size
+                        if (downloads.isEmpty()) complete(round)
+                        for (id in downloads) enqueue(id, round)
+                    }
                     checking = null
                 }
             } catch (failure: Exception) {
@@ -222,25 +262,42 @@ internal class RuntimeUpdates(
         }
     }
 
+    // The daily deadline replaces the reserved retry only after the catalog
+    // and all automatic downloads have finished. A failed sibling must not
+    // lose its retry to the last successful download in the same batch.
+    private fun complete(round: Check) {
+        if (round.epoch != autoEpoch || round.retry || round.transfers != 0) return
+        try {
+            save {
+                it.put("nextAutoUpdateCheckAt", round.checkedAt + DAY)
+                it.remove("autoRetry")
+            }
+        } catch (_: IOException) {
+            // The reserved retry remains valid. Never undo a committed pending
+            // slot or terminate the worker because the schedule write failed.
+        }
+    }
+
     @Synchronized fun request(id: String, quote: String? = null) {
         if (id !in runtimeIds || !installed(id)) updateError("NOT_INSTALLED")
         if (quote != null && quote != offers[id]?.quote) updateError("UPDATE_CHANGED")
-        if (id in queued) { queued[id] = false; return }
+        queued[id]?.let { it.automatic = false; return }
         if (entry(id).has("pending")) return
         if (checking != null) updateError("UPDATE_BUSY")
         if (id !in offers) updateError("UPDATE_CHANGED")
-        enqueue(id, false)
+        enqueue(id)
     }
 
-    private fun enqueue(id: String, background: Boolean) {
+    private fun enqueue(id: String, round: Check? = null) {
         val release = offers.getValue(id)
-        val epoch = autoEpoch
-        queued[id] = background
+        val transfer = Transfer(automatic = round != null)
+        queued[id] = transfer
         views[id] = view("queued", release)
         worker.execute {
+            synchronized(this) { if (queued[id] !== transfer) return@execute }
             try {
                 val keep = synchronized(this) {
-                    if (queued[id] == true && (!auto() || epoch != autoEpoch)) {
+                    if (transfer.automatic && round?.epoch != autoEpoch) {
                         views[id] = view("available", release)
                         return@execute
                     }
@@ -252,7 +309,9 @@ internal class RuntimeUpdates(
                 }
                 stage(release, keep) { bytes ->
                     synchronized(this) {
-                        views[id] = view("downloading", release).put("downloadedBytes", bytes)
+                        if (queued[id] === transfer && views[id]?.optString("state") == "downloading") {
+                            views[id] = view("downloading", release).put("downloadedBytes", bytes)
+                        }
                     }
                 }
                 synchronized(this) {
@@ -267,6 +326,7 @@ internal class RuntimeUpdates(
             } catch (failure: Exception) {
                 synchronized(this) {
                     val error = failure.updateCode()
+                    if (error == "RUNTIME_DOWNLOAD_FAILED") round?.retry = true
                     val quarantine = error == "RUNTIME_UPDATE_HEALTH"
                     runCatching {
                         edit(id) {
@@ -278,7 +338,13 @@ internal class RuntimeUpdates(
                     views[id] = view(if (error == "RUNTIME_UPDATE_COMPATIBILITY") "incompatible" else "failed", release, error)
                 }
             } finally {
-                synchronized(this) { queued.remove(id) }
+                synchronized(this) {
+                    queued.remove(id)
+                    if (round != null) {
+                        round.transfers--
+                        complete(round)
+                    }
+                }
             }
         }
     }
@@ -346,5 +412,6 @@ internal class RuntimeUpdates(
     companion object {
         private const val HOUR = 3600000L
         private const val DAY = HOUR * 24
+        private val BACKOFF = longArrayOf(HOUR, 2 * HOUR, 4 * HOUR, 8 * HOUR, DAY)
     }
 }

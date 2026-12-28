@@ -5,7 +5,7 @@ import {readCardImageFetch, saveCardImageFetch} from '../../native/cardImageFetc
 import {confirm, failureText, NotedGroup, Page, SelectSheet, useOperation, useOverlay, useSettings, type SelectOption} from '../kit';
 import {useGatewayRead} from '../hooks';
 import {CODEX, bindingView, boundGroup, compatible, featureScenes, groupName, membersLine, runtimeEntry, runtimeName, sceneName, type AgentRuntime, type RuntimeList} from '../model';
-import {acceptsUpdateQuote, runtimeUpdateInFlight, runtimeUpdateView} from '../runtimeUpdates';
+import {acceptsUpdateQuote, runtimeUpdateInFlight, runtimeUpdateView, updateScheduleNote} from '../runtimeUpdates';
 import {useAssistantModel} from './ModelPage';
 
 type Receipt = {undo?: Record<string, unknown>};
@@ -114,7 +114,7 @@ export function AgentPage() {
 
 /** Installed versions, the next verified offer and the switch all come from the same broker read. */
 function RuntimeUpdates({list, failed, refresh}: {list: RuntimeList; failed: boolean; refresh: () => Promise<void>}) {
-  const {t, call} = useSettings();
+  const {t, call, language} = useSettings();
   const overlay = useOverlay();
   const {busy, run, mounted} = useOperation();
   const [autoFailure, setAutoFailure] = useState<{enabled: boolean; problem: unknown} | null>(null);
@@ -154,6 +154,7 @@ function RuntimeUpdates({list, failed, refresh}: {list: RuntimeList; failed: boo
       selected={list.autoUpdate} disabled={busy || failed} onValueChange={setAuto} />
     {failed ? <ListRow type="action" label={t('retry')} note={t('unavailableTitle')} onPress={() => void refresh()} />
       : <ListRow type="action" label={t(checking ? 'rtUpdateChecking' : 'rtUpdateCheck')} disabled={busy || checking}
+        note={checking ? undefined : updateScheduleNote(list, t, language)}
         onPress={() => change(() => call('runtime/update/check'))} />}
     {list.runtimes.map(runtime => {
       const view = runtimeUpdateView(runtime, t);

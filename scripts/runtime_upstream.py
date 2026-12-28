@@ -46,6 +46,17 @@ class Rejected(ValueError):
     """A locally authored diagnostic safe for the CI summary."""
 
 
+class RetryLater(Rejected):
+    """A transient transfer failure after this probe's immediate retry budget."""
+
+
+def retryable(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 429, 500, 502, 503, 504)
+    return isinstance(error, (RetryLater, urllib.error.URLError, ConnectionError,
+                              TimeoutError, http.client.IncompleteRead))
+
+
 def version(text):
     # Only stable releases and the existing DSH release-candidate channel.
     if not isinstance(text, str):
@@ -71,7 +82,7 @@ def retry_delay(error, attempt):
         else:
             seconds = 60 * 2**attempt
         if seconds > 60 or attempt >= 2:
-            raise Rejected('release API rate limited or access denied; retry after the limit resets')
+            raise RetryLater('release API rate limited or access denied; retry after the limit resets')
         return max(1, seconds)
     if error.code not in (408, 500, 502, 503, 504) or attempt >= 2:
         raise error
@@ -129,7 +140,7 @@ def fetch(url, *, head=False, limit=2 << 20, direct=False, verify_asset=None):
         except (OSError, http.client.HTTPException) as error:
             if attempt == 2:
                 if isinstance(error, http.client.IncompleteRead):
-                    raise Rejected('transfer incomplete after retries') from None
+                    raise RetryLater('transfer incomplete after retries') from None
                 raise
             delay = 2**attempt
         time.sleep(delay)
@@ -322,7 +333,27 @@ def load_channel(root, channel=None, public_key=None):
     return signed_versions(catalog), dict(source=source, serial=catalog['serial'], expires=catalog['expires'])
 
 
-def audit(root, channel=None, public_key=None):
+def audited_channel(overlay, fingerprint, min_serial):
+    """Only consume versions after one live read, signature check and full artifact readback."""
+    import runtime_channel as live
+    info = dict(status='failed', stage='configuration')
+    try:
+        live.check(overlay, fingerprint, min_serial, info)
+        if info['status'] == 'unconfigured' and overlay is None and fingerprint is None and min_serial == 1:
+            return {}, dict(source='unconfigured'), [], False
+        if info['status'] not in ('ok', 'expiring'):
+            raise Rejected('missing trusted channel')
+        published = {name: row['versions'] for name, row in info.pop('runtimes').items()
+                     if row['published'] is not None}
+        errors = ['renew signed catalog within seven days'] if info['status'] == 'expiring' else []
+        return published, dict(source='stable-v2', **info), errors, False
+    except (live.Blocked, *live.ERRORS, AttributeError, RecursionError) as exc:
+        # The audit may have populated versions before an artifact failed. Drop them all.
+        stage = info['stage']
+        return {}, dict(source='rejected', stage=stage), [f'channel {stage} failed; comparisons use ROM pins only'], retryable(exc)
+
+
+def audit(root, channel=None, public_key=None, *, check_channel=None):
     lock = json.loads((root / 'image/runtime-assets.lock.json').read_bytes())
     assets = {Path(a['path']).name: a for a in lock['assets'] if a['path'].startswith('adapters/')}
     base = root / 'adapters/multi-runtime'
@@ -330,13 +361,18 @@ def audit(root, channel=None, public_key=None):
     pins = json.loads((base / 'package.json').read_bytes())['dependencies']
     rows, errors, evidence = [], [], {}
 
-    try:
-        published, channel_info = load_channel(root, channel, public_key)
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError,
-            http.client.HTTPException, subprocess.SubprocessError):
-        # A rejected catalog is never reported as absent or up to date.
-        published, channel_info = {}, {'source': 'rejected'}
-        errors.append('channel read or verification failed; comparisons use ROM pins only')
+    if check_channel is not None:
+        published, channel_info, errors, retry = audited_channel(*check_channel)
+    else:
+        retry = False
+        try:
+            published, channel_info = load_channel(root, channel, public_key)
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError,
+                http.client.HTTPException, subprocess.SubprocessError) as exc:
+            # A rejected catalog is never reported as absent or up to date.
+            published, channel_info = {}, {'source': 'rejected'}
+            retry = retryable(exc)
+            errors.append('channel read or verification failed; comparisons use ROM pins only')
 
     def add(runtime, name, before, after, *, label=None):
         deployed = published.get(runtime, {}).get(name)
@@ -477,16 +513,28 @@ def audit(root, channel=None, public_key=None):
         try:
             probe()
         except urllib.error.HTTPError as exc:
+            retry |= retryable(exc)
             errors.append(f'{probe.__name__} HTTP {exc.code}')
         except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration,
                 http.client.HTTPException, subprocess.SubprocessError, tarfile.TarError) as exc:
             # Never copy upstream-controlled text, URLs or credentials into workflow output.
+            retry |= retryable(exc)
             reason = str(exc) if isinstance(exc, Rejected) else type(exc).__name__
             errors.append(f'{probe.__name__} preflight failed ({reason})')
+    # A network failure before version discovery must not hide a managed runtime.
+    # Display its local baseline, never an unchecked value from the remote response.
+    missing = set(CLI.values()) - {row['component'] for row in rows}
+    if missing:
+        factory = json.loads((base / 'runtime-channel.json').read_bytes())['versions']
+        for rid, label in CLI.items():
+            if label in missing:
+                version(factory[rid])
+                rows.append(dict(component=label, pinned=factory[rid], published=published.get(rid, {}).get(label),
+                                 upstream=None, status='unavailable'))
     changed = any(row['status'] in ('new', 'ROM review') for row in rows)
     return dict(checkedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 channel=channel_info, changed=changed, components=rows, evidence=evidence, blockers=errors,
-                preflightComplete=not errors, releaseAuthorized=False)
+                preflightComplete=not errors, retryable=retry, releaseAuthorized=False)
 
 
 def main():
@@ -494,10 +542,20 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--channel', type=Path, help='local QA signed v2 catalog')
     parser.add_argument('--public-key', type=Path, help='matching QA DER public key')
+    parser.add_argument('--check-channel', action='store_true', help='audit the live channel and verify every artifact')
+    parser.add_argument('--overlay', type=Path, help='approved public channel configuration outside the checkout')
+    parser.add_argument('--expected-sha256', help='independently approved public key fingerprint')
+    parser.add_argument('--min-serial', type=int, default=1)
     args = parser.parse_args()
     if (args.channel is None) != (args.public_key is None):
         parser.error('--channel and --public-key must be provided together')
-    report = audit(ROOT, args.channel, args.public_key)
+    if args.check_channel:
+        if args.channel or (args.overlay and not args.expected_sha256) or not positive(args.min_serial):
+            parser.error('live audit requires a positive serial, an approved overlay fingerprint and no QA inputs')
+    elif args.overlay or args.expected_sha256 or args.min_serial != 1:
+        parser.error('live channel options require --check-channel')
+    check = (args.overlay, args.expected_sha256, args.min_serial) if args.check_channel else None
+    report = audit(ROOT, args.channel, args.public_key, check_channel=check)
     args.output.write_text(json.dumps(report, indent=2) + '\n')
     print('## Runtime upstream preflight\n')
     channel = report['channel']
@@ -512,8 +570,8 @@ def main():
         if 'verification' in row:
             asset = 'code-mode-host' if row['component'] == CLI['codex'] else 'OpenCode'
             status += f" · {asset} {row['verification']}"
-        print('| {component} | {pinned} | {signed} | {upstream} | {result} |'.format(
-            **row, result=status, signed=row['published'] or '—'))
+        print('| {component} | {pinned} | {signed} | {observed} | {result} |'.format(
+            **row, result=status, signed=row['published'] or '—', observed=row['upstream'] or '—'))
     print('\nNo release authorized. Review the candidate, build, test and verify immutable assets before promotion.')
     for reason in report['blockers']:
         print('- Blocked:', reason)
