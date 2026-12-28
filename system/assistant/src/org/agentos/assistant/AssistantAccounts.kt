@@ -172,6 +172,7 @@ internal object AssistantAccounts {
         val page = if (pending) runCatching { officialPage(view).toString() }.getOrDefault("") else ""
         return JSONObject().put("connected", view.getBoolean("connected")).put("phase", view.optString("phase"))
             .put("kind", view.optString("kind")).put("plan", view.optString("plan"))
+            .put("failure", view.optString("failure"))
             .put("code", if (pending) view.optString("code") else "").put("url", page)
     }
 

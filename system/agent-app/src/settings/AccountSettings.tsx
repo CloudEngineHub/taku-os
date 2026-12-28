@@ -10,8 +10,8 @@ import {GoogleMark} from './SignInMarks';
 import {CodeTile, ErrorLine, SignInStep, StepButton, StepLink, StepLinks, useCopy} from './signIn';
 import {createReadQueue, type ReadQueue} from './readQueue';
 
-/** `accounts/read`: `code` and `url` are present only while a sign-in is pending. */
-type AccountStatus = {connected: boolean; phase: string; kind: string; plan: string; code: string; url: string};
+/** `accounts/read`: `code` and `url` are present only while a sign-in is pending, `failure` only after one failed. */
+type AccountStatus = {connected: boolean; phase: string; kind: string; plan: string; failure: string; code: string; url: string};
 type SavedKey = {id: string; ref: string; name: string; masked: string; provider: string};
 type SavedKeys = {keys?: SavedKey[]};
 
@@ -147,7 +147,7 @@ export function ChatGptAccount({onChanged}: {onChanged?: () => void}) {
     </SignInStep>;
   }
   const failed = status.phase === 'failed';
-  return <SignInStep title={title} line={failed ? t('phaseFailed') : t('signInPrompt')} tone={failed ? 'destructive' : 'secondary'}
+  return <SignInStep title={title} line={!failed ? t('signInPrompt') : t(status.failure === 'network' ? 'phaseUnreachable' : 'phaseFailed')} tone={failed ? 'destructive' : 'secondary'}
     refresh={failed ? {...refresh, onPress: () => command('accounts/refresh')} : undefined}>
     <StepButton label={t('chatGptContinue')} hierarchy="primary" disabled={busy} onPress={() => command('accounts/login', {type: 'chatgpt'})} />
     <StepButton label={t('otherDevice')} hierarchy="secondary" disabled={busy} onPress={() => command('accounts/login', {type: 'chatgptDeviceCode'})} />
