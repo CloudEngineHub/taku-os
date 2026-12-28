@@ -515,6 +515,8 @@ NSH_RADIUS_STEPS = {'sm': 'small-elements', 'md': 'medium-elements', 'lg': 'comp
 NSH_TEXT_STEPS = {'xs': 'body.12', 'sm': 'body.14', 'base': 'body.16', 'lg': 'body.18', 'xl': 'title.20', '2xl': 'title.24',
                   '3xl': 'title.28', '4xl': 'title.32', '5xl': 'emphasis.40', '6xl': 'emphasis.48'}
 NSH_SIZES = ('button.', 'touch-target', 'toggle.medium.', 'field.height', 'list-row.min-height', 'status-dot', 'dialog.width', 'divider')
+# Tailwind's font roles; `font-sans` is also what text without one has.
+NSH_FONTS = {'sans': 'body', 'display': 'display', 'mono': 'mono'}
 
 
 def nsh_theme(tokens):
@@ -528,6 +530,8 @@ def nsh_theme(tokens):
         _, size, line, _ = typography(tokens, 'typography.' + name)
         shared['text-' + step] = number(size) + 'px'
         shared['text-%s--line-height' % step] = number(line) + 'px'
+    for role, name in NSH_FONTS.items():
+        shared['font-' + role] = ', '.join("'%s'" % tokens.get('font.family.' + family) for family in (name, 'cjk'))
     for name in tokens.group('space') + tokens.group('radius'):
         shared[kebab(name.split('.'))] = length(name)
     for name in tokens.group('size'):

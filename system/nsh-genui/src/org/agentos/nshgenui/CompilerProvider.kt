@@ -111,7 +111,7 @@ class CompilerProvider : ContentProvider() {
         val source = payload.optString("source")
         if (source.isBlank()) throw CompilerQuotaException("INVALID_PROJECT", "source is required")
         CompilerQuotas.validateSourceFile(CompilerQuotas.sanitizeRelativePath(name), source)
-        val raw = NshNativeCompiler.nativeCompileModule(name, source)
+        val raw = NshNativeCompiler.nativeCompileModule(name, JsxSourceNormalizer.normalize(name, source))
         val parsed = JSONObject(raw)
         if (!parsed.optBoolean("ok", false)) return raw
         return ok(JSONObject().put("code", parsed.getString("code")))
@@ -255,9 +255,8 @@ class CompilerProvider : ContentProvider() {
                 val rawKey = keys.next()
                 val rel = CompilerQuotas.sanitizeRelativePath(rawKey)
                 val content = filesObj.optString(rawKey)
-                val bytes = content.toByteArray(StandardCharsets.UTF_8)
                 fileCount++
-                sourceBytes += bytes.size
+                sourceBytes += content.toByteArray(StandardCharsets.UTF_8).size
                 if (fileCount > CompilerQuotas.MAX_FILES) {
                     throw CompilerQuotaException("PROJECT_TOO_LARGE", "Exceeds ${CompilerQuotas.MAX_FILES} files")
                 }
@@ -271,7 +270,7 @@ class CompilerProvider : ContentProvider() {
                 CompilerQuotas.validateSourceFile(rel, content)
                 val target = File(workRoot, rel)
                 target.parentFile?.mkdirs()
-                target.writeBytes(bytes)
+                target.writeText(JsxSourceNormalizer.normalize(rel, content), StandardCharsets.UTF_8)
             }
 
             // Write validated binary assets (base64 encoded or pre-staged file paths inside app private dir).

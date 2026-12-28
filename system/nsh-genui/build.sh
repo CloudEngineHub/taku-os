@@ -4,7 +4,7 @@
 # Packages:
 #  - pinned nsh runtime (classes.jar + arm64-v8a/libnsh.so)
 #  - cross-compiled ARM64 Rust JNI bundler (arm64-v8a/libtaku_nsh_compiler.so)
-#  - fixed on-device taku-ui assets
+#  - fixed on-device taku-ui assets, with the design system's fonts
 #  - strips all network permissions (verified by aapt2 dump permissions)
 set -euo pipefail
 
@@ -36,6 +36,8 @@ unzip -qo "$NSH_AAR" classes.jar jni/arm64-v8a/libnsh.so -d "$work/aar"
 cp -f "$work/aar/jni/arm64-v8a/libnsh.so" "$work/lib/arm64-v8a/libnsh.so"
 cp -f "$COMPILER_SO" "$work/lib/arm64-v8a/libtaku_nsh_compiler.so"
 cp -R "$module/assets/taku-ui" "$work/assets/taku-ui"
+mkdir -p "$work/assets/taku-ui/fonts"
+cp system/design-system/res/font/*.ttf "$work/assets/taku-ui/fonts/"
 
 "$TOOLS/aapt2" link -I "$ANDROID_JAR" \
   --manifest "$module/AndroidManifest.xml" \

@@ -4,6 +4,7 @@
 versions the compiler and the cache keys use. These tests fail when one of them moves alone."""
 import json
 import re
+import struct
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -99,6 +100,46 @@ class VersionTest(unittest.TestCase):
         for path in KOTLIN.glob('**/*.kt'):
             if path.name != 'CompiledArtifacts.kt':
                 self.assertNotIn('"genui-artifacts"', read(path), '%s finds bundles without the version check' % path.name)
+
+
+class FontTest(unittest.TestCase):
+    """The theme names families; the render host registers files. Text falls back in silence when they differ."""
+    faces = sorted((ROOT / 'system/design-system/res/font').glob('*.ttf'))
+
+    @staticmethod
+    def family(path):
+        """The typographic family in a font's name table, by which NSH finds it."""
+        data = path.read_bytes()
+        tables = {data[at:at + 4]: struct.unpack('>I', data[at + 8:at + 12])[0] for at in range(12, 12 + 16 * struct.unpack('>H', data[4:6])[0], 16)}
+        start = tables[b'name']
+        _, count, strings = struct.unpack('>3H', data[start:start + 6])
+        names = {}
+        for at in range(start + 6, start + 6 + 12 * count, 12):
+            platform, _, _, name, length, offset = struct.unpack('>6H', data[at:at + 12])
+            if platform == 3:
+                names[name] = data[start + strings + offset:start + strings + offset + length].decode('utf-16-be')
+        return names.get(16, names[1])
+
+    def test_every_family_of_the_theme_is_bundled(self):
+        theme = json.loads(read(LIBRARY / 'tokens.json'))['cssVars']['theme']
+        fonts = {key: re.findall(r"'([^']+)'", value) for key, value in theme.items() if key.startswith('font-')}
+        self.assertEqual(set(fonts), {'font-sans', 'font-display', 'font-mono'})
+        self.assertEqual({family for families in fonts.values() for family in families}, {self.family(path) for path in self.faces})
+
+    def test_both_builds_ship_the_files_the_host_reads(self):
+        directory = re.search(r'DIRECTORY = "([^"]+)"', read(KOTLIN / 'CardFonts.kt')).group(1)
+        self.assertIn('cp system/design-system/res/font/*.ttf "$work/assets/%s/"' % directory, read(MODULE / 'build.sh'))
+        soong = read(MODULE / 'Android.bp')
+        self.assertEqual(re.findall(r'"(%s/[^"]+)"' % directory, soong), ['%s/%s' % (directory, path.name) for path in self.faces])
+        self.assertIn('assets: [":taku-nsh-genui-fonts"]', soong)
+        self.assertFalse((LIBRARY / 'fonts').exists(), 'the design system keeps the only copy')
+
+
+class PrivacyTest(unittest.TestCase):
+    def test_reminders_cards_are_the_same_to_both_sides(self):
+        """What such a card says may not outlive it, neither as a binding nor as a saved state."""
+        name = r'REMINDER_CARDS = "([^"]+)"'
+        self.assertEqual(re.search(name, read(KOTLIN / 'CardStates.kt')).group(1), re.search(name, read(COORDINATOR)).group(1))
 
 
 class NoTemplatesTest(unittest.TestCase):

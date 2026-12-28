@@ -88,7 +88,7 @@ with `prefers-color-scheme`, and `data-taku-theme="light|dark"` on `<html>` pins
 | Agent app (React Native) | Relative imports of `src/design-system` and `../design-system/generated`; Metro watches `system/design-system`; `app.json` embeds `res/font`. `image/agent_ui.py` pins the bundled design-system files with the APK's sources. |
 | Assistant (`system/assistant/build.sh`) | Compiles `res/` and `generated/android/res` as aapt2 overlays and the Kotlin sources with its own. |
 | SystemUI, Launcher and other platform modules (Soong) | Add `static_libs: ["taku-design-system"]` (`Android.bp` here, an `android_library`). Its resources merge into the module and resolve under the module's package, which is why the components load fonts and icons by name. SystemUI and Launcher code arrives through the exact-version patches in `system/island`, `system/lockscreen` and `image/apply-*-patches.py`: the patch that moves a surface onto the library also adds the dependency to that module's `Android.bp`. |
-| NSH cards (`system/nsh-genui`) | The generated theme ships in the app's assets beside `taku-ui`. The compiler checks a card's classes against it and the render host sets it on every `NshView`. |
+| NSH cards (`system/nsh-genui`) | The generated theme ships in the app's assets beside `taku-ui`. The compiler checks a card's classes against it and the render host sets it on every `NshView`, with the faces of `res/font`, which both builds of the app copy into its assets. |
 
 ## Changing the design system
 

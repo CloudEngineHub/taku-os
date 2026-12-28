@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -24,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Owns one mounted [NshView] instance bound to a single `presentationRef`.
  * Applies Taku's capability policy, QuickJS VM limits, per-target storage isolation,
- * TakuOS theme overrides, and standard `taku.*` host channels.
+ * TakuOS theme overrides and fonts, the state the target was left in, and standard `taku.*` host channels.
  */
 internal class RenderHostSession(
     private val context: Context,
@@ -58,6 +59,7 @@ internal class RenderHostSession(
     @Volatile var stateRevision: Long = 0L
         private set
     private val readableState = AtomicReference<JSONObject>(JSONObject())
+    private val states = CardStates.get(context.filesDir)
     private val operations = AtomicReference<JSONArray>(JSONArray())
     private val pendingDispatches = ConcurrentHashMap<String, CompletableFuture<JSONObject>>()
     private val loadStartElapsedMs = SystemClock.elapsedRealtime()
@@ -117,8 +119,10 @@ internal class RenderHostSession(
             lastError = "Taku theme is unavailable: ${e.message}"
             return false
         }
+        // A card without them is still readable in the system's.
+        runCatching { CardFonts.registerIn(view, context.assets) }.onFailure { Log.w(TAG, "card fonts are unavailable: ${it.message}") }
 
-        // 4. Bind launch params (`host.params`).
+        // 4. Bind launch params (`host.params`), with the state this presentation was left in.
         val params = JSONObject()
         if (launchParams != null) {
             val keys = launchParams.keys()
@@ -131,6 +135,10 @@ internal class RenderHostSession(
         params.put("projectId", projectId)
         params.put("projectRevision", projectRevision)
         params.put("surface", surface)
+        states.restore(presentationRef, projectId, params)?.let { saved ->
+            readableState.set(saved.state)
+            stateRevision = saved.revision
+        }
         view.setParams(params)
 
         // 5. Register standard Taku host channels (`nsh/host`).
@@ -141,18 +149,13 @@ internal class RenderHostSession(
         }
         view.handle("taku.ready") { data, reply ->
             val obj = toJsonObject(data)
-            obj.optJSONObject("state")?.let {
-                readableState.set(it)
-                stateRevision = obj.optLong("stateRevision", stateRevision + 1)
-            }
+            obj.optJSONObject("state")?.let { onStateReported(it, obj) }
             obj.optJSONArray("operations")?.let { operations.set(it) }
             reply.resolve(mapOf("ok" to true, "mountId" to mountId))
         }
         view.handle("taku.state") { data, reply ->
             val obj = toJsonObject(data)
-            val nextState = obj.optJSONObject("state") ?: obj
-            readableState.set(nextState)
-            stateRevision = obj.optLong("stateRevision", stateRevision + 1)
+            onStateReported(obj.optJSONObject("state") ?: obj, obj)
             obj.optJSONArray("operations")?.let { operations.set(it) }
             reply.resolve(mapOf("ok" to true, "stateRevision" to stateRevision))
         }
@@ -204,6 +207,12 @@ internal class RenderHostSession(
             if (lastError == null) lastError = "NshView.loadBundleFile returned false"
         }
         return ok
+    }
+
+    private fun onStateReported(state: JSONObject, report: JSONObject) {
+        readableState.set(state)
+        stateRevision = report.optLong("stateRevision", stateRevision + 1)
+        states.save(presentationRef, projectId, projectRevision, stateRevision, state)
     }
 
     private fun onDrawn() {
@@ -375,6 +384,7 @@ internal class RenderHostSession(
         mountOutcome = "closed"
         pendingDispatches.values.forEach { it.cancel(true) }
         pendingDispatches.clear()
+        states.flush(presentationRef)
         val task = Runnable { runCatching { view.destroy() } }
         if (Looper.myLooper() == Looper.getMainLooper()) task.run() else main.post(task)
     }
@@ -387,6 +397,7 @@ internal class RenderHostSession(
     }
 
     companion object {
+        private const val TAG = "RenderHostSession"
         private const val VM_HEAP_MB = 32
         private const val VM_STACK_KB = 512
         private const val VM_LOAD_MS = 2000

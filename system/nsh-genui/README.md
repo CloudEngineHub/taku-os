@@ -11,7 +11,10 @@
 | `../agent-app/contract/genui/.../GenUiToolchain.kt` | The NSH and `taku-ui` versions, in every artifact's manifest and key |
 | `src/org/agentos/nshgenui/CompiledArtifacts.kt` | The compiled bundles, which of them are current, and the versions on every compiler answer |
 | `src/org/agentos/nshgenui/CompilerProvider.kt` | Isolated killable `:compiler` worker process with strict file/byte/output/timeout quotas and atomic artifact commits |
+| `src/org/agentos/nshgenui/JsxSourceNormalizer.kt` | Renames React's `className` attribute to the `class` NSH reads, before a `.tsx` or `.jsx` file is compiled: NSH drops an unknown attribute and the card would lose its styles |
 | `src/org/agentos/nshgenui/RenderHostSession.kt` | `NshView` lifecycle wrapper enforcing `setGrantedCapabilities`, `setLimits`, per-target `setStorageDirectory`, `setParams`, TakuOS theme overrides, and `taku.*` host channels |
+| `src/org/agentos/nshgenui/CardStates.kt` | The last `taku.state` of each presentation under `files/genui-state`, given back as `host.params.state` when the same project is mounted there again without a state of its caller's. Automatic reminders cards are never kept |
+| `src/org/agentos/nshgenui/CardFonts.kt` | Registers the design system's fonts, which the theme names, on every `NshView`. The files are copied from `system/design-system/res/font` when the app is built |
 | `src/org/agentos/nshgenui/FirstFrameEvidence.kt`, `FirstFrameWatch.kt` | Whether a project has drawn: a visible content node with room of its own, and pixels (`PixelCopy`) that differ from the ground. A script that ran, an empty frame or a bare background is not it |
 | `src/org/agentos/nshgenui/HostRestart.kt` | `host/restart`: ends this process for a trusted caller whose mount got no answer, only while the main thread does not answer either, and at most once in ten minutes. `HOST_RESPONSIVE` says that it is well, `RESTARTED_LATELY` that it hangs and has to wait |
 | `src/org/agentos/nshgenui/InlineRenderService.kt` | Cross-process inline embedding via `SurfaceControlViewHost` + `SurfacePackage` |

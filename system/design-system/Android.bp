@@ -32,3 +32,9 @@ filegroup {
     name: "taku-design-system-licenses",
     srcs: ["licenses/*.txt"],
 }
+
+// For an app that lays out text with the faces itself and so needs the files, not font resources.
+filegroup {
+    name: "taku-design-system-fonts",
+    srcs: ["res/font/*.ttf"],
+}
