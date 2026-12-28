@@ -67,6 +67,7 @@ import androidx.compose.foundation.background
 import org.agentos.agent.home.assistant.VoiceState
 import org.agentos.agent.home.design.TakuSpacing
 import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.home.design.voiceHintStyle
 import org.agentos.agent.home.design.voiceTranscriptStyle
 import kotlin.math.PI
 import kotlin.math.abs
@@ -134,7 +135,6 @@ fun BoxScope.VoiceHoldOverlay(
   val appear by animateFloatAsState(if (visible) 1f else 0f, if (visible) tween(320) else tween(260), label = "voiceAppear")
   if (appear <= 0.001f && !visible) return
   val colors = TakuTheme.colors
-  val type = TakuTheme.type
   var pressedZone by remember { mutableStateOf(HoldZone.None) }
   var cancelledVoice by remember { mutableStateOf<VoiceState?>(null) }
   val shownVoice = cancelledVoice ?: voice
@@ -252,7 +252,7 @@ fun BoxScope.VoiceHoldOverlay(
     }
     if (shownVoice.startingHold && !continuous) {
       val prompt = context.getString(org.agentos.agent.home.R.string.voice_hold_starting_mic)
-      BasicText(prompt, style = voiceTranscriptStyle(prompt).copy(color = colors.textSecondary, textAlign = TextAlign.Center))
+      BasicText(prompt, style = voiceHintStyle())
     }
     if (shownVoice.transcript.isNotBlank()) {
       BasicText(
@@ -274,7 +274,7 @@ fun BoxScope.VoiceHoldOverlay(
         HoldZone.Cancel -> org.agentos.agent.home.R.string.voice_release_cancel
         HoldZone.KeepTalking -> org.agentos.agent.home.R.string.voice_release_live
       }
-      BasicText(context.getString(hint), style = type.bodyMd.copy(color = colors.textSecondary, textAlign = TextAlign.Center))
+      BasicText(context.getString(hint), style = voiceHintStyle())
     }
   }
   val cover by animateFloatAsState(if (continuous) 1f else 0f,

@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -72,7 +71,6 @@ import androidx.compose.foundation.background
 internal fun BoxScope.AssistantEntry(scene: GraphicsLayer, controller: HomeController, pageCount: Int, page: Int, navInset: Dp, gestures: HomeGesturePolicy) {
   val density = LocalDensity.current
   val haptics = LocalHapticFeedback.current
-  val type = TakuTheme.type
   val entryState by controller.assistant.state.collectAsStateWithLifecycle()
   var touching by remember { mutableStateOf(false) }
   val expanded = entryState.hintExpanded || touching
@@ -208,7 +206,7 @@ internal fun BoxScope.AssistantEntry(scene: GraphicsLayer, controller: HomeContr
 
   BasicText(
     androidx.compose.ui.res.stringResource(org.agentos.agent.home.R.string.voice_entry_hint),
-    style = type.bodyMd.copy(color = TakuTheme.colors.textPlaceholder, shadow = Shadow(TakuTheme.colors.textGlow, Offset(0f, with(density) { 2.dp.toPx() }), with(density) { 4.dp.toPx() })),
+    style = voiceHintStyle(),
     modifier = Modifier
       .align(Alignment.BottomCenter)
       .offset(y = -(158.dp - 80.dp - 20.dp))
