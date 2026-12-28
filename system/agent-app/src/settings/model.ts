@@ -293,6 +293,20 @@ export type RuntimeStatus = {label: string; tone: 'active' | 'idle' | 'error'; s
 
 const signingInPhases = ['starting', 'pending', 'verifying'];
 
+/** Only the selected runtime's account matters. A stopped process can still be signed in.
+ * Custom bridges own their authentication outside Settings, except for local OpenCode. */
+export function runtimeSetupReminder(list: RuntimeList | null) {
+  const runtime = activeRuntime(list);
+  const account = runtime?.account;
+  if (!runtime || !account || (runtime.builtIn === false && !account.openCode)) return null;
+  const phase = account.subscription?.phase;
+  if (phase === 'loading' || signingInPhases.includes(phase ?? '')) return {state: 'checking'} as const;
+  // The broker resolves the selected route (subscription, API key or Magpie), including
+  // any model required for that route. Unknown or incomplete reads aren't a sign-out.
+  if (account.configured !== false || phase === 'unknown') return null;
+  return {state: 'disconnected', id: runtime.id} as const;
+}
+
 /** The bundled adapter accepts automatic routing and a restricted model ID alphabet. */
 export function runtimeMagpieModels(account: RuntimeAccount, models: SystemAiModel[], t: SettingsText) {
   if (!account.openCode) return models;

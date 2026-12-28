@@ -13,7 +13,7 @@ import {permissionTextFor} from '../../i18n/permissions';
 import type {SettingsText} from '../../i18n/settings';
 import {failureText, Note, Page, SelectSheet, useOperation, useSettings} from '../kit';
 import {useGatewayRead} from '../hooks';
-import {callSections, initials, runtimeName, type RuntimeList, type TakuAccountSummary} from '../model';
+import {CODEX, callSections, initials, runtimeName, runtimeSetupReminder, type RuntimeList, type TakuAccountSummary} from '../model';
 
 type Receipt = {undo?: Record<string, unknown>};
 
@@ -45,10 +45,12 @@ export function HomePage() {
   const {busy, run} = useOperation();
   const {colors} = useTakuTheme();
   const appearance = useChatAppearance();
-  const [deferred, setDeferred] = useState(false);
   const [themeSheet, setThemeSheet] = useState(false);
   const [now] = useState(Date.now);
-  const runtimes = useGatewayRead<RuntimeList>('runtime/list');
+  const runtimes = useGatewayRead<RuntimeList>('runtime/list', {}, {
+    intervalMs: 2000, follow: list => runtimeSetupReminder(list)?.state === 'checking',
+  });
+  const reminder = runtimes.failed ? null : runtimeSetupReminder(runtimes.value);
   const permissionText = permissionTextFor(language);
   const [permissions, setPermissions] = useState<AppPermissionsSnapshot | null>(null);
   const permissionRepository = useMemo(() => createNativeAppPermissionsRepository((action, params) => call(action, params)), [call]);
@@ -56,7 +58,6 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     const read = () => {
-      void canResumeSetup().then(value => { if (active) setDeferred(value); });
       void permissionRepository.read().then(result => { if (active && result.ok) setPermissions(result.value); });
     };
     read();
@@ -91,13 +92,15 @@ export function HomePage() {
       ? permissionText('entryAllowed', {n: permissions.apps.filter(app => hasAnyGrant(app.effectiveScopes)).length}) : null,
   ].filter(Boolean).join(' · ') : undefined;
   return <Page title={t('title')}>
-    {deferred ? <Pressable accessibilityRole="button" accessibilityLabel={t('finishSetup')} disabled={busy}
+    {reminder?.state === 'disconnected' ? <Pressable accessibilityRole="button" accessibilityLabel={t('finishSetup')} disabled={busy}
       accessibilityState={{disabled: busy, busy}} style={({pressed}) => ({opacity: pressed ? opacity.pressed : 1})}
       onPress={() => void run(async () => {
-        if (await resumeSetup()) setDeferred(false);
-        else {
-          setDeferred(await canResumeSetup());
-          toast(t('setupUnavailable'), 'error');
+        // Only the dismissed Codex wizard can resume. A later sign-out or another
+        // runtime goes straight to that runtime's account page.
+        if (reminder.id === CODEX && await canResumeSetup()) {
+          if (!await resumeSetup()) toast(t('setupUnavailable'), 'error');
+        } else {
+          push({name: 'runtime', params: {id: reminder.id}});
         }
       })}>
       <SmoothSurface fill={colors.fills.tagBackground} radius={radius.cardsAndMenus}

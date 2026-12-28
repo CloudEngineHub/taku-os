@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {settingsTextFor} from '../i18n/settings.ts';
 import {
   acceptsRuntimeQuote, activeRuntime, bindingView, callReason, callSections, chatGptChoices, choicePressable, compatible, createCreditsRefresh, directCredential, goAccountParams, groupName, initials, jevChoices, latestCredits, limitWindows, magpieAccountParams, modelName, move,
-  officialPage, preferredName, readingLanguages, runtimeDownload, runtimeEntry, runtimeMagpieModels, runtimeName, runtimeStatus, settingsScrollPosition, settingsStack, tokenRows, validBridgeId, validGroupId, validSceneId, windowLabel,
+  officialPage, preferredName, readingLanguages, runtimeDownload, runtimeEntry, runtimeMagpieModels, runtimeName, runtimeSetupReminder, runtimeStatus, settingsScrollPosition, settingsStack, tokenRows, validBridgeId, validGroupId, validSceneId, windowLabel,
 } from './model.ts';
 
 const t = settingsTextFor('en');
@@ -304,6 +304,37 @@ test('Settings displays the same DeepSeek Harness label on older and newer image
   assert.equal(runtimeName({id: 'dsh', name: 'DeepSeek Harness (DSH)'}), 'DeepSeek Harness');
   assert.equal(runtimeName({id: 'dsh', name: 'DeepSeek Harness'}), 'DeepSeek Harness');
   assert.equal(runtimeName({id: 'acp:custom', name: 'DeepSeek Harness (DSH)'}), 'DeepSeek Harness (DSH)');
+});
+
+test('setup follows only the selected runtime, independently of onboarding, Jev and fal', () => {
+  const codex = {id: 'codex', installed: true, running: false, account: {configured: true,
+    connectionMode: 'direct', subscription: {phase: 'connected', connected: true}}};
+  const claude = {id: 'claude', installed: true, account: {configured: false, subscription: {phase: 'idle'}}};
+  const runtimes = [codex, claude];
+  assert.equal(runtimeSetupReminder({active: 'codex', runtimes}), null);
+  assert.deepEqual(runtimeSetupReminder({active: 'claude', runtimes}), {state: 'disconnected', id: 'claude'});
+  for (const account of [{configured: true, authKind: 'api_key'}, {configured: true, connectionMode: 'magpie'}]) {
+    assert.equal(runtimeSetupReminder({active: 'claude', runtimes: [{...claude, account}]}), null);
+  }
+  const bridge = {...claude, builtIn: false, id: 'acp:custom'};
+  assert.equal(runtimeSetupReminder({active: bridge.id, runtimes: [bridge]}), null);
+  const local = {...bridge, account: {openCode: true, configured: false}};
+  assert.equal(runtimeSetupReminder({active: local.id, runtimes: [local]}).id, local.id);
+});
+
+test('setup does not flash while reading or authorizing and returns after a confirmed sign-out', () => {
+  const view = account => runtimeSetupReminder({active: 'codex', runtimes: [{id: 'codex', account}]});
+  assert.equal(runtimeSetupReminder(null), null);
+  assert.equal(runtimeSetupReminder({active: 'other', runtimes: [{id: 'codex', account: {configured: false}}]}), null);
+  for (const account of [undefined, {}, {configured: false, subscription: {phase: 'unknown'}}]) {
+    assert.equal(view(account), null);
+  }
+  for (const phase of ['loading', 'starting', 'pending', 'verifying']) {
+    assert.deepEqual(view({configured: false, subscription: {phase}}), {state: 'checking'});
+  }
+  for (const phase of ['disconnected', 'failed', 'reauth_required']) {
+    assert.deepEqual(view({configured: false, subscription: {phase}}), {state: 'disconnected', id: 'codex'});
+  }
 });
 
 const downloadable = (state, extras = {}) => ({
