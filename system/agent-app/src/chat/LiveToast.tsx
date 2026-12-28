@@ -8,8 +8,12 @@ export interface LiveToastPayload {
   onAction?: () => void;
 }
 
+const MESSAGE_MS = 3_000;
+/** A toast with a button stays longer: it has to be read and then tapped. */
+const ACTION_MS = 6_000;
+
 /**
- * iOS-style pill toast (3s auto-dismiss, tap-to-fix or dismiss) for Live Talk (Spec B 2.1 & 2.2).
+ * iOS-style pill toast (auto-dismiss, tap-to-fix or dismiss) for Live Talk (Spec B 2.1 & 2.2).
  */
 export function LiveToast({
   toast,
@@ -26,11 +30,12 @@ export function LiveToast({
   }, [onDismiss]);
 
   const toastId = toast?.id ?? null;
+  const duration = toast?.onAction ? ACTION_MS : MESSAGE_MS;
   useEffect(() => {
     if (toastId === null) return;
-    const timer = setTimeout(() => dismissRef.current(toastId), 3_000);
+    const timer = setTimeout(() => dismissRef.current(toastId), duration);
     return () => clearTimeout(timer);
-  }, [toastId]);
+  }, [toastId, duration]);
 
   if (!toast) return null;
   return (
