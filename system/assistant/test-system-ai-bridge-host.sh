@@ -14,7 +14,7 @@ tests=system/assistant/tests
 classpath="$out/classes:$json:$ANDROID_JAR"
 compile_jvm "$out/classes" "$json:$ANDROID_JAR" \
  "$source"/{SystemAiUiBridge,SystemAiCompatibility,SceneRoutes,JevApiClient,AccountStatus}.java \
- "$source"/{JevSettings,AiConnections,ComposerOptions,ComposerPreferences,NativeClient,NativeAnswer,Deadline}.kt \
+ "$source"/{JevSettings,AiConnections,ChatGptLogin,ComposerOptions,ComposerPreferences,NativeClient,NativeAnswer,Deadline}.kt \
  "$source"/{AgentGatewayProtocol,AgentGatewaySubmissions,GatewayAdmission,PanelProtocol,ComposerPlugins,ComposerQuote,ConnectorsRequest,LegacyMenuFrame}.kt \
  "$source"/FigurinePackage.java \
  system/assistant/broker/org/agentos/lab/{MailArgumentPrivacy,ComposerInput}.java \

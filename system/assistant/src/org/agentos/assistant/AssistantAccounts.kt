@@ -152,8 +152,7 @@ internal object AssistantAccounts {
 
     fun login(type: String) {
         if (type != "chatgpt" && type != "chatgptDeviceCode") throw IOException("INVALID_ACCOUNT_TYPE")
-        try { TaskRequests.control("account/login/start", JSONObject().put("type", type)) }
-        catch (_: Exception) { throw IOException("ACCOUNT_LOGIN_FAILED") }
+        ChatGptLogin.start(type, ::accountView)
     }
 
     fun cancel() {
