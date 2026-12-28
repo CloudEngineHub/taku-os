@@ -67,3 +67,15 @@ test('the direct Audio entry and the Assistant launcher accept the same repeatab
     }
   }
 });
+
+test('live settings links preserve the selected voice service and drop unrelated parameters', () => {
+  for (const initial of [true, false]) {
+    const base = 'taku-agent:///system-ai?section=';
+    assert.equal(open(base + 'live-provider', initial), '/system-ai?section=live-provider');
+    for (const provider of ['moss', 'fal', 'gemini']) {
+      assert.equal(open(base + 'voice-keys&from=' + provider, initial), '/system-ai?section=voice-keys&from=' + provider);
+    }
+    assert.equal(open(base + 'voice-keys&from=other', initial), '/system-ai?section=voice-keys');
+    assert.equal(open(base + 'voice-keys&from=fal&from=moss', initial), '/system-ai?section=voice-keys');
+  }
+});

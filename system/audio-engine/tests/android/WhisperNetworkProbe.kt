@@ -42,6 +42,36 @@ class WhisperNetworkProbe : Instrumentation() {
                 }.build()
                 WhisperTranscriber(client).use { check(it.transcribe("test-only","en-US",pcm)=="Recovered test") }
                 check(requests==4)
+                // Release while inference is still pending. The preview must be canceled,
+                // and the same transcriber must accept the full recording immediately.
+                lateinit var dictation: WhisperTranscriber
+                var inferenceCalls=0
+                val interrupted=client.newBuilder().apply { interceptors().clear() }.addInterceptor { chain ->
+                    if(chain.request().url.host=="fal.run" && ++inferenceCalls==1) {
+                        dictation.finishPreviews()
+                        check(chain.call().isCanceled())
+                        throw java.io.IOException("Canceled")
+                    }
+                    chain.proceed(chain.request())
+                }.addInterceptor(client.interceptors.single()).build()
+                dictation=WhisperTranscriber(interrupted)
+                dictation.use {
+                    val dropped=runCatching { it.transcribe("test-only","zh-CN",pcm,preview=true) }.exceptionOrNull()
+                    check(dropped is PreviewSuperseded)
+                    check(it.transcribe("test-only","zh-CN",pcm)=="Recovered test")
+                    check(inferenceCalls==2)
+                }
+                var previewAttempts=0
+                val slow=OkHttpClient.Builder().addInterceptor {
+                    previewAttempts++
+                    throw SocketTimeoutException("synthetic slow preview")
+                }.build()
+                WhisperTranscriber(slow).use {
+                    val failure=runCatching { it.transcribe("test-only","zh-CN",pcm,preview=true) }.exceptionOrNull()
+                    check(failure is AudioFailure && failure.code=="PROVIDER_TIMEOUT")
+                    check(previewAttempts==1)
+                }
+                report.put("previewPreempted",true).put("previewNotRetried",true)
                 var denied=0
                 val auth=OkHttpClient.Builder().addInterceptor { chain ->
                     denied++

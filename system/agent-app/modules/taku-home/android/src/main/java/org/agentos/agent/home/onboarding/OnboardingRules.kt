@@ -153,6 +153,11 @@ object OnboardingRules {
   /** The early steps take over Home; "all set" sits over the real Home. */
   fun takesOverHome(step: OnboardingStep?): Boolean = step != null && step != OnboardingStep.ALL_SET && !isTerminal(step)
 
+  fun resume(current: OnboardingStep?): OnboardingStep {
+    if (current != OnboardingStep.DISMISSED) throw OnboardingException("WRONG_STEP", "resume requires dismissed setup")
+    return OnboardingStep.CONNECT_AI
+  }
+
   /** Local escape, including when AI is unavailable or still connecting. Repeats are harmless. */
   fun dismiss(current: OnboardingStep?): OnboardingStep = when (current) {
     OnboardingStep.CONNECT_AI, OnboardingStep.DISMISSED -> OnboardingStep.DISMISSED

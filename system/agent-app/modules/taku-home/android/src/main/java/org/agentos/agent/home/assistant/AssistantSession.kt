@@ -50,6 +50,7 @@ enum class IslandMode { Hidden, Expanded, Full, Collapsed }
 data class AssistantState(
   val entry: EntryMode = EntryMode.None,
   val voiceContinuous: Boolean = false,
+  val liveTransition: Boolean = false,
   val voicePaused: Boolean = false,
   val hintExpanded: Boolean = false,
   val voiceFailure: String? = null,
@@ -153,6 +154,8 @@ class AssistantSession private constructor(private val context: Context, private
   val state: StateFlow<AssistantState> = flow.asStateFlow()
   private val usableScreen = MutableStateFlow(ScreenState.usable(context))
   internal val screenUsable = usableScreen.asStateFlow()
+  /** Reconciles the cached screen/keyguard state with the live system state when an unlock broadcast is missed or deferred. */
+  internal fun refreshScreenUsable(): Boolean = ScreenState.usable(context).also { usableScreen.value = it }
   private data class CandidateOverlay(val owner: Any, val identity: String)
   private val candidateOverlay = MutableStateFlow<CandidateOverlay?>(null)
   internal val candidateOverlayIdentity = candidateOverlay.map { it?.identity }.distinctUntilChanged()
@@ -190,6 +193,41 @@ class AssistantSession private constructor(private val context: Context, private
   private var liveLaunchJob: Job? = null
   private var handoffOperation: Long? = null
   private var handoffActivityLaunched = false
+  private var liveCover: android.view.View? = null
+
+  // An existing MainActivity can still be showing Settings when Android brings it
+  // forward. Cover its stale content until the matching call's first layout.
+  private fun coverPreviousPage(host: android.app.Activity) {
+    if (!flow.value.liveTransition || !handoffActivityLaunched || liveCover != null) return
+    val parent = host.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+    val density = host.resources.displayMetrics.density
+    val cover = android.widget.FrameLayout(host).apply {
+      setBackgroundColor(android.graphics.Color.rgb(14, 15, 18))
+      isClickable = true
+      val wave = org.agentos.agent.home.VoiceWaveform(host)
+      wave.update(0f, false, true)
+      addView(wave, android.widget.FrameLayout.LayoutParams((66 * density).toInt(), (28 * density).toInt(),
+        android.view.Gravity.CENTER))
+    }
+    liveCover = cover
+    parent.addView(cover, -1, -1)
+    // Never trap the user behind the cover if the chat host fails to render.
+    cover.postDelayed({ if (liveCover === cover) removeLiveCover() }, 3000)
+  }
+
+  private fun removeLiveCover() {
+    val cover = liveCover ?: return
+    liveCover = null
+    (cover.parent as? android.view.ViewGroup)?.removeView(cover)
+  }
+
+  internal fun livePresented(id: String) {
+    if (liveFlow.value?.sessionId != id || !flow.value.liveTransition) return
+    val cover = liveCover
+    if (cover != null) cover.postOnAnimation { if (liveCover === cover) removeLiveCover() }
+    flow.update { it.copy(liveTransition = false) }
+  }
+
   private var handoffEditor: Editor? = null
   private val startedChats = mutableSetOf<android.app.Activity>()
   private var screenOffHandled = false
@@ -220,9 +258,10 @@ class AssistantSession private constructor(private val context: Context, private
   @Volatile private var liveLockedReads = false
   private var liveLockedReadsJob: Job? = null
   private val live = LiveTalk(context, scope, liveDelivery, { snapshot ->
+    if (!snapshot.open) removeLiveCover()
     val paused = snapshot.open && snapshot.muted
     if (flow.value.voiceContinuous != snapshot.open || flow.value.voicePaused != paused)
-      flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused) }
+      flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused, liveTransition = snapshot.open && it.liveTransition) }
     val previous = liveFlow.value
     liveFlow.value = snapshot
     // Audio levels and captions publish many times a second; the island and the glow follow only these.
@@ -274,7 +313,7 @@ class AssistantSession private constructor(private val context: Context, private
       addAction(Intent.ACTION_SCREEN_OFF)
       addAction(Intent.ACTION_SCREEN_ON)
       addAction(Intent.ACTION_USER_PRESENT)
-    }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     scope.launch {
       combine(state.map { it.candidatePresentationIdentity }, screenUsable) { identity, usable ->
         identity.takeIf { usable }
@@ -287,21 +326,29 @@ class AssistantSession private constructor(private val context: Context, private
     // shared host onPause/AppState signal is too early for this cross-activity handoff.
     (context.applicationContext as? android.app.Application)?.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
       override fun onActivityStarted(activity: android.app.Activity) {
-        if (activity.javaClass.name == CHAT_ACTIVITY) { startedChats.add(activity); refreshLiveIsland() }
+        if (activity.javaClass.name == CHAT_ACTIVITY) {
+          coverPreviousPage(activity)
+          startedChats.add(activity)
+          refreshLiveIsland()
+        }
       }
       override fun onActivityStopped(activity: android.app.Activity) {
         if (activity.javaClass.name != CHAT_ACTIVITY) return
+        removeLiveCover()
+        if (flow.value.liveTransition) flow.update { it.copy(liveTransition = false) }
         startedChats.remove(activity)
         if (!activity.isChangingConfigurations && startedChats.isEmpty()) releaseLiveHost()
         refreshLiveIsland()
       }
       override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
       override fun onActivityResumed(activity: android.app.Activity) {
+        refreshScreenUsable()
         if (activity.javaClass.name == CHAT_ACTIVITY) {
           startedChats.add(activity)
           onChatVoiceFocus(ChatVoiceSession.get(context).visibleThread)
         }
         if (activity is AssistantOverlayActivity || activity.javaClass.name == "org.agentos.agent.home.HomeActivity") {
+          if (flow.value.liveTransition && handoffActivityLaunched) flow.update { it.copy(liveTransition = false) }
           if (flow.value.entry == EntryMode.Text) refreshDraft()
         }
       }
@@ -314,6 +361,7 @@ class AssistantSession private constructor(private val context: Context, private
         delay(500)
         // Screen-off can precede Activity.onStop; also cover a missed broadcast or a
         // keyguard transition before attempting any automatic microphone restart.
+        refreshScreenUsable()
         live.refreshLock()
         refreshLiveIsland()
         if (voiceDeviceUnavailable()) {
@@ -705,39 +753,47 @@ class AssistantSession private constructor(private val context: Context, private
     val currentEditor = editor
     handoffEditor = currentEditor
     handoffActivityLaunched = false
+    // A refused open can close without endLiveTalk(). Its delayed host
+    // check must never cancel a retry that is still creating a thread.
+    liveLaunchJob?.cancel()
     live.begin(flow.value.threadId, handoff = true, entry = "keep_talking")
+    val launchSession = live.snapshot?.sessionId ?: return
+    fun ownsLaunch() = gesture.id == gestureId && live.snapshot?.let { it.open && it.sessionId == launchSession } == true
     // Bind and handshake the engine while the dictation lease is handed over and the chat opens.
+    liveEndpoint.handoff(android.os.SystemClock.uptimeMillis())
     live.prewarm()
     publishGesture()
     handoffOperation = delivery.handoff()
     apply(delivery.settle(voice.state.value, flow.value.draft))
     if (handoffOperation == null && !voiceStartPending) live.finishHandoff(null)
+    flow.update { it.copy(island = IslandMode.Hidden, liveTransition = true) }
     liveLaunchJob = scope.launch {
       try {
         // The microphone lease handoff (handingOff) and the visible-chat HOST_REQUIRED contract gate
         // the connection; no fixed wait is needed before opening the chat.
         val started = android.os.SystemClock.elapsedRealtime()
         val id = flow.value.threadId ?: liveDelivery.createThread()
-        if (live.snapshot?.open != true || gesture.id != gestureId) return@launch
-        live.snapshot?.sessionId?.let { live.noteConnectStage(it, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started) }
+        if (!ownsLaunch()) return@launch
+        live.noteConnectStage(launchSession, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started)
         live.bindHandoff(id)
         flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
         handoffActivityLaunched = true
         context.startActivity(Intent().setClassName(context.packageName, CHAT_ACTIVITY)
-          .putExtra("threadId", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+          .putExtra("threadId", id)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         connectLiveTalk()
         delay(10_000)
-        if (live.snapshot?.generation == 0L && !chatVisible(id)) {
+        if (ownsLaunch() && live.snapshot?.generation == 0L && !chatVisible(id)) {
           live.failHandoff("HOST_REQUIRED")
           revokeVoice()
         }
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        if (live.snapshot?.open == true && gesture.id == gestureId) {
+        if (ownsLaunch()) {
           live.failHandoff("THREAD_UNAVAILABLE")
           revokeVoice()
-          flow.update { it.copy(error = "THREAD_UNAVAILABLE") }
+          flow.update { it.copy(entry = EntryMode.None, error = "THREAD_UNAVAILABLE") }
         }
       }
     }
@@ -2481,7 +2537,8 @@ class AssistantSession private constructor(private val context: Context, private
       "NETWORK_FAILED" -> "VOICE_NETWORK_FAILED"
       "PROVIDER_TIMEOUT", "PROCESSING_TIMEOUT" -> "VOICE_TIMEOUT"
       "PROVIDER_AUTH_FAILED" -> "VOICE_AUTH_FAILED"
-      "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED" -> "VOICE_PROVIDER_UNAVAILABLE"
+      "PROVIDER_RATE_LIMITED" -> "VOICE_RATE_LIMITED"
+      "PROVIDER_UNAVAILABLE" -> "VOICE_PROVIDER_UNAVAILABLE"
       // The chosen dictation backend runs on fal and no fal key is saved (skipped in onboarding).
       "PROVIDER_NOT_CONFIGURED" -> VOICE_FAL_KEY_MISSING
       else -> "VOICE_UNAVAILABLE"
@@ -2496,6 +2553,16 @@ class AssistantSession private constructor(private val context: Context, private
     const val OFFLINE_GRACE_MS = 30_000L
     private const val TAG = "TakuAssistant"
     @Volatile private var instance: AssistantSession? = null
+
+    /** First frame of an incoming Keep talking call. Only read immutable StateFlow values
+     * on the JS thread, never initialize the session or perform I/O during render. */
+    internal fun pendingHandoff(): String? {
+      val session = instance ?: return null
+      if (!session.flow.value.liveTransition) return null
+      return session.liveState.value?.takeIf { it.open && it.lifecycle == "connecting" && it.threadId != null }
+        ?.json()?.toString()
+    }
+
     fun get(context: Context): AssistantSession = instance ?: synchronized(this) {
       instance ?: AssistantSession(context.applicationContext, AgentGateway(context.applicationContext.contentResolver)).also { instance = it }
     }

@@ -76,7 +76,7 @@ final class CameraBridge {
         }
         if (target == null) throw new IOException(action.equals("torch") ? "TORCH_UNAVAILABLE" : "CAMERA_NOT_FOUND");
         String id = cameraId(target.get("cameraId"));
-        JSONArray details = new JSONArray().put(approvalReason(args));
+        JSONArray details = new JSONArray();
         if (action.equals("capture_photo")) {
             if (!status.getBoolean("cameraPermissionGranted")) throw new IOException("CAMERA_PERMISSION_DENIED");
             if (args.getString("flashMode").equals("on") && !target.getBoolean("flashAvailable")) throw new IOException("FLASH_UNAVAILABLE");

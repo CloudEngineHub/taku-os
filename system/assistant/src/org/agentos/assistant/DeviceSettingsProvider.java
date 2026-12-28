@@ -22,7 +22,9 @@ public final class DeviceSettingsProvider extends ContentProvider {
             int uid = Binder.getCallingUid();
             JSONObject input = NativeAppAccess.parseRequest(arg, 32_000);
             long identity = Binder.clearCallingIdentity();
-            try { answer = NativeAppAccess.ok(DeviceSettingsStore.dispatch(uid, getContext(), method, input)); }
+            try {
+                answer = NativeAppAccess.ok(DeviceSettingsStore.dispatch(uid, getContext(), method, input));
+            }
             finally { Binder.restoreCallingIdentity(identity); }
         } catch (Exception failure) {
             String code = failure instanceof SecurityException ? "SETTINGS_PERMISSION_DENIED" : failure.getMessage();
