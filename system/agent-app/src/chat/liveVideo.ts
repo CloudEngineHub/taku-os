@@ -1,5 +1,5 @@
 import type {ChatTextKey} from './chatText';
-import type {LiveCapabilities, LiveTalkState} from './useLiveTalk';
+import type {LiveCapabilities, LiveTalkState, LiveTranscriptEntry} from './useLiveTalk';
 
 export type LiveVideoSource = 'none' | 'screen';
 
@@ -114,4 +114,50 @@ export function liveProviderTarget(provider?: string | null) {
     case 'gemini-live': return {name: 'Gemini Live', key: 'gemini'};
     default: return null;
   }
+}
+
+/**
+ * The native Keep Talking handoff seeds the first paint of the conversation the call opened in,
+ * so its initial load shows the call instead of flashing the task page. It covers only that
+ * load: it ends once that load settles, and as soon as navigation selects another conversation,
+ * whose own load must not let the previous call take over the screen. The helpers take plain
+ * values so the hook can call them during render.
+ */
+export type LiveHandoff = {sessionId: string; threadId: string | null; conversation: string; loaded: boolean};
+
+/**
+ * The handoff's next step for the current view: keep it, mark its first load as begun, or end
+ * it. A handoff with a thread belongs to that thread, one without to the new chat it opened in.
+ */
+export function liveHandoffStep(bound: boolean, sameThread: boolean, sameConversation: boolean, loaded: boolean,
+  loading: boolean): 'keep' | 'loaded' | 'end' {
+  if (!(bound ? sameThread : sameConversation)) return 'end';
+  if (loading) return loaded ? 'keep' : 'loaded';
+  return loaded ? 'end' : 'keep';
+}
+
+/** Whether the call takes the whole screen: its own conversation, or the handoff's first load. */
+export function liveFullscreen(active: boolean, entering: boolean, minimized: boolean) {
+  return (active || entering) && !minimized;
+}
+
+/**
+ * The fullscreen transcript: completed messages in the list and the in-progress caption under
+ * it. [follow] changes whenever the rendered list does, including when a caption is finalized in
+ * place with unchanged text (it moves from the caption into the list), so following the bottom
+ * never depends on a later event.
+ */
+export function liveTranscriptView(transcript: LiveTranscriptEntry[]) {
+  const last = transcript[transcript.length - 1];
+  const partial = last && !last.final ? last : null;
+  const history = partial ? transcript.slice(0, -1) : transcript;
+  const shown = history[history.length - 1];
+  return {partial, history, follow: `${history.length}:${shown?.role ?? ''}:${shown?.id ?? ''}:${shown?.text.length ?? 0}`};
+}
+
+/** Within this distance of the end the list follows new messages; further up, the reader keeps their place. */
+export const LIVE_FOLLOW_THRESHOLD = 48;
+
+export function followsBottom(contentHeight: number, offsetY: number, viewportHeight: number) {
+  return contentHeight - (offsetY + viewportHeight) <= LIVE_FOLLOW_THRESHOLD;
 }

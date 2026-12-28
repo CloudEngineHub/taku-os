@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  followsBottom,
   formatCallDuration,
   liveProviderTarget, liveToastForError,
   liveVideoErrorToast,
   liveVideoLabel,
+  liveFullscreen,
+  liveHandoffStep,
+  liveTranscriptView,
   liveVideoSupported,
   nextVideoSource,
 } from './liveVideo.ts';
@@ -86,4 +90,67 @@ test('live billing distinguishes quota, billing, key and transient failures', ()
   for (const code of ['PROVIDER_RATE_LIMITED', 'CONNECT_TIMEOUT']) assert.equal(liveToastForError(code).action, null);
   assert.deepEqual(['moss-live', 'gemini-live', 'fal-grok'].map(id => liveProviderTarget(id).key), ['moss','gemini','fal']);
   assert.equal(liveProviderTarget(null), null);
+});
+
+/** One render of useLiveTalk's handoff rules: the next handoff, and whether the call is fullscreen. */
+function render(handoff, view) {
+  const step = handoff ? liveHandoffStep(handoff.threadId !== null, handoff.threadId === view.threadId,
+    handoff.conversation === view.conversation, handoff.loaded, view.loading) : 'end';
+  const next = step === 'end' ? null : step === 'loaded' ? {...handoff, loaded: true} : handoff;
+  const entering = step !== 'end' && view.open && view.loading && handoff?.sessionId === view.sessionId;
+  const fullscreen = liveFullscreen(view.active, entering, false);
+  return {handoff: next, fullscreen, floating: view.open && !fullscreen};
+}
+
+test('the Keep Talking handoff covers only the first load of its own thread', () => {
+  // A cold Keep Talking launch for thread A; A's call stays open throughout.
+  let handoff = {sessionId: 's-a', threadId: 'A', conversation: 'A', loaded: false};
+  const step = (conversation, loading) => {
+    const result = render(handoff, {conversation, threadId: conversation, loading, open: true, sessionId: 's-a', active: conversation === 'A'});
+    handoff = result.handoff;
+    return {fullscreen: result.fullscreen, floating: result.floating};
+  };
+  // A loading: the call is fullscreen before its state subscription arrives.
+  assert.deepEqual(step('A', true), {fullscreen: true, floating: false});
+  // A ready: the call is A's own, and the handoff is spent.
+  assert.deepEqual(step('A', false), {fullscreen: true, floating: false});
+  assert.equal(handoff, null);
+  // B loading and B ready: A's call floats throughout B's load.
+  assert.deepEqual(step('B', true), {fullscreen: false, floating: true});
+  assert.deepEqual(step('B', false), {fullscreen: false, floating: true});
+});
+
+test('selecting another thread during the first load ends the handoff at once', () => {
+  const handoff = {sessionId: 's-a', threadId: 'A', conversation: 'A', loaded: true};
+  const b = render(handoff, {conversation: 'B', threadId: 'B', loading: true, open: true, sessionId: 's-a', active: false});
+  assert.equal(b.handoff, null);
+  assert.equal(b.floating, true);
+  // Mounted before its load begins: kept for that load. A call without a thread matches the chat it opened in.
+  assert.equal(liveHandoffStep(true, true, true, false, false), 'keep');
+  assert.equal(liveHandoffStep(false, false, true, false, true), 'loaded');
+  assert.equal(liveHandoffStep(false, false, false, false, true), 'end');
+  assert.equal(liveFullscreen(true, false, true), false);
+});
+
+test('a caption finalized in place with unchanged text moves the list and the follow signal', () => {
+  const earlier = Array.from({length: 30}, (_, i) => ({id: `m${i}`, role: i % 2 ? 'assistant' : 'user', text: `message ${i}`, final: true, at: i}));
+  const caption = {id: 'm30', role: 'user', text: 'open the settings', final: false, at: 30};
+  const before = liveTranscriptView([...earlier, caption]);
+  assert.equal(before.history.length, 30);
+  assert.equal(before.partial, caption);
+  // Finalized in place: same length, ID and text, so no other event follows.
+  const after = liveTranscriptView([...earlier, {...caption, final: true}]);
+  assert.equal(after.history.length, 31);
+  assert.equal(after.partial, null);
+  assert.notEqual(after.follow, before.follow);
+  // An unchanged transcript keeps the same signal (no spurious scrolls).
+  assert.equal(liveTranscriptView([...earlier, {...caption, final: true}]).follow, after.follow);
+});
+
+test('the list follows only a reader at the bottom of a long history', () => {
+  // 31 messages, 2,400 dp of content in a 600 dp viewport.
+  assert.equal(followsBottom(2400, 1800, 600), true);
+  assert.equal(followsBottom(2400, 1760, 600), true);
+  // Reading older messages: the place is kept when a caption is finalized.
+  assert.equal(followsBottom(2400, 900, 600), false);
 });

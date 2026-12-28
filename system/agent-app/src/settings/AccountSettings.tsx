@@ -6,7 +6,7 @@ import {agyView, type AgyStatus} from '../model/agyGemini';
 import {accountFailure} from './accountErrors';
 import {currentProblem, problemIn, signInLine, type AccountStatus, type SignInProblem} from './chatGptSignIn';
 import {DialogField, HIDDEN_KEY, InlineDialog, Note, SavedKeyDialog, SecretDialog, useOverlay, useSettings, type DialogFailure} from './kit';
-import {officialPage, planName, preferredName} from './model';
+import {officialPage, planName, preferredName, whisperDictationOffer} from './model';
 import {GoogleMark} from './SignInMarks';
 import {CodeTile, ErrorLine, SignInStep, StepButton, StepLink, StepLinks, useCopy} from './signIn';
 import {createReadQueue, type ReadQueue} from './readQueue';
@@ -327,7 +327,8 @@ export function AgyGeminiAccount({onChanged}: {onChanged?: () => void}) {
 }
 
 type AudioKeysSnapshot = {fal: {configured: boolean; masked: string | null; error: string | null};
-  live: {gemini: {configured: boolean; masked: string | null; error: string | null}; moss: {configured: boolean; masked: string | null; error: string | null}}};
+  live: {gemini: {configured: boolean; masked: string | null; error: string | null}; moss: {configured: boolean; masked: string | null; error: string | null}};
+  dictation?: Record<string, {isDefault?: boolean; backends?: {profileId: string; available: boolean}[]}>};
 
 /**
  * Taku Audio's provider keys (fal, the Gemini API key for Gemini Live, MOSS), saved straight from
@@ -353,12 +354,27 @@ export function AudioKeys({preferred}: {preferred?: string}) {
     message={t('deleteKeyBody', {name: entry.name})} source={{provider: entry.id, masked: entry.key.masked}} confirmLabel={t('deleteKey')}
     onDelete={() => void device.audio<AudioKeysSnapshot>({action: entry.remove}).then(next => { setSnapshot(next); toast(t('keyDeleted')); },
       () => toast(t('updateFailed'), 'error'))} />);
-  const add = (entry: (typeof keys)[number]) => overlay.present(<SecretDialog title={t('keyActions', {name: entry.name})}
-    placeholder={t('keyFieldPlaceholder')} confirmLabel={t('save')}
-    onSubmit={async (_field, fieldId) => {
-      setSnapshot(await device.audioKey<AudioKeysSnapshot>(fieldId, entry.save));
-      toast(t('keySaved'));
+  // Saving the fal key never changes dictation by itself: with no saved recognition choice,
+  // the user is asked whether recordings may go to fal Whisper, and only Use saves that choice.
+  const offerWhisper = (command: NonNullable<ReturnType<typeof whisperDictationOffer>>) => overlay.present(<InlineDialog
+    title={t('whisperOfferTitle')} message={t('whisperOfferBody')} confirmLabel={t('whisperOfferUse')} cancelLabel={t('whisperOfferKeep')}
+    onCancel={overlay.dismiss} onConfirm={() => {
+      overlay.dismiss();
+      void device.audio<AudioKeysSnapshot>(command).then(next => { setSnapshot(next); toast(t('updated')); },
+        () => toast(t('updateFailed'), 'error'));
     }} />);
+  const add = (entry: (typeof keys)[number]) => {
+    let offer: ReturnType<typeof whisperDictationOffer> = null;
+    overlay.present(<SecretDialog title={t('keyActions', {name: entry.name})}
+      placeholder={t('keyFieldPlaceholder')} confirmLabel={t('save')}
+      onSubmit={async (_field, fieldId) => {
+        const next = await device.audioKey<AudioKeysSnapshot>(fieldId, entry.save);
+        setSnapshot(next);
+        offer = entry.id === 'fal' ? whisperDictationOffer(next) : null;
+        toast(t('keySaved'));
+      }}
+      onSaved={() => { if (offer) offerWhisper(offer); }} />);
+  };
   const saved = (entry: (typeof keys)[number]) => entry.key.configured || !!entry.key.masked || !!entry.key.error;
   return <ListGroup title={t('voice')}>
     {!snapshot ? (unavailable ? <ListRow type="info" label={t('featureUnavailable')} /> : <SkeletonRow />) : null}

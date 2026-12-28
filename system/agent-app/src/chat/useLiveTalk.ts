@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {requireOptionalNativeModule} from 'expo';
 import {NEW_TASK, threadOf, type SettleTaskThread} from '../model/singleChat';
+import {liveFullscreen, liveHandoffStep, type LiveHandoff} from './liveVideo';
 
 type Caption = {text: string; final: boolean};
 export type LiveTranscriptEntry = {
@@ -113,11 +114,13 @@ export function useLiveTalk(conversation: string, loading: boolean, selectThread
   const threadId = threadOf(conversation);
   // The async state subscription arrives after the first paint. Seed that paint
   // from the native handoff so loading the thread never flashes the task page.
-  const [handoff] = useState<LiveTalkState | null>(() => {
+  const [seed] = useState<LiveTalkState | null>(() => {
     const json = native?.pendingHandoff?.();
     return json ? JSON.parse(json) : null;
   });
-  const [state, setState] = useState<LiveTalkState | null>(handoff);
+  const [handoff, setHandoff] = useState<LiveHandoff | null>(() => seed
+    ? {sessionId: seed.sessionId, threadId: seed.threadId ?? null, conversation, loaded: false} : null);
+  const [state, setState] = useState<LiveTalkState | null>(seed);
   const [minimized, setMinimized] = useState(false);
   const latest = useRef<LiveTalkState | null>(null);
   const lastSessionId = useRef<string | null>(null);
@@ -178,8 +181,13 @@ export function useLiveTalk(conversation: string, loading: boolean, selectThread
   // An empty chat owns only a session that has no conversation yet or that it started itself, never a
   // detached session running for another conversation. Elsewhere the call shows as the floating card.
   const active = open && (threadId ? state?.threadId === threadId : hosting);
-  const entering = handoff && open && handoff.sessionId === sessionId && loading;
-  const fullscreen = (active || !!entering) && !minimized;
+  // Consumed once its first load settles, or as soon as another conversation is selected.
+  const handoffStep = handoff ? liveHandoffStep(handoff.threadId !== null, handoff.threadId === threadId,
+    handoff.conversation === conversation, handoff.loaded, loading) : 'end';
+  if (handoff && handoffStep === 'end') setHandoff(null);
+  if (handoff && handoffStep === 'loaded') setHandoff({...handoff, loaded: true});
+  const entering = handoffStep !== 'end' && open && loading && handoff?.sessionId === sessionId;
+  const fullscreen = liveFullscreen(active, entering, minimized);
   const floating = open && !fullscreen;
   const minimize = useCallback(() => { if (open) setMinimized(true); }, [open]);
   const expand = useCallback(() => {

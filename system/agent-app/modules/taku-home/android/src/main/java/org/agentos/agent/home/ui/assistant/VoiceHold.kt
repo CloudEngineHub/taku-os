@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.Canvas
@@ -65,6 +67,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import org.agentos.agent.home.assistant.AssistantSession
+import org.agentos.agent.home.assistant.HoldNotice
+import org.agentos.agent.home.assistant.VoiceGesture
 import org.agentos.agent.home.assistant.VoicePhase
 import org.agentos.agent.home.assistant.VoiceState
 import org.agentos.agent.home.island.recognitionError
@@ -271,19 +275,32 @@ fun BoxScope.VoiceHoldOverlay(
           },
       )
     }
-    if (!continuous && (shownVoice.phase == VoicePhase.Finalizing || shownVoice.final)) {
+    val finishing = !continuous && (shownVoice.phase == VoicePhase.Finalizing || shownVoice.final)
+    if (finishing) {
       val zh = context.resources.configuration.locales[0].language == "zh"
       val status = if (shownVoice.phase == VoicePhase.Finalizing) recognizing(zh)
         else shownVoice.error?.let { recognitionError(AssistantSession.voiceError(it), zh) }
       if (status != null) BasicText(status, style = voiceHintStyle())
-    } else if (!continuous && !shownVoice.startingHold) {
-      val hint = when (shownZone) {
-        HoldZone.None -> if (shownVoice.transcript.isBlank()) org.agentos.agent.home.R.string.voice_hold_speak_now
-          else org.agentos.agent.home.R.string.voice_release_send
-        HoldZone.Cancel -> org.agentos.agent.home.R.string.voice_release_cancel
-        HoldZone.KeepTalking -> org.agentos.agent.home.R.string.voice_release_live
-      }
-      BasicText(context.getString(hint), style = voiceHintStyle())
+    }
+    val notice = HoldNotice.of(when (shownZone) {
+      HoldZone.None -> VoiceGesture.Zone.None
+      HoldZone.Cancel -> VoiceGesture.Zone.Cancel
+      HoldZone.KeepTalking -> VoiceGesture.Zone.KeepTalking
+    }, continuous, shownVoice.startingHold, finishing, shownVoice.transcript.isNotBlank())
+    notice.hint?.let { hint ->
+      BasicText(context.getString(when (hint) {
+        HoldNotice.Hint.SpeakNow -> org.agentos.agent.home.R.string.voice_hold_speak_now
+        HoldNotice.Hint.ReleaseToSend -> org.agentos.agent.home.R.string.voice_release_send
+        HoldNotice.Hint.ReleaseToCancel -> org.agentos.agent.home.R.string.voice_release_cancel
+        HoldNotice.Hint.ReleaseToLive -> org.agentos.agent.home.R.string.voice_release_live
+      }), style = voiceHintStyle())
+    }
+    if (notice.liveDisclosure) {
+      // What a Live Talk session shares, read before release; announced politely to TalkBack.
+      val small = TakuTheme.type.bodySm
+      BasicText(context.getString(org.agentos.agent.home.R.string.voice_live_disclosure),
+        style = voiceHintStyle().copy(fontSize = small.fontSize, lineHeight = small.lineHeight),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
   }
   val cover by animateFloatAsState(if (continuous) 1f else 0f,

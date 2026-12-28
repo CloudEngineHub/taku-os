@@ -70,9 +70,11 @@ internal object DictationPolicy {
                 backend.maxCaptureMs, backend.drainTimeoutMs)
         }
 
-    // Resolve only the unsaved default dynamically. Never override a saved
-    // local choice or silently retry a failed recording on another backend.
-    private fun defaultProfile(facts: DictationFacts) = if (facts.falConfigured) "fal-whisper" else "zipformer"
+    // An unsaved scope stays on the device even with a fal key: a key saved for translation or
+    // Grok Voice never sends dictation audio to fal. Cloud dictation is always a saved choice
+    // (Settings offers it after a fal key is saved), and a failed recording is never replayed
+    // on another backend.
+    private const val DEFAULT_PROFILE = "zipformer"
 
     fun inspect(stored: StoredDictation, facts: DictationFacts): DictationSettingsView {
         val primary: String?
@@ -88,7 +90,7 @@ internal object DictationPolicy {
                 rows = blockedBackends("SETTINGS_UNREADABLE")
             }
             is StoredDictation.Absent -> {
-                primary = defaultProfile(facts); fallback = null; language = "system"
+                primary = DEFAULT_PROFILE; fallback = null; language = "system"
                 resolved = resolvedLanguage("system", facts)
                 error = if (resolved == null) DictationError("UNSUPPORTED_LANGUAGE", UNSUPPORTED_MESSAGE) else null
                 rows = backends(resolved, facts)
@@ -122,7 +124,7 @@ internal object DictationPolicy {
 
     private fun resolveScoped(stored: StoredDictation, revision: Long?, facts: DictationFacts): ResolvedDictation {
         if (stored is StoredDictation.Unreadable) throw AudioFailure("SETTINGS_UNREADABLE", UNREADABLE_MESSAGE)
-        val primary = (stored as? StoredDictation.Saved)?.primaryProfileId ?: defaultProfile(facts)
+        val primary = (stored as? StoredDictation.Saved)?.primaryProfileId ?: DEFAULT_PROFILE
         val fallback = (stored as? StoredDictation.Saved)?.fallbackProfileId
         val savedLanguage = (stored as? StoredDictation.Saved)?.language ?: "system"
         val language = resolvedLanguage(savedLanguage, facts)

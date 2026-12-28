@@ -13,7 +13,7 @@ import {VoiceEffect} from '../native/VoiceEffect';
 import {chatText} from './chatText';
 import {livePresented} from './useLiveTalk';
 import {liveLightStyle} from './liveGlow';
-import {formatCallDuration, liveVideoLabel, liveVideoSupported, nextVideoSource} from './liveVideo';
+import {followsBottom, formatCallDuration, liveTranscriptView, liveVideoLabel, liveVideoSupported, nextVideoSource} from './liveVideo';
 import {LiveHangupIcon, LiveMicOffIcon} from './LiveCallIcons';
 import {LiveCallButton, SELECTED_INK} from './LiveCallButton';
 import {GlassRim} from './ChatSurfaces';
@@ -22,7 +22,6 @@ import {chatBlur, chatMetrics, chatType} from './chatTheme';
 import {containsChinese} from '../theme';
 import type {LiveTalkState, LiveTranscriptEntry} from './useLiveTalk';
 
-const AUTO_SCROLL_THRESHOLD = 48;
 
 interface LiveCallScreenProps {
   voice: LiveTalkState;
@@ -92,23 +91,25 @@ export function LiveCallScreen({
     return fallback;
   }, [voice.transcript, voice.output, voice.input, connectedAt]);
 
-  const lastEntry = transcript[transcript.length - 1];
-  const partial = lastEntry && !lastEntry.final ? lastEntry : null;
-  const history = partial ? transcript.slice(0, -1) : transcript;
-  const scrollSignal = `${transcript.length}:${lastEntry?.id ?? ''}:${lastEntry?.text.length ?? 0}`;
+  // Follow the rendered list, not the raw transcript: a caption finalized in place joins the
+  // list without changing the transcript's length, last ID or text.
+  const {partial, history, follow} = useMemo(() => liveTranscriptView(transcript), [transcript]);
 
   useEffect(() => {
-    if (!followBottom.current || transcript.length === 0) return;
+    if (!followBottom.current || history.length === 0) return;
     const id = requestAnimationFrame(() => {
       listRef.current?.scrollToEnd({animated: true});
     });
     return () => cancelAnimationFrame(id);
-  }, [scrollSignal, transcript.length]);
+  }, [follow, history.length]);
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const {contentOffset, contentSize, layoutMeasurement} = event.nativeEvent;
-    const distance = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    followBottom.current = distance <= AUTO_SCROLL_THRESHOLD;
+    followBottom.current = followsBottom(contentSize.height, contentOffset.y, layoutMeasurement.height);
+  };
+  // A new or re-wrapped message lays out after the effect above; keep the end in view if following.
+  const handleContentSize = () => {
+    if (followBottom.current && history.length > 0) listRef.current?.scrollToEnd({animated: true});
   };
 
   const liveLevel = !voice.muted || voice.playback.state === 'speaking' ? (voice.levels.at(-1) ?? 0) : 0;
@@ -172,6 +173,7 @@ export function LiveCallScreen({
           data={history}
           keyExtractor={item => `${item.role}:${item.id}`}
           onScroll={handleScroll}
+          onContentSizeChange={handleContentSize}
           scrollEventThrottle={32}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.transcriptContent}

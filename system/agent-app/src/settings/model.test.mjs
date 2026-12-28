@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {settingsTextFor} from '../i18n/settings.ts';
 import {
   acceptsRuntimeQuote, activeRuntime, bindingView, callReason, callSections, chatGptChoices, choicePressable, compatible, createCreditsRefresh, directCredential, goAccountParams, groupName, initials, jevChoices, latestCredits, limitWindows, magpieAccountParams, modelName, move,
-  officialPage, preferredName, readingLanguages, runtimeDownload, runtimeEntry, runtimeMagpieModels, runtimeName, runtimeSetupReminder, runtimeStatus, settingsScrollPosition, settingsStack, tokenRows, validBridgeId, validGroupId, validSceneId, windowLabel,
+  officialPage, preferredName, readingLanguages, runtimeDownload, runtimeEntry, runtimeMagpieModels, runtimeName, runtimeSetupReminder, runtimeStatus, settingsScrollPosition, settingsStack, tokenRows, validBridgeId, validGroupId, validSceneId, whisperDictationOffer, windowLabel,
 } from './model.ts';
 
 const t = settingsTextFor('en');
@@ -420,4 +420,27 @@ test('runtime downloads follow broker verification, transfer, pause and removal 
   assert.equal(view('installed').remove, true);
   assert.equal(view('unavailable', {}, true).fallback, true);
   assert.equal(view('unavailable').install, null);
+});
+
+test('a saved fal key offers fal Whisper dictation only for an unsaved scope, and only after confirmation', () => {
+  const backends = [{profileId: 'zipformer', available: true}, {profileId: 'fal-whisper', available: true}];
+  const snapshot = (isDefault, extra = {}) => ({fal: {configured: true}, dictation: {'assistant-entry': {isDefault, backends, ...extra}}});
+  // An unsaved scope (the upgrade case too): the confirmed choice is an explicit cloud profile.
+  assert.deepEqual(whisperDictationOffer(snapshot(true)), {action: 'configureDictation', scope: 'assistant-entry',
+    primaryProfileId: 'fal-whisper', fallbackProfileId: null, language: 'system'});
+  // A saved choice, local or cloud, is kept.
+  assert.equal(whisperDictationOffer(snapshot(false)), null);
+  // No readable key, a missing scope, or fal Whisper not usable here: nothing to offer.
+  assert.equal(whisperDictationOffer({...snapshot(true), fal: {configured: false}}), null);
+  assert.equal(whisperDictationOffer({fal: {configured: true}, dictation: {}}), null);
+  assert.equal(whisperDictationOffer(snapshot(true, {backends: [{profileId: 'fal-whisper', available: false}]})), null);
+  assert.equal(whisperDictationOffer(null), null);
+});
+
+test('the fal key note and the Whisper offer name fal as the destination in both languages', () => {
+  for (const text of [t, zh]) {
+    assert.match(text('falKeyNote'), /fal Whisper/);
+    assert.match(text('whisperOfferBody'), /fal/);
+    assert.notEqual(text('whisperOfferKeep'), text('cancel'));
+  }
 });

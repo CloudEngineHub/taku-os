@@ -307,6 +307,26 @@ export function runtimeSetupReminder(list: RuntimeList | null) {
   return {state: 'disconnected', id: runtime.id} as const;
 }
 
+type DictationOffer = {
+  fal?: {configured?: boolean} | null;
+  dictation?: Record<string, {isDefault?: boolean; backends?: {profileId: string; available: boolean}[]} | undefined> | null;
+};
+
+/**
+ * After a fal key is saved: the `configureDictation` command that switches desktop and chat
+ * dictation to fal Whisper, or null when there is nothing to offer. Only a scope with no saved
+ * choice is offered, and only once fal Whisper is usable; a saved choice (local or cloud) is
+ * never changed. Nothing is saved until the user confirms, so a key kept for translation or
+ * Grok Voice never sends dictation audio to fal on its own.
+ */
+export function whisperDictationOffer(snapshot: DictationOffer | null) {
+  const view = snapshot?.dictation?.['assistant-entry'];
+  if (snapshot?.fal?.configured !== true || view?.isDefault !== true) return null;
+  if (!view.backends?.some(backend => backend.profileId === 'fal-whisper' && backend.available)) return null;
+  return {action: 'configureDictation', scope: 'assistant-entry', primaryProfileId: 'fal-whisper',
+    fallbackProfileId: null, language: 'system'} as const;
+}
+
 /** The bundled adapter accepts automatic routing and a restricted model ID alphabet. */
 export function runtimeMagpieModels(account: RuntimeAccount, models: SystemAiModel[], t: SettingsText) {
   if (!account.openCode) return models;

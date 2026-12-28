@@ -29,7 +29,7 @@ fun main() {
 
 private fun defaults() {
     val view = DictationPolicy.inspect(StoredDictation.Absent, facts())
-    check(view.isDefault && view.primaryProfileId == "fal-whisper" && view.fallbackProfileId == null)
+    check(view.isDefault && view.primaryProfileId == "zipformer" && view.fallbackProfileId == null)
     check(view.language == "system" && view.resolvedLanguage == "zh-CN" && view.error == null)
     check(view.backends.size == 2)
     val local = view.backends[0]
@@ -66,10 +66,19 @@ private fun unsupportedSystemLanguage() {
 }
 
 private fun scopedSelection() {
-    val auto = DictationPolicy.resolve(DictationSource.Scoped, StoredDictation.Absent, 11, facts())
-    check(auto.request.profileId == "fal-whisper")
+    // Upgrade: a fal key saved earlier for translation or Grok Voice, and no saved dictation
+    // choice. The next hold stays on the device; nothing is uploaded to fal.
+    val upgraded = DictationPolicy.resolve(DictationSource.Scoped, StoredDictation.Absent, 11, facts(fal = true))
+    check(upgraded.request.profileId == "zipformer" && upgraded.metadata.processing == "LOCAL") { "unsaved scope left the device" }
+    val upgradedView = DictationPolicy.inspect(StoredDictation.Absent, facts(fal = true))
+    check(upgradedView.isDefault && upgradedView.primaryProfileId == "zipformer")
+    // Opting in (Settings saves fal-whisper after the user confirms) enables cloud recognition.
+    val optedIn = DictationPolicy.resolve(DictationSource.Scoped, saved("fal-whisper", null, "system"), 12, facts(fal = true))
+    check(optedIn.request.profileId == "fal-whisper" && optedIn.metadata.processing == "CLOUD_AUDIO")
+    check(optedIn.metadata.requestedProfileId == "fal-whisper" && optedIn.metadata.fallbackReason == null)
+    check(!DictationPolicy.inspect(saved("fal-whisper", null, "system"), facts(fal = true)).isDefault)
+    // An explicit local choice is kept whatever keys exist.
     check(DictationPolicy.resolve(DictationSource.Scoped, saved(), 11, facts()).request.profileId == "zipformer")
-    check(DictationPolicy.inspect(StoredDictation.Absent, facts(fal = false)).primaryProfileId == "zipformer")
     val local = DictationPolicy.resolve(DictationSource.Scoped, StoredDictation.Absent, 11, facts(fal = false))
     check(local.request.purpose == "DICTATION" && local.request.profileId == "zipformer" && local.request.language == "zh-CN")
     check(local.request.voiceId.isEmpty() && local.request.speed == 1f)

@@ -453,8 +453,10 @@ its Engine-derived status. `primaryProfileId` is `zipformer` or `fal-whisper`.
 `fallbackProfileId` must be present and is null or the other profile. `language`
 is `system`, `zh-CN`, or `en-US`. A cloud primary or fallback requires an existing
 readable fal Key. These commands make no online authentication or inference call.
-With no saved profile, the default is fal Whisper when a fal key is configured and local
-Zipformer otherwise, with system language and no fallback. Reset removes
+With no saved profile, the default is local Zipformer (even when a fal key is configured),
+system language and no fallback. Cloud dictation is always a saved choice: after a fal key is
+saved while this scope is default, Settings › Account › Voice asks whether recordings may go to
+fal Whisper and saves `primaryProfileId:"fal-whisper"` only when the user confirms. Reset removes
 only this scope and preserves keys, reading and translation settings.
 
 The view also returns `resolvedLanguage`, `isDefault`, `error`, and `backends`.
