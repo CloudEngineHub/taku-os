@@ -56,15 +56,18 @@ def artifact_url(name, digest, tag):
     return f'{DEFAULT_PUBLIC_URL}/runtimes/sha256/{digest}/{name}'
 
 
-def codex_files(root, lock):
+def codex_files(root, lock, *, local_codex=False):
     tag = lock['version']
     require(upstream.version(tag)[3], 'Expected a stable Codex build')
     pins = {a['path']: a for a in lock['assets']}
     main = pins[codex_prebuilt.DIRECTORY + 'codex.tar.gz']
     companion = pins[codex_prebuilt.DIRECTORY + 'code-mode-host.tar.gz']
-    require(re.fullmatch(r'https://github\.com/Taku-OS/taku-os/releases/download/codex-runtime-'
+    published = re.fullmatch(r'https://github\.com/Taku-OS/taku-os/releases/download/codex-runtime-'
                          + re.escape(tag) + r'(?:-[\w.-]+)?/codex-' + re.escape(tag)
-                         + r'-panel-arm64\.tar\.gz', main['url']), 'Codex archive source mismatch')
+                         + r'-panel-arm64\.tar\.gz', main['url'])
+    # Only the local QA catalog accepts a source build before a GitHub release exists.
+    local = local_codex and main['url'] == f'local-build:codex-{tag}-panel-arm64.tar.gz'
+    require(published or local, 'Codex archive source mismatch')
     require(companion['url'] == f'https://github.com/openai/codex/releases/download/rust-v{tag}/'
             'codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz', 'Codex companion version mismatch')
     sources = main['sourceInputs']
@@ -200,7 +203,7 @@ def acp_files(root, runtime, candidate_lock=None):
     return tag, files, {'tree': tree_digest, 'romFiles': rom, 'components': components}
 
 
-def candidate(root, runtime, revision, required_rom, min_api=1, candidate_dir=None):
+def candidate(root, runtime, revision, required_rom, min_api=1, candidate_dir=None, *, local_codex=False):
     require(runtime in RUNTIMES, 'Unknown runtime')
     require(0 < revision < 2**31 and 0 < min_api < 2**31, 'Invalid revision or runtime API')
     require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._+-]{0,47}', required_rom), 'Invalid ROM label')
@@ -237,7 +240,7 @@ def candidate(root, runtime, revision, required_rom, min_api=1, candidate_dir=No
     else:
         lock = json.loads((root / 'image/runtime-assets.lock.json').read_text())
     if runtime == 'codex':
-        tag, files, metadata = codex_files(root, lock)
+        tag, files, metadata = codex_files(root, lock, local_codex=external and local_codex)
     elif runtime == 'opencode':
         if external:
             rom = lock['romFiles']

@@ -81,7 +81,12 @@ internal object RuntimeManager {
 
     // Executed by the broker dispatcher between tasks, never from the network worker.
     private var nextTick = 0L
-    @JvmStatic @Synchronized fun tickUpdates() {
+    // @JvmStatic + @Synchronized locks the Class, not the Kotlin object. Always take the
+    // same instance monitor as controlLocked/usingRuntime BEFORE the update journal.
+    // Otherwise a settings read can hold the manager while activation calls closeInstance.
+    @JvmStatic fun tickUpdates() = synchronized(this) { tickUpdatesLocked() }
+
+    private fun tickUpdatesLocked() {
         val now = System.nanoTime()
         if (now < nextTick) return
         nextTick = now + 1_000_000_000L
@@ -91,7 +96,8 @@ internal object RuntimeManager {
                 updates.activate(id, idle = {
                     !ModelConnection.busy() && reservedRuntime == null && !openCodeAccount.busy(id) && activeAcpTurn == null && claudeLoginProcess == null &&
                         !CodexAppServer.booting && (id != "codex" ||
-                        JSONObject(AgentAccount.snapshot()).optString("phase") != "pending")
+                        (!CodexAppServer.updateWouldInterrupt() &&
+                        JSONObject(AgentAccount.snapshot()).optString("phase") != "pending"))
                 }) {
                     if (id == "codex") {
                         CodexAppServer.shared?.close()

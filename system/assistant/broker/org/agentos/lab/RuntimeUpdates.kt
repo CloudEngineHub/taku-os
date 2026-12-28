@@ -32,8 +32,11 @@ internal class RuntimeUpdates(
     private val queued = mutableMapOf<String, Boolean>()
     private val selected = mutableMapOf<String, Release>()
     private var dirtyRollback = false
-    private var checking = false
-    private var automaticCheck = false
+    private class Check(var automatic: Boolean) {
+        val ids = runtimeIds.toMutableSet()
+        var ready = false
+    }
+    private var checking: Check? = null
     private var nextCheck = 0L
     private var autoEpoch = 0
 
@@ -44,7 +47,7 @@ internal class RuntimeUpdates(
             when {
                 entry.has("pending") -> views[id] = view("pending", restore(id, "pending"))
                 entry.has("transfer") -> views[id] = view("failed", error = "RUNTIME_DOWNLOAD_FAILED")
-                entry.optLong("bad") >= (selected[id]?.revision ?: 1L) -> views[id] = view("rolled_back", error = "RUNTIME_UPDATE_ROLLED_BACK")
+                entry.quarantineFloor() >= (selected[id]?.revision ?: 1L) -> views[id] = quarantineView(entry)
                 selected.containsKey(id) -> views[id] = view("updated", selected[id])
             }
         }
@@ -85,6 +88,23 @@ internal class RuntimeUpdates(
             .put("totalBytes", release?.bytes).put("error", error)
             .put("requiredRom", if (state == "incompatible") release?.requiredRom else null)
 
+    // Older journals only have "bad". Keep that rollback floor and record
+    // preflight failures separately: a rejected candidate was never active.
+    private fun JSONObject.quarantineFloor() = maxOf(optLong("bad"), optLong("rejected"))
+
+    private fun quarantineView(row: JSONObject, release: Release? = null): JSONObject {
+        // At startup show the last event, which need not be the highest revision.
+        // On a new check show the reason specific to the advertised release.
+        val rejected = if (release == null) row.optBoolean("lastRejected")
+            else release.revision == row.optLong("rejected")
+        return when {
+            rejected -> view("failed", release, "RUNTIME_UPDATE_HEALTH")
+            release == null || release.revision == row.optLong("bad") ->
+                view("rolled_back", release, "RUNTIME_UPDATE_ROLLED_BACK")
+            else -> view("failed", release, "RUNTIME_UPDATE_CHANGED")
+        }
+    }
+
     @Synchronized fun auto() = journal.optBoolean("auto", false)
 
     @Synchronized fun enable(value: Boolean) {
@@ -98,7 +118,7 @@ internal class RuntimeUpdates(
     @Synchronized fun active(id: String) = selected[id]
     @Synchronized fun version(id: String) = selected[id]?.version ?: channel.baseline(id)
     @Synchronized fun status(id: String) = when {
-        checking && !queued.containsKey(id) && !entry(id).has("pending") -> view("checking")
+        checking?.let { it.ready && id in it.ids } == true -> view("checking")
         else -> views[id] ?: view("idle")
     }
 
@@ -108,78 +128,95 @@ internal class RuntimeUpdates(
 
     @Synchronized fun removed(id: String) {
         save { it.remove(id) }
+        checking?.ids?.remove(id)
         selected.remove(id)
         offers.remove(id)
         views.remove(id)
     }
 
-    @Synchronized fun schedule() {
-        if (dirtyRollback) {
-            save { }
-            dirtyRollback = false
+    fun schedule() {
+        synchronized(this) {
+            if (dirtyRollback) {
+                save { }
+                dirtyRollback = false
+            }
+            if (!auto() || checking != null || now() < nextCheck) return
+            val elapsed = now() - journal.optLong("checkedAt")
+            if (elapsed in 0 until DAY && !runtimeIds.any { entry(it).has("transfer") }) {
+                nextCheck = now() + DAY - elapsed
+                return
+            }
+            nextCheck = now() + HOUR
         }
-        if (!auto() || checking || now() < nextCheck) return
-        val elapsed = now() - journal.optLong("checkedAt")
-        if (elapsed in 0 until DAY && !runtimeIds.any { entry(it).has("transfer") }) {
-            nextCheck = now() + DAY - elapsed
-            return
-        }
-        nextCheck = now() + HOUR
         check(true)
     }
 
-    @Synchronized fun check(background: Boolean = false) {
-        if (checking) {
-            automaticCheck = automaticCheck || background
-            return
+    fun check(background: Boolean = false) {
+        val round = synchronized(this) {
+            checking?.let {
+                it.automatic = it.automatic || background
+                return
+            }
+            Check(background).also { round ->
+                round.ids.removeAll { it in queued || entry(it).has("pending") }
+                checking = round
+            }
         }
-        checking = true
-        automaticCheck = background
+        // Installation queries may call the separate host. Do not hold the
+        // update monitor across IPC. Uninstall can only shrink this snapshot.
+        val present = runtimeIds.filter { id ->
+            try { installed(id) } catch (_: Exception) { false }
+        }
+        synchronized(this) {
+            for (id in round.ids) if (id !in present) {
+                views.remove(id)
+                offers.remove(id)
+            }
+            round.ids.retainAll(present)
+            round.ready = true
+        }
         worker.execute {
             try {
                 val raw = fetch()
                 val catalog = channel.read(raw)
                 val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).hex()
-                val present = runtimeIds.filter(installed)
                 synchronized(this) {
                     val serial = journal.optLong("serial")
                     if (serial > catalog.serial || (serial == catalog.serial && digest != journal.optString("digest")))
                         updateError("UPDATE_SIGNATURE")
                     save { state ->
                         state.put("serial", catalog.serial).put("digest", digest)
-                        if (automaticCheck) state.put("checkedAt", now())
-                        for (id in runtimeIds) if (id !in queued) state.optJSONObject(id)?.remove("transfer")
+                        if (round.automatic) state.put("checkedAt", now())
+                        for (id in round.ids) state.optJSONObject(id)?.remove("transfer")
                     }
-                    for (id in runtimeIds) {
-                        if (id in queued || entry(id).has("pending")) continue
+                    for (id in round.ids) {
                         offers.remove(id)
                         val target = catalog.releases[id]
                         val current = selected[id]
                         val row = entry(id)
                         views[id] = when {
-                            id !in present -> view("idle")
                             target == null || target.revision <= (current?.revision ?: 0) ||
                                 compareVersion(target.version, channel.baseline(id)) <= 0 ||
                                 (current != null && compareVersion(target.version, current.version) < 0) -> view("current")
-                            target.revision <= row.optLong("bad") -> view("rolled_back", target, "RUNTIME_UPDATE_ROLLED_BACK")
+                            target.revision <= row.quarantineFloor() -> quarantineView(row, target)
                             !target.compatible -> view("incompatible", target, "RUNTIME_UPDATE_COMPATIBILITY")
                             else -> {
                                 offers[id] = target
                                 view("available", target)
                             }
                         }
-                        if (automaticCheck && auto() && id in offers) enqueue(id, true)
+                        if (round.automatic && auto() && id in offers) enqueue(id, true)
                     }
-                    if (automaticCheck) nextCheck = now() + DAY
-                    checking = false
+                    if (round.automatic) nextCheck = now() + DAY
+                    checking = null
                 }
             } catch (failure: Exception) {
                 synchronized(this) {
-                    for (id in runtimeIds) if (id !in queued && !entry(id).has("pending")) {
+                    for (id in round.ids) if (id !in queued && !entry(id).has("pending")) {
                         offers.remove(id)
                         views[id] = view("failed", error = failure.updateCode())
                     }
-                    checking = false
+                    checking = null
                 }
             }
         }
@@ -190,7 +227,7 @@ internal class RuntimeUpdates(
         if (quote != null && quote != offers[id]?.quote) updateError("UPDATE_CHANGED")
         if (id in queued) { queued[id] = false; return }
         if (entry(id).has("pending")) return
-        if (checking) updateError("UPDATE_BUSY")
+        if (checking != null) updateError("UPDATE_BUSY")
         if (id !in offers) updateError("UPDATE_CHANGED")
         enqueue(id, false)
     }
@@ -234,7 +271,7 @@ internal class RuntimeUpdates(
                     runCatching {
                         edit(id) {
                             it.remove("transfer")
-                            if (quarantine) it.put("bad", release.revision)
+                            if (quarantine) it.put("rejected", release.revision).put("lastRejected", true)
                         }
                     }
                     if (quarantine) offers.remove(id)
@@ -252,7 +289,7 @@ internal class RuntimeUpdates(
     @Synchronized fun activate(id: String, idle: () -> Boolean, close: () -> Unit) {
         if (!entry(id).has("pending") || !idle() || id in queued) return
         val next = restore(id, "pending")
-        if (next == null || !installed(id) || next.revision <= entry(id).optLong("bad") ||
+        if (next == null || !installed(id) || next.revision <= entry(id).quarantineFloor() ||
             next.expires <= now() / 1000) {
             edit(id) { it.remove("pending") }
             views[id] = view("failed", error = "RUNTIME_UPDATE_CHANGED")
@@ -284,6 +321,7 @@ internal class RuntimeUpdates(
         val previous = restore(id, "previous")
         val rollback = { row: JSONObject ->
             row.put("bad", maxOf(row.optLong("bad"), bad.revision))
+            row.remove("lastRejected")
             row.put("active", previous?.envelope)
             row.remove("previous")
             row.remove("crashes")

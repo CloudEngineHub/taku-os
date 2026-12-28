@@ -22,7 +22,25 @@ internal object RuntimeUpdatesTest {
         fun drain() { while (queue.isNotEmpty()) queue.remove().run() }
     }
 
+    // Pixel regression: a Settings poll held RuntimeManager.INSTANCE, while the dispatcher
+    // held RuntimeUpdates and waited for the manager in closeInstance. Check the lock order
+    // directly, without deliberately deadlocking a pair of non-daemon JVM threads.
+    private fun tickUsesReservationMonitor() {
+        val worker = Thread { RuntimeManager.tickUpdates() }.apply { isDaemon = true }
+        synchronized(RuntimeManager) {
+            worker.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (worker.isAlive && worker.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.sleep(1)
+            }
+            check(worker.state == Thread.State.BLOCKED) { "Update tick bypassed task reservations" }
+        }
+        worker.join(5000)
+        check(!worker.isAlive)
+    }
+
     fun run() {
+        tickUsesReservationMonitor()
         val root = Files.createTempDirectory("runtime-store").toFile()
         try { test(root) } finally { root.deleteRecursively() }
     }
@@ -88,6 +106,7 @@ internal object RuntimeUpdatesTest {
         check(runCatching { channel.read(feed(1, format = 1)) }.isFailure)
         check(RuntimeManager.updatable(RuntimeRegistry.builtInProfiles().first { it.id == "codex" }))
         var raw = feed(1)
+        testCheckParticipants(root, channel, raw, now)
         val present = mutableSetOf("codex", "dsh")
         val builtIn = RuntimeProfile("dsh", "DSH", RuntimeProfile.TRANSPORT_ACP_STDIO, "/system_ext/bin/dsh-acp", builtIn = true)
         check(RuntimeManager.updatable(builtIn))
@@ -111,7 +130,7 @@ internal object RuntimeUpdatesTest {
             if (mode == "handshake") updateError("UPDATE_HEALTH")
         }, free = { if (mode == "full") 0L else Long.MAX_VALUE })
         val account = File(root, "home/config").apply { parentFile!!.mkdirs(); writeText("existing history") }
-        fun open() = RuntimeUpdates(File(root, "state"), channel, present::contains, stage = { release, keep, progress ->
+        fun open(dir: File = File(root, "state")) = RuntimeUpdates(dir, channel, present::contains, stage = { release, keep, progress ->
             installs.add(release.id)
             if (release.id in setOf("codex", "opencode")) {
                 slots.prune(release.id, keep)
@@ -204,9 +223,34 @@ internal object RuntimeUpdatesTest {
         mode = "handshake"
         request()
         failure("RUNTIME_UPDATE_HEALTH")
+        check(state() == "failed" && store.active("codex")?.slot == first.slot)
+        val rejectedProbes = probes
         store = open()
-        checkAll()
-        check(state() == "rolled_back" && store.version("codex") == first.version)
+        repeat(2) { attempt ->
+            if (attempt > 0) checkAll()
+            check(state() == "failed") { "preflight never activated: ${store.status("codex")}" }
+            failure("RUNTIME_UPDATE_HEALTH")
+            check(store.active("codex")?.slot == first.slot && store.version("codex") == first.version)
+            check(runCatching { store.request("codex") }.exceptionOrNull()?.message == "RUNTIME_UPDATE_CHANGED")
+            check(probes == rejectedProbes && jobs.queue.isEmpty())
+        }
+        // The older active version may itself fail after the newer candidate
+        // was rejected. Restore the last event, but retain both quarantines.
+        val fork = File(root, "crash-after-rejection")
+        File(root, "state/state.json").copyTo(File(fork, "state.json"))
+        check(open(fork).unhealthy("codex", first.slot))
+        val restarted = open(fork)
+        check(restarted.status("codex").getString("error") == "RUNTIME_UPDATE_ROLLED_BACK")
+        restarted.check()
+        jobs.drain()
+        check(restarted.status("codex").getString("error") == "RUNTIME_UPDATE_HEALTH")
+        val legacy = File(root, "legacy").apply { mkdirs() }
+        File(legacy, "state.json").writeText("""{"codex":{"bad":4}}""")
+        val previousJournal = open(legacy)
+        check(previousJournal.status("codex").getString("state") == "rolled_back")
+        previousJournal.check()
+        jobs.drain()
+        check(previousJournal.status("codex").getString("error") == "RUNTIME_UPDATE_ROLLED_BACK")
         raw = feed(5)
         mode = "ok"
         checkAll()
@@ -222,8 +266,12 @@ internal object RuntimeUpdatesTest {
         check(store.version("codex") == first.version)
         slots.verify(first)
         store = open()
+        check(state() == "rolled_back")
+        failure("RUNTIME_UPDATE_ROLLED_BACK")
         checkAll()
         check(state() == "rolled_back")
+        failure("RUNTIME_UPDATE_ROLLED_BACK")
+        check(runCatching { store.request("codex") }.exceptionOrNull()?.message == "RUNTIME_UPDATE_CHANGED")
         raw = feed(6)
         checkAll()
         request()
@@ -259,6 +307,70 @@ internal object RuntimeUpdatesTest {
         store = open()
         checkAll()
         check(store.active("codex") == null && state() == "current")
-        println("Runtime updates passed: trust, expiry, anti-downgrade, four profiles, serial queue, automatic/manual, idle, offline, ENOSPC, corrupt, handshake, restart, crash rollback and quarantine")
+        println("Runtime updates passed: trust, expiry, anti-downgrade, four profiles, serial queue, automatic/manual, idle, offline, ENOSPC, corrupt, preflight rejection, restart, crash rollback, quarantine and install races")
+    }
+
+    private fun testCheckParticipants(root: File, channel: RuntimeChannel, raw: String, now: Long) {
+        val jobs = Jobs()
+        val present = mutableSetOf("codex")
+        var offline = true
+        val staged = mutableListOf<String>()
+        lateinit var updates: RuntimeUpdates
+        updates = RuntimeUpdates(File(root, "participants"), channel, installed = {
+            check(!Thread.holdsLock(updates)) { "installation query under the update monitor" }
+            if (offline && it == "opencode") throw IOException("host unavailable")
+            it in present
+        }, stage = { release, _, _ -> staged.add(release.id) }, fetch = {
+            check(!Thread.holdsLock(updates))
+            if (offline) throw IOException()
+            raw
+        }, now = { now }, worker = jobs)
+        fun state(id: String) = updates.status(id).getString("state")
+        fun expectIdle(id: String) {
+            check(state(id) == "idle" && !updates.status(id).has("error")) { "$id: ${updates.status(id)}" }
+        }
+
+        updates.check()
+        check(state("codex") == "checking")
+        for (id in listOf("claude", "dsh", "opencode")) expectIdle(id)
+        present.add("dsh") // First install during a check must not join that round.
+        expectIdle("dsh")
+        jobs.drain()
+        check(state("codex") == "failed" && updates.status("codex").getString("error") == "RUNTIME_DOWNLOAD_FAILED")
+        present.add("claude") // First install after a failure must not inherit it either.
+        for (id in listOf("claude", "dsh", "opencode")) expectIdle(id)
+
+        updates.check()
+        check(state("dsh") == "checking")
+        present.remove("dsh")
+        updates.removed("dsh")
+        present.add("dsh")
+        expectIdle("dsh")
+        jobs.drain()
+        expectIdle("dsh")
+        check(state("claude") == "failed")
+        present.remove("claude")
+        updates.removed("claude")
+        present.add("claude")
+        expectIdle("claude")
+
+        // A successful automatic round must not install offers on a new installation.
+        offline = false
+        updates.enable(true)
+        updates.schedule()
+        check(state("codex") == "checking")
+        for (id in present.toList()) {
+            present.remove(id)
+            updates.removed(id)
+            present.add(id)
+        }
+        present.add("opencode")
+        jobs.drain()
+        check(staged.isEmpty())
+        for (id in present) expectIdle(id)
+        updates.enable(false)
+        updates.check()
+        jobs.drain()
+        for (id in present) check(state(id) == "available")
     }
 }

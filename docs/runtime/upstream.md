@@ -1,13 +1,18 @@
 # Tracking upstream runtimes (TAKU-597)
 
-The [workflow template](runtime-upstream.yml.example) is inactive. A maintainer
-with workflow permissions can review it, copy it to
-`.github/workflows/runtime-upstream.yml` and merge that change on `main`.
-Then run **Runtime upstream preflight** once from Actions to verify delivery.
-The schedule checks the default branch at 00:17 UTC daily. The job uses
-read-only repository access and no signing credentials.
-The run summary contains the version table and blockers. Download the JSON
-report and regression logs from that run's artifacts within 30 days.
+The **Runtime upstream preflight** job runs at 00:17 UTC daily after
+`.github/workflows/runtime-upstream.yml` reaches `main`. The
+[review copy](runtime-upstream.yml.example) alone has no schedule. On the
+default branch, run the job manually from Actions to verify delivery.
+The job has read-only repository access. Only its inspection step receives
+the ephemeral Actions token. It sends that token exclusively to GitHub's
+OpenCode and Codex release APIs with redirects disabled. No signing
+credentials are required.
+
+The run summary contains the version table and blockers. Markdown, JSON and
+regression logs are retained as artifacts for 30 days. Downloads retry
+truncated responses and transient errors up to twice. A rate limit beyond
+the retry budget blocks that probe and leaves other checks running.
 
 For a local check, run from the repository root with Python 3.10+, Git and OpenSSL.
 
@@ -43,21 +48,30 @@ python3 -B scripts/runtime_upstream.py \
 
 A nonzero exit indicates incomplete checks or blocked candidates. Unrelated
 sources are still inspected. Version drift triggers the host regression suite
-even when another candidate fails. A successful check means the preliminary
-checks passed. It never approves, publishes or installs a release.
+even when another candidate fails. A release marked `metadata only` failed
+archive verification. Its version remains visible for triage. A successful
+check means the preliminary checks passed. The job never approves, publishes
+or installs a release. JSON consumers must check `preflightComplete` along
+with each archive's `verified` result. `releaseAuthorized` is always false.
 
 ## Respond to drift
 
 1. Start the adaptation from the exact run commit. Attach the report and run
    URL to the tracking issue. Compare the [asset pins](../../image/runtime-assets.lock.json)
    and [adapter graph](../../adapters/multi-runtime/package-lock.json) with the
-   proposed versions. The baseline is source control. A deployed phone can be
-   running a different release. Keep the working release when a check fails.
+   signed baseline and proposed versions. Keep the working release when a
+   check fails.
 2. For [Codex](https://registry.npmjs.org/@openai/codex/latest), the job tries the
    plugin transaction patch and panel retirement patch in build order against
-   the corresponding upstream Rust tag. It checks the matching ARM64 musl
-   code-mode host. Port both patches, re-pin the source commit, Cargo lock,
-   toolchain and source inputs, then rebuild the Taku executable. Run the
+   the corresponding upstream Rust tag. For version `X`, stage both
+   `plugin-transaction/codex-X.patch` and `retire-panel-tools.patch` under
+   `adapters/codex-runtime/candidates/X/`. A partial pair fails. When there
+   is no candidate directory, the job tries the ROM patch pair for comparison.
+   It checks the matching `rust-vX` ARM64 musl code-mode host against the
+   GitHub release size and SHA-256. Even cleanly applied patches leave the
+   candidate blocked pending a verified build, device tests and signing.
+   Re-pin the source commit, Cargo lock, toolchain and source inputs,
+   then rebuild the Taku executable. Run the
    plugin transaction tests and app-server handshake on a dedicated ARM64 test device.
    Never substitute the generic npm executable.
 3. For [Claude Code](https://downloads.claude.ai/claude-code-releases/latest),

@@ -7,6 +7,8 @@ import hashlib
 import http.client
 import io
 import json
+import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,6 +26,9 @@ WRAPPER = '@anthropic-ai/claude-agent-sdk'
 DSH = '@deepseek-ai/dsh'
 DSH_APP = DSH + '-acp-app'
 DSH_ACP = DSH + '-acp'
+CODEX_REPO = 'openai/codex'
+CODEX_API = f'https://api.github.com/repos/{CODEX_REPO}/releases'
+CODEX_COMPANION = 'codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz'
 OC_REPO = 'anomalyco/opencode'
 OC_API = f'https://api.github.com/repos/{OC_REPO}/releases'
 OC_SITE = f'https://github.com/{OC_REPO}/releases'
@@ -52,43 +57,82 @@ def version(text):
     return int(major), int(minor), int(patch), rc is None, int(rc or 0)
 
 
+def retry_delay(error, attempt):
+    # Never retry before GitHub's advertised reset. Report longer outages instead
+    # of exhausting the job budget or hammering a rate-limited endpoint.
+    headers = error.headers or {}
+    if error.code in (403, 429):
+        retry = headers.get('Retry-After', '')
+        reset = headers.get('X-RateLimit-Reset', '')
+        if retry.isdigit():
+            seconds = int(retry)
+        elif headers.get('X-RateLimit-Remaining') == '0' and reset.isdigit():
+            seconds = math.ceil(int(reset) - time.time())
+        else:
+            seconds = 60 * 2**attempt
+        if seconds > 60 or attempt >= 2:
+            raise Rejected('release API rate limited or access denied; retry after the limit resets')
+        return max(1, seconds)
+    if error.code not in (408, 500, 502, 503, 504) or attempt >= 2:
+        raise error
+    return 2**attempt
+
+
 def fetch(url, *, head=False, limit=2 << 20, direct=False, verify_asset=None):
     open_url = urllib.request.urlopen
+    request = urllib.request.Request(url, method='HEAD' if head else 'GET')
     if direct:
         from runtime_release import NoRedirect
         open_url = urllib.request.build_opener(NoRedirect()).open
-    request = urllib.request.Request(url, method='HEAD' if head else 'GET')
+        # Opt in only for these two fixed API routes in Actions. The token
+        # must never travel to the catalog, CDNs, redirects or other probes.
+        if url == f'{OC_API}/latest' or re.fullmatch(re.escape(CODEX_API) + r'/tags/rust-v\d+\.\d+\.\d+', url):
+            if os.environ.get('GITHUB_ACTIONS') == 'true' and (token := os.environ.get('TAKU_RUNTIME_RELEASES_TOKEN')):
+                request.add_unredirected_header('Authorization', f'Bearer {token}')
     for attempt in range(3):
         try:
             with open_url(request, timeout=60 if verify_asset else 25) as response:
                 if response.status != 200 or not response.url.startswith('https://'):
                     raise Rejected('bad upstream response')
+                length = response.headers.get('Content-Length')
                 if verify_asset:
                     size, digest = verify_asset
-                    if response.headers.get('Content-Length') != str(size):
-                        raise Rejected('OpenCode asset length mismatch')
+                    if length != str(size):
+                        raise Rejected('release asset length mismatch')
                     total, sha = 0, hashlib.sha256()
                     while chunk := response.read(1024 * 1024):
                         total += len(chunk)
                         if total > size:
-                            raise Rejected('OpenCode asset too large')
+                            raise Rejected('release asset too large')
                         sha.update(chunk)
-                    if total != size or sha.hexdigest() != digest:
-                        raise Rejected('OpenCode archive integrity mismatch')
+                    if total < size:
+                        raise http.client.IncompleteRead(b'', size - total)
+                    if sha.hexdigest() != digest:
+                        raise Rejected('release archive integrity mismatch')
                     return
                 if head:
-                    count = int(response.headers.get('Content-Length', '0'))
+                    count = int(length or '0')
                     if count <= 0:
                         raise Rejected('missing remote length')
                     return count
                 data = response.read(limit + 1)
-                if not data or len(data) > limit:
+                if len(data) > limit:
                     raise Rejected('invalid response length')
+                if length and len(data) < int(length):
+                    raise http.client.IncompleteRead(b'', int(length) - len(data))
+                if not data:
+                    raise Rejected('empty upstream response')
                 return data
-        except (OSError, http.client.HTTPException):
+        except urllib.error.HTTPError as error:
+            error.close()
+            delay = retry_delay(error, attempt)
+        except (OSError, http.client.HTTPException) as error:
             if attempt == 2:
+                if isinstance(error, http.client.IncompleteRead):
+                    raise Rejected('transfer incomplete after retries') from None
                 raise
-            time.sleep(2 ** attempt)
+            delay = 2**attempt
+        time.sleep(delay)
 
 
 def npm(name, pin=None):
@@ -156,6 +200,25 @@ def positive(value):
     return type(value) is int and 0 < value < 2**53
 
 
+def github_asset(release, repo, tag, name):
+    api = f'https://api.github.com/repos/{repo}/releases'
+    site = f'https://github.com/{repo}/releases'
+    if (release['tag_name'] != tag or release['draft'] is not False or release['prerelease'] is not False
+            or not positive(release['id']) or release['url'] != f"{api}/{release['id']}"
+            or release['html_url'] != f'{site}/tag/{tag}'):
+        raise Rejected('unexpected GitHub release')
+    matches = [asset for asset in release['assets'] if asset['name'] == name]
+    if len(matches) != 1:
+        raise Rejected('missing or ambiguous GitHub asset')
+    asset = matches[0]
+    url, size = f'{site}/download/{tag}/{name}', asset['size']
+    if (asset['state'] != 'uploaded' or not positive(asset['id'])
+            or asset['url'] != f"{api}/assets/{asset['id']}" or asset['browser_download_url'] != url
+            or not positive(size) or size > 512 << 20 or not re.fullmatch('sha256:[a-f0-9]{64}', asset['digest'])):
+        raise Rejected('invalid GitHub asset metadata')
+    return dict(url=url, sha256=asset['digest'][7:], bytes=size)
+
+
 def opencode_latest(pin):
     tag = pin['url'].split('/')[-2]
     pinned = tag.removeprefix('v')
@@ -165,23 +228,22 @@ def opencode_latest(pin):
     release = json.loads(fetch(f'{OC_API}/latest', direct=True))
     tag = release['tag_name']
     latest = tag.removeprefix('v')
-    if (release['draft'] is not False or release['prerelease'] is not False or not tag.startswith('v')
-            or not version(latest)[3] or not positive(release['id']) or release['url'] != f"{OC_API}/{release['id']}"
-            or release['html_url'] != f'{OC_SITE}/tag/{tag}'):
+    if not tag.startswith('v') or not version(latest)[3]:
         raise Rejected('unexpected OpenCode release')
-    matches = [asset for asset in release['assets'] if asset['name'] == OC_ARCHIVE]
-    if len(matches) != 1:
-        raise Rejected('missing or ambiguous OpenCode asset')
-    asset = matches[0]
-    url, size = f'{OC_SITE}/download/{tag}/{OC_ARCHIVE}', asset['size']
-    if (asset['state'] != 'uploaded' or not positive(asset['id'])
-            or asset['url'] != f"{OC_API}/assets/{asset['id']}" or asset['browser_download_url'] != url
-            or not positive(size) or size > 512 << 20 or not re.fullmatch('sha256:[a-f0-9]{64}', asset['digest'])):
-        raise Rejected('invalid OpenCode asset metadata')
-    digest = asset['digest'][7:]
-    if pinned == latest and (size != pin['bytes'] or digest != pin['sha256']):
+    archive = github_asset(release, OC_REPO, tag, OC_ARCHIVE)
+    if pinned == latest and (archive['bytes'] != pin['bytes'] or archive['sha256'] != pin['sha256']):
         raise Rejected('OpenCode release changed without a version bump')
-    return pinned, latest, dict(url=url, sha256=digest, bytes=size)
+    return pinned, latest, archive
+
+
+def codex_patches(directory, pinned, target):
+    candidate = directory / 'candidates' / target
+    use_candidate = candidate.is_dir()
+    base, tag = (candidate, target) if use_candidate else (directory, pinned)
+    patches = [base / f'plugin-transaction/codex-{tag}.patch', base / 'retire-panel-tools.patch']
+    if not all(patch.is_file() for patch in patches):
+        raise Rejected('incomplete Codex patch set')
+    return tag, patches
 
 
 def signed_versions(catalog):
@@ -288,6 +350,13 @@ def audit(root, channel=None, public_key=None):
             errors.append((label or name) + ' upstream older than baseline; never downgrade')
         return old < new
 
+    def verify_archive(name, archive):
+        evidence[name] = dict(archive, verified=False)
+        rows[-1]['verification'] = 'metadata only'
+        fetch(archive['url'], verify_asset=(archive['bytes'], archive['sha256']))
+        evidence[name]['verified'] = True
+        rows[-1]['verification'] = 'archive verified'
+
     def codex():
         pinned = lock['version']
         latest = npm('@openai/codex')['version']
@@ -297,19 +366,28 @@ def audit(root, channel=None, public_key=None):
             if hashlib.sha256((root / path).read_bytes()).hexdigest() != sha:
                 raise Rejected('Codex source input drift')
         host = assets['code-mode-host.tar.gz']['url']
-        if f'/rust-v{pinned}/' not in host:
+        if host != f'https://github.com/{CODEX_REPO}/releases/download/rust-v{pinned}/{CODEX_COMPANION}':
             raise Rejected('code-mode-host pin mismatch')
         if not changed:
             return
         directory = root / 'adapters/codex-runtime'
-        patches = [directory / f'plugin-transaction/codex-{pinned}.patch',
-                   directory / 'retire-panel-tools.patch']
+        patch_tag, patches = codex_patches(directory, pinned, latest)
+        candidate = dict(version=latest, patchVersion=patch_tag, patchesApplied=False,
+                         buildVerified=False, signedReleaseVerified=False)
+        evidence['codexCandidate'] = candidate
         source = fetch('https://codeload.github.com/openai/codex/tar.gz/refs/tags/rust-v' + latest,
                        limit=64 << 20)
         evidence['codexSourceSha256'] = hashlib.sha256(source).hexdigest()
-        errors.extend(compare_patches(source, latest, patches))
-        evidence['codeModeHostBytes'] = fetch(host.replace('/rust-v' + pinned + '/', '/rust-v' + latest + '/'),
-                                               head=True)
+        failures = compare_patches(source, latest, patches)
+        candidate['patchesApplied'] = not failures
+        errors.extend(failures)
+        if not failures:
+            errors.append('Codex patches apply; ARM64 build, device tests and signed release still required')
+        tag = 'rust-v' + latest
+        release = json.loads(fetch(f'{CODEX_API}/tags/{tag}', direct=True))
+        companion = github_asset(release, CODEX_REPO, tag, CODEX_COMPANION)
+        verify_archive('codeModeHost', companion)
+        evidence['codeModeHostBytes'] = companion['bytes']
 
     def claude():
         pinned = assets['claude-bin']['url'].split('/')[-3]
@@ -359,8 +437,7 @@ def audit(root, channel=None, public_key=None):
     def opencode():
         pin, latest, archive = opencode_latest(assets[OC_ARCHIVE])
         add('opencode', CLI['opencode'], pin, latest)
-        fetch(archive['url'], verify_asset=(archive['bytes'], archive['sha256']))
-        evidence['opencode'] = archive
+        verify_archive('opencode', archive)
 
     def node():
         name = next(n for n in assets if n.startswith('node-v'))
@@ -408,7 +485,8 @@ def audit(root, channel=None, public_key=None):
             errors.append(f'{probe.__name__} preflight failed ({reason})')
     changed = any(row['status'] in ('new', 'ROM review') for row in rows)
     return dict(checkedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                channel=channel_info, changed=changed, components=rows, evidence=evidence, blockers=errors)
+                channel=channel_info, changed=changed, components=rows, evidence=evidence, blockers=errors,
+                preflightComplete=not errors, releaseAuthorized=False)
 
 
 def main():
@@ -430,8 +508,12 @@ def main():
     print('Compare upstream with the signed version where available, otherwise the ROM pin.\n')
     print('| Component | ROM pin | Signed | Upstream | Status |\n|---|---|---|---|---|')
     for row in report['components']:
-        print('| {component} | {pinned} | {signed} | {upstream} | {status} |'.format(
-            **row, signed=row['published'] or '—'))
+        status = row['status']
+        if 'verification' in row:
+            asset = 'code-mode-host' if row['component'] == CLI['codex'] else 'OpenCode'
+            status += f" · {asset} {row['verification']}"
+        print('| {component} | {pinned} | {signed} | {upstream} | {result} |'.format(
+            **row, result=status, signed=row['published'] or '—'))
     print('\nNo release authorized. Review the candidate, build, test and verify immutable assets before promotion.')
     for reason in report['blockers']:
         print('- Blocked:', reason)

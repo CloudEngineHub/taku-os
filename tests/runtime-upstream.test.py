@@ -27,6 +27,13 @@ def archive(name, data):
     return raw.getvalue()
 
 
+def response(data=b'abc', length='3'):
+    result = io.BytesIO(data)
+    result.url, result.status = 'https://example.test/', 200
+    result.headers = {'Content-Length': length}
+    return result
+
+
 class RuntimeUpstream(unittest.TestCase):
     def setUp(self):
         lock = json.loads((ROOT / 'image/runtime-assets.lock.json').read_bytes())
@@ -55,6 +62,18 @@ class RuntimeUpstream(unittest.TestCase):
 
     def fetch(self, url, **options):
         self.urls.append(url)
+        tag = 'rust-v' + self.pkgs['@openai/codex']['version']
+        site = 'https://github.com/openai/codex/releases'
+        companion = f'{site}/download/{tag}/{rt.CODEX_COMPANION}'
+        if url == f'{rt.CODEX_API}/tags/{tag}':
+            self.assertTrue(options['direct'])
+            asset = dict(id=20, name=rt.CODEX_COMPANION, state='uploaded', size=2345, digest='sha256:' + 'd' * 64,
+                         url=rt.CODEX_API + '/assets/20', browser_download_url=companion)
+            return json.dumps(dict(id=19, url=rt.CODEX_API + '/19', tag_name=tag, html_url=f'{site}/tag/{tag}',
+                                   draft=False, prerelease=False, assets=[asset]))
+        if url == companion:
+            self.assertEqual((2345, 'd' * 64), options['verify_asset'])
+            return
         if url == rt.OC_API + '/latest':
             self.assertTrue(options['direct'])
             return json.dumps(self.oc)
@@ -103,6 +122,39 @@ class RuntimeUpstream(unittest.TestCase):
         self.assertTrue(any('/rust-v99.0.0/codex-code-mode-host-' in url for url in self.urls))
         self.assertEqual(2, sum('needs porting' in error for error in report['blockers']))
 
+    def test_candidate_uses_only_matching_patch_pair_and_cannot_greenlight_a_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            candidate = runtime / 'candidates/99.0.0'
+            (candidate / 'plugin-transaction').mkdir(parents=True)
+            plugin = candidate / 'plugin-transaction/codex-99.0.0.patch'
+            plugin.touch()
+            with self.assertRaisesRegex(rt.Rejected, 'incomplete'):
+                rt.codex_patches(runtime, self.codex, '99.0.0')
+            panel = candidate / 'retire-panel-tools.patch'
+            panel.touch()
+            tag, patches = rt.codex_patches(runtime, self.codex, '99.0.0')
+            self.assertEqual((tag, patches), ('99.0.0', [plugin, panel]))
+            self.pkgs['@openai/codex']['version'] = tag
+            with patch.object(rt, 'fetch', self.fetch), patch.object(rt, 'compare_patches', return_value=[]), \
+                    patch.object(rt, 'codex_patches', return_value=(tag, patches)):
+                report = self.audit_rom()
+        self.assertEqual(dict(version=tag, patchVersion=tag, patchesApplied=True, buildVerified=False,
+                              signedReleaseVerified=False), report['evidence']['codexCandidate'])
+        self.assertTrue(report['evidence']['codeModeHost']['verified'])
+        self.assertFalse(report['preflightComplete'])
+        self.assertFalse(report['releaseAuthorized'])
+        self.assertIn('build', report['blockers'][0])
+
+    def test_companion_from_another_release_is_rejected(self):
+        tag = 'rust-v99.0.0'
+        self.pkgs['@openai/codex']['version'] = '99.0.0'
+        release_info = json.loads(self.fetch(rt.CODEX_API + '/tags/' + tag, direct=True))
+        asset = release_info['assets'][0]
+        asset['browser_download_url'] = asset['browser_download_url'].replace(tag, 'rust-v98.0.0')
+        with self.assertRaisesRegex(rt.Rejected, 'metadata'):
+            rt.github_asset(release_info, rt.CODEX_REPO, tag, rt.CODEX_COMPANION)
+
     def test_partial_failure_keeps_other_results_and_sanitizes_error(self):
         self.pkgs[rt.DSH]['dependencies'][rt.DSH_APP] = 'untrusted string'
         with patch.object(rt, 'fetch', self.fetch):
@@ -150,15 +202,67 @@ class RuntimeUpstream(unittest.TestCase):
         url = self.asset['browser_download_url']
         expected = (3, hashlib.sha256(b'abc').hexdigest())
         for body, size in [(b'abc', '3'), (b'abc', '4'), (b'abc!', '3'), (b'ab', '3'), (b'abx', '3')]:
-            response = io.BytesIO(body)
-            response.url, response.status = url, 200
-            response.headers = {'Content-Length': size}
-            with self.subTest(body=body, size=size), patch.object(rt.urllib.request, 'urlopen', return_value=response):
+            with self.subTest(body=body, size=size), patch.object(rt.time, 'sleep'), \
+                    patch.object(rt.urllib.request, 'urlopen', side_effect=lambda *_a, **_kw: response(body, size)):
                 if body == b'abc' and size == '3':
                     rt.fetch(url, verify_asset=expected)
                 else:
                     with self.assertRaises(rt.Rejected):
                         rt.fetch(url, verify_asset=expected)
+
+    def test_disconnected_archive_and_truncated_metadata_restart_from_zero(self):
+        url = self.asset['browser_download_url']
+        with patch.object(rt.time, 'sleep') as sleep, patch.object(rt.urllib.request, 'urlopen',
+                side_effect=[response(b'ab'), ConnectionResetError(), response(), response(b'a'), response()]):
+            rt.fetch(url, verify_asset=(3, hashlib.sha256(b'abc').hexdigest()))
+            self.assertEqual(b'abc', rt.fetch(url))
+            self.assertEqual(3, sleep.call_count)
+
+    def test_github_rate_limits_honor_retry_after_and_reset_without_unbounded_waits(self):
+        url = rt.OC_API + '/latest'
+        def limited(code, headers):
+            return rt.urllib.error.HTTPError(url, code, 'rate limit', headers, io.BytesIO())
+        with patch.object(rt.time, 'time', return_value=1000), patch.object(rt.time, 'sleep') as sleep, \
+                patch.object(rt.urllib.request, 'build_opener') as opener:
+            opener.return_value.open.side_effect = [
+                limited(429, {'Retry-After': '4'}),
+                limited(403, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1011'}),
+                response(), limited(429, {'Retry-After': '4800'}),
+            ]
+            self.assertEqual(b'abc', rt.fetch(url, direct=True))
+            self.assertEqual([4, 11], [call.args[0] for call in sleep.call_args_list])
+            with self.assertRaisesRegex(rt.Rejected, 'rate limited'):
+                rt.fetch(url, direct=True)
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_job_token_only_reaches_exact_release_endpoints_without_redirects(self):
+        routes = [rt.OC_API + '/latest', rt.CODEX_API + '/tags/rust-v1.2.3',
+                  rt.OC_API + '/latest/foo', f'{release.DEFAULT_PUBLIC_URL}/{release.CHANNEL}']
+        job = dict(GITHUB_ACTIONS='true', TAKU_RUNTIME_RELEASES_TOKEN='test-only')
+        with patch.object(rt.os, 'environ', job), patch.object(rt.urllib.request, 'build_opener') as opener, \
+                patch.object(rt.urllib.request, 'urlopen', return_value=response()) as download:
+            opener.return_value.open.side_effect = [response() for _ in routes]
+            for url in routes:
+                rt.fetch(url, direct=True)
+            rt.fetch(self.asset['browser_download_url'])
+            self.assertEqual([True, True, False, False], [
+                call.args[0].has_header('Authorization') for call in opener.return_value.open.call_args_list])
+            self.assertFalse(download.call_args.args[0].has_header('Authorization'))
+
+    def test_archive_failure_preserves_drift_but_is_never_a_verified_result(self):
+        self.oc.update(tag_name='v99.0.0', html_url=f'{rt.OC_SITE}/tag/v99.0.0')
+        self.asset['browser_download_url'] = f'{rt.OC_SITE}/download/v99.0.0/{rt.OC_ARCHIVE}'
+        def fail_download(url, **options):
+            if options.get('verify_asset'):
+                raise ConnectionResetError()
+            return self.fetch(url, **options)
+        with patch.object(rt, 'fetch', fail_download):
+            report = self.audit_rom()
+        self.assertTrue(report['changed'])
+        self.assertFalse(report['preflightComplete'])
+        self.assertFalse(report['evidence']['opencode']['verified'])
+        row = next(c for c in report['components'] if c['component'] == 'OpenCode')
+        self.assertEqual('metadata only', row['verification'])
 
     def catalog(self):
         files = [dict(name=name, bytes=3, sha256='a' * 64, url=release.artifact_url(name, 'a' * 64, '99.0.0'))

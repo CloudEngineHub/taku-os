@@ -218,6 +218,13 @@ final class ThreadActivity {
 }
 
 final class RuntimeManager {
+    // The host fixture uses bundled Codex, with no managed update slot.
+    static String codexVersion() { return "fixture"; }
+    static String runtimeSlot(String id) { return null; }
+    static void bindUpdate(String id, ProcessBuilder builder) {}
+    static void bootFailed(String id, String slot) {}
+    static void watchExit(String id, String slot, Process process, java.util.function.BooleanSupplier closed) {}
+    static void stable(String id, String slot) { throw new AssertionError("Unexpected managed runtime slot"); }
     static boolean hasAcpHistory() { return false; }
     static void restoreAcpThreads() {}
     static JSONObject readAcpThread(String id) { throw new AssertionError("Unexpected ACP read"); }

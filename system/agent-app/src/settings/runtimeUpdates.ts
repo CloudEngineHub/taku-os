@@ -65,7 +65,11 @@ export function runtimeUpdateView(runtime: AgentRuntime, t: SettingsText) {
         return t('rtProgress', {done: runtimeSize(done), total: runtimeSize(total)});
       case 'pending': return t('rtUpdatePending');
       case 'updated': return t('updated');
-      case 'incompatible': return u.requiredRom ? t('rtUpdateRequires', {version: u.requiredRom}) : t('rtUpdateCompatibility');
+      case 'incompatible': {
+        // Both a full release label and a bare version can be present in signed catalogs.
+        const version = u.requiredRom?.trim().replace(/^Taku\s+OS(?:\s+|$)/i, '');
+        return version ? t('rtUpdateRequires', {version}) : t('rtUpdateCompatibility');
+      }
       case 'rolled_back': return t('rtUpdateRolledBack');
       case 'failed': return t(runtimeErrorKeys[u.error ?? ''] ?? 'updateFailed');
       default: return '';

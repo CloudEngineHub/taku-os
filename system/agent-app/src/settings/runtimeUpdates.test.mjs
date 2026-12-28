@@ -125,3 +125,14 @@ test('a hosted OpenCode update uses the same confirmation and quote checks', () 
     {update: {...offer.update, quote: 'c'.repeat(64)}},
   ]) assert.equal(acceptsUpdateQuote(offer, {...offer, ...change}), false);
 });
+
+test('a required ROM can be a full release label or a bare version in both languages', () => {
+  for (const t of [en, zh]) {
+    for (const requiredRom of ['1.5', 'Taku OS 1.5', '  Taku OS  1.5  ']) {
+      const view = runtimeUpdateView(runtime('incompatible', {requiredRom}), t);
+      assert.equal(view.note, '0.161.0 → 0.170.0 · ' + t('rtUpdateRequires', {version: '1.5'}));
+      assert.equal(view.note.match(/Taku OS/g).length, 1);
+      assert.equal(view.action, undefined);
+    }
+  }
+});

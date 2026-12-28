@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {ListGroup, ListRow, SkeletonRow} from '../../design-system';
 import {hasSettingsText} from '../../i18n/settings';
 import {readCardImageFetch, saveCardImageFetch} from '../../native/cardImageFetch';
-import {confirm, NotedGroup, Page, SelectSheet, useOperation, useOverlay, useSettings, type SelectOption} from '../kit';
+import {confirm, failureText, NotedGroup, Page, SelectSheet, useOperation, useOverlay, useSettings, type SelectOption} from '../kit';
 import {useGatewayRead} from '../hooks';
 import {CODEX, bindingView, boundGroup, compatible, featureScenes, groupName, membersLine, runtimeEntry, runtimeName, sceneName, type AgentRuntime, type RuntimeList} from '../model';
 import {acceptsUpdateQuote, runtimeUpdateInFlight, runtimeUpdateView} from '../runtimeUpdates';
@@ -17,12 +17,14 @@ type Sheet = {kind: 'runtime'} | {kind: 'scene'; scene: string} | null;
  * routing are in Developer.
  */
 export function AgentPage() {
-  const {t, call, push, toast, system, refreshSystem, preview} = useSettings();
+  const {t, call, push, toast, system, refreshSystem, preview, focused} = useSettings();
   // Photos in cards (`taku_card_image_fetch`): whether Interactive cards may fetch a public photo from its page.
   const [cardPhotos, setCardPhotos] = useState(() => preview || readCardImageFetch());
   const {busy, run} = useOperation();
   const [sheet, setSheet] = useState<Sheet>(null);
-  const runtimes = useGatewayRead<RuntimeList>('runtime/list', {}, {intervalMs: 1500,
+  // The Agent and background updater can start a check while the last snapshot is idle.
+  const runtimes = useGatewayRead<RuntimeList>('runtime/list', focused ? {} : null, {
+    intervalMs: preview ? 0 : 1500, idleIntervalMs: 3000,
     follow: list => list.runtimes.some(runtimeUpdateInFlight)
       || (sheet?.kind === 'runtime' && list.runtimes.some(r => runtimeEntry(r, r.id === list.active, t).poll))});
   const model = useAssistantModel(runtimes);
@@ -114,10 +116,22 @@ export function AgentPage() {
 function RuntimeUpdates({list, failed, refresh}: {list: RuntimeList; failed: boolean; refresh: () => Promise<void>}) {
   const {t, call} = useSettings();
   const overlay = useOverlay();
-  const {busy, run} = useOperation();
+  const {busy, run, mounted} = useOperation();
+  const [autoFailure, setAutoFailure] = useState<{enabled: boolean; problem: unknown} | null>(null);
+  // A successful external change also retires the old refusal, even if the switch changes back.
+  if (autoFailure && autoFailure.enabled === list.autoUpdate) setAutoFailure(null);
+  const autoError = autoFailure ? failureText(autoFailure.problem, t) : null;
   const checking = list.runtimes.some(runtime => runtime.update?.state === 'checking');
-  const change = (operation: () => Promise<unknown>) => void run(async () => {
+  const change = (operation: () => Promise<unknown>, onFailure?: (problem: unknown) => null) => void run(async () => {
     try { await operation(); } finally { await refresh(); }
+  }, onFailure);
+  const setAuto = (enabled: boolean) => change(async () => {
+    await call('runtime/update/auto', {enabled});
+    if (mounted.current) setAutoFailure(null);
+  }, problem => {
+    // Keep the recovery advice beside the switch across polls, even at large font sizes.
+    if (mounted.current) setAutoFailure({enabled, problem});
+    return null;
   });
   const install = (runtime: AgentRuntime, message?: string) => {
     const {version, quote} = runtime.update ?? {};
@@ -135,9 +149,9 @@ function RuntimeUpdates({list, failed, refresh}: {list: RuntimeList; failed: boo
   };
 
   return <ListGroup title={t('rtUpdates')}>
-    <ListRow type="toggle" label={t('rtUpdateAuto')} note={t('rtUpdateAutoNote')}
-      selected={list.autoUpdate} disabled={busy || failed}
-      onValueChange={enabled => change(() => call('runtime/update/auto', {enabled}))} />
+    <ListRow type="toggle" label={t('rtUpdateAuto')} note={autoError ?? t('rtUpdateAutoNote')}
+      noteTone={autoError ? 'destructive' : 'secondary'}
+      selected={list.autoUpdate} disabled={busy || failed} onValueChange={setAuto} />
     {failed ? <ListRow type="action" label={t('retry')} note={t('unavailableTitle')} onPress={() => void refresh()} />
       : <ListRow type="action" label={t(checking ? 'rtUpdateChecking' : 'rtUpdateCheck')} disabled={busy || checking}
         onPress={() => change(() => call('runtime/update/check'))} />}

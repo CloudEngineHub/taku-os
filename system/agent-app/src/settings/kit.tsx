@@ -57,6 +57,8 @@ export interface SettingsContextValue {
   showSystem(written: Partial<SystemAiState>): void;
   /** True in the web catalog, where there is no gateway and no native credential field. */
   preview: boolean;
+  /** The Settings route may still be mounted while another route is in front. */
+  focused: boolean;
   /** The open page's place in the stack, and each place's last scroll offset: Back returns to where the parent was. */
   depth: number;
   scrollMemory: Map<number, number | 'end'>;

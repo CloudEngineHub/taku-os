@@ -821,6 +821,12 @@ public final class CodexAppServer implements AutoCloseable {
         return false;
     }
 
+    /** The composer can create an in-memory thread before its first task is committed. */
+    static boolean updateWouldInterrupt() {
+        CodexAppServer server = shared;
+        return server != null && (server.inUse() || server.awaitsFirstMessage());
+    }
+
     /** Between tasks, drops a process whose route or sign-in is stale; the next request starts a new one. */
     private static void retireOutdated() {
         CodexAppServer server = shared;
