@@ -1,72 +1,17 @@
 #!/usr/bin/env python3
 """
-Device acceptance test for stage B expressiveness: nsh/base/plot, Editor, RichEditor,
+Device acceptance test for stage B expressiveness with the matching AgentOSAssistant: nsh/base/plot, Editor, RichEditor,
 nsh/i18n (en + zh-CN live switching), virtualized <List> (120 rows), and a custom
 .ttf font asset (Space Grotesk).
 """
-import base64
-import json
 import os
-import shlex
 import subprocess
-import sys
 import tempfile
 import time
 
-SERIAL = os.environ.get("ANDROID_SERIAL", "emulator-5680")
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
-ADB = os.environ.get("ADB", "adb")
+from stage_render import ADB, HOST, SERIAL, call_provider, open_and_wait, submit_example
+
 SCRATCH = os.environ.get("NSH_SCRATCH") or tempfile.mkdtemp(prefix="nsh-stage-b-")
-
-
-def adb(*args, check=True):
-    cmd = [ADB, "-s", SERIAL, *args]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if check and r.returncode != 0:
-        raise RuntimeError(f"adb {' '.join(args)} failed ({r.returncode}): {r.stdout}\n{r.stderr}")
-    return r.stdout.strip()
-
-
-def content_call(authority, method, payload):
-    arg = json.dumps(payload, separators=(",", ":"))
-    cmd = (
-        f"content call --uri content://{authority} "
-        f"--method {shlex.quote(method)} --arg {shlex.quote(arg)}"
-    )
-    out = adb("shell", cmd)
-    prefix = "result="
-    idx = out.find(prefix)
-    if idx < 0:
-        raise RuntimeError(f"Unexpected content call output: {out}")
-    raw = out[idx + len(prefix):].strip()
-    return json.JSONDecoder().raw_decode(raw)[0]
-
-
-def start_render_activity(artifact_key, ref, project_id, params):
-    pjson = json.dumps(params, separators=(",", ":"))
-    cmd = (
-        "am start --activity-single-top --activity-clear-top "
-        "-n org.agentos.nshgenui/.RenderActivity "
-        f"--es artifactKey {shlex.quote(artifact_key)} "
-        f"--es presentationRef {shlex.quote(ref)} "
-        f"--es projectId {shlex.quote(project_id)} "
-        f"--es paramsJson {shlex.quote(pjson)}"
-    )
-    adb("shell", cmd)
-
-
-def wait_mounted(ref, timeout=15.0):
-    deadline = time.time() + timeout
-    last = None
-    while time.time() < deadline:
-        res = content_call("org.agentos.nshgenui.host", "view/get", {"presentationRef": ref})
-        last = res
-        if res.get("ok") and res["result"].get("mountOutcome") == "mounted":
-            return res["result"]
-        if res.get("ok") and res["result"].get("mountOutcome") == "failed":
-            raise RuntimeError(f"View failed to mount {ref}: {res}")
-        time.sleep(0.3)
-    raise RuntimeError(f"Timed out waiting for mount of {ref}: {last}")
 
 
 def screencap(filename):
@@ -82,61 +27,15 @@ def screencap(filename):
 def main():
     print(f"=== Verifying Stage B Expressiveness on {SERIAL} ===")
 
-    adb("logcat", "-c")
-
-    # Compile & mount Stage B expressiveness (Plot, Editor, RichEditor, i18n, List, Custom .ttf Font)
-    ex_dir = os.path.join(REPO, "system/nsh-genui/examples/stage-b-expressiveness")
-    with open(os.path.join(ex_dir, "App.tsx"), "r", encoding="utf-8") as f:
-        app_tsx = f.read()
-    with open(os.path.join(ex_dir, "locales/en.json"), "r", encoding="utf-8") as f:
-        en_json = f.read()
-    with open(os.path.join(ex_dir, "locales/zh-CN.json"), "r", encoding="utf-8") as f:
-        zh_json = f.read()
-    with open(os.path.join(ex_dir, "fonts/space_grotesk_regular.ttf"), "rb") as f:
-        font_b64 = base64.b64encode(f.read()).decode("ascii")
-
-    bundle_payload = {
-        "buildId": "stage-b-exp-1",
-        "projectId": "taku.test.stage-b-expressiveness",
-        "projectRevision": 1,
-        "artifactKey": "stage-b-expressiveness-v1",
-        "entry": "App.tsx",
-        "files": {
-            "App.tsx": app_tsx,
-            "locales/en.json": en_json,
-            "locales/zh-CN.json": zh_json,
-        },
-        "assets": {
-            "fonts/space_grotesk_regular.ttf": font_b64,
-        },
-    }
-    # Push payload via file -> stdin? content call --arg supports ~100KB; font is ~70KB base64.
-    # Let's check size and pass via adb shell content call using a temp file on device if large.
-    arg_json = json.dumps(bundle_payload, separators=(",", ":"))
-    tmp_local = os.path.join(SCRATCH, "stage-b-bundle-req.json")
-    os.makedirs(SCRATCH, exist_ok=True)
-    with open(tmp_local, "w", encoding="utf-8") as f:
-        f.write(arg_json)
-    adb("push", tmp_local, "/data/local/tmp/stage-b-req.json")
-    raw_out = adb(
-        "shell",
-        'content call --uri content://org.agentos.nshgenui.compiler --method bundle --arg "$(cat /data/local/tmp/stage-b-req.json)"',
-    )
-    idx = raw_out.find("result=")
-    assert idx >= 0, f"Unexpected bundle output: {raw_out}"
-    raw_str = raw_out[idx + len("result="):].strip()
-    bundle_res = json.JSONDecoder().raw_decode(raw_str)[0]
-    assert bundle_res.get("ok"), f"Stage B bundle failed: {bundle_res}"
-    manifest = bundle_res["result"]
+    manifest = submit_example("stage-b-expressiveness", "dedicated:stage-b")
     print(
         f"[STAGE-B BUNDLE] compileMs={manifest.get('compileMs'):.1f}ms "
         f"bytes={manifest.get('bundleBytes')} assets={manifest.get('assets')} natives={manifest.get('natives')}"
     )
     assert "fonts/space_grotesk_regular.ttf" in manifest.get("assets", []), f"Font asset missing: {manifest}"
 
-    ref = "test:stage-b-expressiveness"
-    start_render_activity("stage-b-expressiveness-v1", ref, "taku.test.stage-b-expressiveness", {})
-    snap = wait_mounted(ref)
+    ref = manifest["presentationRef"]
+    snap = open_and_wait(manifest, timeout_s=15.0)
     assert snap.get("error") is None, f"Stage B mount error: {snap}"
     state = snap.get("state", {})
     assert state.get("customFontLoaded") is True, f"Custom font not loaded: {state}"
@@ -146,8 +45,8 @@ def main():
     p1 = screencap("stage-b-plot.png")
 
     # Switch locale to zh-CN via nsh/i18n setLocale
-    loc_res = content_call(
-        "org.agentos.nshgenui.host",
+    loc_res = call_provider(
+        HOST,
         "view/dispatch",
         {
             "presentationRef": ref,
@@ -156,13 +55,13 @@ def main():
             "args": {"locale": "zh-CN"},
         },
     )
-    assert loc_res.get("ok") and loc_res["result"].get("title") == "阶段 B 能力验证", f"i18n switch failed: {loc_res}"
-    print(f"[STAGE-B i18n]   zh-CN title={loc_res['result'].get('title')}")
+    assert loc_res.get("title") == "阶段 B 能力验证", f"i18n switch failed: {loc_res}"
+    print(f"[STAGE-B i18n]   zh-CN title={loc_res.get('title')}")
 
     # Exercise Editor, RichEditor, and virtualized List tabs
     for tab in ["editor", "rich", "list"]:
-        res = content_call(
-            "org.agentos.nshgenui.host",
+        res = call_provider(
+            HOST,
             "view/dispatch",
             {
                 "presentationRef": ref,
@@ -171,9 +70,9 @@ def main():
                 "args": {"tab": tab},
             },
         )
-        assert res.get("ok") and res["result"].get("tab") == tab, f"Tab {tab} failed: {res}"
+        assert res.get("tab") == tab, f"Tab {tab} failed: {res}"
         time.sleep(0.5)
-        snap = content_call("org.agentos.nshgenui.host", "view/get", {"presentationRef": ref})["result"]
+        snap = call_provider(HOST, "view/get", {"presentationRef": ref})
         assert snap.get("error") is None, f"JS error on tab {tab}: {snap}"
         print(f"[STAGE-B {tab.upper():<6}] ok, error=None")
         if tab == "list":

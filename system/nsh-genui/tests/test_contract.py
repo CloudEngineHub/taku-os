@@ -6,6 +6,9 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import stage_render
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / 'system/nsh-genui'
@@ -25,6 +28,47 @@ def constant(name):
 
 def exports(source):
     return set(re.findall(r'^export (?:declare )?(?:const|function|interface|type) (\w+)', source, re.M))
+
+
+class DedicatedWindowTest(unittest.TestCase):
+    @patch.object(stage_render.time, "sleep")
+    @patch.object(stage_render, "adb")
+    def test_open_the_submitted_build_and_wait_for_its_visible_frame(self, adb, sleep):
+        def reply(**result):
+            return "Result: Bundle[{result=" + json.dumps({"ok": True, "result": result}) + "}]"
+
+        ref = "chat:stage-a:turn"
+        frame = dict(mountOutcome="mounted", stateRevision=1, firstFrameMs=0)
+        adb.side_effect = [
+            reply(state="compiled", presentationRef=ref, buildId="current"),
+            reply(status="opening", presentationRef=ref, buildId="current"),
+            reply(mountOutcome="unmounted", visible=False),
+            reply(**frame, buildId="previous", visible=True),
+            reply(**frame, buildId="current", visible=False),
+            reply(**frame, buildId="current", visible=True),
+        ]
+        params = {"initialNote": "ARM64 Live"}
+        build = stage_render.submit_example("stage-a-multifile", "chat:stage-a", params, cold=True)
+        view = stage_render.open_and_wait(build)
+        submit, opened, *reads = adb.call_args_list
+        self.assertIn("content://org.agentos.assistant.open-access --method genui/builds/submit", submit.args[-1])
+        request = json.loads(submit.kwargs["stdin"])
+        self.assertEqual(request["params"], params)
+        self.assertIn("assets/taku-mark.svg", request["project"]["assets"])
+        self.assertIn("content://org.agentos.assistant.open-access --method genui/builds/open", opened.args[-1])
+        self.assertEqual(json.loads(opened.kwargs["stdin"]), {"buildId": "current"})
+        for read in reads:
+            self.assertIn("content://org.agentos.nshgenui.host --method view/get", read.args[-1])
+            self.assertEqual(json.loads(read.kwargs["stdin"]), {"presentationRef": ref})
+        self.assertEqual(view["buildId"], "current")
+        self.assertTrue(view["visible"])
+
+    @patch.object(stage_render, "call_provider")
+    def test_mount_failure_is_reported_without_waiting_for_timeout(self, call):
+        build = {"buildId": "editor", "presentationRef": "dedicated:editor"}
+        call.side_effect = [dict(build, status="opening"), dict(build, mountOutcome="failed", error="load failed")]
+        with self.assertRaisesRegex(RuntimeError, "load failed"):
+            stage_render.open_and_wait(build)
 
 
 class VersionTest(unittest.TestCase):
