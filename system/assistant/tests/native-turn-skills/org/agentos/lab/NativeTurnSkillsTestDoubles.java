@@ -69,6 +69,7 @@ final class NativeBridge {
         Guard workspaceGuard;
         boolean nativeSent, cleanup, userWords;
         Call(String method, JSONObject params) { this.method = method; this.params = params; }
+        JSONObject dispatchParams() { return params; }
     }
     static final WorkspaceAdmissions admissions = new WorkspaceAdmissions();
     static final Map<Integer, Call> calls = new HashMap<>();
