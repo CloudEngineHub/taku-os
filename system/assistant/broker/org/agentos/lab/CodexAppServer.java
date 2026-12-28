@@ -33,7 +33,19 @@ public final class CodexAppServer implements AutoCloseable {
     private final Thread reader;
     private volatile String readerFailure = "";
     private final java.util.concurrent.atomic.AtomicInteger nextId = new java.util.concurrent.atomic.AtomicInteger();
-    private final Map<String, JSONObject> freshThreads = new HashMap<>();
+    /** Read by sign-ins on socket workers while the pump adds and removes entries. */
+    final Map<String, FreshThread> freshThreads = new ConcurrentHashMap<>();
+    /** A conversation without a message yet: it exists only in the process that created it. */
+    static final class FreshThread {
+        private static final long FIRST_MESSAGE_NANOS = TimeUnit.MINUTES.toNanos(2);
+        final JSONObject result;
+        /**
+         * Until then a stale route waits for the first message, which its creator normally sends at once.
+         * One that never comes must not keep the route any longer.
+         */
+        volatile long expectedUntil = System.nanoTime() + FIRST_MESSAGE_NANOS;
+        FreshThread(JSONObject result) { this.result = result; }
+    }
     private static final class MissingThread extends IOException {}
     private static final class Unanswered extends IOException {
         Unanswered(String method) { super("Assistant connection timed out: " + method); }
@@ -553,7 +565,7 @@ public final class CodexAppServer implements AutoCloseable {
     void rememberNativeThread(JSONObject result) throws Exception {
         if (result.has("thread")) {
             String id = result.getJSONObject("thread").getString("id");
-            freshThreads.put(id, result);
+            freshThreads.put(id, new FreshThread(result));
         }
     }
 
@@ -770,6 +782,29 @@ public final class CodexAppServer implements AutoCloseable {
                 || ModelConnection.running() || NativeBridge.admissions.active();
     }
 
+    /** Whether a conversation that only this process has still expects its first message. */
+    private boolean awaitsFirstMessage() {
+        long now = System.nanoTime();
+        for (FreshThread thread : freshThreads.values()) if (thread.expectedUntil - now > 0) return true;
+        return !freshThreads.isEmpty() && firstMessageQueued();
+    }
+
+    /** A first message can wait behind other tasks for longer than any conversation is kept without one. */
+    private boolean firstMessageQueued() {
+        File[] tasks = new File(TaskBroker.ROOT, "tasks").listFiles();
+        if (tasks == null) return false;
+        for (File task : tasks) {
+            if (!new File(task, "ready").isFile() || new File(task, "done").exists()) continue;
+            try {
+                JSONObject request = new JSONObject(TaskBroker.read(new File(task, "request.json")));
+                if (freshThreads.containsKey(request.optString("conversationId"))) return true;
+            } catch (Exception damaged) {
+                // Sends nothing: TaskBroker sets a damaged record aside when its turn comes.
+            }
+        }
+        return false;
+    }
+
     /** Between tasks, drops a process whose route or sign-in is stale; the next request starts a new one. */
     private static void retireOutdated() {
         CodexAppServer server = shared;
@@ -778,7 +813,7 @@ public final class CodexAppServer implements AutoCloseable {
             server.routeCheckDue = System.nanoTime();
             return;
         }
-        if (!server.outdated()) return;
+        if (!server.outdated() || server.awaitsFirstMessage()) return;
         server.close();
         shared = null;
     }
@@ -979,7 +1014,7 @@ public final class CodexAppServer implements AutoCloseable {
                     result = server.call(method, options(seed.getString("text")).put("dynamicTools", NativeBridge.toolDefinitions()));
                     HarnessContext.started(result.getJSONObject("thread").getString("id"), seed);
                     AgentViews.save(result.getJSONObject("thread"));
-                    server.freshThreads.put(result.getJSONObject("thread").getString("id"), result);
+                    server.freshThreads.put(result.getJSONObject("thread").getString("id"), new FreshThread(result));
                 }
             } else if ("thread/list".equals(method)) {
                 // Opening an ACP chat must remain possible even when Codex is offline.
@@ -1012,7 +1047,7 @@ public final class CodexAppServer implements AutoCloseable {
                     throw new IOException("Invalid conversation title");
                 server.call(method, new JSONObject().put("threadId", id).put("name", name));
                 if (server.freshThreads.containsKey(id)) {
-                    result = server.freshThreads.get(id);
+                    result = server.freshThreads.get(id).result;
                     result.getJSONObject("thread").put("name", name);
                 } else result =
                         server.call(
@@ -1030,7 +1065,7 @@ public final class CodexAppServer implements AutoCloseable {
                     fresh = projected.getJSONArray("turns").length() == 0;
                     result = new JSONObject().put("thread", projected);
                 } else if (fresh) {
-                    result = new JSONObject(server.freshThreads.get(id).toString());
+                    result = new JSONObject(server.freshThreads.get(id).result.toString());
                     JSONObject projected = AgentViews.snapshot(id);
                     if (projected != null) result.put("thread", projected);
                 } else try {
@@ -1125,9 +1160,8 @@ public final class CodexAppServer implements AutoCloseable {
     }
 
     static void run(File directory, JSONObject request, LongSupplier monotonicNanos) throws Exception {
-        // Queued tasks run back to back, without a tick in between. A conversation without a message
-        // yet exists only in its process, so that one is kept.
-        if (shared != null && shared.freshThreads.isEmpty()) retireOutdated();
+        // Queued tasks run back to back, without a tick in between.
+        retireOutdated();
         CodexAppServer server = shared();
         currentRequest = request;
         finalText = "";
@@ -1150,7 +1184,7 @@ public final class CodexAppServer implements AutoCloseable {
             JSONObject result;
             if (chat) {
                 String requested = request.getString("conversationId");
-                result = server.freshThreads.containsKey(requested) ? server.freshThreads.get(requested)
+                result = server.freshThreads.containsKey(requested) ? server.freshThreads.get(requested).result
                         : server.call("thread/resume", options(HarnessContext.background(requested)).put("threadId", requested).put("excludeTurns", true));
             } else {
                 JSONObject seed = HarnessContext.seed();

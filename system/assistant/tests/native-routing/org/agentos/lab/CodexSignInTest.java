@@ -10,6 +10,8 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** The real Broker's ChatGPT sign-in against a runtime that is signed out, on a phone whose proxy comes and goes. */
@@ -21,9 +23,14 @@ public final class CodexSignInTest {
         if (!value) throw new AssertionError(message);
     }
 
-    /** The app-server: a device code only works through a listening proxy, a browser sign-in is refused. */
+    /**
+     * The app-server: a device code only works through a listening proxy, a browser sign-in is refused. A conversation
+     * without a message is known only to the process that created it, as in Codex.
+     */
     private static void runtime() throws Exception {
         String proxy = System.getenv("TAKU_NETWORK_PROXY");
+        boolean signedIn = false;
+        java.util.Set<String> created = new java.util.HashSet<>();
         try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             String line;
             while ((line = input.readLine()) != null) {
@@ -31,16 +38,40 @@ public final class CodexSignInTest {
                 if (!request.has("id")) continue;
                 JSONObject reply = new JSONObject().put("id", request.getInt("id")), result = new JSONObject();
                 String method = request.optString("method");
-                if (method.equals("account/read")) result.put("account", JSONObject.NULL);
+                JSONObject params = request.optJSONObject("params");
+                String thread = params == null ? "" : params.optString("threadId"), completed = null;
+                if (method.equals("account/read"))
+                    result.put("account", signedIn ? new JSONObject().put("type", "host") : JSONObject.NULL);
+                if (method.equals("test/signedIn")) signedIn = true;
+                if (method.equals("model/list")) result.put("data", new JSONArray()
+                        .put(new JSONObject().put("model", "host-model").put("isDefault", true)));
+                if (method.equals("thread/start")) {
+                    thread = java.util.UUID.randomUUID().toString();
+                    created.add(thread);
+                }
+                if (List.of("thread/start", "thread/read", "thread/resume", "turn/start").contains(method)) {
+                    if (created.contains(thread)) result.put("model", "host-model")
+                            .put("thread", new JSONObject().put("id", thread).put("turns", new JSONArray()));
+                    else reply.put("error", new JSONObject().put("code", -32600)
+                            .put("message", "no rollout found for thread id " + thread));
+                }
+                if (method.equals("turn/start") && created.contains(thread)) {
+                    result.put("turn", new JSONObject().put("id", "first-turn").put("status", "inProgress"));
+                    completed = thread;
+                }
                 if (method.equals("test/proxy")) result.put("proxy", proxy);
                 if (method.equals("account/login/start") && request.getJSONObject("params").getString("type").equals("chatgpt"))
                     reply.put("error", new JSONObject().put("code", -32603).put("message", "failed to start login server"));
                 else if (method.equals("account/login/start") && !listening(proxy))
                     reply.put("error", new JSONObject().put("code", -32603).put("message", "failed to request device code: "
                             + "error sending request for url (https://auth.openai.com/api/accounts/deviceauth/usercode)"));
-                else reply.put("result", result.put("type", "chatgptDeviceCode").put("loginId", "login-1")
+                if (!reply.has("error")) reply.put("result", result.put("type", "chatgptDeviceCode").put("loginId", "login-1")
                         .put("verificationUrl", "https://auth.openai.com/codex/device").put("userCode", "ABCD-EFGH"));
                 System.out.println(reply);
+                if (completed != null) for (String event : List.of("turn/started", "turn/completed"))
+                    System.out.println(new JSONObject().put("method", event).put("params", new JSONObject().put("threadId", completed)
+                            .put("turn", new JSONObject().put("id", "first-turn")
+                                    .put("status", event.equals("turn/started") ? "inProgress" : "completed"))));
                 System.out.flush();
             }
         }
@@ -197,6 +228,71 @@ public final class CodexSignInTest {
         check(CodexAppServer.shared != proxied && proxy().isEmpty(), "Once it has started, the route is followed again");
     }
 
+    private static File publish(Path tasks, String id, JSONObject request) throws Exception {
+        File directory = Files.createDirectory(tasks.resolve(id)).toFile();
+        TaskBroker.write(new File(directory, "request.json"), request.put("id", id).toString());
+        TaskBroker.write(new File(directory, "ready"), "1");
+        return directory;
+    }
+
+    private static String createConversation() throws Exception {
+        NativeBridge.Call start = new NativeBridge.Call("thread/start", new JSONObject());
+        check(NativeBridge.enqueue(start), "The conversation is requested");
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!start.result.isDone() && System.nanoTime() < deadline) CodexAppServer.shared().pump(10);
+        return start.result.get(0, java.util.concurrent.TimeUnit.SECONDS).getJSONObject("thread").getString("id");
+    }
+
+    private static String send(File directory) throws Exception {
+        CodexAppServer.run(directory, new JSONObject(TaskBroker.read(new File(directory, "request.json"))));
+        return TaskBroker.read(new File(directory, "done"));
+    }
+
+    private static JSONObject firstMessage(String thread) {
+        return new JSONObject().put("conversationId", thread).put("prompt", "hello");
+    }
+
+    /** FlClash stops between a conversation's creation and its first message, while the broker is idle. */
+    private static void anUnsentConversationSurvivesARouteChange(Path tasks, int port) throws Exception {
+        String thread;
+        CodexAppServer proxied;
+        try (ServerSocket started = listen(port)) {
+            dueTick();
+            thread = createConversation();
+            proxied = CodexAppServer.shared;
+            proxied.call("test/signedIn", new JSONObject());
+            check(proxy().equals("http://127.0.0.1:" + port), "The conversation starts through the proxy");
+        }
+        dueTick();
+        check(CodexAppServer.shared == proxied, "An idle tick keeps the only process that has the conversation");
+        CodexAppServer.login("chatgptDeviceCode");
+        check(CodexAppServer.shared == proxied, "So does a sign-in");
+        check(send(publish(tasks, "11", firstMessage(thread))).equals("completed"), "The first message reaches its conversation");
+        check(proxied.freshThreads.isEmpty(), "It is an ordinary conversation from then on");
+        CodexAppServer.tick();
+        check(CodexAppServer.shared == null, "The new route is followed as soon as the message is answered");
+    }
+
+    /** A conversation nobody writes in does not keep a dead proxy; one whose message is queued still does. */
+    private static void anAbandonedConversationLetsTheRouteGo(Path tasks, int port) throws Exception {
+        String thread = createConversation();
+        CodexAppServer direct = CodexAppServer.shared;
+        direct.call("test/signedIn", new JSONObject());
+        try (ServerSocket started = listen(port)) {
+            dueTick();
+            check(CodexAppServer.shared == direct, "The first message may still come");
+            direct.freshThreads.get(thread).expectedUntil = System.nanoTime();
+            File waiting = publish(tasks, "12", firstMessage(thread));
+            dueTick();
+            check(CodexAppServer.shared == direct, "A first message waiting behind other tasks still needs this process");
+            TaskBroker.write(new File(waiting, "done"), "cancelled");
+            dueTick();
+            check(CodexAppServer.shared == null, "An abandoned conversation does not pin the old route");
+            CodexAppServer.shared();
+            check(proxy().equals("http://127.0.0.1:" + port), "The next process uses the proxy that now listens");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("runtime")) { runtime(); return; }
         ModelConnection.runtime = CodexSignInTest.class.getName();
@@ -208,6 +304,8 @@ public final class CodexSignInTest {
         Files.writeString(setting, "http://127.0.0.1:" + port + "\n");
         Files.createFile(marker);
         CodexAppServer.network = new PhoneNetwork(setting.toFile(), port);
+        File root = TaskBroker.ROOT;
+        TaskBroker.ROOT = directory.toFile();
         try {
             refused("chatgptDeviceCode", "network");
             CodexAppServer direct = CodexAppServer.shared;
@@ -221,6 +319,8 @@ public final class CodexSignInTest {
             refused("chatgptDeviceCode", "network");
             anAcceptedTurnKeepsItsRuntime(port);
             aQueuedBatchFollowsTheRoute(tasks, port);
+            anUnsentConversationSurvivesARouteChange(tasks, port);
+            anAbandonedConversationLetsTheRouteGo(tasks, port);
 
             Files.delete(marker);
             refused("chatgptDeviceCode", "network");
@@ -229,6 +329,7 @@ public final class CodexSignInTest {
             if (CodexAppServer.shared != null) CodexAppServer.shared.close();
             CodexAppServer.shared = null;
             CodexAppServer.network = PhoneNetwork.SYSTEM;
+            TaskBroker.ROOT = root;
             try (var paths = Files.walk(directory)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
             }
