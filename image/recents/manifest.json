@@ -1,7 +1,7 @@
 {
   "schema": "taku.recents-patch/1",
   "upstreamCommit": "e8af433fa8f0dcfeb01d304e827dd3f5d990d5d1",
-  "patchSha256": "26908a7efa7d15a6eff0f9f4e26acc14afb63a068fe717b7fc46d76202427f4c",
+  "patchSha256": "7305cc0205f249840455aff9d3df577391188f638457d8ea24a8f74fd4b4a945",
   "files": [
     {
       "path": "quickstep/AndroidManifest.xml",
@@ -19,6 +19,11 @@
       "afterSha256": "d85f2b4bccf5d63a776b21bb5561ecd650b8e418476fdcadfe97f33f77903234"
     },
     {
+      "path": "quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java",
+      "beforeSha256": "7bd5815f17eed4c5e59cfe323f8f61ad6d3c5bfbdedc2d95a83183984350e0df",
+      "afterSha256": "c377e10a43f0ae85df436967cc564a212ec054c5154a4ea21cabe0f6fe6fb60c"
+    },
+    {
       "path": "quickstep/src/com/android/quickstep/RecentsActivity.java",
       "beforeSha256": "dba70c809acc1f12ab4ca70c1e194a550ebdb8b6327de50a0bee634f5435cd45",
       "afterSha256": "6c138926e686cb0d2f33b05128f741442470d66f3593f051a019a535a37927a4"
@@ -34,6 +39,11 @@
       "afterSha256": "3f7235965dcdd83262c5ac4fdc786bb94c6972a9b337de3b508d54d6106d8e83"
     },
     {
+      "path": "quickstep/src/com/android/quickstep/TaskAnimationManager.java",
+      "beforeSha256": "998fd85be19c94c3535ba7f784c86204fe324ca55efeecab67a001ae3b77a93c",
+      "afterSha256": "083ad3f9b5aee5f67b8943d630b0c48e538b6f7abcbd2bffdb638bd47945de32"
+    },
+    {
       "path": "quickstep/src/com/android/quickstep/fallback/FallbackRecentsStateController.java",
       "beforeSha256": "6dc0fa80e14b4e879f7c0eeaae4c29e947c0e36f9a6f93f32c94c54c9c193e77",
       "afterSha256": "15fb4693d86b37beb4b44fc8cf14958e654e6fd593afb385d42c812911d3cadb"
@@ -44,6 +54,11 @@
       "afterSha256": "24e0241b5d29bc11a6e62aa53581bba769c82a3551fdb59664f1b4170ac3627e"
     },
     {
+      "path": "quickstep/src/com/android/quickstep/inputconsumers/OtherActivityInputConsumer.java",
+      "beforeSha256": "4a91c3c18499986db24e9e5a596bb6f8697192350a91585c63c4146612223cd0",
+      "afterSha256": "4ee39ba8471d6f7b47901f46a976110bc1c36a7b87c6977b4c7696546ecf7910"
+    },
+    {
       "path": "quickstep/src/com/android/quickstep/task/thumbnail/TaskThumbnailView.kt",
       "beforeSha256": "365ddf9ef78c5152ae2ae5a3f9e2141d15e06282d1a3a791947ec40790ec3792",
       "afterSha256": "abb066dbceba6a0e1865052bb1ba742e2e70cecb9b7538bc7c8e7b20e1d3c155"
@@ -51,7 +66,7 @@
     {
       "path": "quickstep/src/com/android/quickstep/util/TakuRecentsDepth.java",
       "beforeSha256": null,
-      "afterSha256": "1bb8618eeeb618c9be0584b333fc5caa8df82f061d73beafaa62248f40229f1d"
+      "afterSha256": "6a58103666066a06097717461429ff6a7db655fcd8308a73c92253870a6b3a35"
     },
     {
       "path": "quickstep/src/com/android/quickstep/util/TaskCornerRadius.java",
@@ -61,7 +76,7 @@
     {
       "path": "quickstep/src/com/android/quickstep/util/TaskViewSimulator.java",
       "beforeSha256": "61642176403139f131ddfab56a61472cd6e7ff008729a43637210940d4dbb6e6",
-      "afterSha256": "361be5d96a8979def15bca6443ccc5e02226fb522145b838227c464fecad18d7"
+      "afterSha256": "23c84fa2712f438777721bb4036d86fc9a52bc9de8185b9877fc26324da8a8a2"
     },
     {
       "path": "quickstep/src/com/android/quickstep/util/TransformParams.java",
@@ -71,7 +86,7 @@
     {
       "path": "quickstep/src/com/android/quickstep/views/IconAppChipView.kt",
       "beforeSha256": "31a644a01e48b9cdeb66332a7a1fff9c865012b8466696195adc918e31731fcd",
-      "afterSha256": "102ba256c147a4c20f9c5c867dc56d9a26d9471e962d6ef2495c2032f744e445"
+      "afterSha256": "c96a7736a50961ea1f883a1203e5a53f1d7a0796171a7ba541ea7935be877984"
     },
     {
       "path": "quickstep/src/com/android/quickstep/views/OverviewActionsView.java",
@@ -79,19 +94,24 @@
       "afterSha256": "7c17cd56abe7851a28e17616df14d6810863dc14d60385256d74d92ce2a93f81"
     },
     {
+      "path": "quickstep/src/com/android/quickstep/views/RecentsDismissUtils.kt",
+      "beforeSha256": "5e55cb1ecaf113c37d48f87d9902f072446d01c41bfeeee20bd3779d7f59eec1",
+      "afterSha256": "cdfda2b2eb5797dbc869f79e0eb4925cc192ad5383f63d389aa589e4f35eb36b"
+    },
+    {
       "path": "quickstep/src/com/android/quickstep/views/RecentsView.java",
       "beforeSha256": "f5379751aaa53f8e479a3814a69a86d0c16ff3b1be596813748c9c4551ee33b7",
-      "afterSha256": "7f3c3a83b4c1f93f9df11722ad56369dbd7232b097378811d8f225027dc23c9c"
+      "afterSha256": "3c11d1a13e7d59a8ac798754a8dff6cdb2ea30d522214e0c3617230ed80e7191"
     },
     {
       "path": "quickstep/src/com/android/quickstep/views/RecentsViewUtils.kt",
       "beforeSha256": "734961828ced3df55d8144d268b7f4ee8fc6cf21d450fc23118b7f7c6f8e8e10",
-      "afterSha256": "449c5ee9dd72f332f0e36e548ec8a3bc7ca1149aef659d1ec67ae9a6e74708dc"
+      "afterSha256": "e7f9340deabd63db6efa7e8b89ad6e4a8ee43bf16974c84e382b1214b2b303c8"
     },
     {
       "path": "quickstep/src/com/android/quickstep/views/TaskView.kt",
       "beforeSha256": "bb3449870f17f8468d69112f198256e1711263dd2b911b25794e18abc48e2317",
-      "afterSha256": "f03b8fa4f7c1141f046db37b11953f942bccca4096559c1111e77e976a65ddf7"
+      "afterSha256": "7c6b6dd06c0f93cf76bee879f74754a04e5d93765b6bedf02fae0a821ce93dda"
     }
   ]
 }

@@ -5,21 +5,40 @@ The new HOME stays `org.agentos.agent/.home.HomeActivity`. The system overview r
 than introducing a second task store or replacing the navigation service with an ordinary Activity.
 The patch is independent of the existing nav-handle double-tap / voice-hold routing.
 
-Phone portrait fallback overview uses up to 82% overlap between task cards (at least a 48dp page stride), 36dp thumbnail corners,
+Phone portrait fallback overview keeps `PagedView`'s logical page stride near card width (~82% of
+card width, so horizontal dragging and flinging track 1:1 on the active and right-hand cards and
+swipe-up quick-switch midpoints remain at card scale) while `TakuRecentsDepth.deckTranslationX`
+compresses left-hand rear cards into a 48dp-per-card stack. Cards use 36dp thumbnail corners,
 a neutral scrim and blurred backdrop from the same bundled Taku HOME wallpaper, and app headers above
 the cards. Rear cards shrink smoothly toward 88% scale and receive a neutral veil (up to 42%) as they recede.
 Layers retain their physical page order: right-hand cards always cover left-hand cards, even during
-paging or a vertical dismiss drag. Centering a card never raises it. Cards to the right fan outward
-continuously to expose the centered task; only the compressed left stack receives depth/tint.
+paging or a vertical dismiss drag. Centering a card never raises it. Only the compressed left stack
+receives compression and depth/tint; visual speed relative to the finger stays within `[peek / stride, 1.0]`
+everywhere and never amplifies finger movement.
 The second card to the left is approximately 96% scale, with its top lower and bottom higher around a shared
-center pivot. Depth uses continuous native scroll distance, not integer page steps. The same scale and outward translation
-curves are applied to remote task surfaces and fade out through fullscreen progress, so side-card
-launches do not jump from a smaller thumbnail to an unscaled window. App titles fade near the
+center pivot. Depth uses continuous native scroll distance, not integer page steps. The same scale and
+left-stack compression curves are applied to remote task surfaces (`TaskViewSimulator`) and fade out
+through fullscreen progress, so side-card launches do not jump from a smaller thumbnail to an unscaled window.
+During task dismissal reflow, `TaskView` and `TaskViewSimulator` evaluate `TakuRecentsDepth` on
+`takuDeckOffset + dismissTranslationX` so rear cards smoothly un-stack, scale up, clear their veil and
+fade in their title before `onEndSnappingAndRelayout` removes the dismissed card with zero snap jump;
+`RecentsDismissUtils` runs deck reflow springs in parallel without injecting upward dismiss velocity into
+horizontal reflow, skips horizontal neighbor settling shockwaves, caps vertical cancel-bounce damping on
+visible cards, and refreshes `updateCurveProperties()` after relayout. App titles fade near the
 page midpoint. The Screenshot footer is hidden in that layout. Tablet/grid and landscape keep upstream
 layout behavior. Task launching/dismissal, screenshot privacy, cancellation and remote window
 animations remain Quickstep operations. The backdrop reads `feed/home/wallpaper.jpg` from the installed Taku app's assets and applies
 a hardware RenderEffect; it is never synthesized from captured user screens. If Taku is unavailable,
 Quickstep retains its system wallpaper and native depth/blur fallback.
+
+Because Taku HOME is a separate package (`isHomeAndOverviewSame == false`), Quickstep defers starting
+`RecentsActivity` on `ACTION_DOWN` (preserving nav-handle double-tap and long-press). `OtherActivityInputConsumer`
+still feeds `MotionPauseDetector` before touch slop is crossed so rapid deceleration triggers overview pause
+immediately without losing initial velocity history, and uses `scaledTouchSlop` (matching stock Pixel Home)
+as the pause displacement threshold when swiping up over HOME. `AbsSwipeUpHandler` attaches `RecentsView`
+immediately over HOME and resolves non-fling upward swipes over HOME to `RECENTS` rather than re-dispatching
+`CATEGORY_HOME` back to page 0. `TaskAnimationManager` sets `setWillFinishToHome(true)` before finishing a
+3P-HOME transition whose target is `RECENTS`, preventing WM Shell from treating it as `returningToApp`.
 
 A translucent app over Taku Home (the Taku Agent chat, which blurs what lies under its window)
 brings HOME into the overview animation: Shell leaves that separate HOME in its "below" layer
@@ -45,9 +64,10 @@ off and on, and restore the previous chat appearance and blur settings.
 
 Visible side cards are interactive: explicit drawing and touch ordering agree **at the touch point**,
 not a rule that only the center card can be manipulated. Tapping an exposed side card launches that
-task; dragging upward there dismisses that task. All cards whose bounds intersect the screen load
-preview data. Overlap uses actual page spacing, so scroll positions and the native live-task geometry
-use the same positions; depth scaling is shared with the live-window simulator rather than applied to screenshots alone.
+task; dragging upward there dismisses that task. `RecentsView.isTaskViewWithinBounds` accounts for
+`TakuRecentsDepth.deckTranslationX` so all visually exposed stacked cards load preview data and
+participate in dismiss reflow. Depth scaling and left-stack compression are shared with the
+live-window simulator rather than applied to screenshots alone.
 The ClearAll gap is widened only to cancel the deck's negative page spacing, so the oldest-task
 scroll bound (`getLastTaskScroll`) keeps upstream's carousel distance; counting that gap there would
 clamp every task to one page scroll (deck shifted left, cards bunched, paging snapping back).
@@ -55,7 +75,7 @@ clamp every task to one page scroll (deck shifted left, cards bunched, paging sn
 ## Build
 
 Both `image/build.sh` and `image/emulator/build.sh` apply `apply-recents-patches.py` after the existing
-launcher entry patch. It requires upstream commit `818f72b74e6f914cbca2b465776d6d20f960ee87`, verifies
+launcher entry patch. It requires upstream commit `e8af433fa8f0dcfeb01d304e827dd3f5d990d5d1`, verifies
 input/output file hashes and supports an already-applied patch. Unknown or partial source changes
 stop without resetting the checkout. Its receipt proves source application only, never APK build or
 device acceptance. `python3 tests/recents-patches.test.py` exercises real upstream fixtures.
