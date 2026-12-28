@@ -1284,7 +1284,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     {expanded && <Pressable testID="task-expanded-scrim" accessibilityRole="button" accessibilityLabel={t('close')}
       onPress={() => setExpandedTask(null)} style={[StyleSheet.absoluteFill, styles.taskScrim]}/>}
     {/* Glass title row ("Single Chat Flow" 1-0 / side task 1725:5516): the sidebar menu on TAKU and on a Task alike (TAKU is the sidebar's first row), centred title, collapse to the island. */}
-    <View style={[styles.header, {top: insets.top}]} pointerEvents="box-none">
+    {!live.fullscreen && <View style={[styles.header, {top: insets.top}]} pointerEvents="box-none">
       {/* On TAKU the title is Taku Bot's face (1725:3040) at the 40 dp of the title row's buttons, without
           a status disc; its eyes look down at the work while TAKU runs. A Task and Live Talk keep their words. */}
       {isMainChat
@@ -1298,8 +1298,8 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
         onPress={backToTaku ? () => { setOpenedFromTaku(null); selectMainChat(); } : openSidebar}/>
       <RoundButton testID="collapse-chat" backdropBlurred icon="collapse" iconSize={18}
         label={ct('collapseToIsland')} onPress={collapseChat}/>
-    </View>
-    {stripShown && !expanded && <TaskStrip language={language} top={headerBottom}
+    </View>}
+    {!live.fullscreen && stripShown && !expanded && <TaskStrip language={language} top={headerBottom}
       onOpen={id => setExpandedTask({id, run: pinned.find(item => item.thread.id === id)?.state.runId ?? ''})}
       tasks={pinned.map(item => ({id: item.thread.id, title: item.thread.title || ct('newTask'), ...(item.step ? {step: item.step} : {})}))}/>}
     {expanded && <TaskExpandedCard key={expanded.thread.id} language={language} top={headerBottom} title={expanded.thread.title || ct('newTask')}
