@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -45,6 +46,7 @@ internal class BackgroundScreenTasks private constructor(context: Context) : Sur
         val method: String,
         val turnId: String,
         val presentation: BackgroundQuestion,
+        val smsDecision: String?,
     ) {
         var revision = 0L
         var answering = false
@@ -127,6 +129,9 @@ internal class BackgroundScreenTasks private constructor(context: Context) : Sur
                     TakuAccountTokenServer.ensureStarted(context)
                     msg.put("uiVoucher", UiConfirmationVouchers.issue(question.key, question.job.thread, question.turnId, "confirm"))
                 }
+                if (question.method == "phone/action/requestApproval" && response.optString("decision") == "accept" && question.smsDecision != null) {
+                    msg.put("uiVoucher", UiConfirmationVouchers.issue(question.key, question.job.thread, question.turnId, question.smsDecision))
+                }
                 NativeClient.async(msg, object : NativeClient.Callback {
                     override fun ready(value: JSONObject) {
                         dismiss(question.surfaceId())
@@ -196,18 +201,14 @@ internal class BackgroundScreenTasks private constructor(context: Context) : Sur
                 if (job.cancelRequested) throw IllegalStateException("This background task was cancelled")
                 if (capture == null || capture.expired()) throw IllegalStateException("Suggestion expired. Open the assistant again")
                 ImageScreenSuggestion.requireCurrent(capture)
-                if (!capture.receipt.optBoolean("userTriggered") &&
-                    (!context.getSharedPreferences("agent-settings", 0).getBoolean("jevEnabled", false) ||
-                        capture.receipt.optString("gateModel") != SceneRoutes.get(context, "jev"))) {
-                    throw IllegalStateException("Jev settings changed")
-                }
+                requireWanted(job, capture)
                 val thread = NativeClient.rpcSync("thread/start", JSONObject().put("developerInstructions", INSTRUCTIONS))
                 job.thread = thread.getJSONObject("thread").getString("id")
-                if (job.cancelRequested) throw IllegalStateException("This background task was cancelled")
+                requireWanted(job, capture)
                 val options = JSONObject().put("includeScreenshot", true).put("responseStyle", "concise")
                 ComposerOptions.withSubmission(context) { it.apply(context.getSharedPreferences("agent-settings", 0), job.thread, options) }
                 TaskRequests.submit(capture.prompt(), capture.foreground, capture.screenshot, job.thread, options) { id ->
-                    if (job.cancelRequested) throw IllegalStateException("This background task was cancelled")
+                    try { requireWanted(job, capture) } catch (refused: Exception) { throw TaskRequests.Withdrawn(refused) }
                     job.task = id
                     job.state = "running"
                     persist()
@@ -226,6 +227,13 @@ internal class BackgroundScreenTasks private constructor(context: Context) : Sur
                 main.post { progress(job) }
             }
         }
+    }
+
+    /** Until the task is published the user can stop it, or switch off or rebind the Jev that suggested it. */
+    private fun requireWanted(job: Job, capture: JevScreenDecision) {
+        if (job.cancelRequested) throw IllegalStateException("This background task was cancelled")
+        try { capture.jev?.requireActive() }
+        catch (changed: IOException) { throw IllegalStateException("Jev settings changed", changed) }
     }
 
     private val poll: Runnable = object : Runnable {
@@ -275,7 +283,7 @@ internal class BackgroundScreenTasks private constructor(context: Context) : Sur
                     if (!questions.containsKey(key)) {
                         val locales = context.resources.configuration.locales
                         val locale = if (locales.isEmpty) Locale.getDefault() else locales[0]
-                        val question = Question(job, key, method, params.optString("turnId"), BackgroundQuestion.fromPending(method, params, locale))
+                        val question = Question(job, key, method, params.optString("turnId"), BackgroundQuestion.fromPending(method, params, locale), UiConfirmationVouchers.phoneApprovalDecision(params))
                         questions[key] = question
                         job.hidden = false
                         progress(job)

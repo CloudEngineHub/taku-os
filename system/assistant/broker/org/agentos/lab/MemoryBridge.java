@@ -45,27 +45,11 @@ final class MemoryBridge {
    // Receives no candidate data. Only the Memory provider supplies evidence.
    case "shadowChanged":ProactiveEvents.shared().shadow.changed();return new JSONObject();
    case "chatsSwitch":TakuChatMemory.switched(p.getBoolean("on"),p.optLong("generation",-1));return new JSONObject();   // Taku Memory's conversation switch, told on change and by maintenance.
+   case "decisionSubscriptions":return new JSONObject().put("possibleSubscriptions",
+           ProactiveEvents.shared().bus.invitationSubscriptions(p.getString("source")));
+   case "decisionRuntime":return RuntimeManager.decisionRoute(p.optBoolean("probe"));
    case "compareInvitation":{
-    // Only a live reservation in Memory can supply data. Never queue raw notifications on disk.
-    String token=p.getString("token");
-    JSONObject request=new JSONObject().put("token",token);
-    MemoryGen.worker.execute(()->{
-     JSONObject reply=new JSONObject();
-     try{
-      JSONObject route=MemoryProviderClient.call("invitationModel",request.toString());
-      if(!route.has("model"))return;
-      String choice=route.getString("model");
-      JSONObject out=MemoryGen.run("invitation",()->{
-       JSONObject in=MemoryProviderClient.call("invitationInput",request.put("model",choice).toString());
-       if(!in.has("input"))throw new CancellationException("Invitation withdrawn");
-       return in.getString("input");
-      },choice);
-      reply.put("selection",new JSONObject(out.getString("final"))).put("model",out.getString("model"));
-     } catch(CancellationException withdrawn){return;}
-     catch(Exception unavailable){ /* Deliver an explicit failed decision, never an inferred conflict. */ }
-     try{MemoryProviderClient.call("invitationResult",request.put("result",reply).toString());}
-     catch(Exception gone){System.err.println("Memory invitation reservation no longer available");}
-    });
+    InvitationDecision.submit(p.getString("token"));
     return new JSONObject().put("accepted",true);
    }
    case "generate":{

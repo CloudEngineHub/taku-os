@@ -34,7 +34,9 @@ final class MemoryStore extends SQLiteOpenHelper {
  final ExplicitMemory explicit = new ExplicitMemory(this);
  final ScheduleDecisions decisions=new ScheduleDecisions(this);
  final InvitationSessions sessions=new InvitationSessions(this);
+ final PersonalDecisions personal;
  final InvitationConflicts invitations = new InvitationConflicts(this);
+ final ConflictCards conflictCards=new ConflictCards(this);
  synchronized JSONObject invitationStatus() throws Exception {
     return invitations.read(now());
  }
@@ -52,6 +54,7 @@ final class MemoryStore extends SQLiteOpenHelper {
         return encoder == null ? null : encoder.encode(text);
     });
     prefs = c.getSharedPreferences("memory", 0);
+    personal = new PersonalDecisions(this);
     setWriteAheadLoggingEnabled(true);
  }
  void startSystemSettings(){observeSystemSettings();systemChanged();}
@@ -126,12 +129,13 @@ final class MemoryStore extends SQLiteOpenHelper {
  @Override public void onUpgrade(SQLiteDatabase d,int old,int next){if(next!=3||old<1||old>2)throw new IllegalStateException("Unsupported memory schema upgrade");if(old==1){createQueue(d);long now=System.currentTimeMillis();d.execSQL("INSERT INTO analysis_queue(id,revision,queued_at,due_at) SELECT id,revision,?,? FROM memories WHERE analysis IN ('pending','error')",new Object[]{now,now+20000});}v3(d);}
  synchronized JSONObject config()throws Exception{
   JSONArray sources=new JSONArray();for(String s:new TreeSet<>(prefs.getStringSet("sources",Set.of())))sources.put(s);
-  return new JSONObject().put("neverObserved",new JSONArray(new TreeSet<>(NEVER_OBSERVED))).put("languages",new JSONArray(new TreeSet<>(Lang.SUPPORTED))).put("vectorModel",Embedder.MODEL_ID).put("enabled",prefs.getBoolean("enabled",false)).put("takuChats",prefs.getBoolean("takuChats",false)).put("analysisEnabled",prefs.getBoolean("analysisEnabled",false)).put("analysisGeneration",prefs.getLong("analysisGeneration",0)).put("queryEnabled",prefs.getBoolean("queryEnabled",false)).put("proactive",prefs.getBoolean("proactive",true)).put("nudges",prefs.getBoolean("nudges",false)).put("feedCards",prefs.getBoolean("feedCards",false)).put("feedDescribe",prefs.getBoolean("feedDescribe",false)).put("model",effectiveModel()).put("modelOverride",prefs.getString("model","")).put("followsSystem",followsSystem()).put("sources",sources).put("generation",prefs.getLong("generation",0)).put("retentionDays",prefs.getInt("retentionDays",0)).put("userName",userName()).put("autoOrganize",prefs.getBoolean("autoOrganize",true)).put("organizeModel",organizeModel()).put("agentBoard",prefs.getBoolean("agentBoard",true)).put("agentProfile",prefs.getBoolean("agentProfile",true)).put("debugHooks",BuildFlags.DEBUG).put("testNow",BuildFlags.DEBUG?prefs.getLong("testNow",0):0);
+  return new JSONObject().put("neverObserved",new JSONArray(new TreeSet<>(NEVER_OBSERVED))).put("languages",new JSONArray(new TreeSet<>(Lang.SUPPORTED))).put("vectorModel",Embedder.MODEL_ID).put("enabled",prefs.getBoolean("enabled",false)).put("takuChats",prefs.getBoolean("takuChats",false)).put("analysisEnabled",prefs.getBoolean("analysisEnabled",false)).put("analysisGeneration",prefs.getLong("analysisGeneration",0)).put("queryEnabled",prefs.getBoolean("queryEnabled",false)).put("proactive",prefs.getBoolean("proactive",true)).put("nudges",prefs.getBoolean("nudges",false)).put("invitationCards",conflictCards.enabled()).put("feedCards",prefs.getBoolean("feedCards",false)).put("feedDescribe",prefs.getBoolean("feedDescribe",false)).put("model",effectiveModel()).put("modelOverride",prefs.getString("model","")).put("followsSystem",followsSystem()).put("sources",sources).put("generation",prefs.getLong("generation",0)).put("retentionDays",prefs.getInt("retentionDays",0)).put("userName",userName()).put("autoOrganize",prefs.getBoolean("autoOrganize",true)).put("organizeModel",organizeModel()).put("agentBoard",prefs.getBoolean("agentBoard",true)).put("agentProfile",prefs.getBoolean("agentProfile",true)).put("debugHooks",BuildFlags.DEBUG).put("testNow",BuildFlags.DEBUG?prefs.getLong("testNow",0):0);
  }
  /** Only the first-party reader can use per-entry grants. An allow decision never
   * changes queryEnabled or expands access to old captures, profiles, or graphs. */
  synchronized JSONObject agentQuery(String method, JSONObject p) throws Exception {
     JSONObject result = agentResult(method, p);
+    if (!explicit.notesAvailable()) result.put("noteEvidenceAvailable", false);
     // Mark only first-party tool results, under the same lock as the read.
     if (method.equals("get")) immediate.markCitationEligibility(result);
     if (method.equals("search")) {
@@ -189,15 +193,23 @@ final class MemoryStore extends SQLiteOpenHelper {
     return switch (method) {
         case "explicitRevokeAll" -> new JSONObject().put("revoked", explicit.revokeAll());
         case "remember" -> explicit.fromTurn(p);
+        case "agentSave" -> explicit.agent(p);
         case "explicitSave" -> {
             // Trusted management callers may save privately. A new grant requires
             // the local editor or the separate Broker-confirmed conversation path.
             boolean allow = p.getBoolean("allowUse");
             if (allow && !local) throw new SecurityException("MEMORY_USER_CONFIRMATION_REQUIRED");
-            yield explicit.manual(p.getString("operationId"), p.getString("text"), allow);
+            yield explicit.manual(p.getString("operationId"), p.getString("text"), allow,
+                    p.has("schedule")?ScheduleMemory.Slot.parse(p.getJSONObject("schedule")):null);
         }
         case "manageExplicit" -> explicit.manageTurn(p);
-        case "explicitManage" -> explicit.manage(p, local);
+        case "explicitManage" -> {
+            if(p.has("schedule") && "edit".equals(p.getString("action"))){
+                if(!local)throw new SecurityException("MEMORY_USER_CONFIRMATION_REQUIRED");
+                yield explicit.manage(p,true,ScheduleMemory.Slot.parse(p.getJSONObject("schedule")));
+            }
+            yield explicit.manage(p,local);
+        }
         default -> throw new IllegalArgumentException("Unknown memory action");
     };
  }
@@ -241,12 +253,18 @@ final class MemoryStore extends SQLiteOpenHelper {
  synchronized JSONObject configure(JSONObject input)throws Exception{
   SharedPreferences.Editor e=prefs.edit();boolean feedWas=feedOn(),chatsWere=chatsOn();lastPrune=0;   // Retention may have changed: prune before the next search.
   for(String key:new String[]{"enabled","takuChats","analysisEnabled","queryEnabled","proactive","nudges","feedCards","feedDescribe"})if(input.has(key))e.putBoolean(key,input.getBoolean(key));
+  boolean cardChange=input.has("invitationCards") && input.getBoolean("invitationCards")!=conflictCards.enabled();
+  if(cardChange && personal.managed())throw new IllegalStateException("USE_DECISION_POLICY");
+  if(cardChange)e.putLong("personalRevision",personal.revision()+1).putBoolean("invitationCards",input.getBoolean("invitationCards"))
+      .putLong("invitationCardGeneration",prefs.getLong("invitationCardGeneration",0)+1);
   if(input.has("model")){String m=input.getString("model");if(m.length()>512)throw new IllegalArgumentException(context.getString(R.string.error_model_id_too_long));e.putString("model",m);if(!input.has("followSystem"))e.putBoolean("followSystem",m.isEmpty());}
   if(input.has("followSystem"))e.putBoolean("followSystem",input.getBoolean("followSystem"));
   if(input.has("sources")){JSONArray a=input.getJSONArray("sources");if(a.length()>200)throw new IllegalArgumentException(context.getString(R.string.error_too_many_sources));Set<String> p=new HashSet<>();for(int i=0;i<a.length();i++){String s=a.getString(i);if(!s.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))throw new IllegalArgumentException(context.getString(R.string.error_invalid_source));p.add(s);}e.putStringSet("sources",p);}
   if(input.has("retentionDays")){int days=input.getInt("retentionDays");if(days<0||days>30)throw new IllegalArgumentException(context.getString(R.string.error_invalid_retention));e.putInt("retentionDays",days);}
   if(input.has("userName")){String n=input.getString("userName").trim();if(n.isEmpty()||n.length()>20)throw new IllegalArgumentException(context.getString(R.string.error_invalid_user_name));e.putString("userName",n);}
   if(input.has("autoOrganize"))e.putBoolean("autoOrganize",input.getBoolean("autoOrganize"));
+  boolean decisionModelChange=input.has("organizeModel") && !organizeModel().equals(input.getString("organizeModel"));
+  if(decisionModelChange)e.putLong("personalRevision",personal.revision()+1).remove("personalRoute");
   if(input.has("organizeModel")){String m=input.getString("organizeModel");if(m.length()>64||!m.matches("[A-Za-z0-9._-]*"))throw new IllegalArgumentException(context.getString(R.string.error_model_id_too_long));e.putString("organizeModel",m);}
   if(input.has("agentBoard"))e.putBoolean("agentBoard",input.getBoolean("agentBoard"));
   if(input.has("agentProfile"))e.putBoolean("agentProfile",input.getBoolean("agentProfile"));
@@ -258,6 +276,11 @@ final class MemoryStore extends SQLiteOpenHelper {
    if(input.has(key) && !input.getBoolean(key) && prefs.getBoolean(key,!key.equals("queryEnabled"))) withdrewRead=true;
   if(revoke)e.putLong("analysisGeneration",prefs.getLong("analysisGeneration",0)+1);
   e.putLong("generation",prefs.getLong("generation",0)+1);if(!e.commit())throw new IllegalStateException(context.getString(R.string.error_settings_not_saved));
+  if(decisionModelChange){
+   invitations.invalidateComparison();
+   decisions.signal();
+  }
+  if(cardChange || decisionModelChange)conflictCards.changed();
   if(!Proactive.enabled(this))reminderGrants.clear();
   else reminderGrants.keySet().removeIf(source->!observing(source));
   if(revoke)getWritableDatabase().execSQL("UPDATE analysis_queue SET lease='',lease_until=0");cleanQueue();changed();ObservationService.policyChanged();requestAnalysis();
@@ -303,9 +326,15 @@ final class MemoryStore extends SQLiteOpenHelper {
  }
  boolean pruning;   // prune → remove → read must not recurse into prune while retention is enabled.
  synchronized void prune(){
+  explicit.reconcileNotes();
+  pruneExpired();
+ }
+ // Capture records and the analysis queue have no note links. Keep retention
+ // enforced on these paths without opening or waiting on the notebook catalog.
+ private void pruneExpired(){
   if(pruning)return;pruning=true;try{pruneOnce();}finally{pruning=false;}
  }
- void pruneOnce(){
+ private void pruneOnce(){
   SQLiteDatabase d=getWritableDatabase();d.delete("forgotten","until_at<?",new String[]{""+System.currentTimeMillis()});
   long until=retentionStartMillis();if(until==Long.MIN_VALUE)return;
   List<String> old=new ArrayList<>();
@@ -586,7 +615,7 @@ final class MemoryStore extends SQLiteOpenHelper {
   if(!policy.allows(id,past))throw new IllegalArgumentException(context.getString(R.string.error_memory_not_found));
   r.put("validity",policy.state(id)).put("fullText",fullText(r.optString("lines"))).put("seenAt",localTime(r.getLong("first_seen")));r.remove("lines");r.remove("fresh");return r;
  }
- synchronized JSONObject read(String id,boolean history)throws Exception{requireId(id);prune();return readRow(id,history);}
+ synchronized JSONObject read(String id,boolean history)throws Exception{requireId(id);pruneExpired();return readRow(id,history);}
  synchronized JSONObject readRow(String id,boolean history)throws Exception{
   return readRow(id,history,true);
  }
@@ -626,7 +655,7 @@ final class MemoryStore extends SQLiteOpenHelper {
   * Retention and expired forget marks before a search, at most once a minute: prune takes the store lock and a write
   * transaction, so on every search it queued reads behind ingestion. The 15-minute maintenance job prunes as well.
   */
- void pruneSoon(){long t=System.currentTimeMillis();if(t-lastPrune<60000L)return;lastPrune=t;prune();}
+ void pruneSoon(){long t=System.currentTimeMillis();if(t-lastPrune<60000L){explicit.reconcileNotes();return;}lastPrune=t;prune();}
  synchronized JSONObject evidenceItem(String id)throws Exception{
   try(Cursor c=getReadableDatabase().rawQuery("SELECT rowid,id,source,title,head,body,first_seen,last_seen,revision,category,speaker FROM memories WHERE id=?",new String[]{id})){
    if(!c.moveToFirst())throw new IllegalArgumentException(context.getString(R.string.error_memory_not_found));String title=c.getString(3),full=(c.getString(4).isEmpty()?"":c.getString(4)+"\n")+c.getString(5);
@@ -971,8 +1000,8 @@ final class MemoryStore extends SQLiteOpenHelper {
   try(Cursor c=getReadableDatabase().query("memories",null,where.toString(),selection,null,null,"last_seen DESC,id DESC",page)){while(c.moveToNext()){JSONObject o=row(c);o.put("text",visible(o.optString("title"),o.optString("head"),o.optString("body")));a.put(o);}}
   return new JSONObject().put("items",a).put("total",count);
  }
- synchronized List<String> recordedSources(){prune();List<String> result=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT DISTINCT source FROM memories ORDER BY source",null)){while(c.moveToNext())result.add(c.getString(0));}return result;}
- synchronized JSONArray suggestionRecords()throws Exception{prune();JSONArray a=new JSONArray();try(Cursor c=getReadableDatabase().rawQuery("SELECT * FROM memories WHERE task_id<>'' OR suggested_at>0 ORDER BY last_seen DESC,id DESC LIMIT 1000",null)){while(c.moveToNext())a.put(row(c));}return a;}
+ synchronized List<String> recordedSources(){pruneExpired();List<String> result=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT DISTINCT source FROM memories ORDER BY source",null)){while(c.moveToNext())result.add(c.getString(0));}return result;}
+ synchronized JSONArray suggestionRecords()throws Exception{pruneExpired();JSONArray a=new JSONArray();try(Cursor c=getReadableDatabase().rawQuery("SELECT * FROM memories WHERE task_id<>'' OR suggested_at>0 ORDER BY last_seen DESC,id DESC LIMIT 1000",null)){while(c.moveToNext())a.put(row(c));}return a;}
  // Keep the old version in local management. An edit may make the new revision
  // readable, but must not restore a previously excluded version through history.
  void replaceContent(SQLiteDatabase db,JSONObject old,String title,String body,boolean localHistory)throws Exception{
@@ -1183,7 +1212,7 @@ final class MemoryStore extends SQLiteOpenHelper {
  }
  synchronized long budgetDelay(long now){long start=prefs.getLong("analysisHourStart",0),last=prefs.getLong("analysisLast",0);long wait=Math.max(0,last+15000-now);if(start>0&&now-start<3600000&&prefs.getInt("analysisCount",0)>=60)wait=Math.max(wait,start+3600000-now);return wait;}
  synchronized long queueDelay(long now){
-  prune();cleanQueue();if(!prefs.getBoolean("analysisEnabled",false)||(effectiveModel().isEmpty()&&!followsSystem()))return -1;
+  pruneExpired();cleanQueue();if(!prefs.getBoolean("analysisEnabled",false)||(effectiveModel().isEmpty()&&!followsSystem()))return -1;
   long due=Long.MAX_VALUE;try(Cursor c=getReadableDatabase().rawQuery("SELECT due_at,lease,lease_until FROM analysis_queue",null)){while(c.moveToNext())due=Math.min(due,c.getString(1).isEmpty()?c.getLong(0):Math.max(c.getLong(0),c.getLong(2)));}
   return due==Long.MAX_VALUE?-1:Math.max(Math.max(0,due-now),budgetDelay(now));
  }
@@ -1219,6 +1248,6 @@ final class MemoryStore extends SQLiteOpenHelper {
  static boolean actionable(String kind){return kind.equals("organize")||kind.equals("summarize");}
  void requireId(String id){if(!id.matches("[a-f0-9-]{36}"))throw new IllegalArgumentException(context.getString(R.string.error_invalid_memory_id));}
  static JSONObject row(Cursor c)throws Exception{JSONObject o=new JSONObject();for(int i=0;i<c.getColumnCount();i++){switch(c.getType(i)){case Cursor.FIELD_TYPE_INTEGER:o.put(c.getColumnName(i),c.getLong(i));break;case Cursor.FIELD_TYPE_FLOAT:o.put(c.getColumnName(i),c.getDouble(i));break;default:o.put(c.getColumnName(i),c.isNull(i)?JSONObject.NULL:c.getString(i));}}return o;}
- void requestAnalysis(){new android.os.Handler(android.os.Looper.getMainLooper()).post(()->AnalysisJob.schedule(context));}
+ void requestAnalysis(){systemSettingsWorker.execute(()->AnalysisJob.schedule(context));}
  void changed(){notification.run();}
 }

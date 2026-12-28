@@ -72,3 +72,8 @@ d3b50caae41ce902465426c399dffd31e1f91d46:image/credential-setup/manifest.json:ge
 63bf2b5b3ff0842ac2b804ad57788f93ff2e6345:image/credential-setup/manifest.json:generic-api-key:62
 # SHA-256 verified against TakuPasswordUi.java in b3177b6e6.
 b3177b6e6a08bbd101a213f573f68d208e7944e3:image/credential-setup/manifest.json:generic-api-key:62
+# Synthetic notification handles (n_ and the hex alphabet repeated twice) from the old host tests.
+# Only these historical lines. Current fixtures construct a dummy handle.
+ffc3f7339224eb3d490d795c8de09a71ef248cc4:system/assistant/tests/notifications/org/agentos/assistant/NotificationsLogicTest.java:generic-api-key:20
+ffc3f7339224eb3d490d795c8de09a71ef248cc4:system/assistant/tests/notifications/org/agentos/lab/NotificationsBridgeTest.java:generic-api-key:18
+ffc3f7339224eb3d490d795c8de09a71ef248cc4:system/assistant/tests/notifications/org/agentos/lab/NotificationsBridgeTest.java:generic-api-key:32

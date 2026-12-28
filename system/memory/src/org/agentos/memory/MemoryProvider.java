@@ -13,6 +13,7 @@ public final class MemoryProvider extends ContentProvider {
   // initializing ONNX after an update. No prompt or recalled text is cached.
   new Thread(()->{
    MemoryStore store=MemoryStore.get(app);
+   store.requestAnalysis();
    boolean needed;
    synchronized(store){
     needed=store.explicit.shared() || (store.prefs.getBoolean("queryEnabled",false)
@@ -20,23 +21,24 @@ public final class MemoryProvider extends ContentProvider {
    }
    if(needed)Recall.embedder(app);
   },"memory-prepare-recall").start();
-  MemoryMaintenance.schedule(app);AnalysisJob.schedule(app);return true;
+  MemoryMaintenance.schedule(app);return true;
  }
  @Override public Bundle call(String method,String arg,Bundle extras){
   try{
    MemoryStore s=MemoryStore.get(getContext());JSONObject p=arg==null||arg.isEmpty()?new JSONObject():new JSONObject(arg),r;
    boolean own=Binder.getCallingUid()==android.os.Process.myUid(),root=Binder.getCallingUid()==0;
+   boolean broker=root || Binder.getCallingUid()==android.os.Process.SYSTEM_UID;
    if(!own&&!root)getContext().enforceCallingPermission("org.agentos.memory.ACCESS_MEMORY","Memory access denied");
    switch(method){
     case "status":r=s.status().put("explicitSharing",s.explicit.shared());break;
     case "decisionInputs":{
-      if(!root&&!own)throw new SecurityException("Only the Broker may read decision inputs");
+      if(!broker&&!own)throw new SecurityException("Only the Broker may read decision inputs");
       long identity=Binder.clearCallingIdentity();
       try{synchronized(s){r=s.invitations.decisionInputs(s.now());}}
       finally{Binder.restoreCallingIdentity(identity);}
       break;
     }
-    case "context":if(!root&&!own)throw new SecurityException("Only the Broker may assemble turn context");
+    case "context":if(!broker&&!own)throw new SecurityException("Only the Broker may assemble turn context");
      r=s.agentQuery(method,p);break;
     case "invitationOpen": case "invitationUpdate": case "invitationClose":{
      // A signed session owner retains the binder and closes it when consent ends.
@@ -53,12 +55,12 @@ public final class MemoryProvider extends ContentProvider {
      break;
     }
     case "invitationModel": case "invitationInput": case "invitationResult":{
-     if(!root)throw new SecurityException("Only the Broker can process a pending invitation");
+     if(!broker)throw new SecurityException("Only the Broker can process a pending invitation");
      long identity=Binder.clearCallingIdentity();
      try{
       String token=p.getString("token");
       if(method.equals("invitationModel"))r=s.invitations.prepare(token);
-      else if(method.equals("invitationInput"))r=s.invitations.input(token,p.getString("model"));
+      else if(method.equals("invitationInput"))r=s.invitations.input(token,p.getString("model"),p.optString("routeVersion",null));
       else{s.invitations.complete(token,p.getJSONObject("result"));r=new JSONObject();}
      }finally{Binder.restoreCallingIdentity(identity);}
      break;

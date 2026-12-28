@@ -228,6 +228,7 @@ key. Errors are `{ok:false,code,message}`:
 | `INVALID_SERVICE` | `service` is not `chatgpt`, `jev` or `fal` |
 | `INVALID_KEY` | A blank key, over 4096 characters, or with whitespace or commas; for Jev, not a TypeSafe (`apikey_…`) or OpenRouter (`sk-or-v1-…`) key |
 | `KEY_NOT_SAVED`, `MAGPIE_UNAVAILABLE`, `NO_DECISION_MODEL`, `AUDIO_UNAVAILABLE` | The key store rejected or could not take the key. With a Jev `key`, `NO_DECISION_MODEL` and `MAGPIE_UNAVAILABLE` are not errors: the key is saved, `services.jev` reads `connecting`, and onboarding keeps retrying `jev/enable` every 5 s for up to 3 minutes (then `not_connected` and a card notice). Without a key, `NO_DECISION_MODEL` means a key is needed |
+| `JEV_MODEL_UNAVAILABLE`, `JEV_IMAGE_MODEL_REQUIRED`, `SETTINGS_CHANGED` | Jev without a key: the chosen model is no longer served (it is kept; choose another with `bindSystemAi` or `bindSystemAiModel`), no listed Jev accepts images, or the Jev settings changed meanwhile. With a key, `SETTINGS_CHANGED` means Jev was switched off meanwhile (it stays off) or a connection switch took too long; the key is saved |
 | `TASK_RUNNING`, `LOGIN_UNAVAILABLE`, `ACCOUNT_UNAVAILABLE` | ChatGPT sign-in could not start (see `account/login/start`) |
 | `PERMISSION_DENIED` | A third-party app without a `taku.control` grant, or one calling a credential method (`connect`) |
 | `UNKNOWN_METHOD` | Not one of the methods above |
@@ -268,8 +269,13 @@ taku_call "$A" assistant/open '{"mode":"text"}'
 taku_call "$A" assistant/get
 ```
 
+IDs beginning with `memory.invite.` belong to [Memory](assistant.md#confirmed-plans-and-invitation-checks). These are live reminders. Do not republish, copy or manually retract them. Use the Memory actions to inspect a plan, correct it or ignore the invitation. Home pin and removal operations apply to the same invitation revision.
+
+Check `loading` and `error` in `feed/list` before concluding that there are no invitations. Read again if still loading or if Memory reports `MEMORY_UNAVAILABLE`. Operations on invitation IDs wait up to five seconds for a current snapshot and can return `FEED_UNAVAILABLE`. If Ask Taku returns `CARD_CHANGED` or `NOT_FOUND`, discard the old summary and let the user choose from the refreshed list. Ask Taku pre-fills the time summary including its zone. The signed Home opens the detail or local reply editor from the foreground. A successful `feed/action` records dispatch only. Android may prevent background launches. Read the [Memory actions and setup status](assistant.md#confirmed-plans-and-invitation-checks) for non-visual inspection.
+
 ```sh
 taku_call "$F" feed/list '{}'          # cards, pins, removed, eventCursor
+taku_call "$F" feed/connector-actions '{"after":"0"}' # trusted callers only
 taku_call "$F" feed/get '{"id":"CARD_ID"}'
 taku_call "$F" feed/load-more '{}'
 taku_call "$F" feed/remove '{"id":"CARD_ID"}'
@@ -295,6 +301,16 @@ content read --uri "content://org.agentos.agent.home-feed/events?after=$PROCESSE
 ```sh
 node system/agent-app/modules/taku-home/scripts/read-feed-events.mjs --serial "$SERIAL" --after "$PROCESSED_CURSOR" --follow --card-id acme.review.1 --origin gui --op action
 ```
+
+`feed/connector-actions` reads the same committed Feed events as the GUI stream, restricted to
+GUI operations on `rec.connector.` cards. Pass `after` as the string `"0"` or a returned
+`nextCursor`. Process `events` (up to 64, metadata only, no input values; each `remove`, `action` and
+`pin` names the card's publication `revision` it was taken on, which the task service compares
+with the card it holds, so an action on a card that was since replaced leaves the replacement alone), then save
+`nextCursor` even for an empty page. Continue while `hasMore`. Errors include
+`PERMISSION_DENIED`, `INVALID_ARGUMENT`, `INVALID_CURSOR`, `CURSOR_AHEAD`,
+`CURSOR_EPOCH_MISMATCH` (restart at 0 after database replacement), and `STATE_READ_FAILED`.
+Use the account-scoped `connectors/feed` for daily totals.
 
 `feed/list` returns `cards,pins,removed,eventCursor`. If loaded with no visible cards or pins, `emptyState` describes the Ask Taku invitation (`type,app,title,message,action`); null during load/error or with content. The invitation has no card ID and opens text without sending or recording. Retry load with `feed/load-more`. `feed/ask-taku` pre-fills the composer. `feed/ask-taku` and `feed/reset` require `taku.root` for ordinary third-party callers (trusted callers retain full access). Remove persists until restore, replacement or reset; reset preserves event history and UUID.
 
@@ -417,6 +433,27 @@ For a visible Taku Music Video Window, `widgets/content` may also return `inline
 
 Clock `get` returns device timezone/epoch, time to next local midnight, next alarm (null if absent) and active media state. Clock commands: `clock,alarms,calendar,music,play-pause,previous,next`. If a reply has `effect:"activity-launch-required"`, execute returned `agentCommand`; this is the same foreground action as a widget tap. Previous/next without a session report `NO_MEDIA_SESSION`. Missing handlers report `NO_CLOCK_APPLICATION`, `NO_ALARM_APPLICATION`, `NO_CALENDAR_APPLICATION`, `NO_MUSIC_APPLICATION`; unknown commands report `INVALID_ARGUMENT`. Legacy `widgets/media` and `widgets/alarms` forward here.
 
+### Weather
+
+For the CLI, `cities/search` returns a pending `operationId`. Call `operation/status` on the same authority as the same UID with `{"operationId":"…"}` until the cities or an error arrive. Use `operation/cancel` with the same argument to stop waiting. The tool polls automatically. The provider permits one search per caller and two in total. A search sends the query only to `https://geocoding-api.open-meteo.com/v1/search`. Forecasts use `https://api.open-meteo.com/v1/forecast`. Neither accepts redirects or responses over 256 KiB. Deferred refreshes keep their original city, coordinates and version. A new selection schedules a separate refresh and invalidates older responses.
+
+`taku_phone.weather` wraps the existing `content://org.taku.weather.data` CLI above; the widget, its settings and the tool share one saved location/cache:
+
+```json
+{"action":"get"}
+{"action":"refresh"}
+{"action":"search_cities","query":"Guangzhou"}
+{"action":"set_location","city":"Guangzhou","latitude":23.1291,"longitude":113.2644}
+```
+
+`get` maps to provider `get` with `{}` and sends nothing off-device. It returns `city,latitude,longitude,locationVersion,available,stale,fetchedAt,source,attribution,error,fetching,refreshScheduled,refreshRetryAfterMs,searchRetryAfterMs`. When available, `current` includes `temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,timezone` (and upstream fields such as `is_day,time,interval`). `fetchedAt` is epoch milliseconds; a missing cache has `available:false` and no `current`. Do not invent missing measurements or treat a cached network error as missing local data.
+
+`refresh` maps to `refresh` and schedules/coalesces an asynchronous Open-Meteo fetch for the saved coordinates; the immediate response can still be stale. When approved in `ask` mode, the approval card snapshots `city`, coordinates, `locationVersion`, and Android user and forwards them to the provider; if the saved location or active user changes before execution, refresh fails with `WEATHER_LOCATION_CHANGED` rather than fetching a different city. `search_cities` maps to `cities/search {query}` and returns `{cities:[...]}` from Open-Meteo geocoding. Both bridge and provider require a query of 2–100 characters (trimmed length >= 2, total length <= 100) without control/bidi or line-separator characters, preserving the exact query including spaces. `set_location` maps to `location/set {city,latitude,longitude}`; both bridge and provider require a nonblank city of at most 100 characters and finite numeric coordinates within -90..90 / -180..180. It saves the location, increments `locationVersion`, clears previous measurements and starts a refresh. Unknown/extra arguments are rejected before showing any approval card.
+
+Only `get` is an observation. `refresh`, `search_cities` and `set_location` send queries or coordinates to Open-Meteo: read-only conversations block them, ask mode requires native approval, and full mode permits them. Search approval shows the exact full query and external destination; refresh shows the current city, coordinates, location version and user; location approval shows the old city (if readable), requested city/coordinates and the ensuing external refresh. Do not call `confirm_action` separately.
+
+CLI calls above return `{ok:true,result:{...}}` or `{ok:false,error:"..."}` (access denial can use `code`); the native tool unwraps `result` and preserves provider errors. Search throttling reports `RATE_LIMITED: wait before searching again; see get.searchRetryAfterMs`; wait the reported interval before retrying. Other failures include provider `INVALID_ARGUMENT`, `WEATHER_LOCATION_CHANGED`, `STATE_WRITE_FAILED`, `HTTP_<status>` and permission errors; bridge validation uses `INVALID_QUERY`, `INVALID_CITY`, `INVALID_LATITUDE`, `INVALID_LONGITUDE`, `INVALID_ARGUMENT`, `WEATHER_ACTION_UNSUPPORTED`, and an unavailable/malformed provider reports `WEATHER_SOURCE_UNAVAILABLE` / `WEATHER_PROVIDER_ERROR`.
+
 Weather `open` resolves the Pixel Weather launcher and returns `package,component,agentCommand` or `PIXEL_WEATHER_UNAVAILABLE`. It cannot verify Google service/network readiness or read Pixel Weather's private city list, units or forecasts. The widget uses separate Open-Meteo data. Its settings activity is `am start -n org.taku.weather/.WeatherSettingsActivity`. `get` reports configured city/coordinates, availability, fetching, timestamps, stale/error, source and current weather/timezone. Poll after refresh; network failures retain last measurement with age. City setting saves immediately; refresh requests coalesce and start at least 30 s apart, with `refreshScheduled,refreshRetryAfterMs,searchRetryAfterMs` returned. Search tries at most once per 2 s (`RATE_LIMITED`); invalid queries consume no slot. Taku widget providers publish no launcher entries; uninstalling them removes their widgets.
 
 ### Built-in icons and the Taku app folder
@@ -494,7 +531,11 @@ taku_call "$D" account/status '{}'
 taku_call "$D" account/login/start '{"type":"chatgpt","open":false}'
 taku_call "$D" account/login/cancel '{}'
 # Jev decision model: {enabled, model, ready}. Jev always runs through the phone's Magpie.
-# jev/enable switches Jev on with a Jev model Magpie already serves (NO_DECISION_MODEL: no Jev model is listed).
+# jev/enable switches Jev on with a Jev model Magpie already serves, within 10 s, exactly as the Jev settings' switch
+# (manageSystemAi setJev): a chosen model is kept and a new group waited for, or JEV_MODEL_UNAVAILABLE; only with none
+# chosen it takes a Jev that accepts text and images. Codes: NO_DECISION_MODEL (none chosen, no Jev listed),
+# JEV_IMAGE_MODEL_REQUIRED (none chosen, no listed Jev accepts images), SETTINGS_CHANGED (another model chosen, Jev
+# switched off, or the group taken by default deleted or changed meanwhile; kept), MAGPIE_UNAVAILABLE, KEY_NOT_SAVED, SETTINGS_WRITE_FAILED.
 # TypeSafe providers include decide=https://api.typesafe.ai/v1. Broker startup/config sync repairs
 # older preset-only entries in the shared Settings store without replacing keys or explicit endpoints.
 # After updating the Broker, retry jev/enable; an already saved key does not need to be entered again.
@@ -504,7 +545,8 @@ taku_call "$D" account/login/cancel '{}'
 # and switches Jev on. Codes:
 # INVALID_KEY, KEY_NOT_SAVED, NO_DECISION_MODEL (key kept; Magpie lists no Jev model for it yet;
 # retry jev/enable), MAGPIE_UNAVAILABLE (key kept; Magpie's catalog never answered; retry
-# jev/enable once Magpie runs), SETTINGS_WRITE_FAILED.
+# jev/enable once Magpie runs), SETTINGS_CHANGED (key kept; Jev was switched off after the call began and
+# stays off, or a connection switch outlasted a 10 s wait; retry jev/enable if Jev is wanted), SETTINGS_WRITE_FAILED.
 taku_call "$D" jev/status '{}'
 taku_call "$D" jev/enable '{}'
 taku_call "$D" jev/connect '{"key":"apikey_..."}'

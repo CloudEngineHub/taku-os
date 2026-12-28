@@ -239,6 +239,18 @@ class NightlyPipelineTests(unittest.TestCase):
                 NP.publish_acp_downloads(r2, root)
                 self.assertEqual(len(server.objects), 2)
                 self.assertEqual(sum(method == "PUT" for method, _, _ in server.requests), 2)
+                (root / "opencode").write_bytes(b"opencode")
+                digest = NP.sha256_bytes(b"opencode")
+                key = f"runtimes/sha256/{digest}/opencode"
+                with (root / "downloads.txt").open("a") as manifest:
+                    manifest.write(f"\nopencode {digest} 8 {NP.DEFAULT_PUBLIC_URL}/{key}")
+                NP.publish_acp_downloads(r2, root)
+                self.assertEqual(server.objects[key][0], b"opencode")
+                self.assertEqual(len(server.objects), 3)
+                (root / "opencode").write_bytes(b"tampered")
+                with self.assertRaisesRegex(NP.NightlyError, "Bad ACP pin for opencode"):
+                    NP.publish_acp_downloads(r2, root)
+                (root / "opencode").write_bytes(b"opencode")
                 (root / "node").write_bytes(b"tampered")
                 with self.assertRaises(NP.NightlyError):
                     NP.publish_acp_downloads(r2, root)
@@ -2199,6 +2211,52 @@ class NightlyPipelineTests(unittest.TestCase):
                 )
                 self.assertNotEqual(tampered.returncode, 0)
                 self.assertIn("does not match source-lock.json", tampered.stderr)
+
+    def test_send_ops_webhook_posts_bearer_and_never_raises(self):
+        received: list[tuple[str, dict[str, object]]] = []
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, _fmt, *_args):
+                pass
+
+            def do_POST(self):  # noqa: N802
+                n = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(n)
+                received.append((self.headers.get("Authorization") or "", json.loads(raw.decode("utf-8"))))
+                self.send_response(202)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/hooks/nightly"
+            NP.send_ops_webhook(url, token="tok_test_12345", payload={"phase": "succeeded", "buildId": "b1"})
+            self.assertEqual(len(received), 1)
+            self.assertEqual(received[0][0], "Bearer tok_test_12345")
+            self.assertEqual(received[0][1]["phase"], "succeeded")
+
+            # Empty URL is a no-op
+            NP.send_ops_webhook("", token="tok_test_12345", payload={"phase": "failed"})
+            self.assertEqual(len(received), 1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # Unreachable endpoint must never raise or print the secret token
+        stderr_buf = io.StringIO()
+        with mock.patch("sys.stderr", stderr_buf):
+            NP.send_ops_webhook("http://127.0.0.1:1/hooks/nightly", token="secret_never_leak", payload={"phase": "failed"})
+        self.assertNotIn("secret_never_leak", stderr_buf.getvalue())
+        self.assertIn("ops webhook callback failed", stderr_buf.getvalue())
+
+    def test_public_log_redactor_redacts_ops_webhook_token(self):
+        tok = "ops_tok_super_secret_987654321"
+        with mock.patch.dict(os.environ, {"TAKU_NIGHTLY_OPS_WEBHOOK_TOKEN": tok}, clear=False):
+            redactor = NP.PublicLogRedactor()
+            out = redactor.feed(f"TAKU_NIGHTLY_OPS_WEBHOOK_TOKEN={tok} Authorization: Bearer {tok}\n") + redactor.finalize()
+        self.assertNotIn(tok, out)
 
 if __name__ == "__main__":
     unittest.main()

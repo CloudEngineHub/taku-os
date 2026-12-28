@@ -38,11 +38,11 @@ class RuntimeHost : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         if (!RuntimeHostAccess.allowed(Binder.getCallingUid(), Process.myUid())) throw SecurityException("PERMISSION_DENIED")
         val id = requireNotNull(arg)
-        require(id == "claude" || id == "dsh")
+        require(id == "claude" || id == "dsh" || id == "opencode")
         val response = Bundle()
         try {
             when (method) {
-                "start", "login", "status", "logout" -> {
+                "start", "login", "status", "logout", "models" -> {
                     requireNotNull(extras)
                     val owner = requireNotNull(extras.getBinder("owner"))
                     val child = start(id, method, extras)
@@ -70,12 +70,17 @@ class RuntimeHost : ContentProvider() {
 
     private fun start(id: String, method: String, extras: Bundle): java.lang.Process {
         if (!downloads.installed(id)) throw IOException("RUNTIME_NOT_INSTALLED")
-        val command = if (method == "start") listOf("/system_ext/bin/$id-acp") else {
+        val command = if (method == "start") listOf("/system_ext/bin/$id-acp")
+        else if (id == "opencode") listOf("/system_ext/bin/opencode-acp", method)
+        else {
+            require(method != "models")
             require(id == "claude")
             listOf("/system_ext/bin/claude", "auth", method) + if (method == "login") listOf("--claudeai") else emptyList()
         }
         val home = File(root, id).apply { mkdirs() }
         val work = File(home, "work").apply { mkdirs() }
+        val decisions = File(work, "personal-decisions")
+        if (!decisions.isDirectory && !decisions.mkdirs()) throw java.io.IOException("WORK_DIRECTORY_UNAVAILABLE")
         val builder = ProcessBuilder(command).directory(work)
         if (method == "login") builder.redirectErrorStream(true)
         else builder.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
@@ -89,7 +94,11 @@ class RuntimeHost : ContentProvider() {
             for (dir in listOf("config", "data", "cache")) {
                 put("XDG_" + dir.uppercase() + "_HOME", File(home, dir).apply { mkdirs() }.path)
             }
+            if (id == "opencode") {
+                for (key in listOf("TAKU_OC_ROUTE", "TAKU_OC_CREDENTIAL")) extras.getString(key)?.let { put(key, it) }
+            }
             for (vendor in listOf("ANTHROPIC", "OPENAI", "DEEPSEEK")) {
+                if (id == "opencode" && vendor != "OPENAI") continue
                 for (suffix in listOf("BASE_URL", "API_KEY", "MODEL")) {
                     val key = vendor + "_" + suffix
                     extras.getString(key)?.let { put(key, it) }
