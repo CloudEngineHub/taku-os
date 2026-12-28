@@ -57,6 +57,7 @@ internal object ShortcutCommands {
         "shortcuts/sidekick/config/get",
         "shortcuts/sidekick/config/set",
         "shortcuts/sidekick/show",
+        "shortcuts/sidekick/dismiss",
         "shortcuts/sidekick/capture",
         "shortcuts/sidekick/status",
         "shortcuts/sidekick/setEnabled",
@@ -162,13 +163,13 @@ internal object ShortcutCommands {
             val enabled = result.getBoolean("enabled")
             applySidekickState(context, enabled)
         } else if (method == "shortcuts/sidekick/show" || method == "shortcuts/sidekick/capture") {
-            if (!result.optBoolean("pending")) syncSidekickOverlay(context, true)
+            if (result.optBoolean("accepted") || result.optJSONObject("selection") != null) syncSidekickOverlay(context, true)
         } else if (method == "shortcuts/sidekick/quickAction" && result.has("delivery")) {
             return SidekickDelivery.execute(result, image = { value ->
                 val uri = android.net.Uri.parse(value)
                 val mime = context.contentResolver.getType(uri) ?: throw IOException("ATTACHMENT_UNAVAILABLE")
                 val input = context.contentResolver.openInputStream(uri) ?: throw IOException("ATTACHMENT_UNAVAILABLE")
-                SidekickDelivery.attachment(TaskRuntime.ROOT, mime, input)
+                ComposerAttachments.sidekickImage(context, mime, input)
             }, notebook = { plan ->
                 val response = context.contentResolver.call(android.net.Uri.parse("content://org.agentos.notebook"),
                     "sidekickAction", plan.toString(), null)?.getString("result") ?: throw IOException("NOTEBOOK_UNAVAILABLE")
@@ -177,7 +178,10 @@ internal object ShortcutCommands {
                 envelope.getJSONObject("result")
             }, create = { ComposerDelivery.createThread() }, submit = { prompt, label, thread, options ->
                 TaskRequests.submit(prompt, label, null, thread, options) {}
-            }, open = { AgentFrontendLauncher.openThread(context, it) })
+            }, open = { AgentFrontendLauncher.openThread(context, it) }, dismiss = { id ->
+                NativeClient.exchange(JSONObject().put("op", "shortcuts").put("method", "shortcuts/sidekick/dismiss")
+                    .put("rawArg", JSONObject().put("selectionId", id).toString()))
+            })
         }
         return result
     }

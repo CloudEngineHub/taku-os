@@ -251,7 +251,7 @@ Portable schema `taku.shortcut/1`:
 
 ### AI Sidekick controls
 
-Use `shortcuts/sidekick/setEnabled` to switch Sidekick on or off. Read `status` before acting. On an unlocked owner session, a read-only selection, a system screenshot or a post bookmark in X or Instagram opens the rail. Holding Volume Up for two seconds opens it once per press. Manual invocation reuses a live selection or screenshot. Without either, a tap reads accessible, non-editable text in the foreground app. When no text is available, ask the user to select text or take a screenshot. Recording, sensitive fields, protected apps and lock screens can suppress actions. Deselecting hides the text controls.
+Use `shortcuts/sidekick/setEnabled` to switch Sidekick on or off. Read `status` before acting. On an unlocked owner session, a read-only selection, a system screenshot or a post bookmark in X or Instagram opens the rail. Holding Volume Up for two seconds opens it once per press. Manual invocation reuses a live selection or screenshot. Without either, a tap reads accessible, non-editable text in the foreground app. Holding Volume Up again or calling `show` again hides a visible `manual` rail. It also closes on Back, an outside tap or 15 seconds of inactivity while waiting for an action. When no text is available, ask the user to select text or take a screenshot. Recording, sensitive fields, protected apps and lock screens can suppress actions. Deselecting hides the text controls.
 
 | Scene | Default order | Other available actions |
 | --- | --- | --- |
@@ -274,6 +274,14 @@ taku_call "$D" shortcuts/sidekick/config/set '{"scene":"bookmark","actions":["se
 taku_call "$D" shortcuts/sidekick/config/set '{"scene":"bookmark","reset":true}'
 taku_call "$D" shortcuts/sidekick/show '{}'
 ```
+
+To hide the current rail in any scene, read `status.selection.selectionId` and pass that exact ID. Never dismiss a different selection after a delayed reply.
+
+```sh
+taku_call "$D" shortcuts/sidekick/dismiss '{"selectionId":"CURRENT_ID"}'
+```
+
+`dismiss` returns `dismissed:true` only for the visible ID. A stale or already hidden ID returns `dismissed:false`. Hiding leaves a pinned action in flight until its original expiry. A new screenshot replaces the previous ID immediately. After `send_to_agent`, `share` or `edit` returns `opened:true`, the matching rail closes automatically. Failed navigation keeps it available.
 
 `status.scene`, `position` and ordered `actions` (id, label, labelZh, icon and capability metadata) describe the effective layout. `selection.actions` contains the displayed IDs. Run an applicable action by ID even if hidden from the layout. Use the live `selection.selectionId`, never historical text. Context expires after 60 seconds. A subsequent screenshot replaces the earlier ID, even if exports finish out of order. Only SystemUI can deliver a capture. Never supply file paths or URIs to quickAction.
 

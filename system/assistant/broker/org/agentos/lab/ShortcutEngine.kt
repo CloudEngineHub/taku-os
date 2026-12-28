@@ -529,6 +529,10 @@ internal class ShortcutEngine(
             "shortcuts/sidekick/config/get" -> sidekick.configuration(input, false)
             "shortcuts/sidekick/config/set" -> sidekick.configuration(input, true)
             "shortcuts/sidekick/show" -> sidekick.show(input)
+            "shortcuts/sidekick/dismiss" -> {
+                ShortcutJson.requireOnlyKeys(input, setOf("selectionId"))
+                sidekick.dismiss(requireUuid(input, "selectionId"))
+            }
             "shortcuts/sidekick/capture" -> sidekick.capture(input)
             "shortcuts/sidekick/status" -> sidekickStatus(input)
             "shortcuts/sidekick/setEnabled" -> sidekickSetEnabled(input)

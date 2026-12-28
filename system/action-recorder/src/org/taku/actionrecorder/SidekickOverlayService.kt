@@ -47,6 +47,7 @@ class SidekickOverlayService : Service() {
         private const val CHANNEL_ID = "taku_ai_sidekick"
         private const val NOTIFICATION_ID = 4108
         private const val POLL_MS = 450L
+        private const val MANUAL_IDLE_MS = 15_000L
         private const val FEEDBACK_MS = 3_200L
         private const val SAVED_MS = 5_000L
         private const val FAILURE_MS = 8_000L
@@ -96,6 +97,8 @@ class SidekickOverlayService : Service() {
     private var polling = false
     private var islandKind = IslandKind.NONE
     private var islandSuggestionId = ""
+    private var dismissedId: String? = null
+    private val manualTimeout = Runnable { dismissManual() }
     private val hideIslandRunnable = Runnable { hideIsland() }
 
     private val pollRunnable = object : Runnable {
@@ -207,13 +210,22 @@ class SidekickOverlayService : Service() {
         val railView = SidekickRail(overlayContext, object : SidekickRail.Listener {
             override fun onPressedChanged(index: Int) {
                 hint?.show(index, railActions.getOrNull(index)?.label.orEmpty())
+                if (index >= 0) main.removeCallbacks(manualTimeout) else resetManualTimeout()
             }
 
             override fun onActivate(index: Int) {
                 railActions.getOrNull(index)?.let { activate(it) }
             }
 
-            override fun onDrag(dy: Int) = moveRail(dy)
+            override fun onDrag(dy: Int) {
+                resetManualTimeout()
+                moveRail(dy)
+            }
+
+            override fun onDismiss(outside: Boolean) {
+                // An island chip is also outside the rail. Let it receive the tap.
+                if (!outside || islandKind == IslandKind.NONE) dismissManual()
+            }
         }).apply { visibility = View.GONE }
         val islandView = SidekickIsland(overlayContext, style).apply { visibility = View.GONE }
 
@@ -320,6 +332,8 @@ class SidekickOverlayService : Service() {
         data.optJSONObject("lastExecution")?.let(::announceExecution)
 
         val nextSelection = data.optJSONObject("selection")
+        // A poll started before navigation/dismissal may still contain the old rail.
+        if (dismissedId != null && nextSelection?.optString("selectionId") == dismissedId) return
         val nextMatched = data.optJSONArray("matchedShortcuts") ?: JSONArray()
         val suggestion = data.optJSONObject("pendingSuggestion")
         val saved = savedId?.takeIf { it == nextSelection?.optString("selectionId") } ?: savedSelectionId(data.optJSONObject("lastQuickAction"))
@@ -337,7 +351,7 @@ class SidekickOverlayService : Service() {
         if (sig == lastRenderSignature) return
         lastRenderSignature = sig
 
-        if (hidden) {
+        if (hidden || (nextSelection == null && selection?.optString("scene") == "manual")) {
             actionGeneration++
             executing = false
             selection = null
@@ -391,6 +405,40 @@ class SidekickOverlayService : Service() {
         last?.takeIf { it.optString("action") == "save" && it.optString("status") == "succeeded" }
             ?.optString("selectionId")?.takeIf { it.isNotEmpty() && it != "null" }
 
+    private fun resetManualTimeout() {
+        main.removeCallbacks(manualTimeout)
+        if (selection?.optString("scene") == "manual" && !executing && islandKind == IslandKind.NONE) {
+            main.postDelayed(manualTimeout, MANUAL_IDLE_MS)
+        }
+    }
+
+    private fun dismissManual() {
+        val current = selection?.takeIf { it.optString("scene") == "manual" } ?: return
+        val id = current.getString("selectionId")
+        hideContext(id)
+        pollIo.execute {
+            val result = client.dismissSidekick(id)
+            main.post {
+                if (!polling) return@post
+                if (result is ShortcutClient.Result.Error && dismissedId == id && selection == null) {
+                    dismissedId = null
+                    showTransient(failureMessage(result), emptyList(), FAILURE_MS)
+                }
+                pollSidekick()
+            }
+        }
+    }
+
+    private fun hideContext(id: String) {
+        dismissedId = id
+        actionGeneration++
+        executing = false
+        selection = null
+        showRail(emptyList(), glowing = false)
+        hideIsland()
+        lastRenderSignature = ""
+    }
+
     private fun showRail(actions: List<RailAction>, glowing: Boolean) {
         val railView = rail ?: return
         if (actions.map { it.key } != railActions.map { it.key }) railView.cancelPress()
@@ -399,6 +447,20 @@ class SidekickOverlayService : Service() {
         railView.setActions(actions)
         hint?.setActionCount(actions.size)
         val visible = actions.isNotEmpty()
+        val manual = visible && selection?.optString("scene") == "manual"
+        resetManualTimeout()
+        // Only an explicitly summoned rail takes Back. Outside touches pass to the app.
+        railParams?.let { lp ->
+            val old = lp.flags
+            val outside = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            val noFocus = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            lp.flags = if (manual) (old and noFocus.inv()) or outside else (old and outside.inv()) or noFocus
+            if (lp.flags != old) {
+                railView.handleBack(manual)
+                wm.updateViewLayout(railView, lp)
+            }
+        }
         railView.visibility = if (visible) View.VISIBLE else View.GONE
         // The hint shows itself only while an action is pressed.
         if (!visible) hint?.show(-1, "")
@@ -455,6 +517,8 @@ class SidekickOverlayService : Service() {
         executing = true
         setGlow(true)
         val generation = ++actionGeneration
+        main.removeCallbacks(manualTimeout)
+        if (action == "send_to_agent") showTransient(getString(R.string.sidekick_sending), emptyList(), null)
         if (action == "extract_text") showTransient(getString(R.string.sidekick_extracting), emptyList(), null)
         if (action == "translate") showTransient(getString(R.string.sidekick_translating), emptyList(), null)
         val language = if (action == "translate") Locale.getDefault().toLanguageTag() else null
@@ -470,8 +534,11 @@ class SidekickOverlayService : Service() {
                                 savedId = selectionId
                                 showSaved()
                             }
-                            res.data.has("translation") -> showTranslation(res.data.getString("translation"))
-                            res.data.has("extractedText") -> showTranslation(res.data.getString("extractedText"))
+                            res.data.has("translation") ->
+                                showTextResult(res.data.getString("translation"), R.string.sidekick_action_translate)
+                            res.data.has("extractedText") ->
+                                showTextResult(res.data.getString("extractedText"), R.string.sidekick_action_extract_text)
+                            res.data.optBoolean("opened") -> hideContext(selectionId)
                             res.data.has("opened") && !res.data.getBoolean("opened") ->
                                 showTransient(getString(R.string.sidekick_sent_not_opened), emptyList(), FAILURE_MS)
                             else -> hideIsland()
@@ -500,13 +567,13 @@ class SidekickOverlayService : Service() {
         )
     }
 
-    private fun showTranslation(text: String) {
+    private fun showTextResult(text: String, clipboardLabel: Int) {
         showTransient(
             text,
             listOf(
                 SidekickIsland.Chip(getString(R.string.sidekick_copy)) {
                     getSystemService(ClipboardManager::class.java)
-                        ?.setPrimaryClip(ClipData.newPlainText(getString(R.string.sidekick_action_translate), text))
+                        ?.setPrimaryClip(ClipData.newPlainText(getString(clipboardLabel), text))
                     hideIsland()
                 },
                 SidekickIsland.Chip(getString(R.string.sidekick_done)) { hideIsland() },
@@ -643,6 +710,7 @@ class SidekickOverlayService : Service() {
 
     private fun showIsland(text: CharSequence, chips: List<SidekickIsland.Chip>, kind: IslandKind, autoHideMs: Long?) {
         val view = island ?: return
+        main.removeCallbacks(manualTimeout)
         main.removeCallbacks(hideIslandRunnable)
         view.show(text, chips)
         val wasHidden = view.visibility != View.VISIBLE
@@ -665,6 +733,7 @@ class SidekickOverlayService : Service() {
         val wasTransient = islandKind == IslandKind.TRANSIENT
         islandKind = IslandKind.NONE
         islandSuggestionId = ""
+        resetManualTimeout()
         if (!executing && selection == null) setGlow(false)
         // A suggestion that waited behind a result shows again on the next poll.
         if (wasTransient) lastRenderSignature = ""

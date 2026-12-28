@@ -320,7 +320,9 @@ internal class ShortcutSidekick(
             if (!enabled || pausedForRecording) throw IOException("SIDEKICK_SELECTION_EXPIRED")
             val now = clockMs()
             val existing = visibleSelectionLocked(now)
-            if (existing == null || existing.scene !in setOf(SidekickActions.TEXT, SidekickActions.SHOT) ||
+            if (existing?.scene == SidekickActions.MANUAL) {
+                collapseLocked(existing)
+            } else if (existing == null || existing.scene !in setOf(SidekickActions.TEXT, SidekickActions.SHOT) ||
                 (existing.scene == SidekickActions.TEXT && foreground.isNotBlank() && foreground != existing.packageName)) {
                 val pkg = foreground.ifBlank { activePackage }
                 if (protected(pkg) || (suppressed && pkg == activePackage)) throw IOException("PERMISSION_DENIED")
@@ -334,6 +336,13 @@ internal class ShortcutSidekick(
             }
         }
         return status()
+    }
+
+    /** An old navigation callback must never close a newer selection or screenshot. */
+    fun dismiss(selectionId: String): JSONObject = synchronized(lock) {
+        val current = visibleSelectionLocked(clockMs())?.takeIf { it.selectionId == selectionId }
+        if (current != null) collapseLocked(current)
+        JSONObject().put("dismissed", current != null)
     }
 
     private fun protected(pkg: String) = pkg in blocked || SensitiveAppPolicy.isSensitivePackage(pkg)
@@ -854,6 +863,11 @@ internal class ShortcutSidekick(
     private fun clearSelectionLocked(pkg: String) {
         val last = recentSelections.peekLast() ?: return
         if (last.packageName != pkg || last.cleared || last.scene != SidekickActions.TEXT) return
+        collapseLocked(last)
+    }
+
+    // Hide only the visible rail. An action already pinned to this id keeps its original TTL.
+    private fun collapseLocked(last: SelectionSnapshot) {
         lastSelection = ""
         lastSelectionPackage = ""
         pendingSuggestion = null

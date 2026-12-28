@@ -15,7 +15,10 @@ import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -56,6 +59,7 @@ internal class SidekickRail(context: Context, private val listener: Listener) : 
         fun onPressedChanged(index: Int)
         fun onActivate(index: Int)
         fun onDrag(dy: Int)
+        fun onDismiss(outside: Boolean)
     }
 
     private val density = resources.displayMetrics.density
@@ -144,6 +148,22 @@ internal class SidekickRail(context: Context, private val listener: Listener) : 
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
 
+    private var manual = false
+    private val back = OnBackInvokedCallback { listener.onDismiss(outside = false) }
+
+    fun handleBack(enabled: Boolean) {
+        manual = enabled
+        val dispatcher = findOnBackInvokedDispatcher() ?: return
+        if (enabled) dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
+        else dispatcher.unregisterOnBackInvokedCallback(back)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!manual || event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) listener.onDismiss(outside = false)
+        return true
+    }
+
     private var cancelled = false
 
     fun cancelPress() {
@@ -153,6 +173,10 @@ internal class SidekickRail(context: Context, private val listener: Listener) : 
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (manual && ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            listener.onDismiss(outside = true)
+            return true
+        }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) cancelled = false
         if (cancelled) return true
         when (ev.actionMasked) {

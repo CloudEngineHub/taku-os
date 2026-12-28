@@ -52,6 +52,8 @@
     <string name="sidekick_timeout">The request timed out. Try again.</string>
     <string name="sidekick_ai_off">Taku AI is off. Enable it in Taku AI settings.</string>
     <string name="sidekick_no_text">No readable text found in this screenshot.</string>
+    <string name="sidekick_sending">Sending to Taku…</string>
+    <string name="sidekick_action_extract_text">Extract text</string>
     <string name="sidekick_extracting">Extracting text…</string>
     <string name="sidekick_sent_not_opened">Sent to Taku. Open Taku to view the conversation.</string>
 </resources>

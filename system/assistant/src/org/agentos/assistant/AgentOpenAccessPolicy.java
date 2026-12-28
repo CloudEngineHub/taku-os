@@ -48,7 +48,7 @@ public final class AgentOpenAccessPolicy {
             "shortcuts/sidekick/status", "shortcuts/sidekick/setEnabled", "shortcuts/sidekick/respond",
             "shortcuts/sidekick/run", "shortcuts/sidekick/quickAction",
             "shortcuts/sidekick/config/get", "shortcuts/sidekick/config/set",
-            "shortcuts/sidekick/show", "shortcuts/sidekick/capture");
+            "shortcuts/sidekick/show", "shortcuts/sidekick/dismiss", "shortcuts/sidekick/capture");
 
     private static final Set<String> TRUSTED_TASKS = Set.of("interrupt", "cancelQueued", "readTaskDetail",
             "nativeFigurineDelivery", "nativeFigurineReady", "figurine/read", "figurine/view", "figurine/island");

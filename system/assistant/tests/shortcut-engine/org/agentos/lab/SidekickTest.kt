@@ -20,6 +20,7 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
     private fun id() = context().getString("selectionId")
     private fun actions() = context().getJSONArray("actions").toString()
     private fun set(json: String) = call("config/set", JSONObject(json))
+    private fun dismiss(key: String) = call("dismiss", JSONObject().put("selectionId", key)).getBoolean("dismissed")
     private fun run(action: String, key: String = id()) =
         call("quickAction", JSONObject().put("action", action).put("selectionId", key))
 
@@ -91,6 +92,19 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         check(actions() == """["save","translate"]""")
         check(run("send_to_agent").getJSONObject("delivery").getString("text") == "Visible article")
         check(run("save").has("note") && run("translate").has("translation"))
+        val manual = id()
+        val closed = call("show")
+        check(closed.isNull("selection") && closed.getJSONArray("matchedShortcuts").length() == 0)
+        check(!dismiss(manual))
+        rejects("SIDEKICK_SELECTION_EXPIRED") { call("quickAction", JSONObject().put("action", "save")) }
+        check(run("translate", manual).has("translation"))
+        call("show")
+        val next = id()
+        check(next != manual && !dismiss(manual) && id() == next)
+        check(dismiss(next) && call("status").isNull("selection"))
+        rejects("INVALID_ARGUMENT") { call("dismiss") }
+        rejects("INVALID_ARGUMENT") { dismiss("bogus") }
+        rejects("INVALID_ARGUMENT") { call("dismiss", JSONObject().put("selectionId", next).put("extra", true)) }
     }
 
     private fun actionsAndIsolation() {
@@ -99,18 +113,21 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         val sent = mutableListOf<String>()
         var opened = ""
         val received = mutableListOf<String>()
+        var navigate = true
+        var expectedImage = 2
+        val dismissed = mutableListOf<String>()
         fun execute(result: JSONObject): JSONObject = SidekickDelivery.execute(result, image = { uri ->
             check(uri.endsWith("/2"))
             SidekickDelivery.attachment(imageRoot, "image/png", byteArrayOf(2, 3, 5).inputStream())
         }, notebook = { plan ->
-            check(plan.getString("imageUri").endsWith("/2"))
+            check(plan.getString("imageUri").endsWith("/$expectedImage"))
             val handler = plan.getString("handler")
             received.add(handler)
             when (handler) {
                 "EXTRACT" -> JSONObject().put("extractedText", "words")
                 "TRANSLATE" -> JSONObject().put("translation", "文本")
                 "SAVE" -> JSONObject().put("note", JSONObject().put("id", "second"))
-                else -> JSONObject().put("opened", true)
+                else -> JSONObject().put("opened", navigate)
             }
         }, create = { JSONObject().put("threadId", UUID.randomUUID().toString()) },
         submit = { prompt, _, thread, options ->
@@ -126,9 +143,24 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             check(thread !in sent)
             sent.add(thread)
             "task"
-        }, open = { opened = it; true })
-        check(execute(run("send_to_agent")).getString("threadId") == opened)
+        }, open = { opened = it; navigate }, dismiss = { key ->
+            dismissed.add(key)
+            dismiss(key)
+        })
         rejects("INVALID_ARGUMENT") { run("extract_text") }
+        val selected = id()
+        navigate = false
+        check(!execute(run("send_to_agent")).getBoolean("opened") && id() == selected && dismissed.isEmpty())
+        navigate = true
+        val slow = run("send_to_agent")
+        select("New selection")
+        val newer = id()
+        check(execute(slow).getBoolean("opened") && id() == newer && dismissed.single() == selected)
+        select()
+        val current = id()
+        check(execute(run("send_to_agent")).getString("threadId") == opened)
+        check(dismissed.last() == current && call("status").isNull("selection"))
+        check(run("save", current).has("note"))
         capture(1, "com.example.reader")
         val first = id()
         check(actions() == """["save","send_to_agent"]""")
@@ -147,17 +179,34 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         rejects("SIDEKICK_SELECTION_EXPIRED") { run("save", first) }
         set("""{"scene":"screenshot","position":"left","actions":["edit","extract_text","share","translate","save"]}""")
         check(actions() == """["edit","extract_text","share","translate","save"]""")
-        check(execute(run("send_to_agent")).getString("threadId") == opened && sent.size == 2)
+        val second = id()
         check(execute(run("save")).getJSONObject("note").getString("id") == "second")
         check(execute(run("translate")).getString("translation") == "文本")
         check(execute(run("extract_text")).getString("extractedText") == "words")
-        check(execute(run("share")).getBoolean("opened") && execute(run("edit")).getBoolean("opened"))
-        check(received == listOf("SAVE", "TRANSLATE", "EXTRACT", "SHARE", "EDIT"))
+        check(id() == second)
+        check(execute(run("send_to_agent")).getString("threadId") == opened && sent.size == 4)
+        check(call("status").isNull("selection") && dismissed.last() == second)
+        for (action in listOf("share", "edit")) {
+            capture(++expectedImage)
+            val imageId = id()
+            navigate = false
+            check(!execute(run(action)).getBoolean("opened") && id() == imageId)
+            navigate = true
+            check(execute(run(action)).getBoolean("opened"))
+            check(call("status").isNull("selection") && dismissed.last() == imageId)
+        }
+        check(received == listOf("SAVE", "TRANSLATE", "EXTRACT", "SHARE", "SHARE", "EDIT", "EDIT"))
+        capture(++expectedImage)
+        val late = run("share")
+        capture(6)
+        val latest = id()
+        check(execute(late).getBoolean("opened") && id() == latest)
         rejects("ATTACHMENT_UNAVAILABLE") { SidekickDelivery.attachment(imageRoot, "text/html", byteArrayOf(1).inputStream()) }
         rejects("ATTACHMENT_UNAVAILABLE") { SidekickDelivery.attachment(imageRoot, "image/png", byteArrayOf().inputStream()) }
-        capture(3, "com.example.reader")
+        capture(7, "com.example.reader")
         check(actions() == """["extract_text","translate","save"]""")
         val stale = id()
+        check(dismiss(stale))
         now.addAndGet(60_001L)
         rejects("SIDEKICK_SELECTION_EXPIRED") { run("extract_text", stale) }
         rejects("INVALID_ARGUMENT") {

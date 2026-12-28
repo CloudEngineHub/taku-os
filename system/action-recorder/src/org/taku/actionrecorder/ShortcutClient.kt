@@ -266,6 +266,9 @@ internal class ShortcutClient(private val context: Context) {
 
     fun sidekickStatus(): Result = call("shortcuts/sidekick/status")
 
+    fun dismissSidekick(selectionId: String): Result =
+        call("shortcuts/sidekick/dismiss", JSONObject().put("selectionId", selectionId))
+
     fun setSidekickEnabled(enabled: Boolean): Result =
         call("shortcuts/sidekick/setEnabled", JSONObject().put("enabled", enabled))
 
