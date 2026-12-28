@@ -138,3 +138,19 @@ internal fun esimStep(resultCode: Int, errorCode: Int, resolution: EsimResolutio
         else -> EsimStep.FAILED
     }
 }
+
+/**
+ * D.5's readiness check. [states] holds the SIM state per logical slot; [euiccSlots] the logical
+ * slots of active eUICC ports, or null when the card topology can't be read.
+ *
+ * A download of ours ([direct]) completes only after its own OK result ([accepted]) and only when an
+ * eUICC port is ready: a physical SIM that turns ready meanwhile is not the new plan, and finishing
+ * early would drop the download's later failure or confirmation request. Without a download of ours
+ * (the LPA's provisioning screen, or a restarted process that lost it) only the SIM can tell: an
+ * eUICC port when the topology is known, otherwise any ready slot.
+ */
+internal fun esimReady(states: List<Int>, euiccSlots: Set<Int>?, direct: Boolean, accepted: Boolean): Boolean {
+    if (direct && !accepted) return false
+    if (euiccSlots == null) return !direct && TelephonyManager.SIM_STATE_READY in states
+    return euiccSlots.any { states.getOrNull(it) == TelephonyManager.SIM_STATE_READY }
+}

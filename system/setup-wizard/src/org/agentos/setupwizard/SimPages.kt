@@ -80,6 +80,20 @@ private fun simState(context: Context): Sim {
     }
 }
 
+/** Logical slots of the active eUICC ports, or null if the card topology can't be read. */
+private fun TelephonyManager.euiccSlots(): Set<Int>? = runCatching {
+    uiccCardsInfo.filter { it.isEuicc }.flatMap { card -> card.ports.filter { it.isActive }.map { it.logicalSlotIndex } }
+        .filter { it >= 0 }.toSet()
+}.getOrNull()
+
+/** D.5: the new plan is ready (see [esimReady]). */
+private fun esimSimReady(context: Context, direct: Boolean, accepted: Boolean): Boolean {
+    if (direct && !accepted) return false
+    val manager = context.getSystemService(TelephonyManager::class.java) ?: return false
+    val states = List(manager.activeModemCount) { manager.getSimState(it) }
+    return esimReady(states, manager.euiccSlots(), direct, accepted)
+}
+
 internal fun shouldShowSim(context: Context): Boolean =
     context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION) &&
         simState(context) != Sim.READY
@@ -604,6 +618,16 @@ internal fun WizardUi.esimActivatingPage() {
         handler.postDelayed(timeout, maxOf(0L, deadline() - SystemClock.elapsedRealtime()))
     }
     timeout = Runnable { if (active && !finished) fail() }
+    fun check() {
+        if (!active || finished) return
+        val current = session.download
+        val accepted = current?.step == EsimStep.WAIT_FOR_SIM
+        simReads.execute {
+            val ready = runCatching { esimSimReady(context, direct = current != null, accepted) }.getOrDefault(false)
+            // Only for the request that was checked: a stopped or replaced download proves nothing.
+            handler.post { if (active && ready && session.download === current) done(Page.ESIM_READY) }
+        }
+    }
     fun resolve(current: EsimDownload) {
         val sender = current.resolution?.intentSender
         current.resolution = null
@@ -630,20 +654,14 @@ internal fun WizardUi.esimActivatingPage() {
         if (session.failed) return fail()
         val current = session.download ?: return
         when (current.step) {
-            null, EsimStep.WAIT_FOR_SIM -> schedule()
+            null -> schedule()
+            EsimStep.WAIT_FOR_SIM -> { schedule(); check() }
             EsimStep.ASK_CONFIRMATION, EsimStep.WRONG_CONFIRMATION, EsimStep.WRONG_CODE -> {
                 session.download = null
                 done(Page.ESIM)
             }
             EsimStep.PLATFORM_RESOLUTION -> resolve(current)
             EsimStep.FAILED -> fail()
-        }
-    }
-    fun check() {
-        if (!active || finished) return
-        simReads.execute {
-            val ready = runCatching { simState(context) == Sim.READY }.getOrDefault(false)
-            handler.post { if (active && ready) done(Page.ESIM_READY) }
         }
     }
     val poll = object : Runnable {

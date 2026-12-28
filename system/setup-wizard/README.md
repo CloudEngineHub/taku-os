@@ -197,7 +197,11 @@ Back/Continue elsewhere never enter it.
   wizard can't give for the user (profile policy rules, switching off another SIM, an unreadable
   resolution) opens the LPA's resolution activity, as a last resort; Back there returns to D.4.
 - D.5 (Activating eSIM) waits up to five minutes for the download and then two minutes for the SIM
-  to report ready, and goes to D.6 (eSIM activated). Cancel asks to stop waiting: a download the
+  to report ready, and goes to D.6 (eSIM activated). For a download from D.4, only its own OK
+  result followed by a ready eUICC port counts: a physical SIM that turns ready meanwhile doesn't
+  end the wait, so the download's later failure or confirmation request still arrives. Without a
+  download to follow (the LPA's screen, or after a process restart) a ready eUICC port counts, or
+  any ready slot if the card topology can't be read. Cancel asks to stop waiting: a download the
   LPA has accepted can't be aborted, so the plan may still appear in Settings and on 04. Back from
   D.5 also stops following it. D.7 is a dialog for any other failure or a timeout: Set up later (or
   a tap outside) continues to 05, Try again returns to D.4.

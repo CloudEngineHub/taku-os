@@ -103,4 +103,26 @@ private fun testEsimSteps() {
     }
     // An unknown result code never counts as success.
     check(esimStep(7, -1, null) == EsimStep.FAILED)
+    testEsimReadiness()
+}
+
+private fun testEsimReadiness() {
+    val ready = Phone.SIM_STATE_READY
+    val pending = Phone.SIM_STATE_NOT_READY
+    // Dual SIM: the physical card in slot 0 turns ready while the download for the eUICC in
+    // slot 1 still waits for the carrier. That is not the new plan, and the request stays.
+    val physicalFirst = listOf(ready, pending)
+    check(!esimReady(physicalFirst, setOf(1), direct = true, accepted = false))
+    // The download then fails: its result still reaches the same request (no early D.6).
+    check(esimStep(Euicc.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, Euicc.ERROR_TIME_OUT, null) == EsimStep.FAILED)
+    // OK arrived, but only the physical card is ready: keep waiting for the eUICC port.
+    check(!esimReady(physicalFirst, setOf(1), direct = true, accepted = true))
+    check(esimReady(listOf(ready, ready), setOf(1), direct = true, accepted = true))
+    // Unknown topology: a download of ours never takes another slot's readiness as proof.
+    check(!esimReady(physicalFirst, null, direct = true, accepted = true))
+    // LPA screen or a restarted process: no request to follow, the eUICC port decides when known.
+    check(!esimReady(physicalFirst, setOf(1), direct = false, accepted = false))
+    check(esimReady(listOf(pending, ready), setOf(1), direct = false, accepted = false))
+    check(esimReady(physicalFirst, null, direct = false, accepted = false))
+    check(!esimReady(listOf(pending), setOf(3), direct = false, accepted = false))
 }
