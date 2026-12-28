@@ -116,8 +116,11 @@ final class ClockStore {
             selected = timer;
         }
         if (selected == null) throw new IllegalArgumentException("TIMER_NOT_FOUND");
-        if (input.has("anchor") && NativeAppAccess.integer(input.opt("anchor"), "INVALID_ARGUMENT") != selected.anchor())
-            throw new IllegalStateException("TIMER_CHANGED");
+        if (input.has("anchor")) {
+            long expected = NativeAppAccess.integer(input.opt("anchor"), "INVALID_ARGUMENT");
+            if (expected <= 0) throw new IllegalArgumentException("INVALID_ARGUMENT");
+            if (selected.anchor() <= 0 || expected != selected.anchor()) throw new IllegalStateException("TIMER_CHANGED");
+        }
         return selected;
     }
 

@@ -144,6 +144,56 @@ public final class MediaPlaybackStoreTest {
         finally { resolver.resume.countDown(); }
         first.get(2,TimeUnit.SECONDS);second.get(2,TimeUnit.SECONDS);
         check(tracks(context).getJSONArray("items").length()==2,"Completed readers release quota");
+        testLatePlaybackReconciliation();
         System.out.println("MediaPlaybackStoreTest: " + checks + " checks passed");
+    }
+
+    private static void testLatePlaybackReconciliation() {
+        var song = new MediaPlaybackLogic.Track(19, "cli602test1", "Artist", "Music", 1, 1, 60000,
+                1, 2026, "audio/x-wav", "cli602test1.wav", "Music/", 1000, 1000, true);
+        String uri = "content://media/external/audio/media/19";
+        String target = "org.lineageos.twelve";
+        var unrelated = new MediaPlaybackLogic.Session("com.other.player", "Other", 3, "playing", 500, 1, 100,
+                "cli602test1", "Artist", "Music", 60000, java.util.List.of("pause"));
+        var wrongTrack = new MediaPlaybackLogic.Session(target, "Music", 3, "playing", 500, 1, 100,
+                "Other Song", "Artist", "Music", 60000, java.util.List.of("pause"));
+        var matching = new MediaPlaybackLogic.Session(target, "Music", 3, "playing", 500, 1, 100,
+                "cli602test1", "Artist", "Music", 60000, java.util.List.of("pause"));
+        try {
+            // Nonmatching sessions (unrelated player or wrong track) must keep pending launch blocked while audio is active.
+            var pending = new MediaPlaybackStore.PendingPlayer(target, song, uri, 1000);
+            MediaPlaybackStore.UNVERIFIED.set(pending);
+            var blockedUnrelated = MediaPlaybackStore.resolvePlayback(
+                    java.util.List.of(new MediaPlaybackStore.ObservedSession(unrelated, uri)), "", 25_000, true);
+            check(blockedUnrelated.activeSession() == null && target.equals(blockedUnrelated.unverifiedPlayer())
+                    && MediaPlaybackStore.UNVERIFIED.get() == pending, "Unrelated player cannot clear pending launch or be mis-targeted");
+            var blockedWrongTrack = MediaPlaybackStore.resolvePlayback(
+                    java.util.List.of(new MediaPlaybackStore.ObservedSession(wrongTrack, uri + "0")), target, 25_000, true);
+            check(blockedWrongTrack.activeSession() == null && target.equals(blockedWrongTrack.unverifiedPlayer())
+                    && MediaPlaybackStore.UNVERIFIED.get() == pending, "Different track on target player cannot clear pending launch");
+            // Explicit unrelated package remains controllable without clearing the pending launch for target.
+            var explicitOther = MediaPlaybackStore.resolvePlayback(
+                    java.util.List.of(new MediaPlaybackStore.ObservedSession(unrelated, uri)), "com.other.player", 25_000, true);
+            check(explicitOther.activeSession() == unrelated && explicitOther.unverifiedPlayer() == null
+                    && MediaPlaybackStore.UNVERIFIED.get() == pending, "Explicit unrelated package keeps pending launch intact");
+            // Late matching session from target clears pending launch even while audio remains active.
+            var recovered = MediaPlaybackStore.resolvePlayback(
+                    java.util.List.of(new MediaPlaybackStore.ObservedSession(unrelated, ""),
+                            new MediaPlaybackStore.ObservedSession(matching, uri)), "", 25_000, true);
+            check(recovered.activeSession() == matching && recovered.unverifiedPlayer() == null
+                    && MediaPlaybackStore.UNVERIFIED.get() == null, "Matching late session reconciles and unlocks controls");
+            // Subsequent explicit target call also sees the live session without re-blocking.
+            var explicitTarget = MediaPlaybackStore.resolvePlayback(
+                    java.util.List.of(new MediaPlaybackStore.ObservedSession(matching, uri)), target, 26_000, true);
+            check(explicitTarget.activeSession() == matching && explicitTarget.unverifiedPlayer() == null,
+                    "Explicit target pause/query succeeds after reconciliation");
+            // Silence after 15s still clears stale unverified state.
+            MediaPlaybackStore.UNVERIFIED.set(new MediaPlaybackStore.PendingPlayer(target, song, uri, 1000));
+            var silent = MediaPlaybackStore.resolvePlayback(java.util.List.of(), "", 17_000, false);
+            check(silent.activeSession() == null && silent.unverifiedPlayer() == null
+                    && MediaPlaybackStore.UNVERIFIED.get() == null, "Inactive audio clears stale unverified launch after timeout");
+        } finally {
+            MediaPlaybackStore.UNVERIFIED.set(null);
+        }
     }
 }

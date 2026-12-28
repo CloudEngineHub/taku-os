@@ -75,7 +75,7 @@ The upstream provider's lifecycle calls use `arg` as the positive decimal alarm 
 
 ## Unavailable data and errors
 
-`timer/get` accepts the same selector as `timer/dismiss` and reads one timer for approval. The approval binds its ID and `anchor` (elapsed expiry time or negated paused time remaining). The Assistant uses DeskClock’s signature-protected `list_timers` and `dismiss_timer` methods. DeskClock checks the anchor again on its main thread before cancelling. `set_timer` confirms intent submission only. Read the list to check the result. Pausing and resuming timers are unavailable. Alarm fields outside this interface, such as custom ringtone and increasing volume, are not editable here; updates and toggles preserve those existing fields.
+`timer/get` accepts the same selector as `timer/dismiss` and reads one timer for approval. The approval binds its ID and `anchor` (DeskClock’s monotonic per-instance creation token, which changes whenever a timer is recreated). The Assistant uses DeskClock’s signature-protected `list_timers` and `dismiss_timer` methods. DeskClock checks the token again on its main thread before cancelling. `set_timer` confirms intent submission only. Read the list to check the result. Pausing and resuming timers are unavailable. Alarm fields outside this interface, such as custom ringtone and increasing volume, are not editable here; updates and toggles preserve those existing fields.
 
 | Code | Meaning |
 | --- | --- |

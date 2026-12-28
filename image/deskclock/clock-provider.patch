@@ -12,8 +12,230 @@ index c2d1927..0a874bb 100644
 
          <receiver
              android:name=".AlarmInitReceiver"
+diff --git a/src/com/android/deskclock/data/Timer.java b/src/com/android/deskclock/data/Timer.java
+index 0cb304d..b4f355c 100644
+--- a/src/com/android/deskclock/data/Timer.java
++++ b/src/com/android/deskclock/data/Timer.java
+@@ -100,8 +100,18 @@ public final class Timer {
+     /** A flag indicating the timer should be deleted when it is reset. */
+     private final boolean mDeleteAfterUse;
+
++    /** Monotonic per-instance creation token that changes whenever a timer is recreated. */
++    private final long mToken;
++
+     Timer(int id, State state, long length, long totalLength, long lastStartTime,
+           long lastWallClockTime, long remainingTime, String label, boolean deleteAfterUse) {
++        this(id, state, length, totalLength, lastStartTime, lastWallClockTime, remainingTime,
++                label, deleteAfterUse, 0L);
++    }
++
++    Timer(int id, State state, long length, long totalLength, long lastStartTime,
++          long lastWallClockTime, long remainingTime, String label, boolean deleteAfterUse,
++          long token) {
+         mId = id;
+         mState = state;
+         mLength = length;
+@@ -111,6 +121,7 @@ public final class Timer {
+         mRemainingTime = remainingTime;
+         mLabel = label;
+         mDeleteAfterUse = deleteAfterUse;
++        mToken = token;
+     }
+
+     public int getId() { return mId; }
+@@ -119,6 +130,7 @@ public final class Timer {
+     public long getLength() { return mLength; }
+     public long getTotalLength() { return mTotalLength; }
+     public boolean getDeleteAfterUse() { return mDeleteAfterUse; }
++    public long getToken() { return mToken; }
+     public boolean isReset() { return mState == RESET; }
+     public boolean isRunning() { return mState == RUNNING; }
+     public boolean isPaused() { return mState == PAUSED; }
+@@ -173,7 +185,7 @@ public final class Timer {
+         }
+
+         return new Timer(mId, RUNNING, mLength, mTotalLength, now(), wallClock(), mRemainingTime,
+-                mLabel, mDeleteAfterUse);
++                mLabel, mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -188,7 +200,7 @@ public final class Timer {
+
+         final long remainingTime = getRemainingTime();
+         return new Timer(mId, PAUSED, mLength, mTotalLength, UNUSED, UNUSED, remainingTime, mLabel,
+-                mDeleteAfterUse);
++                mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -201,7 +213,7 @@ public final class Timer {
+
+         final long remainingTime = Math.min(0L, getRemainingTime());
+         return new Timer(mId, EXPIRED, mLength, 0L, now(), wallClock(), remainingTime, mLabel,
+-                mDeleteAfterUse);
++                mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -214,7 +226,7 @@ public final class Timer {
+
+         final long remainingTime = Math.min(0L, getRemainingTime());
+         return new Timer(mId, MISSED, mLength, 0L, now(), wallClock(), remainingTime, mLabel,
+-                mDeleteAfterUse);
++                mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -226,7 +238,7 @@ public final class Timer {
+         }
+
+         return new Timer(mId, RESET, mLength, mLength, UNUSED, UNUSED, mLength, mLabel,
+-                mDeleteAfterUse);
++                mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -244,7 +256,7 @@ public final class Timer {
+         final long delta = Math.max(0, wallClockTime - mLastStartWallClockTime);
+         final long remainingTime = mRemainingTime - delta;
+         return new Timer(mId, mState, mLength, mTotalLength, timeSinceBoot, wallClockTime,
+-                remainingTime, mLabel, mDeleteAfterUse);
++                remainingTime, mLabel, mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -266,7 +278,7 @@ public final class Timer {
+             return this;
+         }
+         return new Timer(mId, mState, mLength, mTotalLength, timeSinceBoot, wallClockTime,
+-                remainingTime, mLabel, mDeleteAfterUse);
++                remainingTime, mLabel, mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -278,7 +290,7 @@ public final class Timer {
+         }
+
+         return new Timer(mId, mState, mLength, mTotalLength, mLastStartTime,
+-                mLastStartWallClockTime, mRemainingTime, label, mDeleteAfterUse);
++                mLastStartWallClockTime, mRemainingTime, label, mDeleteAfterUse, mToken);
+     }
+
+     /**
+@@ -308,7 +320,7 @@ public final class Timer {
+         }
+
+         return new Timer(mId, state, mLength, totalLength, lastStartTime,
+-                lastWallClockTime, remainingTime, mLabel, mDeleteAfterUse);
++                lastWallClockTime, remainingTime, mLabel, mDeleteAfterUse, mToken);
+     }
+
+     /**
+diff --git a/src/com/android/deskclock/data/TimerDAO.java b/src/com/android/deskclock/data/TimerDAO.java
+index 4011636..103d701 100644
+--- a/src/com/android/deskclock/data/TimerDAO.java
++++ b/src/com/android/deskclock/data/TimerDAO.java
+@@ -64,6 +64,12 @@ final class TimerDAO {
+     /** Prefix for a key to a preference that signals the timer should be deleted on first reset. */
+     private static final String DELETE_AFTER_USE = "delete_after_use_";
+
++    /** Key to a monotonic counter that never resets when all timers are removed. */
++    private static final String NEXT_TIMER_TOKEN = "taku_next_timer_token";
++
++    /** Prefix for a key storing the per-instance creation token of a timer. */
++    private static final String INSTANCE_TOKEN = "taku_timer_token_";
++
+     private TimerDAO() {}
+
+     /**
+@@ -73,6 +79,8 @@ final class TimerDAO {
+         // Read the set of timer ids.
+         final Set<String> timerIds = prefs.getStringSet(TIMER_IDS, Collections.emptySet());
+         final List<Timer> timers = new ArrayList<>(timerIds.size());
++        SharedPreferences.Editor migration = null;
++        long nextToken = prefs.getLong(NEXT_TIMER_TOKEN, 0L);
+
+         // Build a timer using the data associated with each timer id.
+         for (String timerId : timerIds) {
+@@ -91,10 +99,22 @@ final class TimerDAO {
+                 final long remainingTime = prefs.getLong(REMAINING_TIME + id, totalLength);
+                 final String label = prefs.getString(LABEL + id, null);
+                 final boolean deleteAfterUse = prefs.getBoolean(DELETE_AFTER_USE + id, false);
++                long token = prefs.getLong(INSTANCE_TOKEN + id, 0L);
++                if (token <= 0L) {
++                    token = ++nextToken;
++                    if (migration == null) {
++                        migration = prefs.edit();
++                    }
++                    migration.putLong(NEXT_TIMER_TOKEN, nextToken);
++                    migration.putLong(INSTANCE_TOKEN + id, token);
++                }
+                 timers.add(new Timer(id, state, length, totalLength, lastStartTime,
+-                        lastWallClockTime, remainingTime, label, deleteAfterUse));
++                        lastWallClockTime, remainingTime, label, deleteAfterUse, token));
+             }
+         }
++        if (migration != null) {
++            migration.apply();
++        }
+
+         return timers;
+     }
+@@ -108,6 +128,8 @@ final class TimerDAO {
+         // Fetch the next timer id.
+         final int id = prefs.getInt(NEXT_TIMER_ID, 0);
+         editor.putInt(NEXT_TIMER_ID, id + 1);
++        final long token = prefs.getLong(NEXT_TIMER_TOKEN, 0L) + 1L;
++        editor.putLong(NEXT_TIMER_TOKEN, token);
+
+         // Add the new timer id to the set of all timer ids.
+         final Set<String> timerIds = new HashSet<>(getTimerIds(prefs));
+@@ -123,13 +145,14 @@ final class TimerDAO {
+         editor.putLong(REMAINING_TIME + id, timer.getRemainingTime());
+         editor.putString(LABEL + id, timer.getLabel());
+         editor.putBoolean(DELETE_AFTER_USE + id, timer.getDeleteAfterUse());
++        editor.putLong(INSTANCE_TOKEN + id, token);
+
+         editor.apply();
+
+         // Return a new timer with the generated timer id present.
+         return new Timer(id, timer.getState(), timer.getLength(), timer.getTotalLength(),
+                 timer.getLastStartTime(), timer.getLastWallClockTime(), timer.getRemainingTime(),
+-                timer.getLabel(), timer.getDeleteAfterUse());
++                timer.getLabel(), timer.getDeleteAfterUse(), token);
+     }
+
+     /**
+@@ -148,6 +171,9 @@ final class TimerDAO {
+         editor.putLong(REMAINING_TIME + id, timer.getRemainingTime());
+         editor.putString(LABEL + id, timer.getLabel());
+         editor.putBoolean(DELETE_AFTER_USE + id, timer.getDeleteAfterUse());
++        if (timer.getToken() > 0L) {
++            editor.putLong(INSTANCE_TOKEN + id, timer.getToken());
++        }
+
+         editor.apply();
+     }
+@@ -170,7 +196,7 @@ final class TimerDAO {
+             editor.putStringSet(TIMER_IDS, timerIds);
+         }
+
+-        // Record the fields of the timer.
++        // Record the fields of the timer. Keep NEXT_TIMER_TOKEN monotonic across ID reuse.
+         editor.remove(STATE + id);
+         editor.remove(LENGTH + id);
+         editor.remove(TOTAL_LENGTH + id);
+@@ -179,6 +205,7 @@ final class TimerDAO {
+         editor.remove(REMAINING_TIME + id);
+         editor.remove(LABEL + id);
+         editor.remove(DELETE_AFTER_USE + id);
++        editor.remove(INSTANCE_TOKEN + id);
+
+         editor.apply();
+     }
 diff --git a/src/com/android/deskclock/provider/ClockProvider.java b/src/com/android/deskclock/provider/ClockProvider.java
-index a41f69a..6ce3e6f 100644
+index a41f69a..1864733 100644
 --- a/src/com/android/deskclock/provider/ClockProvider.java
 +++ b/src/com/android/deskclock/provider/ClockProvider.java
 @@ -31,14 +31,29 @@ import android.database.Cursor;
@@ -46,7 +268,7 @@ index a41f69a..6ce3e6f 100644
 
  public class ClockProvider extends ContentProvider {
 
-@@ -139,6 +154,151 @@ public class ClockProvider extends ContentProvider {
+@@ -139,6 +154,154 @@ public class ClockProvider extends ContentProvider {
          return true;
      }
 
@@ -86,8 +308,8 @@ index a41f69a..6ce3e6f 100644
 +    }
 +
 +    private static long timerAnchor(Timer timer) {
-+        // DeskClock can reuse ID 0 when the last timer is deleted.
-+        return timer.isPaused() ? -timer.getRemainingTime() : timer.getExpirationTime();
++        // Stable per-instance token from TimerDAO that changes whenever a timer is recreated.
++        return timer.getToken();
 +    }
 +
 +    private Bundle timers(String method, String arg, Bundle extras) {
@@ -97,13 +319,15 @@ index a41f69a..6ce3e6f 100644
 +            ArrayList<Bundle> items = new ArrayList<>();
 +            for (Timer timer : model.getTimers()) {
 +                if (timer.isReset()) continue;
++                long anchor = timerAnchor(timer);
++                if (anchor <= 0L) throw new IllegalStateException("CLOCK_SOURCE_UNAVAILABLE");
 +                Bundle item = new Bundle();
 +                item.putInt("timerId", timer.getId());
 +                item.putString("state", timer.getState().name().toLowerCase(java.util.Locale.ROOT));
 +                item.putString("label", timer.getLabel());
 +                item.putLong("durationMs", timer.getTotalLength());
 +                item.putLong("remainingMs", timer.getRemainingTime());
-+                item.putLong("anchor", timerAnchor(timer));
++                item.putLong("anchor", anchor);
 +                items.add(item);
 +            }
 +            result.putParcelableArrayList("items", items);
@@ -114,8 +338,9 @@ index a41f69a..6ce3e6f 100644
 +        catch (NumberFormatException invalid) { throw new IllegalArgumentException("INVALID_TIMER_ID"); }
 +        Timer timer = model.getTimer(id);
 +        if (timer == null || timer.isReset()) throw new IllegalArgumentException("TIMER_NOT_FOUND");
-+        if (extras == null || !(extras.get("anchor") instanceof Long)
-+                || timerAnchor(timer) != extras.getLong("anchor")) {
++        long anchor = timerAnchor(timer);
++        if (anchor <= 0L || extras == null || !(extras.get("anchor") instanceof Long)
++                || anchor != extras.getLong("anchor")) {
 +            throw new IllegalStateException("TIMER_CHANGED");
 +        }
 +        model.resetOrDeleteTimer(timer, R.string.label_intent);

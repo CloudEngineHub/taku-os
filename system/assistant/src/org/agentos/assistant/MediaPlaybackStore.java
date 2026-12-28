@@ -34,8 +34,10 @@ import org.json.JSONObject;
 /** Public SDK adapter for the current user's MediaStore and live MediaSessions. */
 final class MediaPlaybackStore {
     private static final String TWELVE = "org.lineageos.twelve";
-    private record PendingPlayer(String name, long launched) {}
-    private static final AtomicReference<PendingPlayer> UNVERIFIED = new AtomicReference<>();
+    record ObservedSession(MediaPlaybackLogic.Session session, String mediaId) {}
+    record PendingPlayer(String name, MediaPlaybackLogic.Track track, String uri, long launched) {}
+    record PlaybackResolution(MediaPlaybackLogic.Session activeSession, String unverifiedPlayer) {}
+    static final AtomicReference<PendingPlayer> UNVERIFIED = new AtomicReference<>();
     private static final NativeProviderJobs LAUNCHES = new NativeProviderJobs("MediaLaunch", 1, 1);
     private static final Map<String, Set<String>> FIELDS = Map.ofEntries(
             Map.entry("tracks", Set.of("query", "artist", "album", "albumId", "artistId", "musicOnly", "sort", "limit", "offset")),
@@ -89,20 +91,21 @@ final class MediaPlaybackStore {
         }
         List<MediaController> controllers = controllers(context);
         List<MediaPlaybackLogic.Session> sessions = new ArrayList<>();
-        for (MediaController controller : controllers) sessions.add(session(context, controller));
-        PendingPlayer pending = UNVERIFIED.get();
-        if (pending != null && SystemClock.elapsedRealtime() - pending.launched() >= 15000 && !musicActive(context)) {
-            UNVERIFIED.compareAndSet(pending, null);
-            pending = UNVERIFIED.get();
+        List<ObservedSession> observed = new ArrayList<>();
+        for (MediaController controller : controllers) {
+            MediaPlaybackLogic.Session current = session(context, controller);
+            sessions.add(current);
+            observed.add(new ObservedSession(current, metadata(controller.getMetadata(), MediaMetadata.METADATA_KEY_MEDIA_ID)));
         }
-        boolean blocked = pending != null && (packageName.isEmpty() || packageName.equals(pending.name()));
-        MediaPlaybackLogic.Session selected = blocked ? null : MediaPlaybackLogic.pickSession(sessions, packageName);
+        boolean active = musicActive(context);
+        PlaybackResolution resolution = resolvePlayback(observed, packageName, SystemClock.elapsedRealtime(), active);
+        MediaPlaybackLogic.Session selected = resolution.activeSession();
         if (method.equals("now_playing")) {
             JSONArray all = new JSONArray(); for (MediaPlaybackLogic.Session session : sessions) all.put(json(session));
-            return new JSONObject().put("sessions", all).put("activeSession", json(selected)).put("musicActive", musicActive(context))
-                    .put("unverifiedPlayer", blocked ? pending.name() : null);
+            return new JSONObject().put("sessions", all).put("activeSession", json(selected)).put("musicActive", active)
+                    .put("unverifiedPlayer", resolution.unverifiedPlayer());
         }
-        if (blocked) throw new IllegalStateException("MEDIA_CONTROL_UNAVAILABLE");
+        if (resolution.unverifiedPlayer() != null) throw new IllegalStateException("MEDIA_CONTROL_UNAVAILABLE");
         if (selected == null) throw new IllegalStateException("MEDIA_NO_ACTIVE_SESSION");
         MediaController controller = controllers.get(sessions.indexOf(selected));
         MediaController.TransportControls controls = controller.getTransportControls();
@@ -298,7 +301,8 @@ final class MediaPlaybackStore {
         }
         try { context.startActivity(player); }
         catch (ActivityNotFoundException | SecurityException unavailable) { throw new IllegalStateException("MEDIA_PLAYER_UNAVAILABLE"); }
-        UNVERIFIED.set(new PendingPlayer(target, SystemClock.elapsedRealtime()));
+        PendingPlayer launched = new PendingPlayer(target, track, uri.toString(), SystemClock.elapsedRealtime());
+        UNVERIFIED.set(launched);
         try (TwelveConnection connection = twelve ? new TwelveConnection(context) : null) {
             if (connection != null) connection.play(uri.toString());
             long deadline = SystemClock.elapsedRealtime() + 5000;
@@ -308,13 +312,38 @@ final class MediaPlaybackStore {
                     MediaPlaybackLogic.Session current = session(context, controller);
                     String id = metadata(controller.getMetadata(), MediaMetadata.METADATA_KEY_MEDIA_ID);
                     if (MediaPlaybackLogic.playingTrack(track, current, uri.toString(), id)) {
-                        UNVERIFIED.set(null);
+                        UNVERIFIED.compareAndSet(launched, null);
                         return current;
                     }
                 }
             } while (pause(deadline));
             throw new IllegalStateException("MEDIA_CONTROL_UNAVAILABLE");
         }
+    }
+
+    static PlaybackResolution resolvePlayback(List<ObservedSession> observed, String packageName, long nowMs, boolean musicActive) {
+        PendingPlayer pending = UNVERIFIED.get();
+        MediaPlaybackLogic.Session reconciled = null;
+        if (pending != null) {
+            for (ObservedSession candidate : observed) {
+                if (pending.name().equals(candidate.session().packageName())
+                        && MediaPlaybackLogic.playingTrack(pending.track(), candidate.session(), pending.uri(), candidate.mediaId())) {
+                    reconciled = candidate.session();
+                    break;
+                }
+            }
+            if (reconciled != null || (nowMs - pending.launched() >= 15000 && !musicActive)) {
+                UNVERIFIED.compareAndSet(pending, null);
+                pending = UNVERIFIED.get();
+            }
+        }
+        boolean blocked = pending != null && (packageName.isEmpty() || packageName.equals(pending.name()));
+        List<MediaPlaybackLogic.Session> sessions = new ArrayList<>(observed.size());
+        for (ObservedSession item : observed) sessions.add(item.session());
+        MediaPlaybackLogic.Session selected = blocked ? null
+                : reconciled != null && (packageName.isEmpty() || packageName.equals(reconciled.packageName())) ? reconciled
+                : MediaPlaybackLogic.pickSession(sessions, packageName);
+        return new PlaybackResolution(selected, blocked ? pending.name() : null);
     }
 
     // MediaBrowser requires a Looper. The provider waits on its worker thread and issues
