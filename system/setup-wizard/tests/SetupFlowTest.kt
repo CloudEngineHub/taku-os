@@ -368,6 +368,9 @@ private fun checkHistory() {
 private fun checkWheel() {
     check(wheelIndex(0f, 60, true) == 0 && wheelIndex(59.6f, 60, true) == 0 && wheelIndex(-1f, 60, true) == 59)
     check(wheelIndex(1.4f, 2, false) == 1 && wheelIndex(-3f, 2, false) == 0 && wheelIndex(.49f, 2, false) == 0)
-    println("Time drum index rules passed")
+    // A drag snaps on release; a neighbour tap keeps its own move, a fling settles when it stops.
+    check(settleOnRelease(tapped = false, flinging = false))
+    check(!settleOnRelease(tapped = true, flinging = false) && !settleOnRelease(tapped = false, flinging = true))
+    println("Time drum index and release rules passed")
 }
 

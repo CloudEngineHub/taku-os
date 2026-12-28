@@ -28,6 +28,13 @@ internal fun wheelIndex(position: Float, count: Int, wrap: Boolean): Int {
 }
 
 /**
+ * Whether lifting the finger snaps to the nearest row. Not after a fling (it settles when it stops)
+ * and not after a tap that already moves to a neighbour row: snapping again would cancel that
+ * move before it starts and leave the original value selected.
+ */
+internal fun settleOnRelease(tapped: Boolean, flinging: Boolean) = !tapped && !flinging
+
+/**
  * 05.12: one drum column. Five rows on a 52 dp pitch; the selected row is 28 sp, its neighbours
  * 20 sp and fading with distance. Drag, fling and snap; keyboard and TalkBack step one value.
  * Without motion it snaps at once.
@@ -50,10 +57,13 @@ internal class SetupWheel(
     private val scroller = OverScroller(context)
     private var position = 0f
     private var snap: ValueAnimator? = null
+    /** This gesture was a tap that already chose its target row. */
+    private var tapped = false
     val selected: Int get() = wheelIndex(position, values.size, wrap)
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
+            tapped = false
             snap?.cancel()
             scroller.forceFinished(true)
             parent?.requestDisallowInterceptTouchEvent(true)
@@ -76,7 +86,10 @@ internal class SetupWheel(
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             // Tapping a neighbour row selects it.
             val rows = ((e.y - height / 2f) / pitch).roundToInt()
-            if (rows != 0) settle(position.roundToInt() + rows.toFloat())
+            if (rows != 0) {
+                tapped = true
+                settle(position.roundToInt() + rows.toFloat())
+            }
             return true
         }
     })
@@ -129,7 +142,7 @@ internal class SetupWheel(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handled = gestures.onTouchEvent(event)
         if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) &&
-            scroller.isFinished) {
+            settleOnRelease(tapped, flinging = !scroller.isFinished)) {
             settle(position.roundToInt().toFloat())
         }
         return handled || super.onTouchEvent(event)
