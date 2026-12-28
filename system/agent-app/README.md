@@ -363,19 +363,22 @@ Use the installed CLI's `install --fix` to align the dependencies and commit bot
   origin, not that every line of dependency code is harmless.
 - **Zero-finding audit.** The complete official-registry audit includes development,
   optional and peer dependencies at every severity. The
-  [dependency-audit workflow](../../.github/workflows/dependency-audit.yml) runs it, the
-  signature check and the bundle boundary below when `package.json`, the lockfile or the
-  audit scripts change, and every week. Any reported finding, malformed report or registry
-  failure fails it. No advisory exceptions are applied.
+  [dependency-audit workflow](../../.github/workflows/dependency-audit.yml) runs it and the
+  signature check when `package.json`, the lockfile or the audit scripts change, and every
+  week. Any reported finding, malformed report or registry failure fails it. No advisory
+  exceptions are applied.
   The former [picomatch policy](security/npm-audit-exception.json) is retained as an
   inactive historical record: [the advisory was withdrawn](https://github.com/advisories/GHSA-fc5q-39xc-vjpf),
   and the Expo 58.1 alignment was verified with zero reported findings.
   Registry signatures remain mandatory. A fresh production Android export also
   verifies that build-time picomatch, micromatch and tinyglobby stay outside all
   bundle source maps; missing maps, executable/DOM assets and unsupported layouts fail.
+  App source alone can change what is bundled, so the `android-bundle` job in
+  `.github/workflows/ci.yml` runs this export on every change.
   `npm run audit:deps` performs these checks locally. Complete audit JSON, the
   zero-finding decision and bundle/hash evidence remain under ignored `out/security/`
-  and in the CI `agent-app-dependency-audit` artifact for 30 days.
+  and in the CI `agent-app-dependency-audit` and `agent-app-android-bundle` artifacts
+  for 30 days.
 - **Install scripts.** `.npmrc` sets `strict-allow-scripts`, so `npm ci` fails
   when a dependency adds an install script that `allowScripts` in
   `package.json` does not cover. `react-native-enriched-markdown@1.1.1` is

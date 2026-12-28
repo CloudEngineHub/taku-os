@@ -1,8 +1,9 @@
 name: dependency-audit
-# The Agent app's dependency audit (npm audit with zero findings, registry signatures, and no
-# tooling-only package in the Android bundle) and the Frida tooling lockfile audit. They ask the
-# npm registry about every package, so they run when the dependencies change and weekly for
-# newly published advisories, not on every change.
+# The Agent app's dependency audit (npm audit with zero findings and registry signatures) and
+# the Frida tooling lockfile audit. They ask the npm registry about every package, so they run
+# when the dependencies change and weekly for newly published advisories, not on every change.
+# The Android bundle boundary depends on app source too, so it runs in source-check
+# (ci.yml, android-bundle) on every change.
 on:
   push:
     branches: [main]
@@ -10,7 +11,6 @@ on:
       - 'system/agent-app/package.json'
       - 'system/agent-app/package-lock.json'
       - 'system/agent-app/scripts/audit-dependencies.cjs'
-      - 'system/agent-app/scripts/check-android-audit-boundary.cjs'
       - 'examples/godmode/rea-provider/frida/package-lock.json'
       - '.github/workflows/dependency-audit.yml'
   pull_request:
@@ -18,7 +18,6 @@ on:
       - 'system/agent-app/package.json'
       - 'system/agent-app/package-lock.json'
       - 'system/agent-app/scripts/audit-dependencies.cjs'
-      - 'system/agent-app/scripts/check-android-audit-boundary.cjs'
       - 'examples/godmode/rea-provider/frida/package-lock.json'
       - '.github/workflows/dependency-audit.yml'
   schedule:
@@ -49,13 +48,11 @@ jobs:
       - run: node scripts/check-dependency-lock.cjs
       # Verify packages before executing any dependency code, and skip all install hooks.
       - run: npm ci --ignore-scripts --no-fund --no-audit
-      - run: npm run patch:markdown && npm run prepare:feed-assets
-      - name: Audit, registry signatures and the Android bundle boundary
+      - name: Audit and registry signatures
         run: >-
           python3 ../../scripts/run-checks.py --cwd system/agent-app
           --cmd 'node scripts/audit-dependencies.cjs'
           --cmd 'npm audit signatures'
-          check:audit-boundary
       - name: Retain complete dependency audit evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

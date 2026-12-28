@@ -2,7 +2,10 @@ name: image-tooling
 # The ROM build and release tooling (`npm run verify:image-tooling`): image builder, signing,
 # artifact and OTA gates, nightly pipeline, publication, cloud builder, and the framework patches
 # checked against upstream sources (fetched from GitHub). Its inputs change rarely, so a pull
-# request runs it only when they do; every push to main runs it.
+# request runs it only when they do; every push to main runs it. The paths below must cover
+# every file the suite runs or reads, including ROM inputs elsewhere in the tree and the
+# nightly and cloud-control workflows its tests check; tests/ci-workflow-paths.test.py (in
+# npm run check:structure) fails and names any file they miss.
 on:
   push:
     branches: [main]
@@ -13,9 +16,37 @@ on:
       - 'scripts/**'
       - 'tests/**'
       - 'adapters/multi-runtime/**'
+      # ROM inputs and build scripts outside those directories that the tests read.
+      - 'adapters/codex-runtime/package-runtime.py'
+      - 'adapters/network-client/prepare-rom.py'
+      - 'adapters/network-client/rom-jni-lock.json'
+      - 'system/agent-app/app.json'
+      - 'system/agent-app/package-lock.json'
+      - 'system/agent-app/scripts/build-android.sh'
+      - 'system/ai/rom_formats.py'
+      - 'system/ai/verify-rom.py'
+      - 'system/assistant/markdown-dependencies.json'
+      - 'system/audio-engine/build.sh'
+      - 'system/audio-engine/prepare-rom.py'
+      - 'system/audio-engine/rom-input-lock.json'
+      - 'system/camera-pipeline/pixel/framework/apply.py'
+      - 'system/camera-pipeline/pixel/framework/upstream-lock.json'
+      - 'system/camera-pipeline/pixel/integration/runtime.py'
+      - 'system/design-system/tokens/taku.tokens.json'
+      - 'system/font-license-packaging.json'
+      - 'system/inputmethod/prepare-rom.py'
+      - 'system/inputmethod/rom-input-lock.json'
+      - 'system/memory/vector-dependencies.json'
+      - 'system/tryon/app/dependencies.lock.json'
+      - 'system/tryon/app/prepare-native-deps.py'
+      - 'tooling/app-kit/build-native.sh'
+      - 'tooling/app-kit/menu-app/build.sh'
+      - 'tooling/app-kit/toolchain.lock.json'
       - 'package.json'
       - '.github/actions/host-toolchain/**'
       - '.github/workflows/image-tooling.yml'
+      - '.github/workflows/taku-nightly.yml'
+      - '.github/workflows/taku-cloud-control.yml'
   workflow_dispatch:
 permissions:
   contents: read
