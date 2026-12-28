@@ -2,9 +2,9 @@
   "schema": "taku.seedvault-setup/1",
   "repository": "packages/apps/Seedvault",
   "revision": "cd6ab3fa1631d8c230b16a66239faca1e370b27e",
-  "patchSha256": "a4ceeb8843fb18de21e5fba2881d175b952132aff353fa5ac32222b1ddbf4bfc",
+  "patchSha256": "c7a55b91d322a4ea8959a3770410ea4ef0a928b838c843b734f1f134e207696d",
   "additions": {
-    "app/src/main/java/com/stevesoltys/seedvault/restore/RestoreAttempt.kt": "cdc0cea01915d2a6cac652b14a3c723c7fc272b4dce909de2400510670d766cb",
+    "app/src/main/java/com/stevesoltys/seedvault/restore/RestoreAttempt.kt": "624f8dd127970741db4156636b3d39e6168e77a153ed9972476c464359a086d8",
     "app/src/main/java/com/stevesoltys/seedvault/restore/RestoreProgressCounter.kt": "526da97c89bf8462d1dcf9c922f4cbb3ac70abfa09405275ee3a2f3e4c47e2ba",
     "app/src/main/java/com/stevesoltys/seedvault/restore/SetupAppsFragment.kt": "1e6a16d7922cfee5a3514ca2f922c3bf34c11eaa9a4407d230201c5a2f834765",
     "app/src/main/java/com/stevesoltys/seedvault/restore/SetupBackupFragment.kt": "6ca0bdc188801741987d9dc4d67e986925678f223a2da538b472e24a76f19db4",
@@ -120,7 +120,12 @@
     {
       "path": "app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreManager.kt",
       "beforeSha256": "d2c346accc684d910a865bbdc06bbe554f8b13a38980bf2b0fdbfeb0c6d89820",
-      "afterSha256": "7f40087064fc3f5f5bde8b72b71a34b02c7738e2be851ee652c6a428854f842f"
+      "afterSha256": "8b59a6462e928ffed46b1f47cd3e9eab94c4a561735c4931d63fe5102c6aa2f6"
+    },
+    {
+      "path": "app/src/main/java/com/stevesoltys/seedvault/restore/AppSelectionManager.kt",
+      "beforeSha256": "953d26fd20f2f972e1fc6fc464b94c7819d4a8d6194c68e450726f0543ad9f2d",
+      "afterSha256": "556fea743312e5185ed7062767970ca134a63a2883ab46f5ca22bbf0d1c35e49"
     },
     {
       "path": "app/src/main/java/com/stevesoltys/seedvault/restore/RestoreActivity.kt",
@@ -130,7 +135,7 @@
     {
       "path": "app/src/main/java/com/stevesoltys/seedvault/restore/RestoreViewModel.kt",
       "beforeSha256": "58c2fdc6cf375ca5d73951b68737115493b04597350070eb61f2736fb6ed5ff6",
-      "afterSha256": "587d01384f53c98fd2ca3e70fd1b47f03aa55eab1df769fa670a920313c0fd47"
+      "afterSha256": "6847c348fef37fca7b907140bcb18d92cd7d6492f717db9a352d3950d647e309"
     },
     {
       "path": "app/src/main/java/com/stevesoltys/seedvault/restore/install/ApkRestore.kt",

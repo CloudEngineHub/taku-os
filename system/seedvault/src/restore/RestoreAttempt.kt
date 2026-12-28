@@ -39,6 +39,13 @@ internal class RestoreAttempt {
     fun requestSetsAgain(found: Boolean): Boolean = !found && setRequests++ == 0
 }
 
+/**
+ * The apps among [packages] a restore session would restore. Seedvault keeps its internal entries
+ * (`@pm@` package metadata, needed by every restore, and `@end@`) even when every app is
+ * deselected; Android package names never start with '@'.
+ */
+internal fun restorableCount(packages: List<String>) = packages.count { !it.startsWith('@') }
+
 /** What Back does on the setup progress page and its result prompts. */
 internal enum class SetupRestoreBack {
     /** Restore still running: confirm, then stop the session and return to the wizard. */

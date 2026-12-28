@@ -11,6 +11,19 @@ fun testRestoreAttempt() {
         check(start(3) == Start.IGNORE)
         check(!finish() && !cancel())
     }
+    // Every app deselected: AppSelectionManager still keeps @pm@ (and drops @end@). Filtered for
+    // the provider and sorted as AppDataRestoreManager passes it, that is no app to restore.
+    val allDeselected = listOf("@pm@")
+    check(restorableCount(allDeselected) == 0 && restorableCount(listOf("@pm@", "@end@")) == 0)
+    RestoreAttempt().apply {
+        check(start(restorableCount(allDeselected)) == Start.NOTHING_SELECTED && state == State.FINISHED)
+    }
+    // One app (or a system data package) still selected beside @pm@ starts a real session.
+    check(restorableCount(listOf("org.example.notes", "@pm@")) == 1)
+    check(restorableCount(listOf("com.android.providers.settings", "@pm@")) == 1)
+    RestoreAttempt().apply {
+        check(start(restorableCount(listOf("org.example.notes", "@pm@"))) == Start.RESTORE && running)
+    }
     // A normal attempt publishes exactly one result. Cancel after a result changes nothing.
     RestoreAttempt().apply {
         check(start(2) == Start.RESTORE && running)

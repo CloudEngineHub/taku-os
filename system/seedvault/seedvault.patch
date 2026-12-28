@@ -33,7 +33,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/backend/webdav/WebDavHa
 diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreManager.kt b/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreManager.kt
 --- a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreManager.kt
 +++ b/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreManager.kt
-@@ -58,66 +58,95 @@
+@@ -58,66 +58,96 @@
      private val backendManager: BackendManager,
  ) {
  
@@ -87,7 +87,8 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
 +            // Exclude the active provider so it doesn't get killed during restore.
 +            val packages = restorableBackup.packageMetadataMap.packagesSortedByNameDescending
 +                .filter { it != providerPackageName }
-+            when (attempt.start(packages.size)) {
++            // @pm@ (kept for every restore) and other internal entries aren't apps to restore.
++            when (attempt.start(restorableCount(packages))) {
 +                RestoreAttempt.Start.IGNORE -> return
 +                RestoreAttempt.Start.NOTHING_SELECTED -> {
 +                    // Every app was deselected: a completed no-op, not a failure to retry.
@@ -173,7 +174,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
          }
      }
  
-@@ -135,7 +164,7 @@
+@@ -135,7 +165,7 @@
      // this should be called one package at a time and never concurrently for different packages
      private fun onRestoreStarted(packageName: String, backup: RestorableBackup) {
          // list is never null and always has at least one package
@@ -182,7 +183,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
  
          // check previous package first and change status
          updateLatestPackage(list, backup)
-@@ -147,7 +176,7 @@
+@@ -147,7 +177,7 @@
              fallback = backup.packageMetadataMap[packageName]?.name?.toString() ?: packageName,
          )
          list.addFirst(AppRestoreResult(packageName, name.toString(), IN_PROGRESS))
@@ -191,7 +192,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
      }
  
      @WorkerThread
-@@ -178,7 +207,7 @@
+@@ -178,7 +208,7 @@
      @WorkerThread
      private fun onRestoreComplete(result: RestoreBackupResult, backup: RestorableBackup) {
          // update status of latest package
@@ -200,7 +201,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
          updateLatestPackage(list, backup)
  
          // add missing packages as failed
-@@ -203,16 +232,44 @@
+@@ -203,16 +233,44 @@
                  list.addFirst(appResult)
              }
          }
@@ -250,7 +251,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
      }
  
      @WorkerThread
-@@ -230,6 +287,14 @@
+@@ -230,6 +288,14 @@
           * Used for splitting the packages into chunks.
           */
          private var packageIndex: Int = 0
@@ -265,7 +266,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
  
          /**
           * Map of results for each chunk.
-@@ -247,11 +312,19 @@
+@@ -247,11 +313,19 @@
           *   describing all of the available datasets that are candidates for restoring to
           *   the current device. If no applicable datasets exist, restoreSets will be null.
           */
@@ -290,7 +291,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
  
          /**
           * Restore the next chunk of packages.
-@@ -275,6 +348,7 @@
+@@ -275,6 +349,7 @@
              @Suppress("UNRESOLVED_REFERENCE") // BackupManager.SUCCESS
              if (result != BackupManager.SUCCESS) {
                  Log.e(TAG, "restorePackages() returned non-zero value: $result")
@@ -298,7 +299,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
              }
          }
  
-@@ -297,10 +371,15 @@
+@@ -297,10 +372,15 @@
           *   to the [restoreStarting] callback, of the package now being restored.
           * @param currentPackage The name of the package now being restored.
           */
@@ -318,7 +319,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
  
          /**
           * The restore operation has completed.
-@@ -308,21 +387,21 @@
+@@ -308,21 +388,21 @@
           * @param result Zero on success; a nonzero error code if the restore operation
           *   as a whole failed.
           */
@@ -345,6 +346,104 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppDataRestoreM
          }
  
          private fun getRestoreResult(): RestoreBackupResult {
+diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/AppSelectionManager.kt b/app/src/main/java/com/stevesoltys/seedvault/restore/AppSelectionManager.kt
+--- a/app/src/main/java/com/stevesoltys/seedvault/restore/AppSelectionManager.kt
++++ b/app/src/main/java/com/stevesoltys/seedvault/restore/AppSelectionManager.kt
+@@ -22,8 +22,10 @@
+ import kotlinx.coroutines.CoroutineDispatcher
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import org.calyxos.seedvault.core.backends.LegacyAppBackupFile
+ import java.util.Locale
+@@ -32,8 +34,13 @@
+     val apps: List<SelectableAppItem>,
+     val allSelected: Boolean,
+     val iconsLoaded: Boolean,
++    /** The backup these apps belong to, see [backupKey]. */
++    val backup: Pair<String?, Long>? = null,
+ )
+ 
++/** Identifies a backup across its filtered copies: the repository and the backup token. */
++internal fun backupKey(backup: RestorableBackup) = Pair(backup.repoId, backup.token)
++
+ private val TAG = AppSelectionManager::class.simpleName
+ 
+ internal class AppSelectionManager(
+@@ -52,8 +59,15 @@
+     private val selectedApps = MutableStateFlow(initialState)
+     val selectedAppsFlow = selectedApps.asStateFlow()
+     val selectedAppsLiveData: LiveData<SelectedAppsState> = selectedApps.asLiveData()
++    private var iconLoad: Job? = null
++
++    /** The list is for [backup]: a list left from another backup must never decide what restores. */
++    fun isSelectionFor(backup: RestorableBackup) = selectedApps.value.backup == backupKey(backup)
+ 
+     fun onRestoreSetChosen(restorableBackup: RestorableBackup, isSetupWizard: Boolean) {
++        // Another backup chosen while icons still load: the earlier load must not replace this list.
++        iconLoad?.cancel()
++        val key = backupKey(restorableBackup)
+         // filter and sort app items for display
+         val items = restorableBackup.packageMetadataMap.mapNotNull { (packageName, metadata) ->
+             if (metadata.time == 0L && !metadata.hasApk()) null
+@@ -88,9 +102,9 @@
+         }
+         items.addAll(0, systemDataItems)
+         selectedApps.value =
+-            SelectedAppsState(apps = items, allSelected = isSetupWizard, iconsLoaded = false)
++            SelectedAppsState(items, isSetupWizard, iconsLoaded = false, backup = key)
+         // download icons
+-        coroutineScope.launch(workDispatcher) {
++        iconLoad = coroutineScope.launch(workDispatcher) {
+             val packagesWithIcons = try {
+                 if (restorableBackup.version == 1.toByte()) {
+                     val backend = backendManager.backend
+@@ -113,8 +127,13 @@
+             val updatedItems = items.map { item ->
+                 item.copy(hasIcon = item.packageName in packagesWithIcons)
+             }
+-            selectedApps.value =
+-                SelectedAppsState(updatedItems, allSelected = isSetupWizard, iconsLoaded = true)
++            val loaded = SelectedAppsState(updatedItems, isSetupWizard, iconsLoaded = true, backup = key)
++            // Only over this backup's own list, still waiting for its icons. A cancelled or
++            // superseded load (its download may not stop at once) publishes nothing.
++            val current = selectedApps.value
++            if (isActive && current.backup == key && !current.iconsLoaded) {
++                selectedApps.compareAndSet(current, loaded)
++            }
+         }
+     }
+ 
+@@ -124,11 +143,13 @@
+         if (allSelected) {
+             // unselect all
+             val newApps = apps.map { if (it.selected) it.copy(selected = false) else it }
+-            selectedApps.value = SelectedAppsState(newApps, false, iconsLoaded = true)
++            selectedApps.value =
++                SelectedAppsState(newApps, false, iconsLoaded = true, selectedApps.value.backup)
+         } else {
+             // select all
+             val newApps = apps.map { if (!it.selected) it.copy(selected = true) else it }
+-            selectedApps.value = SelectedAppsState(newApps, true, iconsLoaded = true)
++            selectedApps.value =
++                SelectedAppsState(newApps, true, iconsLoaded = true, selectedApps.value.backup)
+         }
+     }
+ 
+@@ -145,7 +166,8 @@
+                 allSelected = allSelected && app.selected
+             }
+         }
+-        selectedApps.value = SelectedAppsState(apps, allSelected, iconsLoaded = true)
++        selectedApps.value =
++            SelectedAppsState(apps, allSelected, iconsLoaded = true, selectedApps.value.backup)
+     }
+ 
+     fun onAppSelectionFinished(backup: RestorableBackup): RestorableBackup {
 diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreActivity.kt b/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreActivity.kt
 --- a/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreActivity.kt
 +++ b/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreActivity.kt
@@ -492,7 +591,12 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreViewMode
      }
  
      override fun onRestorableBackupClicked(restorableBackup: RestorableBackup) {
-@@ -159,6 +186,10 @@
+@@ -156,9 +183,15 @@
+ 
+     internal fun onNextClickedAfterSelectingApps() {
+         val backup = chosenRestorableBackup.value ?: error("No chosen backup")
++        // Apps missing from a list made for another backup would count as selected.
++        if (!appSelectionManager.isSelectionFor(backup)) return
          // replace original chosen backup with unselected packages removed
          val filteredBackup = appSelectionManager.onAppSelectionFinished(backup)
          mChosenRestorableBackup.value = filteredBackup
@@ -503,7 +607,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreViewMode
          viewModelScope.launch(ioDispatcher) {
              apkRestore.restore(filteredBackup)
          }
-@@ -169,12 +200,29 @@
+@@ -169,12 +202,29 @@
      fun reCheckFailedPackage(packageName: String) = apkRestore.reCheckFailedPackage(packageName)
  
      internal fun onNextClickedAfterInstallingApps() {
@@ -539,7 +643,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreViewMode
      }
  
      override fun onCleared() {
-@@ -221,6 +269,15 @@
+@@ -221,6 +271,15 @@
          mDisplayFragment.setEvent(RESTORE_SELECT_FILES)
      }
  
@@ -555,7 +659,7 @@ diff --git a/app/src/main/java/com/stevesoltys/seedvault/restore/RestoreViewMode
      @UiThread
      internal fun startFilesRestore() {
          val storedSnapshot = this.storedSnapshot ?: error("No snapshot stored")
-@@ -250,6 +307,7 @@
+@@ -250,6 +309,7 @@
  }
  
  internal enum class DisplayFragment {

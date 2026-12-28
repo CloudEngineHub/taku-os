@@ -114,7 +114,12 @@ After a result, Back follows the result. A failure returns to the wizard with
 ignore outside taps.
 
 If every app was deselected, the restore completes as a successful no-op
-without opening a session. If Android doesn't list the chosen restore set yet,
+without opening a session. Seedvault's internal entries (`@pm@`, which it keeps
+for every restore, and `@end@`) don't count as apps. Choosing another backup
+while the app list still loads cancels the earlier load, and the list and
+**Restore** apply only to the backup (repository and token) they were made for:
+a late list from another backup can't replace the current one or decide which
+apps restore. If Android doesn't list the chosen restore set yet,
 Seedvault asks once more. Then `restorePackages()` decides, as upstream: it
 rejects a token missing from the session's cached sets, which shows **Restore
 interrupted** with Try again.
