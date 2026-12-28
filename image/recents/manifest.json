@@ -1,7 +1,7 @@
 {
   "schema": "taku.recents-patch/1",
   "upstreamCommit": "e8af433fa8f0dcfeb01d304e827dd3f5d990d5d1",
-  "patchSha256": "20b92f46d6defb5e93247f540c0e09c40bb2d30fc4bc3d28ba426f2adcb2d2ac",
+  "patchSha256": "c7c397a665f878f7a55b226a797422331e8665ac8f556c7b599c43d1e68943af",
   "files": [
     {
       "path": "quickstep/AndroidManifest.xml",
@@ -21,7 +21,7 @@
     {
       "path": "quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java",
       "beforeSha256": "7bd5815f17eed4c5e59cfe323f8f61ad6d3c5bfbdedc2d95a83183984350e0df",
-      "afterSha256": "c377e10a43f0ae85df436967cc564a212ec054c5154a4ea21cabe0f6fe6fb60c"
+      "afterSha256": "9966f3db1e4eb714b6d81eb604711ee28c957688c9d7bb7c7bd9a7aee6dd739e"
     },
     {
       "path": "quickstep/src/com/android/quickstep/RecentsActivity.java",
@@ -101,7 +101,7 @@
     {
       "path": "quickstep/src/com/android/quickstep/views/RecentsView.java",
       "beforeSha256": "f5379751aaa53f8e479a3814a69a86d0c16ff3b1be596813748c9c4551ee33b7",
-      "afterSha256": "3c11d1a13e7d59a8ac798754a8dff6cdb2ea30d522214e0c3617230ed80e7191"
+      "afterSha256": "c67ec79462c014c43155fc70f503b689cd007553f0bc83c96d431c5737ee8362"
     },
     {
       "path": "quickstep/src/com/android/quickstep/views/RecentsViewUtils.kt",

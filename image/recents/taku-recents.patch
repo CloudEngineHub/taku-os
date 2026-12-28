@@ -85,7 +85,7 @@ index daf9103..f0d5fd2 100644
                      recentsView.isTaskViewVisible(it) && container.dragLayer.isEventOverView(it, ev)
                  }
 diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
-index afa87a5..c6a65ad 100644
+index afa87a5..666aa63 100644
 --- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
 +++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
 @@ -865,7 +865,8 @@ public abstract class AbsSwipeUpHandler<
@@ -120,7 +120,22 @@ index afa87a5..c6a65ad 100644
                  && Math.abs(endVelocityPxPerMs) > flingThreshold;
          mStateCallback.setStateOnUiThread(STATE_GESTURE_COMPLETED);
          boolean isVelocityVertical = Math.abs(velocityPxPerMs.y) > Math.abs(velocityPxPerMs.x);
-@@ -1502,6 +1509,7 @@ public abstract class AbsSwipeUpHandler<
+@@ -1475,9 +1482,13 @@ public abstract class AbsSwipeUpHandler<
+     private GestureEndTarget calculateEndTargetForFlingY(
+             PointF velocity, float endVelocity, ActiveGestureLog.CompoundString reasonString) {
+         // If swiping at a diagonal, base end target on the faster velocity direction.
++        final boolean allowPendingTargetsOverHome = mContinuingLastGesture
++                || mIsLikelyToStartNewTask
++                || Math.abs(velocity.x) > Math.abs(endVelocity);
+         ActiveGestureLog.CompoundString isScrollingToNewTaskReason =
+                 ActiveGestureLog.CompoundString.newEmptyString();
+-        final boolean isScrollingToNewTask = isScrollingToNewTask(isScrollingToNewTaskReason);
++        final boolean isScrollingToNewTask = isScrollingToNewTask(
++                isScrollingToNewTaskReason, allowPendingTargetsOverHome);
+         final boolean willGoToNewTask =
+                 isScrollingToNewTask && Math.abs(velocity.x) > Math.abs(endVelocity);
+         final boolean isSwipeUp = endVelocity < 0;
+@@ -1502,6 +1513,7 @@ public abstract class AbsSwipeUpHandler<
                      ? null : mRecentsView.getRunningTaskIndex();
              final boolean isCenteredOnNewTask = destinationPage != null
                      && runningTaskIndex != null
@@ -128,7 +143,31 @@ index afa87a5..c6a65ad 100644
                      && !destinationPage.equals(runningTaskIndex);
              GestureEndTarget endTarget =
                      willGoToNewTask || isCenteredOnNewTask ? NEW_TASK : LAST_TASK;
-@@ -1549,15 +1557,28 @@ public abstract class AbsSwipeUpHandler<
+@@ -1523,14 +1535,19 @@ public abstract class AbsSwipeUpHandler<
+             PointF velocity,
+             boolean horizontalTouchSlopPassed,
+             ActiveGestureLog.CompoundString reasonString) {
+-        ActiveGestureLog.CompoundString isScrollingToNewTaskReason =
+-                ActiveGestureLog.CompoundString.newEmptyString();
+-        final boolean isScrollingToNewTask = isScrollingToNewTask(isScrollingToNewTaskReason);
+-
+         final float thresholdSpeed =
+                 mContext.getResources().getDimension(R.dimen.quickstep_fling_threshold_speed);
+         // Fully gestural mode.
+         final boolean isFlingX = Math.abs(velocity.x) > thresholdSpeed && horizontalTouchSlopPassed;
++        final boolean isHorizontalQuickSwitch = mIsLikelyToStartNewTask
++                || isFlingX
++                || (horizontalTouchSlopPassed
++                        && Math.abs(velocity.x) > thresholdSpeed * 0.25f
++                        && Math.abs(velocity.x) > Math.abs(velocity.y));
++        ActiveGestureLog.CompoundString isScrollingToNewTaskReason =
++                ActiveGestureLog.CompoundString.newEmptyString();
++        final boolean isScrollingToNewTask = isScrollingToNewTask(
++                isScrollingToNewTaskReason, mContinuingLastGesture || isHorizontalQuickSwitch);
+ 
+         reasonString.append("isScrollingToNewTask = %b [", isScrollingToNewTask)
+                 .append(isScrollingToNewTaskReason)
+@@ -1549,21 +1566,40 @@ public abstract class AbsSwipeUpHandler<
              // checks y-velocity).
              return NEW_TASK;
          } else if (mIsMotionPaused) {
@@ -149,14 +188,27 @@ index afa87a5..c6a65ad 100644
          return velocity.y < 0 && mCanSlowSwipeGoHome ? getHomeTarget()  : LAST_TASK;
      }
  
+-    private boolean isScrollingToNewTask(ActiveGestureLog.CompoundString reasonString) {
 +    private boolean isRunningOverHome() {
 +        return mGestureState.getRunningTask() != null
 +                && mGestureState.getRunningTask().isHomeTask();
 +    }
 +
-     private boolean isScrollingToNewTask(ActiveGestureLog.CompoundString reasonString) {
++    private boolean isScrollingToNewTask(
++            ActiveGestureLog.CompoundString reasonString,
++            boolean allowPendingTargetsOverHome) {
          if (mRecentsView == null) {
              reasonString.append("mRecentsView is null");
+             return false;
+         }
+         if (!hasTargets()) {
++            if (isRunningOverHome() && !allowPendingTargetsOverHome) {
++                reasonString.append("pending targets over home");
++                return false;
++            }
+             // If there are no running tasks, then we can assume that this is a continuation of
+             // the last gesture, but after the recents animation has finished.
+             reasonString.append("no running animation targets");
 diff --git a/quickstep/src/com/android/quickstep/RecentsActivity.java b/quickstep/src/com/android/quickstep/RecentsActivity.java
 index 8c658c9..22404f8 100644
 --- a/quickstep/src/com/android/quickstep/RecentsActivity.java
@@ -1132,7 +1184,7 @@ index 266cdcc..7735624 100644
          private const val DEFAULT_DISMISS_THRESHOLD_FRACTION = 0.5f
          private const val SPEED_UP_STIFFNESS = 100_000f
 diff --git a/quickstep/src/com/android/quickstep/views/RecentsView.java b/quickstep/src/com/android/quickstep/views/RecentsView.java
-index 4ca0a11..4cc947a 100644
+index 4ca0a11..0bb9b50 100644
 --- a/quickstep/src/com/android/quickstep/views/RecentsView.java
 +++ b/quickstep/src/com/android/quickstep/views/RecentsView.java
 @@ -961,6 +961,7 @@ public abstract class RecentsView<
@@ -1194,7 +1246,27 @@ index 4ca0a11..4cc947a 100644
  
          taskStart = Math.min(taskStart, translatedTaskStart);
          taskEnd = Math.max(taskEnd, translatedTaskEnd);
-@@ -2216,6 +2235,11 @@ public abstract class RecentsView<
+@@ -2103,6 +2122,9 @@ public abstract class RecentsView<
+         updateCurveProperties();
+         // Update the set of visible task's data
+         loadVisibleTaskData();
++        if (isTakuDeck()) {
++            recalculateTaskViewScreenEdgeIntersections();
++        }
+         setTaskModalness(0);
+         setColorTint(0);
+     }
+@@ -2112,6 +2134,9 @@ public abstract class RecentsView<
+         for (TaskView taskView : getTaskViews()) {
+             taskView.setFullscreenProgress(mFullscreenProgress);
+         }
++        if (isTakuDeck() && (fullscreenProgress == 0f || fullscreenProgress == 1f)) {
++            recalculateTaskViewScreenEdgeIntersections();
++        }
+         mClearAllButton.setFullscreenProgress(fullscreenProgress);
+ 
+         // Fade out the actions view quickly (0.1 range)
+@@ -2216,6 +2241,11 @@ public abstract class RecentsView<
          getTaskSize(mLastComputedTaskSize);
          mTaskWidth = mLastComputedTaskSize.width();
          mTaskHeight = mLastComputedTaskSize.height();
@@ -1206,7 +1278,45 @@ index 4ca0a11..4cc947a 100644
          setPadding(mLastComputedTaskSize.left - mInsets.left,
                  mLastComputedTaskSize.top - mInsets.top,
                  dp.getDeviceProperties().getWidthPx() - mInsets.right - mLastComputedTaskSize.right,
-@@ -2380,12 +2404,81 @@ public abstract class RecentsView<
+@@ -2358,13 +2388,32 @@ public abstract class RecentsView<
+         final int screenEnd = screenStart + pageOrientedSize;
+         final boolean showAsGrid = showAsGrid();
+         final boolean showAsFullscreen = showAsFullscreen();
++        final boolean useTakuDeckBounds = isTakuDeck() && !showAsGrid;
+ 
+         getTaskViews().forEachWithIndexInParent((index, taskView) -> {
+-            float taskSize = pagedOrientationHandler.getMeasuredSize(taskView)
+-                    * taskView.getSizeAdjustment(showAsFullscreen);
+-            float taskStart = (pagedOrientationHandler.getChildStart(taskView)
+-                    + taskView.getOffsetAdjustment(showAsGrid));
+-            float taskEnd = taskStart + taskSize;
++            final float taskStart;
++            final float taskEnd;
++            if (useTakuDeckBounds) {
++                int width = taskView.getWidth();
++                int height = taskView.getHeight();
++                if (width <= 0 || height <= 0) {
++                    taskView.onIntersectScreenEdgeChanged(false);
++                    return;
++                }
++                mTempRectF.set(0f, 0f, width, height);
++                taskView.getMatrix().mapRect(mTempRectF);
++                mTempRectF.offset(taskView.getLeft(), taskView.getTop());
++                taskStart = pagedOrientationHandler.getPrimaryValue(
++                        mTempRectF.left, mTempRectF.top);
++                taskEnd = pagedOrientationHandler.getPrimaryValue(
++                        mTempRectF.right, mTempRectF.bottom);
++            } else {
++                float taskSize = pagedOrientationHandler.getMeasuredSize(taskView)
++                        * taskView.getSizeAdjustment(showAsFullscreen);
++                taskStart = (pagedOrientationHandler.getChildStart(taskView)
++                        + taskView.getOffsetAdjustment(showAsGrid));
++                taskEnd = taskStart + taskSize;
++            }
+ 
+             boolean intersectsEndOfScreen = taskStart < screenEnd && screenEnd < taskEnd;
+             boolean intersectsStartOfScreen = taskStart < screenStart && screenStart < taskEnd;
+@@ -2380,12 +2429,81 @@ public abstract class RecentsView<
      /**
       * Scales and adjusts translation of adjacent pages as if on a curved carousel.
       */
@@ -1288,7 +1398,7 @@ index 4ca0a11..4cc947a 100644
  
          // Clear all button alpha was set by the previous line.
          mActionsView.getIndexScrollAlpha().updateValue(1 - mClearAllButton.getScrollAlpha());
-@@ -5107,6 +5200,10 @@ public abstract class RecentsView<
+@@ -5107,6 +5225,10 @@ public abstract class RecentsView<
  
      protected int getClearAllExtraPageSpacing() {
          OverviewProfile overviewProfile = mContainer.getDeviceProfile().getOverviewProfile();

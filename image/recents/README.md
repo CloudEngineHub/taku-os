@@ -68,7 +68,10 @@ Visible side cards are interactive: explicit drawing and touch ordering agree **
 not a rule that only the center card can be manipulated. Tapping an exposed side card launches that
 task; dragging upward there dismisses that task. `RecentsView.isTaskViewWithinBounds` accounts for
 `TakuRecentsDepth.deckTranslationX` so all visually exposed stacked cards load preview data and
-participate in dismiss reflow. Depth scaling and left-stack compression are shared with the
+participate in dismiss reflow, and `recalculateTaskViewScreenEdgeIntersections` maps portrait deck
+`TaskView` bounds through each view's current matrix into `RecentsView` coordinates so left-edge
+system gesture exclusion follows the visually exposed rear cards rather than their untransformed layout
+rects. Depth scaling and left-stack compression are shared with the
 live-window simulator rather than applied to screenshots alone.
 The ClearAll gap is widened only to cancel the deck's negative page spacing, so the oldest-task
 scroll bound (`getLastTaskScroll`) keeps upstream's carousel distance; counting that gap there would
