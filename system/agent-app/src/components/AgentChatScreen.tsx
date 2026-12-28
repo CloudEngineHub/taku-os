@@ -40,7 +40,7 @@ import {EdgeBlur} from '../native/EdgeBlur';
 import {ChatIcon} from '../chat/ChatIcon';
 import {chatBlur, chatColors, getChatAppearance, homeColors, chatMetrics, chatTitle, chatType, themedStyles} from '../chat/chatTheme';
 import {chatText} from '../chat/chatText';
-import {TakuThemeProvider} from '../design-system';
+import {FloatingControlGlass, TakuThemeProvider} from '../design-system';
 import {RoundButton} from '../chat/ChatOverlays';
 import {LocalAppCard} from '../chat/LocalAppCard';
 import {WebAppCard} from '../chat/WebAppCard';
@@ -259,6 +259,8 @@ const hasBody = (block: ChatMessageBlock) => !!block.text || !!block.parts?.some
 
 
 const blockKey = (block: ChatMessageBlock) => block.id;
+
+const HEADER_CONTROL_SIZE = 40;
 
 const MessageBody = memo(function MessageBody({block, language, maxBubbleWidth, renderMarkdown, renderCard, demand}: {block: ChatMessageBlock; language: Language; maxBubbleWidth: number; renderMarkdown?: AgentChatScreenProps['renderMarkdown']; renderCard?: AgentChatScreenProps['renderCard']; demand: CardDemand}) {
   return <View style={styles.messageParts}>
@@ -745,7 +747,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     scroll.current?.scrollToOffset({offset: y, animated: false});
   }, [stripShown, viewKey]);
   // The title row names where the user is: TAKU, or the open Task ("New task" until the runtime names it, side task 1725:5703).
-  const pageTitle = isMainChat ? chatTitle
+  const pageTitle = isMainChat ? ct('mainChatTitle')
     : props.session?.title || props.threads?.find(thread => thread.id === props.draftSessionId)?.title || ct('newTask');
   const composerHint = ct(isMainChat ? 'messageTaku' : 'replyInTask');
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1285,18 +1287,21 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
       onPress={() => setExpandedTask(null)} style={[StyleSheet.absoluteFill, styles.taskScrim]}/>}
     {/* Glass title row ("Single Chat Flow" 1-0 / side task 1725:5516): the sidebar menu on TAKU and on a Task alike (TAKU is the sidebar's first row), centred title, collapse to the island. */}
     {!live.fullscreen && <View style={[styles.header, {top: insets.top}]} pointerEvents="box-none">
-      {/* On TAKU the title is Taku Bot's face (1725:3040) at the 40 dp of the title row's buttons, without
-          a status disc; its eyes look down at the work while TAKU runs. A Task and Live Talk keep their words. */}
+      {/* Keep the main title centered independently of the two floating controls. */}
       {isMainChat
-        ? <View testID="chat-title" accessible accessibilityRole="header" accessibilityLabel={pageTitle} style={styles.titleAvatar} pointerEvents="none">
-          <TakuBotAvatar state={mainBotState === 'working' ? 'working' : 'idle'} size={40} badge={false}/>
+        ? <View testID="chat-title" accessible accessibilityRole="header" accessibilityLabel={pageTitle} style={styles.titleCenter} pointerEvents="none">
+          <View style={styles.titlePill}>
+            <FloatingControlGlass diameter={HEADER_CONTROL_SIZE} backdropBlurred pill/>
+            <TakuBotAvatar state={mainBotState === 'working' ? 'working' : 'idle'} size={24} badge={false}/>
+            <Text numberOfLines={1} style={[chatType.bodyLgMedium(containsChinese(pageTitle)), styles.titleLabel]}>{pageTitle}</Text>
+          </View>
         </View>
         : <Text testID="chat-title" accessibilityRole="header" numberOfLines={1} style={[chatType.bodyXlMedium(containsChinese(pageTitle)), styles.title]}>{pageTitle}</Text>}
-      <RoundButton testID={backToTaku ? 'return-main-chat' : 'open-history'} backdropBlurred
+      <RoundButton testID={backToTaku ? 'return-main-chat' : 'open-history'} size={HEADER_CONTROL_SIZE} backdropBlurred
         icon={backToTaku ? 'chevron' : 'burgerTitle'} iconSize={18} label={ct(backToTaku ? 'backToTaku' : 'openMenu')}
         expanded={backToTaku ? undefined : sidebarOpen}
         onPress={backToTaku ? () => { setOpenedFromTaku(null); selectMainChat(); } : openSidebar}/>
-      <RoundButton testID="collapse-chat" backdropBlurred icon="collapse" iconSize={18}
+      <RoundButton testID="collapse-chat" size={HEADER_CONTROL_SIZE} backdropBlurred icon="collapse" iconSize={18}
         label={ct('collapseToIsland')} onPress={collapseChat}/>
     </View>}
     {!live.fullscreen && stripShown && !expanded && <TaskStrip language={language} top={headerBottom}
@@ -1436,8 +1441,9 @@ const styles = themedStyles(() => StyleSheet.create({
   header: {position: 'absolute', left: 0, right: 0, height: chatMetrics.header, paddingHorizontal: chatMetrics.side, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   pressed: {backgroundColor: chatColors.fillControl},
   title: {position: 'absolute', left: 64, right: 64, textAlign: 'center', color: chatColors.textPrimary},
-  // Two 7.5 × 15 dp Main/Surface/Default pills, 5 dp apart, centred in the row.
-  titleAvatar: {position: 'absolute', left: 0, right: 0, alignItems: 'center'},
+  titleCenter: {position: 'absolute', left: 64, right: 64, alignItems: 'center'},
+  titlePill: {height: HEADER_CONTROL_SIZE, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 10, paddingRight: 14},
+  titleLabel: {color: chatColors.textPrimary, flexShrink: 1},
   modalHeader: {minHeight: 56, paddingLeft: layout.gutter, paddingRight: 4, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border},
   headerTitle: {flex: 1, minWidth: 0, marginRight: 8}, messages: {paddingHorizontal: chatMetrics.side, gap: chatMetrics.itemGap}, stack: {gap: layout.gap},
   userText: {color: chatColors.userText},
