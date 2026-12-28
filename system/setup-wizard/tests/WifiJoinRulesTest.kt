@@ -118,6 +118,16 @@ private fun testWifiCancellation() {
         true
     }
     check(removals == listOf(5, 6, 7, 7, 8, 8))
+    // Leaving the page while a new network validates: the phone joined it, so it stays.
+    removeOwnNetwork(9, unlessJoined({ true }, { true }), remove)
+    removeOwnNetwork(10, unlessJoined({ true }, { null }), remove)
+    removeOwnNetwork(11, unlessJoined({ true }, { throw SecurityException() }), remove)
+    check(removals == listOf(5, 6, 7, 7, 8, 8))
+    removeOwnNetwork(12, unlessJoined({ true }, { false }), remove)
+    check(removals == listOf(5, 6, 7, 7, 8, 8, 12))
+    // A failed list read retries with backoff, capped.
+    check((1..7).map(::wifiReadRetryMs) == listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L))
+    check(wifiReadRetryMs(0) == 1_000L)
 }
 
 private fun testRadioLossDuringJoin() {

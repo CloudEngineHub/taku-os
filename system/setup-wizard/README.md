@@ -48,7 +48,9 @@ than 70 seconds. When disconnected it asks Android once to reconnect if any save
 auto-join. Android selects the network. An unfamiliar open network requires a tap. The fixed
 footer always shows Skip and Continue side by side, including during a scan or join. Skip
 leaves immediately and keeps an existing connection. Continue checks internet access at tap
-time and asks for confirmation before continuing offline.
+time and asks for confirmation before continuing offline. The page keeps reading the connection
+behind that dialog (it only holds back redrawing the list), so a join that finishes meanwhile is
+seen.
 
 A new network is saved like one added in Settings, so the phone reconnects after a reboot. A
 network that already has a saved profile of the same family (restored, or saved in Settings) is
@@ -57,13 +59,17 @@ password" updates that profile in place, and "Add network" for a saved name asks
 saved settings or update them. Fields are cleared on submission or dismissal, are excluded from
 saved state, autofill and content capture, and the wizard never keeps or logs credentials. If a new
 join is cancelled or fails, the wizard removes the profile it created (never one another app created
-or saved, and never a profile that existed before the attempt). A wrong password is reported within
+or saved, and never a profile that existed before the attempt). Leaving the page or the 30 s
+timeout first checks whether the phone has joined the network (authenticated, maybe still
+validating): such a network stays saved and the attempt simply ends. A wrong password is reported within
 about a second from the network's own authentication status, instead of waiting for the 30 s
 timeout. The join belongs to the process, not the page: rotating or recreating the Activity while
 "Connecting…" (03.8: the header reads "Connecting…", "Joining <network>. This may take a moment."
 and Cancel appears below the network list) keeps it. Leaving the page, Cancel or turning Wi-Fi off ends it. Every Wi-Fi service
 call (scan results, connection info, saved networks, adding, updating, enabling, scanning,
 disconnecting) runs off the main thread; the list shows "Scanning…" until the first read returns.
+A failed read leaves "Scanning…" for the empty state with its scan button and reads again after
+1 s, doubling up to 30 s while the page has focus; leaving the page cancels the retry.
 A failed Wi-Fi toggle, scan or disconnect, an unreadable saved-network list, and a missing
 NETWORK_SETTINGS grant each show an in-wizard message with Try again (or Close).
 

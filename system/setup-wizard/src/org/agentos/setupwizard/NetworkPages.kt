@@ -207,20 +207,33 @@ internal fun WizardUi.wifiPage(returningToBackup: Boolean) {
     lateinit var render: (Connections, Boolean) -> Unit
     var reading = false
     var again = false
+    var failedReads = 0
+    lateinit var retryRead: Runnable
     fun read() {
         if (!active) return
         if (reading) { again = true; return }
         reading = true
+        handler.removeCallbacks(retryRead)
         wifiReads.execute {
             val latest = runCatching { wifi.connections(cm) }.getOrNull()
             handler.post {
                 reading = false
                 if (!active) return@post
-                if (latest != null) render(latest, false)
+                if (latest != null) {
+                    failedReads = 0
+                    render(latest, false)
+                } else {
+                    // A failed read may get no broadcast to follow it. Leave "Scanning" for the
+                    // retryable empty state and read again with backoff while the page is shown.
+                    failedReads++
+                    if (state.loading) render(state.copy(loading = false), false)
+                    if (!again) handler.postDelayed(retryRead, wifiReadRetryMs(failedReads))
+                }
                 if (again) { again = false; read() }
             }
         }
     }
+    retryRead = Runnable { if (activity.hasWindowFocus()) read() }
     render = render@{ latest, initial ->
         if (!active) return@render
         join.observe(latest.wifiState, latest.networkId, latest.connected)
@@ -232,6 +245,9 @@ internal fun WizardUi.wifiPage(returningToBackup: Boolean) {
             handler.removeCallbacks(scanTimeout)
         }
         val display = if (waitingForScan) latest.copy(loading = true) else latest
+        // Behind a dialog the join keeps tracking the connection, but the rows wait: rebuilding
+        // must not disturb the dialog. Regaining focus reads again and draws the latest state.
+        if (!initial && !activity.hasWindowFocus()) return@render
         if (!initial && pending == connecting && (connecting != null || state == display)) return@render
         val animate = fadeWifiMark(state.connected, latest.connected, motionEnabled)
         if (state.connected != latest.connected || connecting != null) fade.cancel()
@@ -244,7 +260,9 @@ internal fun WizardUi.wifiPage(returningToBackup: Boolean) {
         if (animate) fade.start()
         else if (fade.isRunning) checkmark?.alpha = fade.animatedFraction
     }
-    update = Runnable { if (activity.hasWindowFocus()) read() }
+    // Read even behind a dialog (the offline confirmation, for one): a join that connects
+    // meanwhile must be seen, or leaving the page would remove the network it just saved.
+    update = Runnable { read() }
     // A new pending state (Connecting…, Cancel) draws at once; the service state follows.
     join = WifiJoin(this, wifi) { render(state, true); read() }
     render(state, true)
@@ -271,6 +289,7 @@ internal fun WizardUi.wifiPage(returningToBackup: Boolean) {
         handler.removeCallbacks(update)
         handler.removeCallbacks(rescan)
         handler.removeCallbacks(scanTimeout)
+        handler.removeCallbacks(retryRead)
     }
     // Supplicant changes report an authentication failure sooner than the network state does.
     observe(WifiManager.WIFI_STATE_CHANGED_ACTION, WifiManager.NETWORK_STATE_CHANGED_ACTION,

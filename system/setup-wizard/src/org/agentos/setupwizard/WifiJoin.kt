@@ -5,6 +5,7 @@ package org.agentos.setupwizard
 import android.app.Dialog
 import android.content.pm.PackageManager
 import android.net.wifi.WifiConfiguration
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiEnterpriseConfig
 import android.net.wifi.WifiManager
 import android.os.Handler
@@ -47,6 +48,12 @@ private fun WifiConfiguration.family(): WifiFamily {
     }
     return savedFamily(keyMgmt, wepKeys?.any { it != null } == true)
 }
+
+/** True when the phone is on network [id] and authenticated (it may still be validating); null if unknown. */
+private fun WifiManager.joined(id: Int): Boolean? = runCatching {
+    val info = connectionInfo ?: return null
+    info.networkId == id && info.supplicantState == SupplicantState.COMPLETED
+}.getOrNull()
 
 private fun WifiConfiguration.profile() = SavedProfile(networkId, SSID?.removeSurrounding("\""), family())
 
@@ -205,8 +212,9 @@ internal class WifiJoin(
         state.current?.let { resume(it) }
         ui.onDispose {
             if (JoinSession.owner === this) JoinSession.owner = null
-            // A configuration change hands the attempt to the recreated page.
-            if (!ui.activity.isChangingConfigurations) stop()
+            // A configuration change hands the attempt to the recreated page. Leaving it while the
+            // network still validates (Continue offline) keeps a network the phone has joined.
+            if (!ui.activity.isChangingConfigurations) stop(keepIfJoined = true)
         }
     }
 
@@ -401,7 +409,19 @@ internal class WifiJoin(
         val left = (JoinSession.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)
         main.postDelayed({
             if (state.current !== request) return@postDelayed
-            JoinSession.owner?.failed(request, JoinFailure.NO_RESPONSE) ?: abandon(request)
+            // The page may not have read the connection yet (it was busy, or a read failed). A
+            // network the phone joined meanwhile is not a timeout: end the attempt and keep it.
+            wifiReads.execute {
+                val joined = wifi.joined(request.networkId) == true
+                main.post {
+                    if (state.current !== request) return@post
+                    if (joined) {
+                        state.cancel()
+                        main.removeCallbacksAndMessages(null)
+                        JoinSession.owner?.redraw?.invoke()
+                    } else JoinSession.owner?.failed(request, JoinFailure.NO_RESPONSE) ?: abandon(request)
+                }
+            }
         }, left)
         val poll = object : Runnable {
             override fun run() {
@@ -435,25 +455,25 @@ internal class WifiJoin(
         else state.current?.let(::checkAuthentication)
     }
 
-    private fun stop() {
-        state.cancel()?.let(::cleanup)
+    private fun stop(keepIfJoined: Boolean = false) {
+        state.cancel()?.let { cleanup(it, keepIfJoined) }
     }
 
     private fun abandon(request: WifiJoinState.Attempt) {
         if (state.current === request) state.cancel()?.let(::cleanup)
     }
 
-    private fun cleanup(request: WifiJoinState.Attempt) {
+    private fun cleanup(request: WifiJoinState.Attempt, keepIfJoined: Boolean = false) {
         JoinSession.main.removeCallbacksAndMessages(null)
         // A profile that existed before this attempt stays, whoever created it.
         if (request.saved) return
         val uid = Process.myUid()
         // Serialized after the add, so the ID is read once the service has assigned it.
         wifiWrites.execute {
-            removeOwnNetwork(request.networkId,
-                owned = { networkId ->
-                    wifi.savedNetworks()?.let { saved -> saved.any { it.networkId == networkId && it.creator() == uid } }
-                },
+            val owned = { networkId: Int ->
+                wifi.savedNetworks()?.let { saved -> saved.any { it.networkId == networkId && it.creator() == uid } }
+            }
+            removeOwnNetwork(request.networkId, if (keepIfJoined) unlessJoined(owned, wifi::joined) else owned,
                 remove = wifi::removeNetwork)
         }
     }

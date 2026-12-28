@@ -61,6 +61,13 @@ internal fun removeOwnNetwork(id: Int, owned: (Int) -> Boolean?, remove: (Int) -
     }
 }
 
+// Leaving the page while a new network still validates must not remove it. [joined]: true = the
+// phone is on this network now (it authenticated), null = unknown. Either way it stays saved, like
+// one added in Settings: only a network known not to be joined is still ours to remove.
+internal fun unlessJoined(owned: (Int) -> Boolean?, joined: (Int) -> Boolean?): (Int) -> Boolean? = { id ->
+    if (runCatching { joined(id) }.getOrNull() != false) false else owned(id)
+}
+
 internal enum class JoinFailure { WRONG_PASSWORD, AUTHENTICATION, NO_RESPONSE, REJECTED }
 
 /**
@@ -340,3 +347,6 @@ internal fun fadeWifiMark(previous: String?, current: String?, motionEnabled: Bo
     motionEnabled && current != null && current != previous
 
 internal const val WIFI_MARK_MS = 570L
+
+/** The next Wi-Fi read after [failures] consecutive failed reads: 1 s, doubling, at most 30 s. */
+internal fun wifiReadRetryMs(failures: Int): Long = minOf(1_000L shl (failures - 1).coerceIn(0, 5), 30_000L)
