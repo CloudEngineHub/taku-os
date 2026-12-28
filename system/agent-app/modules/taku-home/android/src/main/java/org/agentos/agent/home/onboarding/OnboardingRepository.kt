@@ -76,7 +76,7 @@ class OnboardingRepository private constructor(context: Context) {
   @Volatile private var services = Services.UNKNOWN
   @Volatile private var signIn: DeviceCodeSignIn? = null
   @Volatile private var signInFailure: SignInFailure? = null
-  /** The [loginGeneration] this card last asked to sign in for; leaving the page outdates it. */
+  /** The [loginGeneration] of the sign-in this card last asked for or showed; leaving the page outdates it. */
   private var attempt = -1L
   /** Guards read-modify-write of [ai], [services], [signInFailure], [attempt] and [settledAt] from concurrent readers. */
   private val factsLock = Any()
@@ -546,6 +546,7 @@ class OnboardingRepository private constructor(context: Context) {
         services = services.copy(chatgpt = chatgpt)
         // Only "pending" carries a code; starting, verifying and every settled phase clear it.
         signIn = if (phase == "pending") OnboardingRules.deviceCode(account.optString("url"), account.optString("code")) else null
+        attempt = OnboardingRules.attempt(attempt, ticket, signIn)
       }
     }
   }

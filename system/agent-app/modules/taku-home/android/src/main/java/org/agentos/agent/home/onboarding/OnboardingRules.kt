@@ -276,8 +276,14 @@ object OnboardingRules {
   private val SIGN_IN_HOSTS = setOf("auth.openai.com", "chatgpt.com")
 
   /**
+   * The attempt this card answers for after an account read. A code it shows is its own from then on,
+   * also one that Settings, an Agent or Home before a restart asked for: the user is entering it here.
+   */
+  fun attempt(current: Long, ticket: Long, shown: DeviceCodeSignIn?): Long = if (shown != null) ticket else current
+
+  /**
    * The failure the card shows after an account read. [reason] is the broker's `failure`. Only this
-   * card's own attempt can fail here ([attempted]: it was signing in until this read); a refused
+   * card's own [attempt] can fail here ([attempted]: it was signing in until this read); a refused
    * start keeps its reason ([current]) until the next attempt. The broker groups an expired code
    * and a refused authorization, which is a code problem only if this card had [shownCode].
    */

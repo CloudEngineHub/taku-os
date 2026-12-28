@@ -207,6 +207,23 @@ class OnboardingRulesTest {
       assertNull(OnboardingRules.signInFailure(Connection.NOT_CONNECTED, reason, null, attempted = false, shownCode = false))
   }
 
+  @Test fun aCodeShownForAnotherSignInKeepsItsFailure() {
+    val ticket = 3L
+    val code = DeviceCodeSignIn("https://auth.openai.com/codex/device", "ABCD-EFGH")
+    /** The card's failure after a sign-in it never asked for shows [shown], then ends with [reason]. */
+    fun after(shown: DeviceCodeSignIn?, reason: String): SignInFailure? {
+      val attempt = OnboardingRules.attempt(-1L, ticket, shown)
+      return OnboardingRules.signInFailure(Connection.NOT_CONNECTED, reason, null, attempted = attempt == ticket, shownCode = shown != null)
+    }
+    assertEquals(SignInFailure.EXPIRED, after(code, "expired"))
+    assertEquals(SignInFailure.NETWORK, after(code, "network"))
+    assertEquals(SignInFailure.UNAVAILABLE, after(code, "unavailable"))
+    // A browser sign-in elsewhere has no code here, so its failure is not this card's.
+    assertNull(after(null, "expired"))
+    // Confirming the code hides it, but the attempt stays this card's until the page is left.
+    assertEquals(ticket, OnboardingRules.attempt(ticket, ticket, null))
+  }
+
   @Test fun aRefusedStartSaysWhatToDoNext() {
     assertEquals(SignInFailure.NETWORK, OnboardingRules.startFailure("LOGIN_UNREACHABLE"))
     assertEquals(SignInFailure.TASK_RUNNING, OnboardingRules.startFailure("TASK_RUNNING"))
