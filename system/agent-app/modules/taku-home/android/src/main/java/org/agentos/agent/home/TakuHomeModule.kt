@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.agentos.agent.home.onboarding.OnboardingRepository
+import android.content.Intent
 import org.agentos.agent.home.feed.FeedActions
 import org.agentos.agent.home.feed.FeedException
 import org.agentos.agent.home.feed.FeedGeneration
@@ -85,6 +88,20 @@ class TakuHomeModule : Module() {
       } catch (e: org.agentos.agent.home.onboarding.OnboardingException) {
         JSONObject().put("ok", false).put("code", e.code).put("message", e.message).toString()
       }
+    }
+
+    AsyncFunction("canResumeSetup") Coroutine { ->
+      withContext(Dispatchers.IO) { OnboardingRepository.get(context).canResume() }
+    }
+
+    AsyncFunction("resumeSetup") Coroutine { ->
+      val app = context
+      withContext(Dispatchers.IO) { OnboardingRepository.get(app).resumeSetup() }
+      withContext(Dispatchers.Main) {
+        app.startActivity(Intent(app, HomeActivity::class.java).setAction(Intent.ACTION_MAIN)
+          .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+      }
+      true
     }
 
     /** The desktop's actual navigation state; the same projection the native provider serves. */

@@ -8,13 +8,18 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
@@ -47,6 +52,18 @@ object TakuTheme {
     @Composable @ReadOnlyComposable get() = LocalTakuColors.current
   val type: TakuTypography
     @Composable @ReadOnlyComposable get() = LocalTakuTypography.current
+}
+
+/** Voice entry and hold instructions (Figma 1304:813, Labels/Quaternary). */
+@Composable
+fun voiceHintStyle(): TextStyle {
+  val colors = TakuTheme.colors
+  val density = LocalDensity.current
+  return TakuTheme.type.bodyMd.copy(
+    color = colors.textPlaceholder,
+    textAlign = TextAlign.Center,
+    shadow = with(density) { Shadow(colors.textGlow, Offset(0f, 2.dp.toPx()), 4.dp.toPx()) },
+  )
 }
 
 /** The voice transcript uses the bundled design-system Chinese face, never system fallback. */

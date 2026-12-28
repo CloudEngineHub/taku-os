@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,13 @@ import org.agentos.agent.home.assistant.candidateOwnsResultPresentation
 import org.agentos.agent.home.assistant.candidatePresentationIdentity
 import org.json.JSONArray
 import org.json.JSONObject
+
+// The initial Android 16 release supports island payloads but lacks the 36.1 promotion API.
+private fun Notification.Builder.requestPromotion(enabled: Boolean) = apply {
+  if (Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+    setRequestPromotedOngoing(enabled)
+  }
+}
 
 /** Bound by SystemUI, not an Activity. Backend thread state survives UI/content-host recreation. */
 @OptIn(FlowPreview::class)
@@ -99,10 +107,17 @@ class IslandPublisherService : Service() {
     scope.launch {
       val gateway = AgentGateway(contentResolver)
       val demands = session.state.map(PollSendStatusDemand::from).distinctUntilChanged()
-      combine(demands, session.screenUsable, ::Pair).collectLatest { (demand, usable) ->
+      val expansions = session.state.map { it.expansionRequest }.distinctUntilChanged()
+      combine(demands, session.screenUsable, expansions, ::Triple).collectLatest { (demand, usable, _) ->
         val owner = demand?.owner
         if (pollObservation.value?.owner != owner) pollObservation.value = null
-        if (demand == null || owner == null || !usable || pollObservation.value?.receipt?.sent == true) return@collectLatest
+        if (demand == null || owner == null || pollObservation.value?.receipt?.sent == true) return@collectLatest
+        if (!usable) {
+          // A missed or deferred USER_PRESENT broadcast leaves screenUsable stale; sync live state so
+          // collectLatest restarts immediately when the screen is actually unlocked.
+          session.refreshScreenUsable()
+          return@collectLatest
+        }
         var attempts = 0
         var receipt: PollSendReceipt? = null
         while (isActive && demand.shouldRead(deviceUsable(), receipt, attempts)) {
@@ -120,7 +135,9 @@ class IslandPublisherService : Service() {
             }
           } catch (cancelled: CancellationException) {
             throw cancelled
-          } catch (_: Exception) {
+          } catch (failure: Exception) {
+            val code = (failure as? org.agentos.agent.home.assistant.GatewayException)?.code ?: failure.javaClass.simpleName
+            android.util.Log.w("TakuIsland", "Poll status read unavailable: $code")
             null
           }
           if (!owner.owns(session.state.value)) break
@@ -284,7 +301,7 @@ class IslandPublisherService : Service() {
       .apply { if (LiveIslandCard.canOpen(view)) setContentIntent(open) }
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_CALL).setOngoing(true)
-      .setRequestPromotedOngoing(true)
+      .requestPromotion(true)
     // Exactly the keys the payload declares: one missing action makes SystemUI reject the card.
     for (id in actionIds) intents.getValue(id).let { (label, intent) ->
       val action = Notification.Action.Builder(null as Icon?, label, intent).build()
@@ -462,7 +479,8 @@ class IslandPublisherService : Service() {
       val notification = Notification.Builder(this, CHANNEL).setSmallIcon(icon).setContentTitle(card.title)
         .setContentText(bounded(card.body, 200)).setContentIntent(card.open).setOnlyAlertOnce(true)
         .setCategory(Notification.CATEGORY_SERVICE).setOngoing(state.working || voice.listening)
-        .setShortCriticalText(card.shortText).setRequestPromotedOngoing(state.buildingApp).addExtras(extras)
+        .apply { if (Build.VERSION.SDK_INT >= 36) setShortCriticalText(card.shortText) }
+        .requestPromotion(state.buildingApp).addExtras(extras)
       val ids = card.payload.getJSONObject("expanded").getJSONArray("actions")
       for (index in 0 until ids.length()) card.actions.getParcelable(ids.getString(index), Notification.Action::class.java)?.let(notification::addAction)
       runCatching { manager.notify(tag, ID, notification.build()) }
@@ -552,7 +570,7 @@ class IslandPublisherService : Service() {
       }
     }
     androidx.core.content.ContextCompat.registerReceiver(this, unlocked, android.content.IntentFilter(Intent.ACTION_USER_PRESENT),
-      androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+      androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     receivers += unlocked
     scope.launch {
       session.state.map { it.revealPending }.distinctUntilChanged().collectLatest { pending ->

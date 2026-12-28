@@ -10,9 +10,9 @@ fun assistantCardListening(s: AssistantState, v: VoiceState): Boolean =
 
 /** Status line for the island and its collapsed pill; never invented beyond what the session reports. */
 fun assistantCardHeadline(s: AssistantState, v: VoiceState, zh: Boolean = false): String = when {
-  s.error != null -> errorText(s.error)
+  s.error != null -> recognitionError(s.error, zh) ?: errorText(s.error)
   s.needsUser -> "Taku needs your confirmation to continue."
-  v.target == VoiceTarget.Hold && v.phase == VoicePhase.Finalizing -> "Taku is finishing that, one moment."
+  v.target == VoiceTarget.Hold && v.phase == VoicePhase.Finalizing -> recognizing(zh)
   s.entry == EntryMode.Voice && v.startingHold -> "Starting microphone…"
   assistantCardListening(s, v) -> "Taku is listening..."
   s.turn?.reply?.isNotBlank() == true && !s.working -> s.turn.reply
@@ -40,6 +40,19 @@ internal enum class VoiceSetupPrompt(val error: String, val title: String, val a
   }
 }
 
+internal fun recognizing(zh: Boolean) = if (zh) "正在识别…" else "Transcribing…"
+
+/** Shared by the island and the hold overlay. Never surface vendor response bodies. */
+internal fun recognitionError(code: String, zh: Boolean): String? = when (code) {
+  "VOICE_NETWORK_FAILED" -> if (zh) "语音识别连接失败，请检查网络后重试。" else "Voice recognition lost its connection. Check your network and try again."
+  "VOICE_TIMEOUT" -> if (zh) "语音识别超时，请重试。" else "Voice recognition timed out. Please try again."
+  "VOICE_AUTH_FAILED" -> if (zh) "语音服务验证失败，请检查 fal API Key。" else "Voice authentication failed. Check your fal API key."
+  "VOICE_RATE_LIMITED" -> if (zh) "语音请求过于频繁，请稍后重试。" else "Too many voice requests. Try again shortly."
+  "VOICE_PROVIDER_UNAVAILABLE" -> if (zh) "语音服务暂时不可用，请稍后重试。" else "The voice service is temporarily unavailable. Please try again."
+  "VOICE_UNAVAILABLE" -> if (zh) "语音识别暂时不可用，请重试。" else "Voice recognition is unavailable. Please try again."
+  else -> null
+}
+
 private fun errorText(code: String) = when (code) {
   "THREAD_BUSY", "THREAD_QUEUED", "BUSY" -> "Taku is still finishing the last request. Try again in a moment."
   "TASK_FAILED", "TURN_FAILED" -> "Taku couldn’t finish that."
@@ -48,11 +61,6 @@ private fun errorText(code: String) = when (code) {
   "VOICE_DISABLED" -> "Voice input is turned off in Taku AI settings."
   AssistantSession.VOICE_PERMISSION_REQUIRED -> "Voice input needs the microphone. Tap here to allow it."
   "VOICE_BUSY" -> "The microphone is in use. Try again in a moment."
-  "VOICE_NETWORK_FAILED" -> "Voice recognition lost its connection. Please try again."
-  "VOICE_TIMEOUT" -> "Voice recognition took too long. Please try again."
-  "VOICE_AUTH_FAILED" -> "Check your voice service credentials in Taku Audio settings."
-  "VOICE_PROVIDER_UNAVAILABLE" -> "The voice service is temporarily unavailable. Please try again."
   AssistantSession.VOICE_FAL_KEY_MISSING -> "Voice input needs a fal API key, and none is set up yet. Tap here to add your key."
-  "VOICE_UNAVAILABLE" -> "Voice input isn’t available right now."
   else -> "Taku couldn’t send that. Try again."
 }

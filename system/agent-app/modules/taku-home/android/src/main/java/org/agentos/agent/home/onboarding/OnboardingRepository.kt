@@ -417,6 +417,17 @@ class OnboardingRepository internal constructor(context: Context) {
     publish()
   }
 
+  fun canResume() = stored() == OnboardingStep.DISMISSED && phoneReady()
+
+  /** A deliberate return from Settings. Never reset the name, credentials or test mode. */
+  fun resumeSetup() = synchronized(lock) {
+    val step = OnboardingRules.resume(stored())
+    if (!phoneReady()) throw OnboardingException("NOT_READY", "Unlock and finish device setup first")
+    write(step)
+    publish()
+    if (foreground) setForeground(true)
+  }
+
   /** Start over without clearing accounts or Memory. Test mode keeps the intro visible. */
   fun reset(): State = synchronized(lock) {
     write(OnboardingStep.INTRO)
@@ -432,6 +443,7 @@ class OnboardingRepository internal constructor(context: Context) {
       .put("setting", OnboardingRules.SETTING)
       .put("testModeSetting", OnboardingRules.TEST_SETTING)
       .put("testMode", s.facts.testMode)
+      .put("canResume", s.facts.stored == OnboardingStep.DISMISSED && s.facts.phoneReady)
       .put("stored", s.facts.stored?.id ?: JSONObject.NULL)
       .put("visible", decision is OnboardingDecision.Show)
       .put("step", s.step?.id ?: JSONObject.NULL)

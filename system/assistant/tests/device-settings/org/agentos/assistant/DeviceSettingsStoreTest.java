@@ -26,6 +26,12 @@ public final class DeviceSettingsStoreTest {
         boolean accepts = true, ignoreWrites, deny, interrupt, missingBattery;
         Boolean pendingWifi, pendingBluetooth;
         Fake() { for (String stream : DeviceSettingsLogic.STREAMS) volumes.put(stream, new DeviceSettingsStore.Volume(5, 0, 10, false)); }
+        final CountDownLatch locating = new CountDownLatch(1), located = new CountDownLatch(1);
+        @Override public JSONObject diningArea() throws Exception {
+            locating.countDown();
+            if (!located.await(3, TimeUnit.SECONDS)) throw new IllegalStateException("LOCATION_GEOCODER_TIMEOUT");
+            return new JSONObject().put("area", "Oakland, California").put("countryCode", "US");
+        }
         private void read() { reads++; if (deny) throw new SecurityException("sensitive platform exception"); }
         @Override public DeviceSettingsStore.Battery battery() { read(); return missingBattery ? null : battery; }
         @Override public DeviceSettingsStore.Storage storage() { read(); return storage; }
@@ -94,17 +100,45 @@ public final class DeviceSettingsStoreTest {
             });
             check(!read.get(1, TimeUnit.SECONDS).optBoolean("pending"), "An unrelated read finishes while verification is paused");
         } finally { source.resume.countDown(); }
+        JSONObject result = awaitResult(source, ticket);
+        check(result.has("connectivity"), "Verified result becomes visible");
+        check(DeviceSettingsStore.dispatch(1000, source, "operation/status", ticket).similar(result), "Repeat status leaves original result unchanged");
+    }
+
+    private static JSONObject awaitResult(Fake source, JSONObject ticket) throws Exception {
         JSONObject result;
         long start = System.nanoTime();
         do {
             Thread.sleep(5);
             result = DeviceSettingsStore.dispatch(1000, source, "operation/status", ticket);
         } while (result.optBoolean("pending") && System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2));
-        check(result.has("connectivity"), "Verified result becomes visible");
-        check(DeviceSettingsStore.dispatch(1000, source, "operation/status", ticket).similar(result), "Repeat status leaves original result unchanged");
+        check(!result.optBoolean("pending"), "Operation finished before timeout");
+        return result;
+    }
+
+    private static void independentReadDuringLocation() throws Exception {
+        Fake source = new Fake();
+        String method = "location/dining_area";
+        fails("LOCATION_AREA_UNAVAILABLE", () -> DeviceSettingsStore.dispatch(1000, source, method, new JSONObject().put("city", "ignored")));
+        JSONObject ticket = DeviceSettingsStore.dispatch(1000, source, method, new JSONObject());
+        try {
+            check(ticket.getBoolean("pending") && source.locating.await(1, TimeUnit.SECONDS), "Location returns a worker ticket");
+            fails("OPERATION_BUSY", () -> DeviceSettingsStore.dispatch(1000, source, method, new JSONObject()));
+            fails("OPERATION_NOT_FOUND", () -> DeviceSettingsStore.dispatch(2000, source, "operation/status", ticket));
+            fails("OPERATION_NOT_FOUND", () -> DeviceSettingsStore.dispatch(2000, source, "operation/cancel", ticket));
+            JSONObject read = DeviceSettingsStore.dispatch(1000, source, "status", new JSONObject().put("section", "battery"));
+            check(read.has("battery") && DeviceSettingsStore.dispatch(1000, source, "operation/status", ticket).getBoolean("pending"),
+                    "Battery status completes while the geocoder is still blocked");
+            DeviceSettingsStore.dispatch(1000, source, "operation/cancel", ticket);
+            fails("OPERATION_CANCELLED", () -> awaitResult(source, ticket));
+        } finally { source.located.countDown(); }
+        JSONObject result = awaitResult(source, DeviceSettingsStore.dispatch(1000, source, method, new JSONObject()));
+        check(result.length() == 2 && "Oakland, California".equals(result.getString("area"))
+                && "US".equals(result.getString("countryCode")), "The next ticket returns only the coarse area");
     }
 
     public static void main(String[] args) throws Exception {
+        independentReadDuringLocation();
         independentReadDuringVerification();
         Fake all = new Fake(); JSONObject status = call(all, "status", "{}");
         check(status.length() == 6 && all.writes == 0, "All six authoritative sections, no writes");

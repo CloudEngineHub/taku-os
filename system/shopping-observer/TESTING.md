@@ -2,7 +2,7 @@
 
 Run `bash system/shopping-observer/test-host.sh` and `bash system/shopping-observer/build.sh` from the repository root. Scripts produce only ignored build/test artifacts and perform no device installation or model call. The production `main` SDK sources are the compile input; no older generated SDK JAR is used.
 
-The LIVE and Pixel host suites run in the assistant-proactive-events CI job. Device checks below remain separate.
+The LIVE and Pixel host suites run in CI with `npm run verify` (`check:live-tryon`). Device checks below remain separate.
 
 Runtime checks must name an isolated emulator/device with `adb -s`. Installation, granting notification permission, enabling accessibility, and cloud generation are separate operations. A source build or a host fixture is not proof of a real TikTok/Lucy round trip.
 
