@@ -18,12 +18,11 @@ if [ "$caller_uid" = 0 ]; then
   chown root:system "$agentos" || exit 1
   chmod 750 "$agentos" || exit 1
 fi
-if [ -r /data/local/agentos/network-proxy ]; then
-  taku_proxy=$(cat /data/local/agentos/network-proxy)
-  if [ -n "$taku_proxy" ]; then
-    export HTTPS_PROXY="$taku_proxy" HTTP_PROXY="$taku_proxy" ALL_PROXY="$taku_proxy"
-    export NO_PROXY=127.0.0.1,localhost
-  fi
+# The broker passes the route it resolved (empty for the phone's own); a shell run reads the setting.
+taku_proxy=${TAKU_NETWORK_PROXY-$(cat /data/local/agentos/network-proxy 2>/dev/null)}
+if [ -n "$taku_proxy" ]; then
+  export HTTPS_PROXY="$taku_proxy" HTTP_PROXY="$taku_proxy" ALL_PROXY="$taku_proxy"
+  export NO_PROXY=127.0.0.1,localhost
 fi
 mkdir -p "$CODEX_HOME" "$TMPDIR"
 if [ -x /system_ext/bin/codex-aarch64-unknown-linux-musl ]; then

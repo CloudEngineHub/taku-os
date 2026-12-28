@@ -67,7 +67,7 @@ class ServiceSetupActivity : AppCompatActivity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
     window.attributes = window.attributes.apply { blurBehindRadius = (24 * resources.displayMetrics.density).toInt() }
     // The island's "fal API key missing" prompt brought the user here; it has done its job.
-    if (service == OnboardingService.FAL) AssistantSession.get(this).clearVoiceSetupError()
+    if (service == OnboardingService.FAL) AssistantSession.get(this).clearVoiceSetupError(AssistantSession.VOICE_FAL_KEY_MISSING)
     setContent { TakuTheme { ServiceSetupScreen(service, ::finish) } }
   }
 
