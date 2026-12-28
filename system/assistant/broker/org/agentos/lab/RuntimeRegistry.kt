@@ -18,7 +18,10 @@ internal class RuntimeRegistry(
     internal val managed: (RuntimeProfile) -> Boolean = RuntimeHostClient::manages,
     private val hostInstalled: (String) -> Boolean = RuntimeHostClient::installed,
     private val hasOpenCodeLauncher: Boolean = File(HOSTED_OPENCODE_COMMAND).canExecute(),
+    private val openCodeHosted: Boolean = hosted || RuntimeHostClient.openCodeOnly,
 ) {
+    private fun hostedLogin(id: String) = if (id == HOSTED_OPENCODE_ID) openCodeHosted else hosted
+
     private val configFile = File(runtimeRoot, "agent-runtime.json")
     private val threadsDir = File(runtimeRoot, "threads")
 
@@ -76,7 +79,7 @@ internal class RuntimeRegistry(
         // OpenCode choice (activeRuntimeId), so keep listing it, as not installed, instead of
         // reporting an active runtime that no row represents.
         val chosen = state.optString("active") == HOSTED_OPENCODE_ID
-        if ((hosted && hasOpenCodeLauncher) || chosen) {
+        if ((openCodeHosted && hasOpenCodeLauncher) || chosen) {
             result.add(RuntimeProfile(
                 id = HOSTED_OPENCODE_ID,
                 name = if (custom.has(OPENCODE_ID)) "OpenCode (Nightly)" else "OpenCode",
@@ -358,7 +361,7 @@ internal class RuntimeRegistry(
         // credentials into the downloaded runtime or advertise a stale login.
         val staleLogin = ((id == CLAUDE_ID && authKind == "subscription") ||
             (target.isLocalOpenCode && meta.optString("subscriptionPhase") == "connected")) &&
-            meta.optBoolean("hostedLogin", false) != hosted
+            meta.optBoolean("hostedLogin", false) != hostedLogin(id)
         val subPhase = if (staleLogin) "reauth_required" else
             meta.optString("subscriptionPhase", if (authKind == "subscription") "connected" else "idle")
         val goModels = if (target.isLocalOpenCode && !staleLogin) meta.optJSONArray("goModels") ?: JSONArray() else JSONArray()
@@ -569,7 +572,7 @@ internal class RuntimeRegistry(
         val chosen = meta.optString("goModel").takeIf { it in models } ?: "kimi-k3".takeIf { it in models } ?: models.first()
         secretRoot.mkdirs()
         writeSecretFile(file, meta.put("id", id).put("connectionMode", "direct").put("authKind", "subscription")
-            .put("authMode", "subscription").put("hostedLogin", hosted).put("subscriptionPhase", "connected")
+            .put("authMode", "subscription").put("hostedLogin", hostedLogin(id)).put("subscriptionPhase", "connected")
             .put("subscriptionPlan", "OpenCode Go").put("goModels", JSONArray(models)).put("goModel", chosen)
             .put("updatedAt", System.currentTimeMillis()).toString())
         return accountStatus(id)
@@ -600,7 +603,7 @@ internal class RuntimeRegistry(
             .put("connectionMode", "direct")
             .put("authKind", if (phase == "idle") meta.optString("authKind", "none") else "subscription")
             .put("authMode", if (phase == "connected") "subscription" else "none")
-            .put("hostedLogin", hosted)
+            .put("hostedLogin", hostedLogin(id))
             .put("subscriptionPhase", phase)
             .put("subscriptionPlan", plan)
             .put("subscriptionCode", code)

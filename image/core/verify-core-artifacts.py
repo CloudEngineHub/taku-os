@@ -432,13 +432,17 @@ def verify_archive(archive, config=None, expected_platform_sha256=None, root=ROO
             raise CoreViolation('Missing Taku integration: ' + suffix)
     pins = 'SYSTEM_EXT/etc/taku-acp/downloads.txt'
     acp = 'onDemandAcp' if pins in names else 'preinstalledAcp'
-    if pins in names:
+    single = 'SYSTEM_EXT/etc/taku-acp/opencode.txt'
+    if single in names and pins in names:
+        raise CoreViolation('Conflicting ACP manifests')
+    if pins in names or single in names:
         if 'SYSTEM_EXT/bin/opencode' in names or 'SYSTEM_EXT/bin/taku-opencode' in names:
             raise CoreViolation('OpenCode must be downloaded on demand')
-        if set(config['preinstalledAcp']) & names:
+        if pins in names and set(config['preinstalledAcp']) & names:
             raise CoreViolation('Duplicate preinstalled ACP payload')
-        rows = archive.read(pins).decode().splitlines()
-        if [row.split(' ')[0] for row in rows] != ['node', 'modules.tar.gz', 'claude', 'opencode']:
+        rows = archive.read(single if single in names else pins).decode().splitlines()
+        expected = ['opencode'] if single in names else ['node', 'modules.tar.gz', 'claude', 'opencode']
+        if [row.split(' ')[0] for row in rows] != expected:
             raise CoreViolation('Incomplete ACP download pins')
         for row in rows:
             if not re.fullmatch(r'[^ ]+ [a-f0-9]{64} [1-9][0-9]* https://[^ ]+', row):
@@ -447,7 +451,7 @@ def verify_archive(archive, config=None, expected_platform_sha256=None, root=ROO
             if int(size) > 1024**3 or (not address.startswith('https://downloads.claude.ai/') if name == 'claude'
                                       else address != f'https://nightly.taku.ai/runtimes/sha256/{digest}/{name}'):
                 raise CoreViolation('Untrusted ACP download pin')
-        if rows[1].split()[1] != archive.read('SYSTEM_EXT/etc/taku-acp/modules.sha256').decode().strip():
+        if pins in names and rows[1].split()[1] != archive.read('SYSTEM_EXT/etc/taku-acp/modules.sha256').decode().strip():
             raise CoreViolation('ACP archive digest mismatch')
     for entry in config['requiredEntries'] + config[acp]:
         if entry not in names:

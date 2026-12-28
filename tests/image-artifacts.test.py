@@ -151,6 +151,19 @@ class ArtifactBoundary(unittest.TestCase):
         product,results=self.fixture(**kw)
         p=subprocess.run([sys.executable,str(ROOT/'image/verify-artifacts.py'),str(product),str(results)],capture_output=True,text=True)
         return p,results
+    def test_emulator_opencode_pin(self):
+        pins = 'SYSTEM_EXT/etc/taku-acp/opencode.txt'
+        row = f"opencode {'4'*64} 40 https://nightly.taku.ai/runtimes/sha256/{'4'*64}/opencode"
+        for content, error in [(row, None), (row.replace('nightly.taku.ai', 'example.org'), 'Untrusted'),
+                               (row + '\n' + row, 'Incomplete')]:
+            with self.subTest(error=error):
+                result, _ = self.invoke(extra_entries={pins: content.encode()})
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_on_demand_acp(self):
         paths = json.loads((ROOT/'image/core/core-artifacts.json').read_text())['onDemandAcp']
         entries = {path: b'fixture' for path in paths}
