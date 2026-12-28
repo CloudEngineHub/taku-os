@@ -20,14 +20,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
-  # Every host suite of `npm run verify`, split into four balanced parts by the durations in
+  # Every host suite of `npm run verify`, split into six balanced parts by the durations in
   # scripts/check-durations.json; each part runs its commands four at a time.
   checks:
-    name: checks (${{ matrix.shard }}/4)
+    name: checks (${{ matrix.shard }}/6)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/host-toolchain
-      - run: python3 scripts/run-checks.py --shard ${{ matrix.shard }}/4 verify
+      - run: python3 scripts/run-checks.py --shard ${{ matrix.shard }}/6 verify
   app-api:
     runs-on: ubuntu-latest
     timeout-minutes: 5

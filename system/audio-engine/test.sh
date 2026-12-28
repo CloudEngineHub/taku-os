@@ -25,6 +25,9 @@ part_wire() {
   "$KOTLINC" system/audio-engine/contract/org/agentos/audio/*.kt system/audio-engine/src/org/agentos/audio/MossWireProtocol.kt system/audio-engine/src/org/agentos/audio/AudioParameters.kt system/audio-engine/client/org/agentos/audio/AudioOpenParams.kt system/audio-engine/tests/MossWireProtocolTest.kt system/audio-engine/tests/AudioParametersLiveTest.kt -classpath "$JSON_JAR" -include-runtime -jvm-target 17 -d $TESTS/moss.jar
   "$JDK/bin/java" -cp $TESTS/moss.jar:"$JSON_JAR" org.agentos.audio.MossWireProtocolTestKt
   "$JDK/bin/java" -cp $TESTS/moss.jar:"$JSON_JAR" org.agentos.audio.AudioParametersLiveTestKt
+}
+
+part_wake() {
   # Hey Taku: queue, keywords, capture claimed once and expiring, the session's opening, greetings per provider,
   # runtime states, listener and yield decisions, Stop/Pause per boot and force-stop detection (pure).
   "$KOTLINC" system/audio-engine/contract/org/agentos/audio/AudioContract.kt system/audio-engine/src/org/agentos/audio/WakePolicy.kt \
@@ -126,7 +129,7 @@ part_open_access() {
   "$JDK/bin/java" -cp $TESTS/open-access.jar:"$JSON_JAR" org.agentos.audio.AudioOpenAccessProviderTestKt
 }
 
-[ $# -gt 0 ] || set -- runtime wire route http moss-driver basic-driver policies translation open-access
+[ $# -gt 0 ] || set -- runtime wire wake route http moss-driver basic-driver policies translation open-access
 for part in "$@"; do
   declare -F "part_${part//-/_}" >/dev/null || { echo "Unknown audio engine test part: $part" >&2; exit 2; }
 done
