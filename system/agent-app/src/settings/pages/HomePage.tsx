@@ -1,6 +1,9 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {AppState, Pressable, View} from 'react-native';
-import {AccountCard, Toast, ListGroup, ListRow, space, type StatusTone} from '../../design-system';
+import {
+  AccountCard, buttonPaint, ListGroup, ListRow, opacity, radius, size, SmoothSurface, space,
+  TakuIcon, TakuText, useTakuTheme, type StatusTone,
+} from '../../design-system';
 import {canResumeSetup, resumeSetup} from '../../native/aiSetup';
 import {useChatAppearance} from '../../chat/chatTheme';
 import {saveChatAppearance} from '../../native/chatAppearance';
@@ -40,6 +43,7 @@ export function accountSummary(account: TakuAccountSummary | undefined, enabled:
 export function HomePage() {
   const {t, call, push, route, toast, system, refreshSystem, language} = useSettings();
   const {busy, run} = useOperation();
+  const {colors} = useTakuTheme();
   const appearance = useChatAppearance();
   const [deferred, setDeferred] = useState(false);
   const [themeSheet, setThemeSheet] = useState(false);
@@ -62,6 +66,7 @@ export function HomePage() {
 
   if (!system) return null;
   const enabled = system.enabled;
+  const action = buttonPaint(colors, 'primary', busy);
   const account = accountSummary(system.takuAccount, enabled, t);
   const activeRuntime = runtimes.value?.runtimes.find(runtime => runtime.id === runtimes.value?.active);
   const memoryApp = system.apps.find(app => app.id === 'memory');
@@ -87,6 +92,7 @@ export function HomePage() {
   ].filter(Boolean).join(' · ') : undefined;
   return <Page title={t('title')}>
     {deferred ? <Pressable accessibilityRole="button" accessibilityLabel={t('finishSetup')} disabled={busy}
+      accessibilityState={{disabled: busy, busy}} style={({pressed}) => ({opacity: pressed ? opacity.pressed : 1})}
       onPress={() => void run(async () => {
         if (await resumeSetup()) setDeferred(false);
         else {
@@ -94,7 +100,17 @@ export function HomePage() {
           toast(t('setupUnavailable'), 'error');
         }
       })}>
-      <Toast tone="error" message={t('finishSetup')} />
+      <SmoothSurface fill={colors.fills.tagBackground} radius={radius.cardsAndMenus}
+        style={{flexDirection: 'row', alignItems: 'center', gap: space.small, padding: space.regular, paddingLeft: space.standard}}>
+        <View style={{width: size.statusDot, height: size.statusDot, borderRadius: radius.full, backgroundColor: colors.accents.red}} />
+        <TakuText variant="body/16-24" style={{flex: 1}}>{t('finishSetup')}</TakuText>
+        {/* The entire reminder is one tap target and one TalkBack action. */}
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: space.tight, minHeight: size.button.compact,
+          paddingHorizontal: space.regular, borderRadius: radius.full, backgroundColor: action.fill}}>
+          <TakuText variant="label/14" color={action.label}>{t('continueSetup')}</TakuText>
+          <TakuIcon name="arrowRight" size={size.buttonIcon.compact} color={action.icon} />
+        </View>
+      </SmoothSurface>
     </Pressable> : null}
     <AccountCard initial={account.initial} name={account.name} status={account.status} onPress={() => push({name: 'account'})} />
     <ListGroup title={t('groupTaku')}>
