@@ -42,6 +42,7 @@ object MultiRuntimeHostTest {
         testAcpRuntimeWithMcpCallback("acp:mock")
         testAcpRuntimeWithMcpCallback("acp:opencode")
         testAcpRuntimeWithMcpCallback("opencode")
+        testDecisionStartup()
         testHandshakeCleanup()
         testOpenCodeThreadSwitch()
         testFirstProgress("opencode", true)
@@ -158,6 +159,11 @@ object MultiRuntimeHostTest {
             val secrets = File(root, "keys")
             check(RuntimeRegistry(root, secrets, hosted = false, hasOpenCodeLauncher = true).profile("opencode") == null)
             check(RuntimeRegistry(root, secrets, hosted = true, hasOpenCodeLauncher = false).profile("opencode") == null)
+            val emulator = RuntimeRegistry(root, secrets, hosted = false, openCodeHosted = true,
+                hasOpenCodeLauncher = true, managed = { it.id == "opencode" }, hostInstalled = { false })
+            check(emulator.profiles().map { it.id }.containsAll(listOf("codex", "claude", "dsh", "opencode")))
+            check(!emulator.isInstalled(emulator.profile("opencode")!!))
+            check(emulator.activeRuntimeId() == "codex")
             File(root, "agent-runtime.json").writeText(JSONObject().put("active", "opencode").toString())
             val stranded = RuntimeRegistry(root, secrets, hosted = true, hasOpenCodeLauncher = false)
             check(stranded.activeRuntimeId() == "opencode")
@@ -372,6 +378,16 @@ object MultiRuntimeHostTest {
             expect("available")
             expect("unavailable", "opencode")
             check(runCatching { manager.change("opencode", "install") }.isFailure)
+            val standalone = File(root, "opencode.txt")
+            writePins(standalone, mapOf("opencode" to "opencode"))
+            manager = org.taku.acphost.RuntimeDownloads(standalone, File(root, "mixed"), transport = server)
+            expect("unavailable", "dsh")
+            expect("unavailable", "claude")
+            expect("available", "opencode")
+            check(runCatching { manager.change("dsh", "install") }.isFailure)
+            install("normal", "installed", "opencode")
+            check(requests.toList() == listOf("opencode:0"))
+            requests.clear()
             writePins(pins, names.associateWith { it })
             manager = downloads()
             check(settled("opencode").getLong("remainingBytes") == 8L && requests.isEmpty())
@@ -718,6 +734,9 @@ object MultiRuntimeHostTest {
             // Select active runtime & verify thread affinity
             registry.setActive("acp:host-claude")
             check(registry.activeRuntimeId() == "acp:host-claude")
+            val approved = registry.decisionRevision()
+            registry.configure(configured.toJson().put("endpoint", "127.0.0.1:3436"), null)
+            check(registry.activeRuntimeId() == configured.id && registry.decisionRevision() > approved)
             val tid = "01a24fcd-669d-7fb2-b8f0-7520dea8e7c7"
             check(registry.threadRuntimeId(tid) == RuntimeRegistry.CODEX_ID) { "missing meta defaults to codex" }
             registry.saveThreadMeta(tid, "acp:host-claude", "sess-42")
@@ -1121,6 +1140,9 @@ object MultiRuntimeHostTest {
     }
 
     private fun testAcpRuntimeWithMcpCallback(runtimeId: String) {
+        val personalInputs = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val sessionNumber = java.util.concurrent.atomic.AtomicInteger()
+        val isolated = java.util.concurrent.atomic.AtomicBoolean(true)
         val callbackTurns = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val queued = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
         val bridge = TakuMcpBridge(
@@ -1171,11 +1193,22 @@ object MultiRuntimeHostTest {
                                         .put("protocolVersion", 1)
                                         .put("agentInfo", JSONObject().put("name", "mock-acp").put("version", "0.9.0"))
                                         .put("authMethods", JSONArray().put(JSONObject().put("id", "oauth").put("name", "OAuth")))
-                                        .put("_meta", JSONObject().put("steer", true).put("compact", true)),
+                                        .put("_meta", JSONObject().put("steer", true).put("compact", true).put("takuIsolatedDecisions", true)),
                                 ),
                         )
                         "session/new" -> {
                             val servers = msg.getJSONObject("params").getJSONArray("mcpServers")
+                            if (servers.length() == 0) {
+                                val meta = msg.getJSONObject("params").getJSONObject("_meta")
+                                check(meta.getBoolean("ephemeral") && !meta.getBoolean("tools") && meta.getString("permissionMode") == "readOnly")
+                                val number = sessionNumber.incrementAndGet()
+                                val replaying = !isolated.get() && runtimeId == "acp:mock"
+                                val session = if (replaying) "decision-2" else "decision-$number"
+                                send(JSONObject().put("jsonrpc", "2.0").put("id", id)
+                                    .put("result", JSONObject().put("sessionId", session)
+                                        .put("_meta", if (isolated.get() || replaying) meta else null)))
+                                continue
+                            }
                             val srv = servers.getJSONObject(0)
                             mcpUrl = srv.getString("url")
                             mcpAuth = srv.getJSONArray("headers").getJSONObject(0).getString("value")
@@ -1184,6 +1217,23 @@ object MultiRuntimeHostTest {
                         "session/prompt" -> {
                             val sid = msg.getJSONObject("params").getString("sessionId")
                             val text = msg.getJSONObject("params").getJSONArray("prompt").getJSONObject(0).getString("text")
+                            if (sid.startsWith("decision-")) {
+                                check(msg.getJSONObject("params").getJSONArray("prompt").length() == 1)
+                                personalInputs.add(text)
+                                val value = JSONObject().put("intent","invite_self").put("start","2027-01-02T19:30")
+                                    .put("end","2027-01-02T20:30").put("zone","UTC")
+                                send(JSONObject().put("jsonrpc","2.0").put("method","session/update")
+                                    .put("params", JSONObject().put("sessionId",sid).put("update",JSONObject()
+                                        .put("sessionUpdate","agent_message_chunk").put("content", JSONObject()
+                                            .put("type","text").put("text",value.toString())))))
+                                send(JSONObject().put("id",id).put("result",JSONObject().put("stopReason","end_turn")))
+                                continue
+                            }
+                            if (text == "Dinner on January 2" || text == "Write a sorting algorithm") {
+                                send(JSONObject().put("id",id).put("result",JSONObject().put("stopReason","end_turn")
+                                    .put("text","ordinary chat response")))
+                                continue
+                            }
                             if (text == "wait") {
                                 delayedId = id
                                 inFlight.countDown()
@@ -1328,6 +1378,38 @@ object MultiRuntimeHostTest {
             check(runtime.capabilities.steerInFlight)
             check(runtime.capabilities.compaction)
 
+            val event = JSONObject().put("observedAt","2027-01-02T10:00:00Z").put("zone","UTC")
+                .put("message","Dinner today from 19:30 to 20:30?").toString()
+            val schema = MemoryGen.spec("invitation")
+            val start = MemoryGen.threadRequest(schema)
+            check(start.getBoolean("ephemeral") && start.getString("sandbox") == "read-only"
+                && start.getJSONArray("dynamicTools").length()==0)
+            check("invite_start" in schema.getJSONObject("schema").toString())
+            val point = JSONObject().put("intent","invite_start").put("start","2027-01-02T19:30")
+                .put("zone","UTC").put("end","")
+            check(InvitationDecision.selection(point.toString()).getString("end") == "")
+            check(runCatching { InvitationDecision.selection(point.put("end","2027-01-02T20:00").toString()) }.isFailure)
+            check(!runtime.decisionSessionVerified)
+            repeat(2) { runtime.verifyDecisionIsolation("/tmp") }
+            check(runtime.decisionSessionVerified && sessionNumber.get() == 1 && personalInputs.isEmpty())
+            println("PASS ACP setup verified a disposable empty session without prompt or quota claim")
+            val seen = mutableSetOf<String>()
+            fun decide() {
+                val before = events.size
+                val answer = runtime.invitation("/tmp") { event }
+                val result = InvitationDecision.selection(answer.getString("final"))
+                check(result.getString("intent")=="invite_self" && result.getString("start")=="2027-01-02T19:30")
+                val wire = personalInputs.remove()
+                val codex = MemoryGen.turnRequest("temporary",schema,event)
+                check(codex.getJSONObject("sandboxPolicy").getString("type")=="readOnly")
+                check(codex.getJSONArray("input").length()==1)
+                val data = codex.getJSONArray("input").getJSONObject(0).getString("text")
+                check(wire.substringAfter("Notification data follows.\n")==data && data==event)
+                check(wire.startsWith(start.getString("baseInstructions")))
+                check(events.size==before && callbackTurns.isEmpty() && approvals==0)
+                seen.add(wire)
+            }
+            decide()
             var saved = ""
             val first = RuntimeManager.attach(runtime, bridge, "thread-acp", "first", saved) { saved = it }
             val sessionId = first.session
@@ -1339,6 +1421,9 @@ object MultiRuntimeHostTest {
             RuntimeManager.releaseAttachment(runtime, bridge, first.binding)
             check(runtime.isReady)
             check(callbackTurns.remove() == "first")
+            decide()
+            check(seen.size==1 && sessionNumber.get()==3)
+            println("Personal decisions: separate ACP sessions, same wire evidence before/after a chat, no MCP or chat events, Codex read-only request parity")
             check(runCatching {
                 RuntimeManager.attach(runtime, bridge, "cold", "turn", saved) { error("must not replace history") }
             }.exceptionOrNull()?.message == "SESSION_LOAD_UNSUPPORTED")
@@ -1351,6 +1436,27 @@ object MultiRuntimeHostTest {
                 val input = ComposerInput.text(text)
                 return runtime.runPrompt("thread-acp", sessionId, "turn-acp", AcpPrompt(input, input, emptyList()), mode)
             }
+            for (history in listOf("Dinner on January 2","Write a sorting algorithm")) {
+                check(run(history).outcome == TurnOutcome.DONE)
+                decide()
+            }
+            check(seen.size == 1 && sessionNumber.get() == 5)
+            check(RuntimeManager.decisionDirectory("claude", true).path ==
+                "/data/user/0/org.taku.acphost/no_backup/claude/work/personal-decisions")
+            val withdrawn = runCatching {
+                runtime.invitation("/tmp") { throw java.util.concurrent.CancellationException("withdrawn") }
+            }
+            check(withdrawn.exceptionOrNull() is java.util.concurrent.CancellationException && personalInputs.isEmpty())
+            isolated.set(false)
+            var claims = 0
+            repeat(2) {
+                val denied = runCatching { runtime.invitation("/tmp") { claims++; event } }
+                check(denied.exceptionOrNull()?.message == "DECISION_ISOLATION_UNSUPPORTED")
+            }
+            check(!runtime.decisionSessionVerified && claims == 0 && sessionNumber.get() == 7 && personalInputs.isEmpty())
+            val refusal = if (runtimeId == "acp:mock") "reused session" else "missing isolation confirmation"
+            println("PASS ACP withdrawal before write, rejected $refusal before claim, hosted decision path")
+            println("Same decision with no history, related history, and unrelated history")
             val reply = run("Check device")
             check(reply.outcome == TurnOutcome.DONE && reply.text == "Checking.\n\nPhone says: android-17-ok") { "unexpected reply: $reply" }
 
@@ -1495,6 +1601,74 @@ object MultiRuntimeHostTest {
                     else -> println(JSONObject().put("id", promptId).put("result", JSONObject().put("stopReason", "cancelled")))
                 }
             }
+        }
+    }
+
+    private fun testDecisionStartup() {
+        val root = Files.createTempDirectory("acp-cold-probe").toFile()
+        val registry = RuntimeRegistry(root, File(root, "secrets"))
+        val starts = java.util.concurrent.atomic.AtomicInteger()
+        val connections = AcpConnections(registry, { profile ->
+            starts.incrementAndGet()
+            AcpAgentRuntime(profile, "", RuntimeEvents { error("Unexpected chat event") })
+        }) { it.verifyDecisionIsolation(root.absolutePath) }
+        val id = "acp:cold"
+        try {
+            ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 3000
+                val config = RuntimeProfile(id, "Cold", RuntimeProfile.TRANSPORT_ACP_TCP,
+                    endpoint = "127.0.0.1:" + server.localPort).toJson()
+                val profile = registry.configure(config, null)
+                registry.setActive(id)
+                for (stale in listOf(true, false)) {
+                    val revision = registry.decisionRevision()
+                    fun route(probe: Boolean) = connections.decisionState(profile, revision, probe)
+                    check(route(false) == "model_unavailable")
+                    check(CompletableFuture.supplyAsync { route(true) }.get(2, TimeUnit.SECONDS) == "pending")
+                    server.accept().use { peer ->
+                        peer.soTimeout = 3000
+                        val reader = peer.getInputStream().bufferedReader()
+                        val writer = peer.getOutputStream().bufferedWriter()
+                        fun reply(request: JSONObject, result: JSONObject) {
+                            writer.write(JSONObject().put("jsonrpc", "2.0").put("id", request.get("id"))
+                                .put("result", result).toString())
+                            writer.newLine()
+                            writer.flush()
+                        }
+                        val init = JSONObject(reader.readLine())
+                        check(init.getString("method") == "initialize")
+                        // Withhold the handshake. A second probe must reuse this connection and
+                        // another runtime must still be able to take the real manager monitor.
+                        CompletableFuture.runAsync {
+                            check(route(true) == "pending" && route(false) == "pending")
+                            RuntimeManager.usingRuntime("acp:other") { check(RuntimeManager.isBusy()) }
+                            if (stale) registry.configure(config, null) // same id and profile, new revision
+                        }.get(2, TimeUnit.SECONDS)
+                        reply(init, JSONObject().put("protocolVersion", 1)
+                            .put("_meta", JSONObject().put("takuIsolatedDecisions", true)))
+                        if (stale) {
+                            check(reader.readLine() == null && connections[id] == null)
+                            check(route(false) == "runtime_changed")
+                        } else {
+                            val empty = JSONObject(reader.readLine())
+                            check(empty.getString("method") == "session/new" && route(false) == "pending")
+                            val params = empty.getJSONObject("params")
+                            check(params.getJSONArray("mcpServers").length() == 0)
+                            val worker = CompletableFuture.supplyAsync {
+                                connections.decisionState(profile, revision, probe = true, wait = true)
+                            }
+                            reply(empty, JSONObject().put("sessionId", "probe").put("_meta", params.getJSONObject("_meta")))
+                            check(worker.get(2, TimeUnit.SECONDS) == "ready" && route(false) == "ready")
+                            check(connections.acquire(profile) === connections[id])
+                        }
+                    }
+                }
+                check(starts.get() == 2)
+            }
+            println("PASS cold ACP probe returns pending, shares startup, allows controls and discards stale handshake")
+        } finally {
+            connections.remove(id)
+            root.deleteRecursively()
         }
     }
 

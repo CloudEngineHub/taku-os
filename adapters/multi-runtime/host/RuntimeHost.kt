@@ -79,6 +79,8 @@ class RuntimeHost : ContentProvider() {
         }
         val home = File(root, id).apply { mkdirs() }
         val work = File(home, "work").apply { mkdirs() }
+        val decisions = File(work, "personal-decisions")
+        if (!decisions.isDirectory && !decisions.mkdirs()) throw java.io.IOException("WORK_DIRECTORY_UNAVAILABLE")
         val builder = ProcessBuilder(command).directory(work)
         if (method == "login") builder.redirectErrorStream(true)
         else builder.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))

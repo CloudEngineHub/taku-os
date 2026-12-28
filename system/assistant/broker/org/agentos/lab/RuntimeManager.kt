@@ -6,7 +6,6 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -24,7 +23,9 @@ import org.json.JSONObject
 internal object RuntimeManager {
     private val registry = RuntimeRegistry()
     private val openCodeAccount = OpenCodeAccount(registry)
-    private val acpInstances = ConcurrentHashMap<String, AcpAgentRuntime>()
+    private val acpInstances = AcpConnections(registry, ::newAcp) { runtime ->
+        runtime.verifyDecisionIsolation(decisionDirectory(runtime.runtimeId, runtime.usesHost).absolutePath)
+    }
     private val mcpBridge = TakuMcpBridge()
     @Volatile private var activeAcpTurn: ActiveAcpTurn? = null
     @Volatile private var claudeLoginProcess: Process? = null
@@ -98,7 +99,7 @@ internal object RuntimeManager {
 
     @JvmStatic
     fun isAnyRuntimeReady(): Boolean =
-        CodexAppServer.shared != null || acpInstances.values.any { it.isReady }
+        CodexAppServer.shared != null || acpInstances.anyReady()
 
     @JvmStatic
     fun isBusy(): Boolean = reservedRuntime != null
@@ -130,9 +131,29 @@ internal object RuntimeManager {
 
     @JvmStatic
     @Throws(Exception::class)
-    @Synchronized
     fun control(input: JSONObject): JSONObject {
         val action = input.optString("action", "list")
+        if (action == "accountAuth") {
+            val id = input.getString("id")
+            if (id != RuntimeRegistry.CLAUDE_ID || input.optString("code").isBlank()) {
+                // Authentication can join a cold probe. Reserve the profile without
+                // holding the manager monitor while waiting for the transport.
+                return usingRuntime(id) {
+                    if (registry.profile(id)?.isLocalOpenCode == true) throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
+                    val methodId = input.getString("methodId")
+                    val res = acquireAcp(id).authenticate(methodId)
+                    if (res.optBoolean("authenticated", false)) {
+                        registry.updateSubscriptionState(id, "connected", res.optString("plan"))
+                    }
+                    res
+                }
+            }
+        }
+        return controlLocked(action, input)
+    }
+
+    @Synchronized
+    private fun controlLocked(action: String, input: JSONObject): JSONObject {
         if ((action == "configure" || action == "remove" || action.startsWith("account") && action != "accountRead")
                 && reservedRuntime == input.optString("id").trim()) throw IOException("TASKS_RUNNING")
         val targetId = input.optString("id").trim()
@@ -229,23 +250,7 @@ internal object RuntimeManager {
                 val id = input.getString("id")
                 cancelSubscriptionLogin(id)
             }
-            "accountAuth" -> {
-                val id = input.getString("id")
-                // Reject before acquireAcp starts a child or forwards a login method.
-                if (registry.profile(id)?.isLocalOpenCode == true) throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
-                val code = input.optString("code").trim()
-                if (id == RuntimeRegistry.CLAUDE_ID && code.isNotEmpty()) {
-                    submitClaudeAuthCode(code)
-                } else {
-                    val methodId = input.getString("methodId")
-                    val runtime = acquireAcp(id)
-                    val res = runtime.authenticate(methodId)
-                    if (res.optBoolean("authenticated", false)) {
-                        registry.updateSubscriptionState(id, "connected", res.optString("plan"))
-                    }
-                    res
-                }
-            }
+            "accountAuth" -> submitClaudeAuthCode(input.getString("code").trim())
             else -> throw IOException("UNSUPPORTED_RUNTIME_ACTION")
         }
     }
@@ -334,13 +339,21 @@ internal object RuntimeManager {
 
     @JvmStatic
     @Throws(Exception::class)
-    @Synchronized
     fun createAcpThread(): JSONObject {
         val runtimeId = registry.activeRuntimeId()
         val profile = registry.profile(runtimeId) ?: throw IOException("RUNTIME_NOT_FOUND")
         // An empty chat has no turn to release the OpenCode child. Validate now and
         // let runReserved start the transport with the first message.
-        if (profile.isLocalOpenCode) registry.requireSelectable(profile) else acquireAcp(runtimeId)
+        val runtime = if (profile.isLocalOpenCode) null else acquireAcp(runtimeId)
+        return saveAcpThread(profile, runtime)
+    }
+
+    @Synchronized
+    private fun saveAcpThread(profile: RuntimeProfile, runtime: AcpAgentRuntime?): JSONObject {
+        val runtimeId = profile.id
+        if (registry.activeRuntimeId() != runtimeId || registry.profile(runtimeId) != profile ||
+            (runtime != null && runtime !== acpInstances[runtimeId])) throw IOException("RUNTIME_CHANGED")
+        if (profile.isLocalOpenCode) registry.requireSelectable(profile)
         val threadId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis() / 1000L
         // Allocate the remote session with the first real turn's tool descriptor.
@@ -527,39 +540,87 @@ internal object RuntimeManager {
         if (runtime.closeAfterTurn) runtime.close()
     }
 
-    @Synchronized
+    /** Query the live, selected destination. No catalog request or notification data is sent. */
+    @JvmStatic
+    fun decisionRoute(probe: Boolean): JSONObject = decisionRoute(probe, wait = false)
+
+    @JvmStatic
+    fun awaitDecisionRoute(): JSONObject = decisionRoute(probe = true, wait = true)
+
+    private fun decisionRoute(probe: Boolean, wait: Boolean): JSONObject {
+        val id = registry.activeRuntimeId()
+        val route = JSONObject().put("runtime", id)
+        val ai = SystemAi.config()
+        try { AiPolicy.allowed(ai, "memory") }
+        catch (_: SecurityException) { return route.put("state", "ai_paused") }
+        val revision = registry.decisionRevision()
+        val version = "$id/$revision"
+        // The projection changes when the provider behind an unchanged Magpie group
+        // is edited. Only its local revision is included in the consent record.
+        fun magpieVersion() = "$version/" + ai.getLong("revision") + "/" + MagpieSettings.FILE.lastModified()
+        if (id == RuntimeRegistry.CODEX_ID) {
+            val settings = ModelConnection.settings()
+            val mode = settings.getString("mode")
+            val account = JSONObject(AgentAccount.snapshot())
+            if (!account.optBoolean("connected") || (mode == "magpie") != (account.optString("kind") == "magpie"))
+                return route.put("state", "model_unavailable")
+            route.put("provider", mode).put("model", settings.optString("model"))
+                .put("routeVersion", listOf(if (mode == "magpie") magpieVersion() else version,
+                    mode, settings.optString("decisionRevision"),
+                    settings.optString("model"), account.optString("kind")).joinToString("/"))
+        } else {
+            val profile = registry.profile(id) ?: return route.put("state", "model_unavailable")
+            if (!registry.isInstalled(profile)) return route.put("state", "model_unavailable")
+            val state = acpInstances.decisionState(profile, revision, probe, wait)
+            if (state != "ready") return route.put("state", state)
+            val magpie = profile.useMagpie || registry.accountStatus(id).optString("connectionMode") == "magpie"
+            route.put("provider", profile.name).put("routeVersion", if (magpie) magpieVersion() else version)
+        }
+        if (id != registry.activeRuntimeId() || revision != registry.decisionRevision())
+            return route.put("state", "runtime_changed")
+        return route.put("state", "ready")
+    }
+
+    internal fun decisionDirectory(id: String, hosted: Boolean): File {
+        // Only the Host UID can provision its private workspace.
+        if (hosted) return File("/data/user/0/org.taku.acphost/no_backup/$id/work/personal-decisions")
+        val directory = File(TaskBroker.ROOT, "personal-decisions")
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("WORK_DIRECTORY_UNAVAILABLE")
+        return directory
+    }
+
+    /** A personal decision has no chat identity, persisted thread, active turn or MCP binding. */
+    @JvmStatic
+    fun invitation(id: String, input: java.util.concurrent.Callable<String>): JSONObject {
+        if (id != registry.activeRuntimeId() || id == RuntimeRegistry.CODEX_ID) throw InvitationDecision.RuntimeChanged()
+        val runtime = acquireAcp(id)
+        return runtime.invitation(decisionDirectory(id, runtime.usesHost).absolutePath, input)
+    }
+
     private fun acquireAcp(runtimeId: String): AcpAgentRuntime {
         val profile = registry.profile(runtimeId) ?: throw IOException("RUNTIME_NOT_FOUND")
         if (!registry.isInstalled(profile)) throw IOException(missingRuntimeCode(profile))
-        val existing = acpInstances[runtimeId]
-        if (existing != null && existing.isReady) return existing
-        val created = AcpAgentRuntime(
-            profile = profile,
-            serviceControls = {
-                activeAcpTurn?.pollCancellation { thread, turn ->
-                    controlAcpTurn("turn/interrupt", JSONObject().put("threadId", thread).put("turnId", turn))
-                }
-                TaskBroker.controls()
-            },
-            token = registry.readToken(runtimeId),
-            events = RuntimeEvents { event ->
-                try { AgentViews.event(event) }
-                finally { NativeBridge.event(event) }
-            },
-            permissionHandler = { thread, turn, params, _ ->
-                NativeBridge.acpPermission(thread, turn, params)
-            },
-            accountEnv = buildAccountEnv(profile),
-        )
-        try {
-            created.initialize()
-        } catch (error: Exception) {
-            created.close()
-            throw error
-        }
-        acpInstances.put(runtimeId, created)?.close()
-        return created
+        return acpInstances.acquire(profile)
     }
+
+    private fun newAcp(profile: RuntimeProfile) = AcpAgentRuntime(
+        profile = profile,
+        serviceControls = {
+            activeAcpTurn?.pollCancellation { thread, turn ->
+                controlAcpTurn("turn/interrupt", JSONObject().put("threadId", thread).put("turnId", turn))
+            }
+            TaskBroker.controls()
+        },
+        token = registry.readToken(profile.id),
+        events = RuntimeEvents { event ->
+            try { AgentViews.event(event) }
+            finally { NativeBridge.event(event) }
+        },
+        permissionHandler = { thread, turn, params, _ ->
+            NativeBridge.acpPermission(thread, turn, params)
+        },
+        accountEnv = buildAccountEnv(profile),
+    )
 
     @Synchronized
     private fun closeInstance(id: String) {
@@ -567,7 +628,7 @@ internal object RuntimeManager {
             refreshAfterTurn = true
             return
         }
-        acpInstances.remove(id)?.close()
+        acpInstances.remove(id)
     }
 
     private fun startSubscriptionLogin(id: String, methodId: String): JSONObject {
@@ -582,12 +643,7 @@ internal object RuntimeManager {
             if (ModelConnection.local()) {
                 ModelConnection.control(JSONObject().put("action", "select").put("mode", "openai").put("model", ""))
             }
-            val server = CodexAppServer.shared()
-            if (!server.signedIn() && AgentAccount.loginId().isEmpty()) {
-                AgentAccount.starting()
-                val login = server.call("account/login/start", JSONObject().put("type", "chatgptDeviceCode"))
-                AgentAccount.started(login)
-            }
+            CodexAppServer.login("chatgptDeviceCode")
             return resolveAccountStatus(profile)
         }
         if (id == RuntimeRegistry.CLAUDE_ID) {

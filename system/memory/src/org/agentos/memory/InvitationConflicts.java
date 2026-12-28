@@ -5,12 +5,14 @@ import android.content.ComponentName;
 import android.os.SystemClock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -30,7 +32,28 @@ final class InvitationConflicts {
     /** Common input after the owner has verified consent and supplied a final semantic result.
      * The model never supplies the origin, identity, clock, revision or lease. */
     record Invitation(Origin origin,String id,long revision,long observedAt,long validUntil,
-                      String intent,ScheduleMemory.Slot time) {
+                      String intent,ScheduleMemory.Slot time,ZonedDateTime startOnly) {
+        Invitation(Origin origin,String id,long revision,long observedAt,long validUntil,
+                   String intent,ScheduleMemory.Slot time){
+            this(origin,id,revision,observedAt,validUntil,intent,time,null);
+        }
+        // A point is never represented as a guessed interval. Session adapters
+        // and the legacy notification policy still require both endpoints.
+        static Invitation fromStart(String id,long revision,long observedAt,JSONObject selection)throws Exception{
+            if(!selection.getString("end").isEmpty())throw new IllegalArgumentException("INVALID_INVITATION_END");
+            ZoneId zone=ZoneId.of(selection.getString("zone"));
+            long at=ScheduleMemory.Slot.instant(selection.getString("start"),zone);
+            return new Invitation(Origin.NOTIFICATION,id,revision,observedAt,at,"invite_start",null,
+                    Instant.ofEpochMilli(at).atZone(zone));
+        }
+        boolean timed(){return time!=null || startOnly!=null;}
+        ZoneId zone(){return startOnly!=null?startOnly.getZone():time.zone();}
+        JSONObject description(long now)throws Exception{
+            JSONObject value=startOnly==null?time.json(now):new JSONObject()
+                    .put("start",startOnly.toLocalDateTime().toString()).put("zone",zone().getId())
+                    .put("startOnly",true);
+            return value.put("state","invited");
+        }
         static Invitation parse(Origin origin,String id,long revision,long observedAt,long validUntil,
                                 JSONObject selection)throws Exception{
             String intent=selection.getString("intent");
@@ -47,15 +70,20 @@ final class InvitationConflicts {
     record Conflict(Invitation invite,ScheduleMemory.Plan plan,long from,long to) {
         long expiresAt(){return Math.min(to,Math.min(invite.validUntil,plan.retainedUntil()));}
         JSONObject json() throws Exception {
-            return new JSONObject().put("kind","schedule_conflict").put("origin",invite.origin.name())
+            var result=new JSONObject().put("kind","schedule_conflict").put("origin",invite.origin.name())
                     .put("invitationId",invite.id).put("invitationRevision",invite.revision)
                     .put("observedAt",invite.observedAt).put("scheduleId",plan.id()).put("scheduleRevision",plan.revision())
-                    .put("overlapStart",from).put("overlapEnd",to).put("overlapMinutes",(to-from)/60000)
                     .put("expiresAt",expiresAt()).put("authorized",true);
+            if(invite.startOnly!=null)return result.put("startOnly",true).put("invitationStart",from);
+            return result.put("overlapStart",from).put("overlapEnd",to).put("overlapMinutes",(to-from)/60000);
         }
     }
     static Conflict overlap(Invitation invite,ScheduleMemory.Plan plan,long now) {
-        if(invite.time==null || invite.expiresAt()<=now || plan.retainedUntil()<=now)return null;
+        if(!invite.timed() || invite.expiresAt()<=now || plan.retainedUntil()<=now)return null;
+        if(invite.startOnly!=null){
+            long at=invite.startOnly.toInstant().toEpochMilli();
+            return plan.slot().start()<=at && at<plan.slot().end()?new Conflict(invite,plan,at,at):null;
+        }
         long from=Math.max(invite.time.start(),plan.slot().start());
         long to=Math.min(invite.time.end(),plan.slot().end());
         return from<to && to>now ? new Conflict(invite,plan,from,to) : null;
@@ -88,6 +116,11 @@ final class InvitationConflicts {
     private final Map<String,Ticket> reminders=new HashMap<>();
     private record Removed(long postTime,long until) {}
     private final Map<String,Removed> removed=new HashMap<>();
+    // Do not reclassify a still-posted notification under a replacement grant.
+    // A pending receipt owns its marker by identity, even if two posts have the
+    // same timestamp. Never retain the ticket, capture or message for this.
+    private record Retirement(long postTime,String version) {}
+    private final Map<String,Retirement> retiredVersions=new HashMap<>();
     private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
     private static final class Entry {
         final String id=UUID.randomUUID().toString();
@@ -95,7 +128,10 @@ final class InvitationConflicts {
         Entry(String key){this.key=key;}
         long revision,observedAt,lastPost,deadline;
         long preparedAt,claimedAt,finishedAt;
-        String version,zone,token,input,state="pending",model;
+        String version,zone,token,input,state="pending",model,runtime;
+        long policyRevision;
+        String chargedDay,routeVersion;
+        boolean managed(){return runtime!=null;}
         final HashSet<String> contentKeys = new HashSet<>();
         Invitation invitation;
         Ticket owner;
@@ -113,7 +149,7 @@ final class InvitationConflicts {
         }
     }
     enum Route { MESSAGE, STALE }
-    enum Delivery { UNCLAIMED, CARD, MESSAGE }
+    enum Delivery { UNCLAIMED, CARD, REVIEW, MESSAGE }
 
     private record PlanRef(String id,int revision) {}
 
@@ -126,7 +162,8 @@ final class InvitationConflicts {
         final CompletableFuture<Route> outcome=new CompletableFuture<>();
         final String key,zone,pkg;
         final long observedAt,deadline;
-        final boolean comparison;
+        boolean comparison;
+        final boolean ordinary;
         private final CaptureLink capture;
         // A provisional post borrows the lifecycle ID. Only admission of a
         // different version advances the revision, even without a bus subscriber.
@@ -137,6 +174,7 @@ final class InvitationConflicts {
         // This choice belongs to the admitted version, which can outlive its
         // comparison entry when no plans are available or a slot is reclaimed.
         private boolean ignored;
+        private boolean comparisonEvicted;
         private String cardId(){return ConflictCards.cardId(occurrenceId,sourceRevision);}
         private CompletableFuture<Void> waitingForComparison;
         private String notificationEvent, reminderEvent;
@@ -145,8 +183,9 @@ final class InvitationConflicts {
         private long evidenceRevision;
         private java.util.Set<PlanRef> evidence=java.util.Set.of();
         private String version;
+        private Retirement retirement;
         private long lastPost;
-        Ticket(String key,String pkg,long observedAt,boolean comparison,boolean home,Ticket displaced){
+        Ticket(String key,String pkg,long observedAt,boolean comparison,boolean home,boolean ordinary,Ticket displaced){
             capture=displaced==null?new CaptureLink():displaced.capture;
             Ticket owner=reminders.get(key);
             Ticket previous=owner!=null?owner:displaced;
@@ -154,6 +193,7 @@ final class InvitationConflicts {
             this.key=key;
             this.pkg=pkg;
             this.comparison=comparison;
+            this.ordinary=ordinary;
             cardGeneration=comparison && home && store.conflictCards.enabled()
                     ?store.prefs.getLong("invitationCardGeneration",0):-1;
             this.observedAt=lastPost=observedAt;
@@ -193,8 +233,12 @@ final class InvitationConflicts {
         // One owner per admitted version. Changing presentation settings cannot
         // transfer an in-flight post or revive a previously revoked card.
         private boolean cardsAllowed(){
-            return cardGeneration>=0 && store.conflictCards.enabled()
+            return comparison && cardGeneration>=0 && store.conflictCards.enabled()
                     && cardGeneration==store.prefs.getLong("invitationCardGeneration",0);
+        }
+
+        private boolean handlesConflict(Entry e){
+            return cardsAllowed() || e.managed() && "review".equals(store.personal.preset());
         }
 
         private boolean claimCard(){
@@ -206,14 +250,18 @@ final class InvitationConflicts {
         boolean mayRemind(){
             synchronized(store){
                 synchronized(InvitationConflicts.this){
-                    if(reminders.get(key)!=this || !access() || (comparison && !pkg.equals(source())))return false;
-                    if(delivery==Delivery.CARD)return false;
+                    if(ignored || reminders.get(key)!=this || !access() || (comparison && !pkg.equals(source())))return false;
+                    if(delivery==Delivery.CARD || delivery==Delivery.REVIEW)return false;
                     Entry e=active.get(key);
-                    if(delivery==Delivery.UNCLAIMED && cardsAllowed() && e!=null && e.owner==this && e.invitation!=null){
+                    if(delivery==Delivery.UNCLAIMED && e!=null && e.owner==this && e.invitation!=null
+                            && handlesConflict(e)){
                         long now=store.now();
-                        if(!evaluate(e.invitation,ScheduleMemory.active(store,now),now).isEmpty())claimCard();
+                        if(!ScheduleMemory.forEvent(store,e.invitation,now).isEmpty()){
+                            if(cardsAllowed())claimCard();
+                            else delivery=Delivery.REVIEW;
+                        }
                     }
-                    return delivery!=Delivery.CARD;
+                    return delivery!=Delivery.CARD && delivery!=Delivery.REVIEW;
                 }
             }
         }
@@ -231,7 +279,7 @@ final class InvitationConflicts {
                 }
                 if(reminders.get(key)!=this)return false;
                 Entry e=active.get(key);
-                if(cardsAllowed() && e!=null && e.owner==this && e.token!=null){
+                if(e!=null && handlesConflict(e) && e.owner==this && e.token!=null){
                     // This window starts only after an ordinary suggestion is
                     // ready. It never releases a pending receipt or blocks a worker.
                     if(waitingForComparison==null){
@@ -298,9 +346,18 @@ final class InvitationConflicts {
         return null;
     }
 
+    // An authorized review can inspect the evidence without acquiring a Home delivery.
+    String reviewCard(Invitation invite){
+        for(Entry e:active.values()){
+            if(e.invitation==invite && e.managed() && e.owner!=null && !e.owner.ignored
+                    && reminders.get(e.key)==e.owner)return e.owner.cardId();
+        }
+        return null;
+    }
+
     void ignore(String id){
         for(Ticket owner:reminders.values())
-            if(owner.delivery==Delivery.CARD && owner.cardId().equals(id))owner.ignored=true;
+            if((owner.delivery==Delivery.CARD || store.personal.managed()) && owner.cardId().equals(id))owner.ignored=true;
     }
 
     boolean access(){return listenerGranted.getAsBoolean();}
@@ -310,18 +367,39 @@ final class InvitationConflicts {
             store.context.getPackageManager().getApplicationInfo(pkg,0);
         }
         if (!source().equals(pkg)) {
-            // Changing the comparison app must not cancel other observed apps.
-            for(Ticket pending:List.copyOf(reservations.values()))if(pending.comparison){
-                release(pending.key);
-                pending.cancel();
-            }
-            reminders.values().removeIf(t->t.comparison);
-            active.clear();
-            store.prefs.edit().putString(SOURCE,pkg).apply();
+            if(store.personal.managed() && !pkg.isEmpty())throw new IllegalStateException("USE_DECISION_POLICY");
+            invalidateComparison();
+            var editor=store.prefs.edit().putString(SOURCE,pkg)
+                    .putLong("personalRevision",store.personal.revision()+1);
+            if(store.personal.managed())editor.putBoolean("invitationCards",false)
+                    .putLong("invitationCardGeneration",store.prefs.getLong("invitationCardGeneration",0)+1);
+            editor.putString("personalPreset","legacy").apply();
             store.changed();
             store.decisions.signal();
         }
     }
+
+    synchronized void invalidateComparison(){
+        for(Entry entry:active.values())if(entry.version!=null)retiredVersions.put(entry.key,new Retirement(entry.lastPost,entry.version));
+        for(Ticket owner:List.copyOf(reminders.values()))if(owner.comparison){
+            if(owner.version!=null)retiredVersions.put(owner.key,new Retirement(owner.lastPost,owner.version));
+            owner.comparison=false;
+            if(!owner.ordinary)reminders.remove(owner.key);
+            if(owner.waitingForComparison!=null)owner.waitingForComparison.complete(null);
+        }
+        // The original capture still checks its own live grant before it can publish.
+        for(Ticket pending:List.copyOf(reservations.values()))if(pending.comparison){
+            release(pending.key);
+            Retirement previous=retiredVersions.get(pending.key);
+            pending.retirement=new Retirement(pending.observedAt,previous==null?null:previous.version);
+            retiredVersions.put(pending.key,pending.retirement);
+            pending.comparison=false;
+            if(pending.ordinary)admit(pending,pending.capture.row);
+            else pending.cancel();
+        }
+        active.clear();
+    }
+
     private void release(String key){
         Ticket ticket=reservations.remove(key);
         if(ticket!=null)timer.removeCallbacks(ticket);
@@ -333,9 +411,11 @@ final class InvitationConflicts {
         reservations.clear();
         active.clear();
         removed.clear();
+        retiredVersions.clear();
     }
 
     private void retire(String key,long at){
+        retiredVersions.remove(key);
         active.remove(key);
         reminders.remove(key);
         Ticket pending=reservations.get(key);
@@ -349,11 +429,20 @@ final class InvitationConflicts {
         },INPUT_TTL);
     }
 
+    // A filtered repost can invalidate pending work but does not end the Android lifetime.
+    synchronized void filtered(String key,long postedAt){
+        Retirement retired=retiredVersions.get(key);
+        remove(key,postedAt);
+        if(retired!=null)retiredVersions.put(key,retired);
+    }
+
     synchronized void remove(String key,long postedAt){
         Ticket waiting=reservations.get(key);
         Entry e=active.get(key);
         Ticket owner=reminders.get(key);
-        if(waiting==null && owner==null && e==null)return;
+        Retirement retired=retiredVersions.get(key);
+        if(retired!=null && postedAt<retired.postTime)return;
+        if(waiting==null && owner==null && e==null){retiredVersions.remove(key);return;}
         if((waiting!=null && postedAt<waiting.observedAt) || (owner!=null && postedAt<owner.lastPost)
                 || (e!=null && postedAt<e.lastPost))return;
         retire(key,postedAt);
@@ -386,7 +475,11 @@ final class InvitationConflicts {
         return posted(key,pkg,at,comparison,true);
     }
 
-    synchronized Ticket posted(String key,String pkg,long at,boolean comparison,boolean home) {
+    Ticket posted(String key,String pkg,long at,boolean comparison,boolean home) {
+        return posted(key,pkg,at,comparison,home,!comparison || store.observing(pkg));
+    }
+
+    synchronized Ticket posted(String key,String pkg,long at,boolean comparison,boolean home,boolean ordinary) {
         if(key==null || key.isBlank() || at<=0)return null;
         if(comparison && (!supported(pkg) || !source().equals(pkg)))return null;
         expireReceipts();
@@ -395,10 +488,12 @@ final class InvitationConflicts {
         Ticket waiting=reservations.get(key);
         Ticket owner=reminders.get(key);
         Entry e=active.get(key);
+        Retirement retired=retiredVersions.get(key);
+        if(retired!=null && at<retired.postTime)return null;
         if((waiting!=null && at<waiting.observedAt) || (e!=null && at<e.lastPost)
                 || (owner!=null && at<owner.lastPost))return null;
         if(waiting!=null)release(key);
-        Ticket ticket=new Ticket(key,pkg,at,comparison,home,waiting);
+        Ticket ticket=new Ticket(key,pkg,at,comparison,home,ordinary,waiting);
         reservations.put(key,ticket);
         if(waiting!=null)waiting.cancel();
         if(comparison || owner!=null && owner.comparison)store.decisions.shadowChanged(true);
@@ -447,6 +542,8 @@ final class InvitationConflicts {
     }
 
     synchronized void rejected(Ticket ticket){
+        if(ticket.retirement!=null && retiredVersions.get(ticket.key)==ticket.retirement
+                && ticket.retirement.version==null)retiredVersions.remove(ticket.key);
         if(reservations.get(ticket.key)!=ticket)return;
         release(ticket.key);
         active.remove(ticket.key);
@@ -464,11 +561,12 @@ final class InvitationConflicts {
             Entry e=item.getValue();
             if(reservations.containsKey(item.getKey()))continue;
             if(e.token!=null && pending(e.token)!=null)continue;
-            if(e.invitation!=null && e.invitation.time!=null && e.invitation.expiresAt()>now)continue;
+            if(e.invitation!=null && e.invitation.timed() && e.invitation.expiresAt()>now)continue;
             if(e.lastPost<oldest){victim=item.getKey();oldest=e.lastPost;}
         }
         if(victim==null)return false;
-        active.remove(victim);
+        Entry evicted=active.remove(victim);
+        if(evicted.owner!=null)evicted.owner.comparisonEvicted=true;
         return true;
     }
 
@@ -490,7 +588,11 @@ final class InvitationConflicts {
               boolean permitted=!text.isBlank() && store.forgotten.capture(text,false).equals(text.strip());
               boolean compare=permitted && ScheduleMemory.hasActive(store);
               synchronized(this) {
-                if(reservations.get(ticket.key)!=ticket)return;
+                if(reservations.get(ticket.key)!=ticket){
+                    if(ticket.retirement!=null && retiredVersions.get(ticket.key)==ticket.retirement)
+                        retiredVersions.put(ticket.key,new Retirement(ticket.observedAt,version));
+                    return;
+                }
                 // A revoked or partially forgotten message must never be handed to
                 // the ordinary model. No schedule or a transport failure is different.
                 if(!permitted || !access()){
@@ -498,8 +600,16 @@ final class InvitationConflicts {
                     store.decisions.signal();
                     return;
                 }
+                Retirement retired=retiredVersions.get(ticket.key);
+                if(retired!=null && version.equals(retired.version)){
+                    retiredVersions.put(ticket.key,new Retirement(ticket.observedAt,version));
+                    release(ticket.key);
+                    ticket.cancel();
+                    return;
+                }
+                retiredVersions.remove(ticket.key);
                 ticket.notificationEvent=eventId(receipt);
-                if(!compare || elapsed.getAsLong()>=ticket.deadline){
+                if((!compare && !store.personal.managed()) || elapsed.getAsLong()>=ticket.deadline){
                     release(ticket.key);
                     active.remove(ticket.key);
                     admit(ticket,version);
@@ -508,7 +618,21 @@ final class InvitationConflicts {
                 }
                 Entry e=active.get(ticket.key);
                 if(e==null){
-                    if(!makeRoom(store.now())){rejected(ticket);return;}
+                    // A finalized comparison may have left the 32-row evidence cache.
+                    // Its live delivery owner still knows the admitted bus version.
+                    Ticket owner=reminders.get(ticket.key);
+                    if(owner!=null && owner.comparisonEvicted && version.equals(owner.version)){
+                        release(ticket.key);
+                        admit(ticket,version);
+                        store.decisions.signal();
+                        return;
+                    }
+                    if(!makeRoom(store.now())){
+                        release(ticket.key);
+                        admit(ticket,version);
+                        store.decisions.signal();
+                        return;
+                    }
                     e=new Entry(ticket.key);
                     active.put(ticket.key,e);
                 }
@@ -531,13 +655,29 @@ final class InvitationConflicts {
                     e.zone=ticket.zone;
                 }
                 e.state="pending";
+                e.runtime=store.personal.managed()?store.personal.runtime():null;
+                e.policyRevision=store.personal.revision();
+                e.routeVersion=e.managed()?store.personal.approvedRoute():null;
+                e.chargedDay=null;
+                if(e.managed() && e.routeVersion.isEmpty()){
+                    finish(e,"runtime_changed");
+                    return;
+                }
+                e.model=null;
+                e.preparedAt=e.claimedAt=e.finishedAt=-1;
                 e.contentKeys.clear();
+                if(!compare){
+                    finish(e,"no_plan");
+                    return;
+                }
+                if(e.managed() && !PersonalDecisions.candidate(text)){
+                    finish(e,"not_candidate");
+                    return;
+                }
                 e.contentKeys.add(ForgetPolicy.key(text));
                 if(text.contains("\n"))for(String line:text.split("\n"))
                     if(!line.isBlank())e.contentKeys.add(ForgetPolicy.key(line));
-                e.model=null;
                 e.deadline=elapsed.getAsLong()+INPUT_TTL;
-                e.preparedAt=e.claimedAt=e.finishedAt=-1;
                 e.input=new JSONObject().put("observedAt",Instant.ofEpochMilli(e.observedAt)
                         .atZone(ZoneId.of(e.zone)).toOffsetDateTime().toString())
                         .put("zone",e.zone).put("message",text).toString();
@@ -577,12 +717,15 @@ final class InvitationConflicts {
     // Opening the model session can take seconds. Only give the broker the routing
     // choice until the session is ready, then release the text exactly once.
     JSONObject prepare(String token) throws Exception {
-        synchronized(store){return claim(token,null,ScheduleMemory.hasActive(store));}
+        synchronized(store){return claim(token,null,null,ScheduleMemory.hasActive(store));}
     }
     JSONObject input(String token,String model) throws Exception {
-        synchronized(store){return claim(token,model,ScheduleMemory.hasActive(store));}
+        return input(token,model,null);
     }
-    private synchronized JSONObject claim(String token,String model,boolean hasPlan) throws Exception {
+    JSONObject input(String token,String model,String routeVersion) throws Exception {
+        synchronized(store){return claim(token,model,routeVersion,ScheduleMemory.hasActive(store));}
+    }
+    private synchronized JSONObject claim(String token,String model,String routeVersion,boolean hasPlan) throws Exception {
         Entry e=pending(token);
         if(e==null || e.input==null)return new JSONObject();
         if(reservations.containsKey(e.key)){
@@ -591,14 +734,35 @@ final class InvitationConflicts {
         }
         String current=store.organizeModel();
         if(!access()){clear();store.decisions.signal();return new JSONObject();}
-        if(!hasPlan || (model!=null && !current.equals(model))){
+        if(e.managed() && (!e.routeVersion.equals(store.personal.approvedRoute())
+                || model!=null && !e.routeVersion.equals(routeVersion))){
+            finish(e,"runtime_changed");
+            store.decisions.signal();
+            return new JSONObject();
+        }
+        if(!hasPlan || (model!=null && !current.equals(model)) || (e.managed() && !store.personal.enabled(source()))){
             finish(e,"withdrawn");
             store.decisions.signal();
             return new JSONObject();
         }
         if(model==null){
             if(e.preparedAt<0)e.preparedAt=elapsed.getAsLong();
-            return new JSONObject().put("model",current);
+            if(e.managed() && store.personal.exhausted()){
+                finish(e,"quota");
+                store.decisions.signal();
+                return new JSONObject();
+            }
+            return new JSONObject().put("model",current).put("runtime",e.runtime).put("routeVersion",e.routeVersion);
+        }
+        if(e.managed()){
+            String day=store.personal.today();
+            String reason=store.personal.reserve(day);
+            if(!reason.isEmpty()){
+                finish(e,reason);
+                store.decisions.signal();
+                return new JSONObject();
+            }
+            e.chargedDay=day;
         }
         e.claimedAt=elapsed.getAsLong();
         String input=e.input;
@@ -608,27 +772,40 @@ final class InvitationConflicts {
     void complete(String token,JSONObject result) {
         synchronized(store){
             long now=store.now();
-            resolve(token,result,ScheduleMemory.active(store,now),now);
+            resolve(token,result,now);
             store.decisions.signal();
         }
     }
-    private synchronized void resolve(String token,JSONObject result,List<ScheduleMemory.Plan> plans,long now) {
+    private synchronized void resolve(String token,JSONObject result,long now) {
         Entry e=pending(token);
         if(e==null)return;
         if(!access()){clear();return;}
-        if(plans.isEmpty()){finish(e,"withdrawn");return;}
+        if(e.chargedDay!=null)store.personal.usage(e.chargedDay,result);
+        if(e.managed() && (!e.routeVersion.equals(store.personal.approvedRoute()) || !store.personal.enabled(source()))){
+            finish(e,"withdrawn");
+            return;
+        }
+        if(!ScheduleMemory.hasActive(store)){finish(e,"withdrawn");return;}
         JSONObject selection=result.optJSONObject("selection");
-        if(selection==null){finish(e,"unavailable");return;}
+        if(selection==null){
+            String failure=result.optString("reason");
+            finish(e,Set.of("isolation_unavailable","timeout","runtime_changed","invalid_result","queue_full","ai_paused","model_unavailable").contains(failure)
+                    ?failure:"unavailable");
+            return;
+        }
         e.model=result.optString("model");
         try {
-            e.invitation=Invitation.parse(Origin.NOTIFICATION,e.id,e.revision,e.observedAt,Long.MAX_VALUE,selection);
-            finish(e,state(e.invitation,evaluate(e.invitation,plans,now),now));
+            e.invitation=e.managed() && "invite_start".equals(selection.optString("intent"))
+                    ?Invitation.fromStart(e.id,e.revision,e.observedAt,selection)
+                    :Invitation.parse(Origin.NOTIFICATION,e.id,e.revision,e.observedAt,Long.MAX_VALUE,selection);
+            finish(e,state(e.invitation,evaluate(e.invitation,ScheduleMemory.forEvent(store,e.invitation,now),now),now));
         } catch(Exception invalid){finish(e,"ambiguous");}
     }
 
     private static String state(Invitation event,List<Conflict> matches,long now){
         if(event.expiresAt()<=now)return "expired";
-        if(event.time==null)return event.intent;
+        if(!event.timed())return event.intent;
+        if(event.startOnly!=null && matches.isEmpty())return "ambiguous";
         return matches.isEmpty()?"no_overlap":"conflict";
     }
 
@@ -659,7 +836,10 @@ final class InvitationConflicts {
             List<Conflict> hits=List.of();
             if(waiting)resultState="awaiting_receipt";
             else if(e==null)resultState=t.version==null?"unavailable":"no_comparison";
-            else if(e.invitation==null)resultState=e.token!=null && elapsed.getAsLong()>=e.deadline?"expired":e.state;
+            else if(e.invitation==null)resultState=e.token!=null && elapsed.getAsLong()>=e.deadline?"expired":switch(e.state){
+                case "not_candidate","isolation_unavailable","no_plan","quota","queue_full","ai_paused","runtime_changed","timeout","invalid_result","model_unavailable" -> "no_comparison";
+                default -> e.state;
+            };
             else{
                 hits=evaluate(e.invitation,plans,now);
                 resultState=state(e.invitation,hits,now);
@@ -743,19 +923,35 @@ final class InvitationConflicts {
                     new Invitation(Origin.NOTIFICATION,e.id,e.revision,e.observedAt,Long.MAX_VALUE,e.state,null));
         }
         long next=store.sessions.collect(events,now);
-        List<ScheduleMemory.Plan> plans=events.isEmpty()?List.of():ScheduleMemory.active(store,now);
+
         var matches=new ArrayList<Conflict>();
         JSONArray decisions=new JSONArray();
         for(Invitation event:events.values()){
-            List<Conflict> hits=evaluate(event,plans,now);
+            // Unmatched invitations also change state without another post or plan edit.
+            if(event.origin==Origin.NOTIFICATION && event.timed() && event.expiresAt()>now)
+                next=Math.min(next,event.expiresAt());
+            List<Conflict> hits=evaluate(event,ScheduleMemory.forEvent(store,event,now),now);
             matches.addAll(hits);
             String state=state(event,hits,now);
             states.put(event.id,state);
             Entry entry=notifications.get(event.id);
-            decisions.put(new JSONObject().put("origin",event.origin.name()).put("invitationId",event.id)
+            var row=new JSONObject().put("origin",event.origin.name()).put("invitationId",event.id)
                     .put("revision",event.revision).put("state",state)
                     .put("initialState",entry==null?event.intent:entry.state)
-                    .put("model",entry==null?null:entry.model));
+                    .put("model",entry==null?null:entry.model);
+            if(entry!=null && entry.managed()){
+                var owner=entry.owner;
+                String channel=owner==null?"none":owner.ignored?"ignored":
+                        owner.delivery==Delivery.MESSAGE?"ordinary":hits.isEmpty()?"none":
+                        owner.cardsAllowed()?"home_eligible":"review";
+                if(event.startOnly!=null)row.put("startOnly",true);
+                row.put("policyRevision",entry.policyRevision).put("runtime",entry.runtime)
+                    .put("observedAt",event.observedAt).put("channel",channel)
+                    .put("modelClaimed",entry.chargedDay!=null);
+                if(entry.preparedAt>=0)row.put("queueMs",entry.preparedAt-(entry.deadline-INPUT_TTL));
+                if(entry.claimedAt>=0 && entry.finishedAt>=0)row.put("modelMs",entry.finishedAt-entry.claimedAt);
+            }
+            decisions.put(row);
         }
         JSONArray conflicts=store.decisions.reconcile(matches,states,awaiting,now,next);
         return new JSONObject().put("source",source()).put("notificationAccess",allowed)

@@ -124,17 +124,21 @@ public final class SongMicCaptureService extends Service {
             } catch (ExecutionException | RuntimeException failed) {
                 mic.fail(new SongFailure("foreground", "SONG_MIC_START_FAILED"));
             } finally {
+                SongMicCaptureService stopping;
                 synchronized (this) {
-                    try {
-                        if (host != null) {
-                            try { host.stopForeground(STOP_FOREGROUND_REMOVE); }
-                            finally { host.stopSelf(); }
-                        }
-                        // A queued start still owes the framework a foreground transition.
-                    } catch (RuntimeException failed) {
-                        mic.fail(new SongFailure("cleanup", "SONG_MIC_RELEASE_FAILED"));
-                    } finally {
-                        host = null;
+                    stopping = host;
+                    host = null;
+                }
+                try {
+                    if (stopping != null) {
+                        try { stopping.stopForeground(STOP_FOREGROUND_REMOVE); }
+                        finally { stopping.stopSelf(); }
+                    }
+                    // A queued start still owes the framework a foreground transition.
+                } catch (RuntimeException failed) {
+                    mic.fail(new SongFailure("cleanup", "SONG_MIC_RELEASE_FAILED"));
+                } finally {
+                    synchronized (this) {
                         if (mic.failure.get() != null && sample != null) Arrays.fill(sample, (short) 0);
                         ACTIVE.compareAndSet(this, null);
                     }
@@ -195,8 +199,13 @@ public final class SongMicCaptureService extends Service {
 
     @Override public void onDestroy() {
         Request request = ACTIVE.get();
-        if (request != null && request.host == this) {
-            request.mic.fail(new SongFailure("capture", "SONG_MIC_SERVICE_STOPPED"));
+        if (request != null) {
+            synchronized (request) {
+                if (request.host == this) {
+                    request.host = null;
+                    request.mic.fail(new SongFailure("capture", "SONG_MIC_SERVICE_STOPPED"));
+                }
+            }
         }
         super.onDestroy();
     }

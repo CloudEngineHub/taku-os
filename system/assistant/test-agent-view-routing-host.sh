@@ -16,6 +16,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/CameraTryOnRelay.java
 compile_jvm "$task_out/classes" "$task_out/classes:$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/BoundedUtf8.java \
+ system/assistant/broker/org/agentos/lab/AgentAccount.java \
  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
  system/assistant/broker/org/agentos/lab/VideoUnderstandClient.java \
  system/assistant/broker/org/agentos/lab/LocationBridge.java \

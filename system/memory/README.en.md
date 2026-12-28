@@ -1,5 +1,15 @@
 # Taku Memory 0.19.0
 
+## Personal reminders
+
+Choose a notification app and opt into review in Memory or conflict cards on Home. The local example uses no quota. New checks require explicit model consent and leave existing subscriptions intact. The model extracts the invitation time, then local retrieval checks shared plans. Turning the preset off withdraws pending results and cards. Inspect current reasons, evidence and the daily allowance on the same page. See [trusted controls](../assistant/assets/skills/taku-open-access/references/assistant.md#personal-reminders).
+
+Consent applies to the current model connection. Changing provider, runtime or organizer model requires confirmation again. Adjusting the daily limit preserves current decisions and ordinary reminders. The bundled Claude and DSH adapters cannot confirm temporary, read-only, tool-free sessions, so personal reminders withhold notification text from them.
+
+Use **Add a plan** here or in Saved memories. Check the times before saving. Plans default to private. Allow use for each plan you want to compare. Editing a plan updates Memory and leaves the calendar unchanged.
+
+Personal presets screen messages on device for times and invitation cues. Locally skipped posts cost no personal checks. This can miss informal invitations or admit unrelated timed messages. When only the start is known, a plan covering that instant gives a busy-start reminder. Taku cannot determine the overlap duration or conclude you are free from an unmatched start.
+
 ## 0.19.0 · Memories and saved items
 
 Choose **Remember excerpt** on a text note in Saved. Keep one continuous passage from the title or body and decide whether Taku may use it in relevant replies. The default is private. Memories shows the latest shared entries. Open Saved memories to filter by permission, inspect the original note, correct an entry, withdraw permission or forget it.

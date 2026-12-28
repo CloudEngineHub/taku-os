@@ -39,6 +39,14 @@ public final class AppPermissionPolicyTest {
             check(AgentOpenAccessPolicy.denial(method, true, scope -> true) == null,
                     "the local agent keeps access: " + method);
         }
+        // Platform-signed components (the onboarding card in Home among them) hold no taku.root grant.
+        for (String method : AgentOpenAccessPolicy.CREDENTIAL_METHODS) {
+            check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(method, false, scope -> true)),
+                    "no scope grant opens a credential method: " + method);
+            check(AgentOpenAccessPolicy.denial(method, true, scope -> {
+                throw new AssertionError("Trusted credential access must not depend on a scope grant: " + method);
+            }) == null, "trusted credential access must remain available: " + method);
+        }
         for (String method : new String[]{"readSystemAi", "requests/list", "requests/read", "accounts/read",
                 "accounts/keys", "accounts/agyRead", "taku_account/status", "taku_account_status",
                 "composer/read", "composer/receipt", "composer/options/read",
@@ -68,6 +76,7 @@ public final class AppPermissionPolicyTest {
                 "composer/move", "composer/createThread", "composer/preserveDraft", "composer/handoff",
                 "composer/settle", "composer/release", "composer/import", "composer/futureMutation",
                 "requests/respond", "requests/submit", "requests/cancel",
+                "decisions/status", "decisions/policy", "decisions/list", "decisions/explain", "decisions/action",
                 "requests/futureMutation", "events/list", "events/proposals", "events/confirm", "events/decline",
                 "events/snooze", "events/authorize", "events/set", "events/delete", "events/purge", "events/buffer",
                 "events/clearBuffer", "events/log", "events/status", "events/publish", "events/future", "nativeContentWellbeing"}) {

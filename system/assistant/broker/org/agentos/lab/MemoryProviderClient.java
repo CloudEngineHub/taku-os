@@ -39,7 +39,8 @@ final class MemoryProviderClient {
         if (holder == null) throw new IOException("MEMORY_UNAVAILABLE");
         try {
             Object provider = holder.getClass().getField("provider").get(holder);
-            AttributionSource caller = new AttributionSource.Builder(android.os.Process.myUid()).setPackageName("root").build();
+            AttributionSource caller = new AttributionSource.Builder(android.os.Process.myUid()).setPackageName(
+                    android.os.Process.myUid()==android.os.Process.SYSTEM_UID ? "android" : "root").build();
             Bundle reply = (Bundle) Class.forName("android.content.IContentProvider").getMethod("call",
                     AttributionSource.class, String.class, String.class, String.class, Bundle.class)
                     .invoke(provider, caller, AUTHORITY, method, input, null);

@@ -2,11 +2,15 @@
 package org.agentos.setupwizard
 
 import android.app.AlarmManager
+import android.content.Intent
 import android.app.LocaleManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.LocaleList
 import android.os.Process
 import android.os.UserHandle
@@ -21,11 +25,9 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.NumberPicker
 import android.widget.ScrollView
-import android.widget.TimePicker
 import org.agentos.design.TakuBottomSheet
 import org.agentos.design.TakuButton
 import org.agentos.design.TakuButtonSize
@@ -62,7 +64,9 @@ internal fun WizardUi.languagePage() {
     // Render the selection and its labels from the same committed system locale.
     val localized = if (context.resources.configuration.locales[0] == current) context
         else context.createConfigurationContext(Configuration().apply { setLocale(current) })
-    val languages = listOf("en-US", "en-GB", "es-US", "fr-FR", "de-DE", "it-IT", "pt-BR")
+    // Only languages Taku OS supports end to end (Home, onboarding, Agent, Memory, Surf, Settings).
+    // Add a language here once all of them are translated.
+    val languages = listOf("en-US", "en-GB", "zh-CN")
         .map(Locale::forLanguageTag)
     fun applyLanguage(locale: Locale) {
         if (!active || current == locale) return
@@ -76,7 +80,7 @@ internal fun WizardUi.languagePage() {
     }
 
     header(localized.getString(R.string.setup_lang), localized.getString(R.string.setup_lang_note))
-    // Keep the seven design choices even when the active system locale is outside this list.
+    // Keep these choices even when the active system locale is outside this list.
     // Only an explicit selection changes that locale.
     group(bottomGap = 0) {
         languages.forEach { locale ->
@@ -93,8 +97,10 @@ private fun WizardUi.setGlobal(key: String, enabled: Boolean) =
     Settings.Global.putInt(context.contentResolver, key, if (enabled) 1 else 0) && global(key) == enabled
 
 private fun WizardUi.pickZone() {
+    if (!active || global(Settings.Global.AUTO_TIME_ZONE, 1)) return
     showZoneSheet { id ->
         saveSetting {
+            // Another settings client can turn automation back on while the sheet is open.
             if (global(Settings.Global.AUTO_TIME_ZONE, 1)) return@saveSetting false
             context.getSystemService(AlarmManager::class.java)!!.setTimeZone(id)
             TimeZone.setDefault(null)
@@ -116,34 +122,14 @@ private fun manualDateYears(): IntRange = try {
     2015..(if (Build.SUPPORTED_32_BIT_ABIS.isEmpty()) 2100 else 2037)
 }
 
+// 05.15: "Choose a year from 2015 to 2100." with the platform's real range.
 private fun WizardUi.dateWarning(years: IntRange) {
-    val format = DateFormat.getLongDateFormat(context)
-    fun day(year: Int, month: Int, day: Int) = format.format(Calendar.getInstance().apply {
-        clear()
-        set(year, month, day)
-    }.time)
-    confirm(text(R.string.setup_check_date), text(R.string.setup_date_error,
-        day(years.first, Calendar.JANUARY, 1), day(years.last, Calendar.DECEMBER, 31)),
+    confirm(text(R.string.setup_check_date), text(R.string.setup_date_error, years.first, years.last),
         text(R.string.setup_edit_date)) { pickTime(true) }
 }
 
-// Use only the public NumberPicker API. Keep OEM controls intact when there are no wheels.
-private fun WizardUi.styleTimeWheels(view: View): Boolean {
-    if (view is NumberPicker) {
-        val sp = if (view.maxValue == 1) 20f else 28f
-        view.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, view.resources.displayMetrics)
-        view.setTextColor(colors.labelsPrimary)
-        view.selectionDividerHeight = 0
-        return true
-    }
-    var found = false
-    if (view is ViewGroup) for (i in 0 until view.childCount) {
-        if (styleTimeWheels(view.getChildAt(i))) found = true
-    }
-    return found
-}
-
 private fun WizardUi.pickTime(date: Boolean) {
+    if (!active || global(Settings.Global.AUTO_TIME, 1)) return
     val theme = ContextThemeWrapper(dialogContext, R.style.SetupPicker)
     val summary = label("", TakuText.BODY_16_24, context.getColor(R.color.setup_picker_secondary)).apply {
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
@@ -155,11 +141,6 @@ private fun WizardUi.pickTime(date: Boolean) {
     fun center(view: View, width: Int = WRAP_CONTENT) {
         viewportContent.addView(view, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER))
     }
-    fun scrollWheels(view: View) = HorizontalScrollView(dialogContext).apply {
-        isFillViewport = true
-        isHorizontalScrollBarEnabled = false
-        addView(view, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
-    }
     val picker = if (date) {
         val locale = context.resources.configuration.locales[0]
         val format = DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMEd"), locale)
@@ -170,23 +151,26 @@ private fun WizardUi.pickTime(date: Boolean) {
             summary.text = format.format(calendar.selectedDate)
             center(calendar, MATCH_PARENT)
         }
-    } else TimePicker(theme).apply {
+    } else {
+        // 05.12: Taku drums (hour, minute, AM/PM) over a 60 dp selection pill.
         val now = Calendar.getInstance()
         val format = DateFormat.getTimeFormat(context)
-        setIs24HourView(DateFormat.is24HourFormat(context))
-        hour = now[Calendar.HOUR_OF_DAY]
-        minute = now[Calendar.MINUTE]
+        val locale = context.resources.configuration.locales[0]
+        val periods = java.text.DateFormatSymbols.getInstance(locale).amPmStrings
         summary.text = format.format(now.time)
-        setOnTimeChangedListener { _, h, m ->
+        viewportContent.addView(View(theme).apply {
+            background = TakuShapes.fill(theme, theme.getColor(R.color.setup_picker_selection), 21f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(MATCH_PARENT, dp(60), Gravity.CENTER))
+        SetupTimeWheels(theme, now[Calendar.HOUR_OF_DAY], now[Calendar.MINUTE], DateFormat.is24HourFormat(context),
+            colors.labelsPrimary, SetupTimeWheels.TimeLabels(
+                hour = { text(R.string.setup_wheel_hour, it) },
+                minute = { text(R.string.setup_wheel_minute, it) },
+                period = { it }, am = periods[0], pm = periods[1]),
+            motion = { motionEnabled }) { h, m ->
             val changed = (now.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m) }
             summary.text = format.format(changed.time)
-        }
-        if (resources.configuration.fontScale <= 1.15f && styleTimeWheels(this)) {
-            viewportContent.addView(View(theme).apply {
-                background = TakuShapes.fill(theme, theme.getColor(R.color.setup_picker_selection), 21f)
-            }, FrameLayout.LayoutParams(MATCH_PARENT, dp(60), Gravity.CENTER))
-        }
-        center(this)
+        }.also { center(it, MATCH_PARENT) }
     }
     val sheet = TakuBottomSheet(dialogContext)
     val content = LinearLayout(dialogContext).apply {
@@ -211,10 +195,10 @@ private fun WizardUi.pickTime(date: Boolean) {
         })
         addView(TakuDivider(context), MATCH_PARENT, dp(1))
     }
-    // Only the platform wheels may scroll horizontally. The month always fills
-    // the width from the first to the seventh column, including on narrow screens.
+    // The month always fills the width from the first to the seventh column; the time drums
+    // take the touch while dragged, so this vertical viewport only scrolls at large font sizes.
     val viewport = ScrollView(dialogContext).apply {
-        addView(if (date) viewportContent else scrollWheels(viewportContent), MATCH_PARENT, WRAP_CONTENT)
+        addView(viewportContent, MATCH_PARENT, WRAP_CONTENT)
     }
     content.addView(viewport, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f).apply {
         if (date) {
@@ -236,7 +220,6 @@ private fun WizardUi.pickTime(date: Boolean) {
         text = getContext().getString(R.string.setup_done)
         setOnClickListener {
             if (!active || !sheet.isShowing) return@setOnClickListener
-            if (picker is TimePicker && !picker.validateInput()) return@setOnClickListener
             picker.clearFocus()
             // Capture the other part at confirmation, even after a minute tick or midnight.
             val automatic = global(Settings.Global.AUTO_TIME, 1)
@@ -245,9 +228,9 @@ private fun WizardUi.pickTime(date: Boolean) {
                 if (picker is SetupMonthView) {
                     val day = picker.selectedDate
                     set(day.year, day.monthValue - 1, day.dayOfMonth)
-                } else if (picker is TimePicker) {
+                } else if (picker is SetupTimeWheels) {
                     set(Calendar.HOUR_OF_DAY, picker.hour)
-                    set(Calendar.MINUTE, picker.minute)
+                    set(Calendar.MINUTE, picker.minuteValue)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
                 }
@@ -287,55 +270,77 @@ private fun WizardUi.pickTime(date: Boolean) {
     dialog(sheet)
 }
 
+private fun WizardUi.setClockFormat(use24: Boolean): Boolean {
+    val saved = Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24,
+        if (use24) "24" else "12") && DateFormat.is24HourFormat(context) == use24
+    if (saved) announceTimeFormat()
+    return saved
+}
+
 internal fun WizardUi.timePage() {
     header(text(R.string.setup_time), text(R.string.setup_time_note))
+    val resolver = context.contentResolver
+    // Apply the setup default to the system clock once. Preserve explicit and restored choices.
+    if (Settings.System.getString(resolver, Settings.System.TIME_12_24) == null &&
+        !runCatching { setClockFormat(true) }.getOrDefault(false)) {
+        message(text(R.string.setup_save_failed))
+    }
+    val use24 = DateFormat.is24HourFormat(context)
     val autoZone = global(Settings.Global.AUTO_TIME_ZONE, 1)
     val autoTime = global(Settings.Global.AUTO_TIME, 1)
+    val editors = TimeEditors(autoZone, autoTime)
+    val locale = context.resources.configuration.locales[0]
+    fun TimeZone.nameAt(date: Date) = getDisplayName(inDaylightTime(date), TimeZone.LONG, locale)
     val now = Date()
     val zone = TimeZone.getDefault()
     lateinit var zoneRow: TakuListRow
+    lateinit var cityRow: TakuListRow
     lateinit var dateRow: TakuListRow
     lateinit var timeRow: TakuListRow
     group {
-        zoneRow = valueRow(text(R.string.setup_zone), zoneCity(zone.id), !autoZone) { pickZone() }
-        dateRow = valueRow(text(R.string.setup_date), DateFormat.getLongDateFormat(context).format(now), !autoTime) {
-            pickTime(true)
-        }
-        timeRow = valueRow(text(R.string.setup_clock), DateFormat.getTimeFormat(context).format(now), !autoTime) {
-            pickTime(false)
-        }
+        toggle(text(R.string.setup_24), use24) { saveSetting { setClockFormat(it) } }
     }
-    group {
-        toggle(text(R.string.setup_24), DateFormat.is24HourFormat(context)) {
-            saveSetting {
-                Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, if (it) "24" else "12") &&
-                    DateFormat.is24HourFormat(context) == it
-            }
-        }
-    }
-    // Android owns these two settings. Keep both controls accessible below the design groups.
     group {
         toggle(text(R.string.setup_auto_zone), autoZone) {
             saveSetting { setGlobal(Settings.Global.AUTO_TIME_ZONE, it) }
         }
+        val selectZone = editors.zone { pickZone() }
+        zoneRow = valueRow(text(R.string.setup_zone), zone.nameAt(now), enabled = !autoZone, onClick = selectZone)
+        cityRow = valueRow(text(R.string.setup_zone_city), zoneCity(zone.id), enabled = !autoZone, onClick = selectZone)
+    }
+    group {
         toggle(text(R.string.setup_auto_clock), autoTime) {
             saveSetting { setGlobal(Settings.Global.AUTO_TIME, it) }
         }
+        dateRow = valueRow(text(R.string.setup_date), DateFormat.getMediumDateFormat(context).format(now),
+            enabled = !autoTime, onClick = editors.clock { pickTime(true) })
+        timeRow = valueRow(text(R.string.setup_clock), DateFormat.getTimeFormat(context).format(now),
+            enabled = !autoTime, onClick = editors.clock { pickTime(false) })
     }
-    // Update just the displayed values. Rebuilding the page on a minute boundary
-    // would dismiss an open picker, move accessibility focus and lose scroll position.
-    val tick = object : Runnable {
-        override fun run() {
+
+    // Keep the displayed values live without dismissing a picker on each minute tick.
+    observe(Intent.ACTION_TIME_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_DATE_CHANGED) {
+        val date = Date()
+        val current = TimeZone.getDefault()
+        zoneRow.setDisplayedValue(current.nameAt(date))
+        cityRow.setDisplayedValue(zoneCity(current.id))
+        dateRow.setDisplayedValue(DateFormat.getMediumDateFormat(context).format(date))
+        timeRow.setDisplayedValue(DateFormat.getTimeFormat(context).format(date))
+    }
+    // External setting changes must also lock the rows and close stale pickers.
+    val settings = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
             if (!active) return
-            val date = Date()
-            zoneRow.setDisplayedValue(zoneCity(TimeZone.getDefault().id))
-            dateRow.setDisplayedValue(DateFormat.getLongDateFormat(context).format(date))
-            timeRow.setDisplayedValue(DateFormat.getTimeFormat(context).format(date))
-            body.postDelayed(this, 60000L - date.time % 60000L)
+            if (global(Settings.Global.AUTO_TIME_ZONE, 1) != autoZone ||
+                global(Settings.Global.AUTO_TIME, 1) != autoTime || DateFormat.is24HourFormat(context) != use24) {
+                this@timePage.refresh()
+            }
         }
     }
-    body.postDelayed(tick, 60000L - now.time % 60000L)
-    onDispose { body.removeCallbacks(tick) }
+    onDispose { resolver.unregisterContentObserver(settings) }
+    resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.AUTO_TIME_ZONE), false, settings)
+    resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.AUTO_TIME), false, settings)
+    resolver.registerContentObserver(Settings.System.getUriFor(Settings.System.TIME_12_24), false, settings)
     action(text(R.string.setup_continue)) { next() }
 }
 
@@ -365,7 +370,11 @@ internal fun WizardUi.locationPage() {
     action(text(R.string.setup_continue)) { next() }
 }
 
+// 08.2 is a page of its own inside 08, kept across a refresh or rotation in this process.
+private var diagnosticsPolicyOpen = false
+
 internal fun WizardUi.diagnosticsPage() {
+    if (diagnosticsPolicyOpen) return diagnosticsPolicyPage()
     header(text(R.string.setup_privacy), text(R.string.setup_privacy_note))
     val key = "taku_share_diagnostics"
     val resolver = context.contentResolver
@@ -379,12 +388,35 @@ internal fun WizardUi.diagnosticsPage() {
     caption(text(R.string.setup_policy_local), after = 40)
     group {
         row(text(R.string.setup_policy), text(R.string.setup_policy_detail)) {
-            val policy = newDialog()
-            policy.setContent(text(R.string.setup_policy), text(R.string.setup_policy_note),
-                "", text(R.string.setup_done), Runnable { policy.dismiss() })
-            policy.cancelButton.visibility = View.GONE
-            dialog(policy)
+            diagnosticsPolicyOpen = true
+            refresh()
         }
     }
     action(text(R.string.setup_continue)) { next() }
 }
+
+/** 08.2: heading, what happens to the choice, and Go back to 08. */
+private fun WizardUi.diagnosticsPolicyPage() {
+    fun close(): Boolean {
+        diagnosticsPolicyOpen = false
+        refresh()
+        return true
+    }
+    onBack = ::close
+    header(text(R.string.setup_policy), text(R.string.setup_policy_note))
+    group { row(text(R.string.setup_policy_local), text(R.string.setup_policy_stays)) }
+    action(text(R.string.setup_go_back)) { close() }
+}
+
+/**
+ * Settings follows a 12/24-hour change with ACTION_TIME_CHANGED and EXTRA_TIME_PREF_24_HOUR_FORMAT,
+ * which updates the time format of running apps. Only the system UID may send it, so TakuAssistant
+ * (system UID) re-announces the stored value. Without it, clocks still update at the next minute.
+ */
+private fun WizardUi.announceTimeFormat() {
+    val intent = Intent("org.agentos.assistant.action.ANNOUNCE_TIME_FORMAT")
+        .setClassName("org.agentos.assistant", "org.agentos.assistant.TimeFormatReceiver")
+    runCatching { context.sendBroadcast(intent) }
+        .onFailure { Log.w("TakuSetupWizard", "Time format announcement unavailable", it) }
+}
+
