@@ -28,19 +28,13 @@ case "${1:-}" in
         # automatically only for the ROM's preinstalled FlClash: a system package can't be
         # replaced by an app with another signer, while a package name alone can be claimed by
         # any app. A setting written automatically is removed once that system FlClash is gone.
-        #
-        # Images before 2026-12-02 wrote the same value without the marker. The first start of an
-        # image that knows this (no $adopted yet) marks it, unless it is newer than a file only
-        # later images create: those always mark their own, so the owner wrote it. From then on an
-        # unmarked setting is always the owner's, even with the same URL.
         proxy=/data/local/agentos/network-proxy
         auto=/data/local/agentos/network-proxy.auto
-        adopted=/data/local/agentos/private/.network-proxy-adopted
-        listener_init=/data/local/agentos/private/.notification-listener-initialized
         auto_value=http://127.0.0.1:7890
         current=
         [ -f "$proxy" ] && current=$(cat "$proxy")
-        # A manual override releases ownership.
+        # A manual override releases ownership. An unmarked legacy value is ambiguous:
+        # never infer ownership from the URL alone, since users can set the same URL.
         if [ -f "$auto" ] && [ "$current" != "$auto_value" ]; then
             rm -f "$auto"
         fi
@@ -48,13 +42,6 @@ case "${1:-}" in
             if [ ! -f "$proxy" ]; then
                 mkdir -p /data/local/agentos
                 (umask 037; printf '%s\n' "$auto_value" > "$proxy"; : > "$auto")
-            elif [ ! -f "$adopted" ] && [ "$current" = "$auto_value" ] &&
-                    ! { [ -f "$listener_init" ] && [ "$proxy" -nt "$listener_init" ]; }; then
-                (umask 037; : > "$auto")
-            fi
-            if [ ! -f "$adopted" ]; then
-                mkdir -p /data/local/agentos/private
-                (umask 077; : > "$adopted")
             fi
         elif [ -f "$auto" ] && [ "$current" = "$auto_value" ]; then
             rm -f "$proxy" "$auto"
@@ -76,6 +63,7 @@ case "${1:-}" in
         # Backend notifications still belong to their native runtime owner.
         pm grant org.agentos.assistant android.permission.POST_NOTIFICATIONS || true
         # Grant notification listener access once on initial setup so user revocation in Settings persists across reboots.
+        listener_init=/data/local/agentos/private/.notification-listener-initialized
         if [ ! -f "$listener_init" ]; then
             if cmd notification allow_listener org.agentos.assistant/.NotificationAccessService 0; then
                 mkdir -p /data/local/agentos/private

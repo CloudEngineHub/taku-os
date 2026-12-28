@@ -111,12 +111,10 @@ fails its network calls with a configuration error. Read it with `su 0 cat /data
 and remove it with `su 0 rm -f /data/local/agentos/network-proxy /data/local/agentos/network-proxy.auto`. Codex and Magpie read it when
 they start; the broker reads it for every request. It is written automatically only for the
 ROM's preinstalled FlClash (marker `network-proxy.auto`), and that automatic value is removed
-when no preinstalled FlClash is present. An explicit setting is never changed, and
-is used even when nothing listens on it: requests then fail with a network error instead of going
-direct. Images before 2026-12-02 wrote the automatic value without the marker, so the first start of
-a newer image marks an unmarked `http://127.0.0.1:7890` once, unless the file is provably newer than
-those images. If you had set exactly that URL yourself before the upgrade, set it again afterwards
-with the command above; it removes the marker, and the setting stays yours from then on.
+when no preinstalled FlClash is present. An explicit setting is never changed. Unmarked
+values from older images are preserved because their origin is unknown; inspect and remove
+an unwanted legacy value explicitly. When setting the same URL manually, remove the marker
+as shown above to release automatic ownership.
 
 ## Taku Relay
 

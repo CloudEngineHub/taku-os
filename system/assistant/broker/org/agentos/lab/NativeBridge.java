@@ -28,8 +28,9 @@ final class NativeBridge {
   // Keep the queued request and the in-flight correlation table free of notification text.
   java.util.concurrent.Callable<String> invitationInput;
   JSONObject dispatchParams() throws Exception {
+   if(result.isDone())throw new java.util.concurrent.CancellationException();
    if(invitationInput==null)return params;
-   if(result.isDone() || !MemoryGen.owns(params.getString("threadId")))throw new java.util.concurrent.CancellationException();
+   if(!MemoryGen.owns(params.getString("threadId")))throw new java.util.concurrent.CancellationException();
    JSONObject outbound=new JSONObject(params.toString());
    outbound.getJSONArray("input").getJSONObject(0).put("text",invitationInput.call());
    if(result.isDone())throw new java.util.concurrent.CancellationException();
@@ -164,6 +165,14 @@ final class NativeBridge {
   Call call = new Call(method, params);
   if (!enqueue(call)) throw new IOException("WORKSPACE_RUNTIME_BUSY");
   return call.result.get(25, TimeUnit.SECONDS);
+ }
+ /**
+  * Waits for a queued call. One not sent in time is given up, so it neither runs later nor holds the
+  * runtime. A sent one may still be accepted, and what follows from that (chat memory) needs its result.
+  */
+ static JSONObject await(Call call,long timeout,TimeUnit unit)throws Exception {
+  try{return call.result.get(timeout,unit);}
+  catch(TimeoutException late){if(!call.nativeSent)call.result.cancel(false);throw late;}
  }
  static final Map<Integer,Call> calls=new ConcurrentHashMap<>();
  static final Map<String,JSONObject> requests=new LinkedHashMap<>();
@@ -608,7 +617,7 @@ final class NativeBridge {
      }
     }
     if(!enqueue(call))throw new IOException("Runtime is busy. Please retry later");
-    answer=call.result.get(40,TimeUnit.SECONDS);
+    answer=await(call,40,TimeUnit.SECONDS);
     break;
    }
    default:throw new IOException("Unsupported native operation");

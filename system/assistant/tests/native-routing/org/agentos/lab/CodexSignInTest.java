@@ -150,10 +150,51 @@ public final class CodexSignInTest {
 
             NativeBridge.Call abandoned = new NativeBridge.Call("turn/start", new JSONObject().put("threadId", thread));
             check(NativeBridge.enqueue(abandoned), "The turn is queued");
-            abandoned.result.cancel(false);
+            timesOut(abandoned);
             CodexAppServer.tick();
             check(!NativeBridge.admissions.active(), "A turn whose caller gave up does not hold the runtime");
+            check(!abandoned.nativeSent && CodexAppServer.shared == null, "Nor does it run late");
+            try {
+                abandoned.dispatchParams();
+                throw new AssertionError("A turn given up while it was prepared must not be sent");
+            } catch (java.util.concurrent.CancellationException expected) { checks++; }
+
+            NativeBridge.Call sent = new NativeBridge.Call("turn/steer", new JSONObject().put("threadId", thread));
+            sent.nativeSent = true;
+            timesOut(sent);
+            check(!sent.result.isDone(), "A request the runtime has can still be accepted");
         }
+    }
+
+    private static void timesOut(NativeBridge.Call call) throws Exception {
+        try { NativeBridge.await(call, 1, java.util.concurrent.TimeUnit.MILLISECONDS); }
+        catch (java.util.concurrent.TimeoutException expected) { checks++; return; }
+        throw new AssertionError("Nothing answered this call");
+    }
+
+    /** Runs one queued task, as the broker's loop does: no tick before the next one. */
+    private static void runTask(Path tasks, String id) throws Exception {
+        File directory = Files.createDirectory(tasks.resolve(id)).toFile();
+        CodexAppServer.run(directory, new JSONObject().put("id", id).put("prompt", "queued"));
+        check(TaskBroker.read(new File(directory, "done")).equals("needs_user"), "The signed-out task ends");
+    }
+
+    /** FlClash starts while a batch of queued tasks runs: the next task of the batch uses it. */
+    private static void aQueuedBatchFollowsTheRoute(Path tasks, int port) throws Exception {
+        runTask(tasks, "1");
+        check(proxy().isEmpty(), "The batch starts direct");
+        try (ServerSocket started = listen(port)) {
+            runTask(tasks, "2");
+            check(proxy().equals("http://127.0.0.1:" + port), "The next task goes through the proxy that now listens");
+        }
+        CodexAppServer proxied = CodexAppServer.shared;
+        String fresh = "00000000-0000-4000-8000-000000000002";
+        proxied.rememberNativeThread(new JSONObject().put("thread", new JSONObject().put("id", fresh)));
+        runTask(tasks, "3");
+        check(CodexAppServer.shared == proxied, "A conversation without a message yet is not lost to a route change");
+        proxied.nativeTurnStarted(fresh);
+        runTask(tasks, "4");
+        check(CodexAppServer.shared != proxied && proxy().isEmpty(), "Once it has started, the route is followed again");
     }
 
     public static void main(String[] args) throws Exception {
@@ -161,6 +202,7 @@ public final class CodexSignInTest {
         ModelConnection.runtime = CodexSignInTest.class.getName();
         Path directory = Files.createTempDirectory("codex-sign-in");
         Path setting = directory.resolve("network-proxy"), marker = directory.resolve("network-proxy.auto");
+        Path tasks = Files.createDirectory(directory.resolve("tasks"));
         int port;
         try (ServerSocket flClash = listen(0)) { port = flClash.getLocalPort(); }
         Files.writeString(setting, "http://127.0.0.1:" + port + "\n");
@@ -178,6 +220,7 @@ public final class CodexSignInTest {
             workInProgressKeepsItsRuntime(port);
             refused("chatgptDeviceCode", "network");
             anAcceptedTurnKeepsItsRuntime(port);
+            aQueuedBatchFollowsTheRoute(tasks, port);
 
             Files.delete(marker);
             refused("chatgptDeviceCode", "network");
@@ -186,9 +229,9 @@ public final class CodexSignInTest {
             if (CodexAppServer.shared != null) CodexAppServer.shared.close();
             CodexAppServer.shared = null;
             CodexAppServer.network = PhoneNetwork.SYSTEM;
-            Files.deleteIfExists(marker);
-            Files.deleteIfExists(setting);
-            Files.deleteIfExists(directory);
+            try (var paths = Files.walk(directory)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
         }
         System.out.println("CodexSignInTest passed " + checks + " checks");
     }

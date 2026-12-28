@@ -1124,6 +1124,9 @@ public final class CodexAppServer implements AutoCloseable {
     }
 
     static void run(File directory, JSONObject request, LongSupplier monotonicNanos) throws Exception {
+        // Queued tasks run back to back, without a tick in between. A conversation without a message
+        // yet exists only in its process, so that one is kept.
+        if (shared != null && shared.freshThreads.isEmpty()) retireOutdated();
         CodexAppServer server = shared();
         currentRequest = request;
         finalText = "";
