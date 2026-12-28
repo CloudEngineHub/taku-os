@@ -58,6 +58,16 @@ data class DeviceCodeSignIn(val url: String, val code: String) {
   val displayUrl: String get() = url.removePrefix("https://")
 }
 
+/** Why the last ChatGPT sign-in on this card ended without connecting. */
+enum class SignInFailure(val id: String) {
+  /** The authorization service could not be reached from this phone. */
+  NETWORK("network"),
+  /** A code the card showed ran out or was not approved; only a new code helps. */
+  EXPIRED("expired"),
+  TASK_RUNNING("task_running"),
+  UNAVAILABLE("unavailable"),
+}
+
 enum class OnboardingService(val id: String) {
   CHATGPT("chatgpt"),
   JEV("jev"),
@@ -265,10 +275,27 @@ object OnboardingRules {
   private val HTTPS_URL = Regex("https://([^/?#:@]+)(?:[/?#].*)?")
   private val SIGN_IN_HOSTS = setOf("auth.openai.com", "chatgpt.com")
 
-  /** The broker groups an expired code and an unsuccessful authorization into one final event.
-   * A network failure or cancellation must never be presented as code expiry. */
-  fun needsNewCode(phase: String, message: String): Boolean =
-    phase == "expired" || (phase == "failed" && message.contains("expired", ignoreCase = true))
+  /**
+   * The failure the card shows after an account read. [reason] is the broker's `failure`. Only this
+   * card's own attempt can fail here ([attempted]: it was signing in until this read); a refused
+   * start keeps its reason ([current]) until the next attempt. The broker groups an expired code
+   * and a refused authorization, which is a code problem only if this card had [shownCode].
+   */
+  fun signInFailure(connection: Connection, reason: String, current: SignInFailure?, attempted: Boolean, shownCode: Boolean): SignInFailure? = when {
+    connection == Connection.CONNECTED || connection == Connection.CONNECTING -> null
+    !attempted || connection == Connection.UNKNOWN -> current
+    reason == "network" -> SignInFailure.NETWORK
+    reason == "expired" && shownCode -> SignInFailure.EXPIRED
+    else -> current ?: SignInFailure.UNAVAILABLE
+  }
+
+  /** Why a sign-in could not be started, from the error code of the start call. */
+  fun startFailure(code: String?): SignInFailure = when (code) {
+    "LOGIN_UNREACHABLE" -> SignInFailure.NETWORK
+    "TASK_RUNNING" -> SignInFailure.TASK_RUNNING
+    else -> SignInFailure.UNAVAILABLE
+  }
+
 
   /** Trimmed name, or `INVALID_NAME` (the same rule Memory enforces). */
   fun name(raw: String?): String {

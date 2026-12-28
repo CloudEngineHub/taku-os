@@ -11,6 +11,7 @@ import org.agentos.agent.home.onboarding.OnboardingRules
 import org.agentos.agent.home.onboarding.OnboardingService
 import org.agentos.agent.home.onboarding.OnboardingStep
 import org.agentos.agent.home.onboarding.OnboardingSuggestion
+import org.agentos.agent.home.onboarding.SignInFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -184,12 +185,33 @@ class OnboardingRulesTest {
     }
   }
 
-  @Test fun codeInvalidationUsesBrokerFailureAndNeverInfersExpiryFromADisconnect() {
-    assertTrue(OnboardingRules.needsNewCode("failed", "Authorization was not completed or has expired. Please reconnect."))
-    assertTrue(OnboardingRules.needsNewCode("expired", ""))
-    assertFalse(OnboardingRules.needsNewCode("failed", "Cannot connect to the authorization service."))
-    assertFalse(OnboardingRules.needsNewCode("pending", "expired"))
-    assertFalse(OnboardingRules.needsNewCode("disconnected", "This sign-in was cancelled."))
+  @Test fun aFailedSignInKeepsItsReasonAndOnlyAShownCodeCanExpire() {
+    fun after(connection: Connection, reason: String, current: SignInFailure? = null, attempted: Boolean = true, shownCode: Boolean = false) =
+      OnboardingRules.signInFailure(connection, reason, current, attempted, shownCode)
+    val lost = Connection.NOT_CONNECTED
+    assertEquals(SignInFailure.EXPIRED, after(lost, "expired", shownCode = true))
+    assertEquals(SignInFailure.UNAVAILABLE, after(lost, "expired"))
+    // A code on screen does not turn an unreachable service into an expired code.
+    for (shownCode in listOf(true, false)) assertEquals(SignInFailure.NETWORK, after(lost, "network", shownCode = shownCode))
+    // An attempt that just ends, with no reason given, still says that it did.
+    assertEquals(SignInFailure.UNAVAILABLE, after(lost, ""))
+    for (failure in SignInFailure.entries) {
+      assertEquals("later polls keep it", failure, after(lost, "network", failure, attempted = false))
+      assertEquals("an unreadable account keeps it", failure, after(Connection.UNKNOWN, "", failure))
+      for (connection in listOf(Connection.CONNECTING, Connection.CONNECTED)) assertNull(after(connection, "", failure))
+    }
+  }
+
+  @Test fun aFailureLeftByAnotherSignInIsNotThisCards() {
+    for (reason in listOf("network", "expired", "unavailable", ""))
+      assertNull(OnboardingRules.signInFailure(Connection.NOT_CONNECTED, reason, null, attempted = false, shownCode = false))
+  }
+
+  @Test fun aRefusedStartSaysWhatToDoNext() {
+    assertEquals(SignInFailure.NETWORK, OnboardingRules.startFailure("LOGIN_UNREACHABLE"))
+    assertEquals(SignInFailure.TASK_RUNNING, OnboardingRules.startFailure("TASK_RUNNING"))
+    for (code in listOf("LOGIN_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "GATEWAY_UNAVAILABLE", null))
+      assertEquals(SignInFailure.UNAVAILABLE, OnboardingRules.startFailure(code))
   }
 
   @Test fun firstFeedGreetingUsesStepMotionEvenWhenNoPanelWasMountedDuringTheWait() {

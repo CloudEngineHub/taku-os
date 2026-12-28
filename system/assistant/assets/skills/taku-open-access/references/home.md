@@ -189,7 +189,7 @@ harmless. On other unfinished steps it returns `WRONG_STEP`.
 
 Every method returns `{ok:true,result}` with the state (`dismiss` reads local progress only so
 it never waits for an account/network refresh; service fields retain the last observed values):
-`{setting, testModeSetting, testMode, stored, visible, step, hiddenReason, phoneReady, ai, nameSet, canFinish, canDismiss, completionNotice, services, chatgptSignIn, chatgptNeedsNewCode, googleSignIn?}`, where
+`{setting, testModeSetting, testMode, stored, visible, step, hiddenReason, phoneReady, ai, nameSet, canFinish, canDismiss, completionNotice, services, chatgptSignIn, chatgptNeedsNewCode, chatgptFailure, googleSignIn?}`, where
 `services` is `{chatgpt, jev, fal}`, each `not_connected`, `connecting`, `saved_pending`, `connected` or `unknown`
 (`fal` is `null` when Taku Audio is not installed; the card then has no Fal page). For Jev and Fal,
 `saved_pending` means a key or model configuration was saved locally. Their settings readbacks
@@ -202,11 +202,14 @@ leaving Home or a close when no dialog is visible returns `WRONG_STEP`.
 `chatgptSignIn` is `{url, code}` exactly as the card shows them while a
 ChatGPT device-code sign-in is pending (`services.chatgpt` is `connecting` and the broker phase is
 `pending`), and `null` otherwise, including when the broker's URL is not an `https` page on
-`auth.openai.com` or `chatgpt.com` (the ChatGPT page then shows empty wells and waits).
+`auth.openai.com` or `chatgpt.com` (that sign-in is then cancelled and reported as `unavailable`).
 
 `googleSignIn` is present on `google` only. Values are `ready`, `connecting`, `connected`, `failed`
 and `unavailable`. Cancellation returns to `ready`. `chatgptNeedsNewCode` indicates expiry or the
-broker's combined expiry/approval failure. Retry with `onboarding/connect` for ChatGPT.
+broker's combined expiry/approval failure. `chatgptFailure` says why this card's last ChatGPT sign-in
+ended: `network` (the authorization service could not be reached), `expired` (same as
+`chatgptNeedsNewCode`), `task_running`, `unavailable`, or `null`. It stays until the next attempt or until
+the page is left. Retry with `onboarding/connect` for ChatGPT.
 
 Callers: Agents and ADB (root, system, shell) and platform-signed components have full access. A
 third-party app needs App Permission Center `taku.control` (default deny); even then
@@ -235,7 +238,7 @@ key. Errors are `{ok:false,code,message}`:
 | `INVALID_KEY` | A blank key, over 4096 characters, or with whitespace or commas; for Jev, not a TypeSafe (`apikey_…`) or OpenRouter (`sk-or-v1-…`) key |
 | `KEY_NOT_SAVED`, `MAGPIE_UNAVAILABLE`, `NO_DECISION_MODEL`, `AUDIO_UNAVAILABLE` | The key store rejected or could not take the key. With a Jev `key`, `NO_DECISION_MODEL` and `MAGPIE_UNAVAILABLE` are not errors: the key is saved, `services.jev` reads `saved_pending`, and onboarding keeps retrying `jev/enable` every 5 s for up to 3 minutes (then a card notice, still `saved_pending`). Without a key, `NO_DECISION_MODEL` means a key is needed |
 | `JEV_MODEL_UNAVAILABLE`, `JEV_IMAGE_MODEL_REQUIRED`, `SETTINGS_CHANGED` | Jev without a key: the chosen model is no longer served (it is kept; choose another with `bindSystemAi` or `bindSystemAiModel`), no listed Jev accepts images, or the Jev settings changed meanwhile. With a key, `SETTINGS_CHANGED` means Jev was switched off meanwhile (it stays off) or a connection switch took too long; the key is saved |
-| `TASK_RUNNING`, `LOGIN_UNAVAILABLE`, `ACCOUNT_UNAVAILABLE` | ChatGPT sign-in could not start (see `account/login/start`) |
+| `TASK_RUNNING`, `LOGIN_UNREACHABLE`, `LOGIN_UNAVAILABLE`, `ACCOUNT_UNAVAILABLE` | ChatGPT sign-in could not start (see `account/login/start`) |
 | `PERMISSION_DENIED` | A third-party app without a `taku.control` grant, or one calling a credential method (`connect`) |
 | `UNKNOWN_METHOD` | Not one of the methods above |
 
@@ -250,9 +253,9 @@ only; the stored step stays `connect_ai`.
 with `type:"chatgptDeviceCode"`, `open:false`); when Magpie already serves a model it waits for
 Connect, because a sign-in switches Magpie away. Nothing opens: the page shows three steps, the
 official link (`chatgptSignIn.url`, printed without `https://`) and the one-time code
-(`chatgptSignIn.code`), each with a copy button. Connect stays disabled while the sign-in waits
-for approval on another device and asks again after a failure; the page turns connected by itself
-when the account lands. If the user leaves Home while it is pending, the island shows "Signing…"
+(`chatgptSignIn.code`), each with a copy button. Without a link and code there are no steps: after a
+failure the page keeps the reason (`chatgptFailure`) and offers **Try again**. The page turns
+connected by itself when the account lands. If the user leaves Home while it is pending, the island shows "Signing…"
 and a brief "Connected" when the account lands (only while Home is away). Home does not force a foreground return. Backing out (Back, a failed or abandoned sign-in) switches a previous Magpie
 connection back. **Jev** first switches on a Jev model Magpie already serves (`jev/enable`); the
 page otherwise shows where to make a key, then a key field that takes a TypeSafe (`apikey_…`) or
@@ -530,8 +533,11 @@ taku_call "$D" account/status '{}'
 # Switches the assistant from Magpie to ChatGPT mode first; if that sign-in then does not land
 # (account/login/cancel, failure, a refused start, or 15 min without finishing), Magpie and its
 # selected model are switched back. Agent sign-ins never bring Home forward; only Home's own page
-# does. Codes: INVALID_LOGIN_TYPE, TASK_RUNNING (tasks still running), LOGIN_UNAVAILABLE,
-# ACCOUNT_UNAVAILABLE (account view unreachable or invalid).
+# does. Codes: INVALID_LOGIN_TYPE, TASK_RUNNING (tasks still running), LOGIN_UNREACHABLE (OpenAI's
+# authorization service did not answer: check the network, VPN or proxy), LOGIN_UNAVAILABLE,
+# ACCOUNT_UNAVAILABLE (account view unreachable or invalid). A sign-in that fails after it started
+# reads phase:"failed" in account/status with failure:"network", "expired" (or not approved) or
+# "unavailable"; failure is empty otherwise.
 taku_call "$D" account/login/start '{"type":"chatgpt","open":false}'
 taku_call "$D" account/login/cancel '{}'
 # Jev decision model: {enabled, model, ready}. Jev always runs through the phone's Magpie.

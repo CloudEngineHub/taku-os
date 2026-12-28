@@ -123,7 +123,7 @@ import org.agentos.agent.home.onboarding.Connection
 import org.agentos.agent.home.onboarding.AiAccess
 import org.agentos.agent.home.onboarding.OnboardingService
 import org.agentos.agent.home.onboarding.Services
-import org.agentos.agent.home.ui.assistant.WorkingDots
+import org.agentos.agent.home.onboarding.SignInFailure
 
 /**
  * First-run onboarding over the Home wallpaper (Figma 1155:527 "0 empty", 1379:1785 "1-name",
@@ -213,7 +213,8 @@ internal class OnboardingActions(val context: Context, val repository: Onboardin
 
   /**
    * Starts device-code sign-in; Home stays in front and the ChatGPT page shows the official link
-   * and the code ([ChatGptPage]) until the account lands on the user's other device.
+   * and the code ([ChatGptPage]) until the account lands on the user's other device, or why the
+   * sign-in failed ([OnboardingRepository.State.signInFailure]).
    */
   fun connectChatGpt() {
     if (busy) return
@@ -225,7 +226,7 @@ internal class OnboardingActions(val context: Context, val repository: Onboardin
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        if (repository.loginGeneration == ticket) toast(message((e as? OnboardingException)?.code.orEmpty()))
+        Log.w(TAG, "ChatGPT sign-in did not start", e)
       } finally {
         if (startingLogin == ticket) startingLogin = null
       }
@@ -313,6 +314,14 @@ internal class OnboardingActions(val context: Context, val repository: Onboardin
   }
 }
 
+/** Why ChatGPT did not connect and what to do about it; an expired code has its own dialog. */
+private fun signInFailureMessage(failure: SignInFailure) = when (failure) {
+  SignInFailure.NETWORK -> "Couldn’t reach ChatGPT. Check your network or VPN, then try again."
+  SignInFailure.TASK_RUNNING -> onboardingMessage("TASK_RUNNING")
+  SignInFailure.EXPIRED -> "That code expired or wasn’t approved. Request a new one."
+  SignInFailure.UNAVAILABLE -> onboardingMessage("LOGIN_UNAVAILABLE")
+}
+
 /** The card's words for a repository failure code. */
 internal fun onboardingMessage(code: String) = when (code) {
   "NAME_NOT_SAVED" -> "Couldn’t save your name. Try again, or tap Skip for now."
@@ -387,7 +396,7 @@ private fun BoxScope.OnboardingCard(
   val panel = Triple(step, page, connected)
   val connecting = step == OnboardingStep.CONNECT_AI && page != AiPage.INTRO &&
     showConnectionPanel(page.service, connectionOf(state.services, page.service), actions.waitingFor(page.service),
-      state.signIn != null, state.needsNewCode)
+      state.signIn != null, state.signInFailure == SignInFailure.EXPIRED)
   // The Google launcher must retain the same owner through its result, even as A04 replays.
   val googleConnected = step == OnboardingStep.GOOGLE &&
     GoogleSignIn.status.collectAsStateWithLifecycle().value == GooglePhase.CONNECTED
@@ -519,7 +528,7 @@ private fun ConnectAiStep(
       // Arriving at ChatGPT asks for a device code right away, as the frame shows it, but only when
       // there is no AI yet: starting a sign-in switches a working Magpie away (and is refused while
       // a task runs), so with Magpie serving, Connect waits to be tapped.
-      AiPage.CHATGPT -> if (services.chatgpt == Connection.NOT_CONNECTED && state.signIn == null && !state.needsNewCode &&
+      AiPage.CHATGPT -> if (services.chatgpt == Connection.NOT_CONNECTED && state.signIn == null && state.signInFailure == null &&
         state.facts.ai == AiAccess.UNAVAILABLE) actions.connectChatGpt()
       // Arriving at Jev first tries a Jev model Magpie already serves (no key needed).
       AiPage.JEV -> if (services.jev == Connection.NOT_CONNECTED) actions.enableJev()
@@ -757,15 +766,16 @@ private fun ServiceMark(service: OnboardingService) {
 
 /**
  * 1379:2331: ChatGPT device-code sign-in, with the broker's real link and one-time code. Arriving
- * here starts the sign-in; Connect stays disabled while it waits for approval on the user's other
- * device, and asks again if a sign-in failed or was never started. The page turns into the
+ * here starts the sign-in. The steps show only with a link and code to use; without them the page
+ * says why the last sign-in failed, if one did, and offers to start one. The page turns into the
  * connected state (1379:2454) when the account lands.
  */
 @Composable
 private fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingActions, onSkip: () -> Unit) {
   val chatgpt = state.services.chatgpt
-  var handled by remember(state.needsNewCode) { mutableStateOf(false) }
-  if (state.needsNewCode && !actions.busy && !handled) {
+  val failure = state.signInFailure
+  var handled by remember(failure) { mutableStateOf(false) }
+  if (failure == SignInFailure.EXPIRED && !actions.busy && !handled) {
     OnboardingDialog(
       title = "Code expired or not approved",
       description = "Request a new code to continue. Your other connections won’t change.",
@@ -784,21 +794,25 @@ private fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingAc
   val strong = TakuTheme.colors.islandTextStrong
 
   ServiceTitle(OnboardingService.CHATGPT, connected = false)
-  Step(1, "Open this link below") {
-    CopyWell("link", signIn?.displayUrl, type.bodyLg.copy(color = strong), copied == "link", waiting) {
-      if (signIn != null && actions.copy("Link", signIn.url)) copied = "link"
+  if (signIn != null) {
+    Step(1, "Open this link below") {
+      CopyWell("link", signIn.displayUrl, type.bodyLg.copy(color = strong), copied == "link") {
+        if (actions.copy("Link", signIn.url)) copied = "link"
+      }
     }
-  }
-  Step(2, "Sign in to ChatGPT")
-  Step(3, "Enter the code and approve") {
-    CopyWell("code", signIn?.code, type.subHeadingLg.copy(color = strong), copied == "code", waiting) {
-      if (signIn != null && actions.copy("Code", signIn.code)) copied = "code"
+    Step(2, "Sign in to ChatGPT")
+    Step(3, "Enter the code and approve") {
+      CopyWell("code", signIn.code, type.subHeadingLg.copy(color = strong), copied == "code") {
+        if (actions.copy("Code", signIn.code)) copied = "code"
+      }
     }
+  } else if (failure != null && !waiting) {
+    BasicText(signInFailureMessage(failure), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyLg.copy(color = strong))
   }
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (waiting) ConnectionNotice("Connecting to ChatGPT…")
     else Row(Modifier.fillMaxWidth()) {
-      IslandButton("Connect", IslandButtonStyle.Primary, enabled = true) { actions.connectChatGpt() }
+      IslandButton(if (failure == null) "Connect" else "Try again", IslandButtonStyle.Primary, enabled = true) { actions.connectChatGpt() }
     }
     Row(Modifier.fillMaxWidth()) {
       IslandButton("Skip for now", IslandButtonStyle.Secondary, enabled = true, onClick = onSkip)
@@ -849,7 +863,7 @@ private fun KeyPageContent(
   val saved = connection == Connection.SAVED_PENDING
   if (saved) ConnectionNotice("Saved · verification pending")
   Step(1, "Sign up or sign in to $who") {
-    CopyWell("link", keysUrl, type.bodyLg.copy(color = c.islandTextStrong), copied, waiting = false) {
+    CopyWell("link", keysUrl, type.bodyLg.copy(color = c.islandTextStrong), copied) {
       if (actions.copy("Link", keysUrl)) copied = true
     }
   }
@@ -957,27 +971,23 @@ private fun Well(modifier: Modifier = Modifier, content: @Composable RowScope.()
 }
 
 /**
- * A value to use on another device with its copy button (32 dp, Surface/200). Working dots stand
- * in until the value arrives; the button shows the white check disc for a moment once copied.
+ * A value to use on another device with its copy button (32 dp, Surface/200), which shows the
+ * white check disc for a moment once copied.
  */
 @Composable
-private fun CopyWell(what: String, value: String?, style: TextStyle, copied: Boolean, waiting: Boolean, onCopy: () -> Unit) {
+private fun CopyWell(what: String, value: String, style: TextStyle, copied: Boolean, onCopy: () -> Unit) {
   val c = TakuTheme.colors
   Well {
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-      when {
-        value != null -> BasicText(value, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        waiting -> WorkingDots(ink = c.islandInk)
-        else -> BasicText("—", style = style.copy(color = c.islandPlaceholder), maxLines = 1)
-      }
+      BasicText(value, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     Box(
       Modifier
         .size(32.dp)
         .clip(CircleShape)
         .background(if (copied) c.islandAction else c.islandChip)
-        .clickable(enabled = value != null, onClick = onCopy)
-        .semantics { role = Role.Button; contentDescription = "Copy $what"; if (value == null) disabled() },
+        .clickable(onClick = onCopy)
+        .semantics { role = Role.Button; contentDescription = "Copy $what" },
       contentAlignment = Alignment.Center,
     ) {
       if (copied) TakuIcon(TakuIcons.Check, 16.dp, tint = c.islandActionText)
