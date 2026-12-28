@@ -487,7 +487,7 @@ public final class CallTryOnService extends Service {
                     String capability = character ? "fal-lucy-2-6" : "fal-lucy2-vton";
                     journal.stage(1, "token_pending", 0);
                     TryOnDevkitClient.Lease lease = TryOnDevkitClient.startSession(this, capability, null, devkitToken);
-                    devkitLease = lease;
+                    if (!acceptDevkitLease(lease)) return;
                     sessionLimitMs = Math.max(1_000L, Math.min(MAX_SESSION_MS, lease.maxDurationSeconds * 1000L));
                     journal.stage(1, "token_ready", 200);
                     credential = lease.ephemeralToken;
@@ -497,7 +497,7 @@ public final class CallTryOnService extends Service {
                     journal.stage(1, "token_pending", 0);
                     TryOnDevkitClient.Lease lease = TryOnDevkitClient.startSession(
                             this, "xmax-realtime", activeEnvironment, devkitToken);
-                    devkitLease = lease;
+                    if (!acceptDevkitLease(lease)) return;
                     sessionLimitMs = Math.max(1_000L, Math.min(MAX_SESSION_MS, lease.maxDurationSeconds * 1000L));
                     journal.stage(1, "token_ready", 200);
                     credential = lease.ephemeralToken;
@@ -583,14 +583,24 @@ public final class CallTryOnService extends Service {
         main.removeCallbacks(verifyIsland);
         stopForeground(STOP_FOREGROUND_REMOVE);
     }
+    private boolean acceptDevkitLease(TryOnDevkitClient.Lease lease) {
+        // startSession can return after finish has already checked for a lease.
+        // Publish first, then recheck stop. Both paths settle on the main thread.
+        devkitLease = lease;
+        if (!terminating.get()) return true;
+        main.post(this::completeDevkitLeaseIfNeeded);
+        return false;
+    }
+
     private void completeDevkitLeaseIfNeeded() {
         TryOnDevkitClient.Lease lease = devkitLease;
         if (lease == null || !devkitCompleted.compareAndSet(false, true)) return;
         devkitLease = null;
         boolean connected = devkitConnectedElapsedMs > 0 || resultShown || outputs > 0;
         String finalStatus = connected ? "completed" : "connect_failed";
-        int durationSec = connected && began > 0
-                ? (int) Math.max(1L, Math.min(sessionLimitMs / 1000L, (SystemClock.elapsedRealtime() - began + 999L) / 1000L))
+        long started = devkitConnectedElapsedMs > 0 ? devkitConnectedElapsedMs : began;
+        int durationSec = connected && started > 0
+                ? (int) Math.max(1L, Math.min(sessionLimitMs / 1000L, (SystemClock.elapsedRealtime() - started + 999L) / 1000L))
                 : 0;
         Context appContext = getApplicationContext();
         Thread settler = new Thread(() -> TryOnDevkitClient.completeSession(appContext, lease.leaseId, finalStatus, durationSec),

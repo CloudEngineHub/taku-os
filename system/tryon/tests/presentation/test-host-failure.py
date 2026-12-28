@@ -42,7 +42,9 @@ public final class CallTryOnService extends Context {
     static Snapshot last = new Snapshot("stopped","","none",false,180,0,0,"closed");
     boolean cleanupNeedsRetry,foregroundStarted,liveIsland,applying,closingPreview,relayCleanup;
     long sessionLimitMs=180_000L;
-    void completeDevkitLeaseIfNeeded(){}
+    volatile TryOnDevkitClient.Lease devkitLease;
+    volatile long devkitConnectedElapsedMs;
+    final AtomicBoolean devkitCompleted=new AtomicBoolean();
     void stopOutput(){}
     void applyToCall(){applying=true;}
     ScreenOutfitPreparation preparingIsland;
@@ -50,7 +52,7 @@ public final class CallTryOnService extends Context {
     void notifyCamera(String label){notifiedIsland=label;notifiedDetail=detail;posts++;}
     void stopSelf(){stops++;}void stopForeground(int value){foregroundStops++;}
     void startVideo(){videoStarts++;}
-''' + block(service, r'^    public static final class Snapshot\s*\{') + '\n'.join(method(service, n) for n in ['publish', 'prepareIsland', 'clearPreparingIsland', 'showCamera', 'presentationFailed', 'finish', 'showFeedback', 'releaseIfClosed', 'releaseAdmission']) + block(service, r'^    private boolean applyPresentation\(') + r'''
+''' + block(service, r'^    public static final class Snapshot\s*\{') + '\n'.join(method(service, n) for n in ['completeDevkitLeaseIfNeeded', 'publish', 'prepareIsland', 'clearPreparingIsland', 'showCamera', 'presentationFailed', 'finish', 'showFeedback', 'releaseIfClosed', 'releaseAdmission']) + block(service, r'^    private boolean acceptDevkitLease\(') + block(service, r'^    private boolean applyPresentation\(') + r'''
     static int checks;
     static void check(boolean value,String message){checks++;if(!value)throw new AssertionError(message);}
     static CallTryOnService fresh(){TryOnResultWindow.shows=0;TryOnResultWindow.last=null;return new CallTryOnService();}
@@ -158,7 +160,27 @@ public final class CallTryOnService extends Context {
         w.setCollapsed(false);
         check(!current.applyPresentation("apply")&&!current.applying,"external presentation cannot apply");
     }
-    public static void main(String[] ignored){
+    static void leaseSettlement() throws Exception {
+        for (String id : List.of("lucy", "xmax")) {
+            CallTryOnService s=fresh();
+            s.finish("stopped","stopped","user_stop");
+            check(!s.acceptDevkitLease(new TryOnDevkitClient.Lease(id)), "cancelled lease must not start RTC");
+            s.completeDevkitLeaseIfNeeded();
+            check((id+":connect_failed:0").equals(TryOnDevkitClient.events.poll(2, java.util.concurrent.TimeUnit.SECONDS)), "refund late lease once");
+            check(s.devkitLease==null && s.devkitCompleted.get(), "release late lease");
+        }
+        CallTryOnService s=fresh();
+        s.began=1;
+        check(s.acceptDevkitLease(new TryOnDevkitClient.Lease("normal")), "live lease accepted");
+        SystemClock.now=12000;
+        s.devkitConnectedElapsedMs=SystemClock.elapsedRealtime()-250;
+        s.finish("stopped","stopped","user_stop");
+        s.completeDevkitLeaseIfNeeded();
+        check("normal:completed:1".equals(TryOnDevkitClient.events.poll(2, java.util.concurrent.TimeUnit.SECONDS)), "bill connected time once");
+    }
+    public static void main(String[] ignored) throws Exception {
+        leaseSettlement();
+        SystemClock.now=1000;
         firstResults();
         String[] failures={"system_island_timeout","system_island_unavailable","system_island_disconnected",
             "system_island_binding_died","system_island_bind_failed","system_island_layout_failed",
@@ -304,15 +326,20 @@ class TryOnController {
     static Config configuration(Context c,String mode){return new Config();}
 ''' + block(controller,r'^    private static void validateMode') + block(controller,r'^    static synchronized Bundle startScreenOutfit\(') + block(controller,r'^    public static synchronized Bundle retry\(Context context,Predicate') + r'''
 }
-class Context {void unregisterComponentCallbacks(Object o){}}
+class TryOnDevkitClient {
+    static class Lease {final String leaseId; Lease(String id){leaseId=id;}}
+    static final java.util.concurrent.BlockingQueue<String> events=new java.util.concurrent.LinkedBlockingQueue<>();
+    static void completeSession(Context context,String id,String status,int seconds){events.add(id+":"+status+":"+seconds);}
+}
+class Context {Context getApplicationContext(){return this;} void unregisterComponentCallbacks(Object o){}}
 class Resource {void close(){}void shutdown(){}void shutdownNow(){}}
-class Handler {void postDelayed(Runnable r,long delay){}void removeCallbacks(Runnable r){}}
+class Handler {void post(Runnable r){r.run();} void postDelayed(Runnable r,long delay){}void removeCallbacks(Runnable r){}}
 class Admission {void release(long generation){}}
 class Params {float alpha=1;int flags;void setBlurBehindRadius(int radius){}}
 class Root {void setAlpha(float value){}}
 class WindowManager {static class LayoutParams {static final int FLAG_BLUR_BEHIND=4,FLAG_NOT_TOUCHABLE=16;}}
 class Build {static class VERSION {static final int SDK_INT=37;}}
-class SystemClock {static long elapsedRealtime(){return 1000;}}
+class SystemClock {static long now=1000;static long elapsedRealtime(){return now;}}
 '''
 
 home = os.environ.get('JAVA_HOME')
