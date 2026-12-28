@@ -5,6 +5,7 @@ versions the compiler and the cache keys use. These tests fail when one of them 
 import json
 import re
 import struct
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -104,7 +105,10 @@ class VersionTest(unittest.TestCase):
 
 class FontTest(unittest.TestCase):
     """The theme names families; the render host registers files. Text falls back in silence when they differ."""
-    faces = sorted((ROOT / 'system/design-system/res/font').glob('*.ttf'))
+    faces = [ROOT / 'system/design-system/res/font' / name for name in (
+        'hanken_grotesk_medium.ttf', 'hanken_grotesk_regular.ttf', 'hanken_grotesk_semibold.ttf', 'jetbrains_mono_regular.ttf', 'space_grotesk_regular.ttf')]
+    # Android has it as Noto Sans CJK. Every card on screen would hold 2.4 MB more with a copy of its own.
+    system_family = 'Noto Sans SC'
 
     @staticmethod
     def family(path):
@@ -120,15 +124,17 @@ class FontTest(unittest.TestCase):
                 names[name] = data[start + strings + offset:start + strings + offset + length].decode('utf-16-be')
         return names.get(16, names[1])
 
-    def test_every_family_of_the_theme_is_bundled(self):
+    def test_every_family_of_the_theme_is_bundled_or_the_systems(self):
         theme = json.loads(read(LIBRARY / 'tokens.json'))['cssVars']['theme']
         fonts = {key: re.findall(r"'([^']+)'", value) for key, value in theme.items() if key.startswith('font-')}
         self.assertEqual(set(fonts), {'font-sans', 'font-display', 'font-mono'})
-        self.assertEqual({family for families in fonts.values() for family in families}, {self.family(path) for path in self.faces})
+        self.assertEqual({family for families in fonts.values() for family in families}, {self.family(path) for path in self.faces} | {self.system_family})
 
     def test_both_builds_ship_the_files_the_host_reads(self):
         directory = re.search(r'DIRECTORY = "([^"]+)"', read(KOTLIN / 'CardFonts.kt')).group(1)
-        self.assertIn('cp system/design-system/res/font/*.ttf "$work/assets/%s/"' % directory, read(MODULE / 'build.sh'))
+        copied = re.search(r'^cp system/design-system/res/font/(\S+) "\$work/assets/%s/"$' % directory, read(MODULE / 'build.sh'), re.M).group(1)
+        shipped = subprocess.run(['bash', '-c', 'printf "%s\\n" ' + copied], text=True, capture_output=True, check=True).stdout.split()
+        self.assertEqual(shipped, [path.name for path in self.faces])
         soong = read(MODULE / 'Android.bp')
         self.assertEqual(re.findall(r'"(%s/[^"]+)"' % directory, soong), ['%s/%s' % (directory, path.name) for path in self.faces])
         self.assertIn('assets: [":taku-nsh-genui-fonts"]', soong)

@@ -41,7 +41,7 @@ export const TakuTokens = {
   fonts: {
     /** Space Grotesk, for the number or code a card is about. It has one weight: size it, do not embolden it. */
     get display(): string { return token("font-display"); },
-    /** Hanken Grotesk, with Noto Sans SC for Chinese. */
+    /** Hanken Grotesk, with the phone's own Noto Sans for Chinese. */
     get body(): string { return token("font-sans"); },
     /** JetBrains Mono, for identifiers and code. */
     get mono(): string { return token("font-mono"); },
@@ -76,18 +76,24 @@ const TONE = {
   destructive: "status-critical",
 } as const satisfies Record<TakuTone, keyof Tokens>;
 
-/** True on a fill of the brand color, which has one ink in light and dark. */
-const OnAccent = context(false);
+/**
+ * True on a fill of the brand color, which has one ink in light and dark. An accessor, because the
+ * component that draws the fill may change its tone while what stands on it stays.
+ */
+const OnAccent = context<() => boolean>(() => false);
 
-/** The colors to draw with where a component stands. Call it while the component is set up. */
+/**
+ * The colors to draw with where a component stands. Call it while the component is set up, and read each
+ * color where it is drawn, so it follows the ground.
+ */
 function inks() {
   const onAccent = OnAccent();
   return {
     onAccent,
-    strong: onAccent ? "text-accent-foreground" : "text-foreground",
-    quiet: onAccent ? "text-accent-foreground/80" : "text-muted-foreground",
+    strong: () => (onAccent() ? "text-accent-foreground" : "text-foreground"),
+    quiet: () => (onAccent() ? "text-accent-foreground/80" : "text-muted-foreground"),
     /** The fill of [tone]: on the brand color itself only its ink stands out. */
-    fill: (tone: TakuTone): string => token(onAccent && (tone === "primary" || tone === "brand") ? "accent-foreground" : TONE[tone]),
+    fill: (tone: TakuTone): string => token(onAccent() && (tone === "primary" || tone === "brand") ? "accent-foreground" : TONE[tone]),
   };
 }
 
@@ -151,17 +157,18 @@ const CARD_INK = { default: "text-foreground", accent: "text-accent-foreground",
 /** One card. In the Feed, and inside another card, one without a tone keeps its content and draws no second frame. */
 export function TakuCard(props: TakuCardProps): JSX.Element {
   const inside = InsideCard();
-  const tone = props.tone ?? "default";
-  const framed = tone !== "default" || (!inside && !shownIn("feed"));
+  const groundOnAccent = OnAccent();
+  const tone = () => props.tone ?? "default";
+  const framed = () => tone() !== "default" || (!inside && !shownIn("feed"));
   // A part of a card has the corner that is concentric with the card's.
   const corner = inside ? "rounded-(--radius-medium-elements)" : "rounded-(--radius-cards-and-menus)";
   return (
-    <OnAccent.Provider value={tone === "accent" || (tone === "subtle" && OnAccent())}>
+    <OnAccent.Provider value={() => tone() === "accent" || (tone() === "subtle" && groundOnAccent())}>
       <InsideCard.Provider value={true}>
         <View
-          class={`${CARD_INK[tone]} ${framed ? `${corner} ${CARD_FILL[tone]}` : ""} ${props.class ?? ""}`}
+          class={`${CARD_INK[tone()]} ${framed() ? `${corner} ${CARD_FILL[tone()]}` : ""} ${props.class ?? ""}`}
           style={{
-            padding: props.padding ?? token(!framed ? "space-none" : inside ? "space-regular" : "space-standard"),
+            padding: props.padding ?? token(!framed() ? "space-none" : inside ? "space-regular" : "space-standard"),
             gap: props.gap ?? token("space-regular"),
           }}
         >
@@ -181,10 +188,10 @@ function CardHeader(props: Pick<TakuCardProps, "title" | "subtitle" | "trailing"
     <View class="flex-row items-center justify-between gap-(--space-regular)">
       <View class="flex-1 gap-(--space-extra-tight)">
         <If when={props.title}>
-          <Text role="header" class={`text-base font-semibold ${strong}`}>{props.title}</Text>
+          <Text role="header" class={`text-base font-semibold ${strong()}`}>{props.title}</Text>
         </If>
         <If when={props.subtitle}>
-          <Text class={`text-sm ${quiet}`}>{props.subtitle}</Text>
+          <Text class={`text-sm ${quiet()}`}>{props.subtitle}</Text>
         </If>
       </View>
       {props.trailing}
@@ -225,8 +232,8 @@ export interface TakuButtonProps {
 export function TakuButton(props: TakuButtonProps): JSX.Element {
   const { onAccent, strong } = inks();
   // The brand color does not show on itself.
-  const variant = () => (onAccent && props.variant === "brand" ? "primary" : props.variant ?? "primary");
-  const ink = () => (onAccent && (variant() === "secondary" || variant() === "ghost") ? strong : BUTTON_LABEL[variant()]);
+  const variant = () => (onAccent() && props.variant === "brand" ? "primary" : props.variant ?? "primary");
+  const ink = () => (onAccent() && (variant() === "secondary" || variant() === "ghost") ? strong() : BUTTON_LABEL[variant()]);
   const height = () => token(props.compact ? "size-button-compact" : "size-button-default");
   return (
     <Button
@@ -446,9 +453,9 @@ export function TakuSectionHeader(props: TakuSectionHeaderProps): JSX.Element {
   const { strong, quiet } = inks();
   return (
     <View class="flex-row items-baseline justify-between gap-(--space-small)">
-      <Text role="header" class={`text-sm font-medium ${strong}`}>{props.title}</Text>
+      <Text role="header" class={`text-sm font-medium ${strong()}`}>{props.title}</Text>
       <If when={props.detail}>
-        <Text class={`text-xs tabular-nums ${quiet}`}>{props.detail}</Text>
+        <Text class={`text-xs tabular-nums ${quiet()}`}>{props.detail}</Text>
       </If>
     </View>
   );
@@ -465,8 +472,8 @@ export function TakuKeyValue(props: TakuKeyValueProps): JSX.Element {
   const { strong, quiet } = inks();
   return (
     <View class="flex-row items-baseline justify-between gap-(--space-standard)">
-      <Text class={`text-sm ${quiet}`}>{props.label}</Text>
-      <Text class={`shrink text-right text-sm tabular-nums ${strong} ${props.accent ? "font-semibold" : ""}`}>{props.value}</Text>
+      <Text class={`text-sm ${quiet()}`}>{props.label}</Text>
+      <Text class={`shrink text-right text-sm tabular-nums ${strong()} ${props.accent ? "font-semibold" : ""}`}>{props.value}</Text>
     </View>
   );
 }
@@ -613,20 +620,20 @@ export interface TakuMetricProps {
 /** The one number a card is about. */
 export function TakuMetric(props: TakuMetricProps): JSX.Element {
   const { onAccent, strong, quiet } = inks();
-  const ink = () => (!onAccent && METRIC_INK[props.tone ?? "default"]) || strong;
+  const ink = () => (!onAccent() && METRIC_INK[props.tone ?? "default"]) || strong();
   return (
     <View accessible accessibilityLabel={[props.label, `${props.value}${props.unit ? ` ${props.unit}` : ""}`, props.detail].filter(Boolean).join(", ")}>
       <If when={props.label}>
-        <Text class={`text-sm ${quiet}`}>{props.label}</Text>
+        <Text class={`text-sm ${quiet()}`}>{props.label}</Text>
       </If>
       <View class="flex-row items-baseline gap-(--space-tight)">
         <Text class={`shrink font-display tracking-tight tabular-nums ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`}>{String(props.value)}</Text>
         <If when={props.unit}>
-          <Text class={`text-base ${quiet}`}>{props.unit}</Text>
+          <Text class={`text-base ${quiet()}`}>{props.unit}</Text>
         </If>
       </View>
       <If when={props.detail}>
-        <Text class={`text-sm tabular-nums ${quiet}`}>{props.detail}</Text>
+        <Text class={`text-sm tabular-nums ${quiet()}`}>{props.detail}</Text>
       </If>
     </View>
   );
@@ -663,7 +670,7 @@ const PLANE = "M8 0C8-1 6.6-1.3 5.4-1.3L2-1.3-1.6-7-3.4-7-1.7-1.3-4.8-1.3-6.2-3.
 export function TakuRoute(props: TakuRouteProps): JSX.Element {
   const { strong, quiet, fill } = inks();
   const said = (stop: TakuRouteStop) => [stop.code, stop.label, stop.time, stop.detail].filter(Boolean).join(" ");
-  const line = (left: string | undefined, middle: string | undefined, right: string | undefined, look: string, center = quiet) => (
+  const line = (left: string | undefined, middle: string | undefined, right: string | undefined, look: string, center = quiet()) => (
     <If when={left || middle || right}>
       <View class="flex-row items-baseline gap-(--space-small)">
         <Text class={`flex-1 ${look}`}>{left ?? ""}</Text>
@@ -682,21 +689,21 @@ export function TakuRoute(props: TakuRouteProps): JSX.Element {
     >
       <View class="gap-(--space-extra-tight)">
         <View class="flex-row items-center gap-(--space-regular)">
-          <Text class={`font-display text-3xl tracking-tight ${strong}`}>{props.from.code}</Text>
+          <Text class={`font-display text-3xl tracking-tight ${strong()}`}>{props.from.code}</Text>
           <Canvas
             class="h-(--space-relaxed) flex-1"
             draw={(cx, { width, height }) => drawRail(cx, width, height, props.progress, props.icon ?? "plane", fill("primary"), fill("brand"))}
           />
-          <Text class={`font-display text-3xl tracking-tight ${strong}`}>{props.to.code}</Text>
+          <Text class={`font-display text-3xl tracking-tight ${strong()}`}>{props.to.code}</Text>
         </View>
-        {line(props.from.label, props.duration, props.to.label, `text-xs ${quiet}`)}
+        {line(props.from.label, props.duration, props.to.label, `text-xs ${quiet()}`)}
       </View>
       <View class="gap-(--space-extra-tight)">
-        {line(props.from.time, props.status, props.to.time, `text-xl font-semibold tabular-nums ${strong}`, `font-medium ${strong}`)}
-        {line(props.from.detail, undefined, props.to.detail, `text-xs ${quiet}`)}
+        {line(props.from.time, props.status, props.to.time, `text-xl font-semibold tabular-nums ${strong()}`, `font-medium ${strong()}`)}
+        {line(props.from.detail, undefined, props.to.detail, `text-xs ${quiet()}`)}
       </View>
       <If when={props.meta}>
-        <Text class={`text-xs ${quiet}`}>{props.meta}</Text>
+        <Text class={`text-xs ${quiet()}`}>{props.meta}</Text>
       </If>
     </View>
   );
@@ -843,9 +850,9 @@ export function TakuSegmentedBar(props: TakuSegmentedBarProps): JSX.Element {
           {props.segments.map((segment, index) => (
             <View class="flex-row items-center gap-(--space-compact)">
               <View class="size-(--space-small) rounded-full" style={{ backgroundColor: color(index) }} />
-              <Text class={`text-xs ${quiet}`}>{segment.label ?? ""}</Text>
+              <Text class={`text-xs ${quiet()}`}>{segment.label ?? ""}</Text>
               <If when={segment.detail}>
-                <Text class={`text-xs font-medium tabular-nums ${strong}`}>{segment.detail}</Text>
+                <Text class={`text-xs font-medium tabular-nums ${strong()}`}>{segment.detail}</Text>
               </If>
             </View>
           ))}
@@ -944,13 +951,13 @@ export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
         }}
       />
       <View class="flex-row items-baseline gap-(--space-extra-tight)">
-        <Text class={`font-display tracking-tight tabular-nums ${roomy() ? "text-3xl" : "text-xl"} ${strong}`}>{shown()}</Text>
+        <Text class={`font-display tracking-tight tabular-nums ${roomy() ? "text-3xl" : "text-xl"} ${strong()}`}>{shown()}</Text>
         <If when={unit()}>
-          <Text class={`text-xs ${quiet}`}>{unit()}</Text>
+          <Text class={`text-xs ${quiet()}`}>{unit()}</Text>
         </If>
       </View>
       <If when={props.label && roomy()}>
-        <Text class={`text-xs ${quiet}`}>{props.label}</Text>
+        <Text class={`text-xs ${quiet()}`}>{props.label}</Text>
       </If>
     </View>
   );
@@ -969,27 +976,29 @@ export interface TakuPillProps {
 
 /** One line of state that fills a Feed card published with `layout.surface: "control"`, 64 high; elsewhere a capsule. */
 export function TakuPill(props: TakuPillProps): JSX.Element {
-  const brand = props.tone === "brand";
-  const ground = brand ? "bg-accent" : InsideCard() ? "bg-secondary" : shownIn("feed") ? "" : "bg-card";
-  const look = `min-h-(--size-list-row-min-height) flex-row items-center gap-(--space-regular) rounded-full ${ground}`;
-  const inset = {
+  const inside = InsideCard();
+  const groundOnAccent = OnAccent();
+  const brand = () => props.tone === "brand";
+  const ground = () => (brand() ? "bg-accent" : inside ? "bg-secondary" : shownIn("feed") ? "" : "bg-card");
+  const look = () => `min-h-(--size-list-row-min-height) flex-row items-center gap-(--space-regular) rounded-full ${ground()}`;
+  const inset = () => ({
     paddingLeft: token(props.leading ? "space-small" : "space-standard"),
     paddingRight: token(props.trailing ? "space-small" : "space-standard"),
-  };
+  });
   return (
-    <OnAccent.Provider value={brand || OnAccent()}>
+    <OnAccent.Provider value={() => brand() || groundOnAccent()}>
       {props.onPress ? (
         <Button
           onPress={() => props.onPress?.()}
           accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
-          class={`${look} ${TRANSITION} ${FOCUS_RING}`}
-          style={inset}
+          class={`${look()} ${TRANSITION} ${FOCUS_RING}`}
+          style={inset()}
           activeStyle={pressed(PRESSED_CONTROL)}
         >
           <PillContent title={props.title} subtitle={props.subtitle} leading={props.leading} trailing={props.trailing} />
         </Button>
       ) : (
-        <View class={look} style={inset}>
+        <View class={look()} style={inset()}>
           <PillContent title={props.title} subtitle={props.subtitle} leading={props.leading} trailing={props.trailing} />
         </View>
       )}
@@ -1003,9 +1012,9 @@ function PillContent(props: Pick<TakuPillProps, "title" | "subtitle" | "leading"
     <>
       {props.leading}
       <View class="flex-1">
-        <Text class={`truncate text-base font-medium tabular-nums ${strong}`}>{props.title}</Text>
+        <Text class={`truncate text-base font-medium tabular-nums ${strong()}`}>{props.title}</Text>
         <If when={props.subtitle}>
-          <Text class={`truncate text-xs tabular-nums ${quiet}`}>{props.subtitle}</Text>
+          <Text class={`truncate text-xs tabular-nums ${quiet()}`}>{props.subtitle}</Text>
         </If>
       </View>
       {props.trailing}
@@ -1029,12 +1038,12 @@ export function TakuStatRow(props: TakuStatRowProps): JSX.Element {
   return (
     <View class="gap-(--space-compact)">
       <View class="flex-row items-baseline justify-between gap-(--space-standard)">
-        <Text class={`shrink text-sm ${strong}`}>{props.label}</Text>
+        <Text class={`shrink text-sm ${strong()}`}>{props.label}</Text>
         <View class="flex-row items-baseline gap-(--space-small)">
           <If when={props.detail}>
-            <Text class={`text-xs tabular-nums ${quiet}`}>{props.detail}</Text>
+            <Text class={`text-xs tabular-nums ${quiet()}`}>{props.detail}</Text>
           </If>
-          <Text class={`text-right text-base font-medium tabular-nums ${strong}`}>{String(props.value)}</Text>
+          <Text class={`text-right text-base font-medium tabular-nums ${strong()}`}>{String(props.value)}</Text>
         </View>
       </View>
       <If when={props.progress !== undefined}>

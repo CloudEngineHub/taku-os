@@ -15,6 +15,8 @@ function App() {
   const saving = signal(false);
   const run = signal(false);
   const share = signal(36);
+  const urgent = signal(false);
+  const late = signal(false);
   return (
     <TakuSurface>
       <TakuCard title="Outer" class="self-stretch">
@@ -57,6 +59,16 @@ function App() {
           <TakuButton label="Navigate" variant="brand" />
           <TakuButton label="Later" variant="ghost" />
         </TakuCard>
+        <TakuCard tone={urgent() ? "accent" : "default"} title="Boarding" subtitle="Gate 12" class="self-stretch">
+          <View testID="boarding">
+            <Text>on changing card</Text>
+            <TakuMetric label="Closes in" value="25" unit="min" tone="brand" />
+            <TakuButton label="Show pass" variant="brand" />
+            <TakuCard tone="subtle" title="Seat 14A" />
+          </View>
+        </TakuCard>
+        <TakuPill title="Washer" subtitle="12 min left" tone={late() ? "brand" : "default"} leading={late() ? <Text>!</Text> : undefined} onPress={() => late.set(!late())} />
+        <TakuButton label="Now urgent" onPress={() => urgent.set(!urgent())} />
         <View testID="ground" style={{ height: token("size-divider"), backgroundColor: token("card") }} />
       </TakuCard>
       <TakuDialog open={asking()} title="Delete this plan?" confirmLabel="Delete" destructive

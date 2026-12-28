@@ -4,8 +4,9 @@ import android.content.res.AssetManager
 import com.longbridge.nsh.NshView
 
 /**
- * The design system's faces, which the theme names (`font-sans`, `font-display`, `font-mono`). They are in
- * the app's assets and read once for the process; each view has to be given them before it lays out text.
+ * The design system's Latin faces, which the theme names (`font-sans`, `font-display`, `font-mono`). They
+ * are in the app's assets and read once for the process; each view has to be given them before it lays out
+ * text, and keeps a copy. The theme's Chinese face is therefore not among them: Android has Noto Sans CJK.
  */
 internal object CardFonts {
     private const val DIRECTORY = "taku-ui/fonts"

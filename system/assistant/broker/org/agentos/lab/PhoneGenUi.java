@@ -102,11 +102,18 @@ final class PhoneGenUi {
                 payload.put("projectRevision", args.optLong("projectRevision", -1L));
                 break;
             case "submit_project":
+                // A card goes only where it was asked for; Chat is one of the places and not the one for the rest.
+                String place = args.opt("presentationRef") instanceof String given ? given.trim() : "";
+                if (place.isEmpty()) {
+                    return PhoneNativeTools.failure("INVALID_ARGUMENT: submit_project needs presentationRef, the place of the card: "
+                        + "feed:<slug> for the Home Feed or panel:<slug> for Panels; "
+                        + "chat:<threadId>:<turnId> only when the user explicitly asks to have it in the conversation");
+                }
                 method = "genui/builds/submit";
                 preassignedBuildId = "bld-" + UUID.randomUUID().toString().substring(0, 12);
                 payload.put("buildId", preassignedBuildId);
                 payload.put("requestId", args.optString("requestId", UUID.randomUUID().toString()));
-                payload.put("presentationRef", args.optString("presentationRef", defaultRef));
+                payload.put("presentationRef", place);
                 if (!threadId.isEmpty()) payload.put("threadId", threadId);
                 if (!turnId.isEmpty()) payload.put("turnId", turnId);
                 payload.put("expectedProjectRevision", args.optLong("expectedProjectRevision", 0L));

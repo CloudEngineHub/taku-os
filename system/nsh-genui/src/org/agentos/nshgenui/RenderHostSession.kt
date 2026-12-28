@@ -149,13 +149,18 @@ internal class RenderHostSession(
         }
         view.handle("taku.ready") { data, reply ->
             val obj = toJsonObject(data)
+            // What the card shows, not what the user set: it can be read, but is not kept.
             obj.optJSONObject("state")?.let { onStateReported(it, obj) }
             obj.optJSONArray("operations")?.let { operations.set(it) }
             reply.resolve(mapOf("ok" to true, "mountId" to mountId))
         }
         view.handle("taku.state") { data, reply ->
+            // The next session of this presentation may have reported already.
+            if (destroyed.get()) return@handle
             val obj = toJsonObject(data)
-            onStateReported(obj.optJSONObject("state") ?: obj, obj)
+            val state = obj.optJSONObject("state") ?: obj
+            onStateReported(state, obj)
+            states.save(presentationRef, projectId, projectRevision, stateRevision, state)
             obj.optJSONArray("operations")?.let { operations.set(it) }
             reply.resolve(mapOf("ok" to true, "stateRevision" to stateRevision))
         }
@@ -212,7 +217,6 @@ internal class RenderHostSession(
     private fun onStateReported(state: JSONObject, report: JSONObject) {
         readableState.set(state)
         stateRevision = report.optLong("stateRevision", stateRevision + 1)
-        states.save(presentationRef, projectId, projectRevision, stateRevision, state)
     }
 
     private fun onDrawn() {

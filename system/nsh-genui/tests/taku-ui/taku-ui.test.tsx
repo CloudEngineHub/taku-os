@@ -83,6 +83,48 @@ describe("taku-ui", () => {
     }
   });
 
+  test("a card and all that stands on it follow a tone that changes", async () => {
+    const app = await show("chat");
+    const looks = (ink: string, quiet: string, value: string, action: string) => {
+      for (const said of ["Boarding", "Seat 14A"]) expect(app.spanStyle(`text:${said}`).color).toBe(ink);
+      expect(app.spanStyle("text:on changing card").color).toBe(ink);
+      expect(app.spanStyle("text:Gate 12").color).toBe(quiet);
+      expect(app.spanStyle("text:25").color).toBe(value);
+      expect(app.viewStyle("label:Show pass")?.backgroundColor).toBe(action);
+    };
+    const before = () => looks(color("foreground"), color("muted-foreground"), color("accents-brand"), color("accent"));
+    before();
+    const plain = app.layout("text:Boarding")!.x;
+    await app.press("label:Now urgent");
+    await app.wait(400);
+    const ink = color("accent-foreground");
+    looks(ink, app.spanStyle("text:Gate 12").color!, ink, color("primary"));
+    expect(app.spanStyle("text:Gate 12").color).not.toBe(color("muted-foreground"));
+    expect(app.layout("text:Boarding")!.x).toBe(plain + parseFloat(theme.cssVars.theme["space-regular"]));
+    await app.press("label:Now urgent");
+    await app.wait(400);
+    before();
+    expect(app.layout("text:Boarding")!.x).toBe(plain);
+  });
+
+  test("a pill and its text follow a tone that changes", async () => {
+    const app = await show("chat");
+    const pill = "label:Washer, 12 min left";
+    const looks = (ground: string, ink: string, first: string, inset: "space-small" | "space-standard") => {
+      expect(app.viewStyle(pill)?.backgroundColor).toBe(ground);
+      expect(app.spanStyle("text:Washer").color).toBe(ink);
+      expect(app.layout(first)!.x - app.layout(pill)!.x).toBe(parseFloat(theme.cssVars.theme[inset]));
+    };
+    const before = () => looks(color("secondary"), color("foreground"), "text:Washer", "space-standard");
+    before();
+    await app.press(pill);
+    await app.wait(400);
+    looks(color("accent"), color("accent-foreground"), "text:!", "space-small");
+    await app.press(pill);
+    await app.wait(400);
+    before();
+  });
+
   test("a number and its unit stand on one line", async () => {
     const app = await show("chat");
     const [value, unit] = [app.layout("text:¥8,000")!, app.layout("text:of ¥50,000")!];

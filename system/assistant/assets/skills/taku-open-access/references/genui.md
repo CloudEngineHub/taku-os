@@ -54,7 +54,7 @@ A smaller shape chooses what matters again: it never holds a full card made smal
 - **Adapt / derive:** Call `genui/projects/get` to read authorized source, then submit modified source with `derivedFrom: {"projectId":"...","projectRevision":N}`. Prior revisions and existing presentation bindings remain untouched.
 - **After an update of NSH or `taku-ui`:** Taku Assistant compiles stored projects again by itself, under the same `artifactKey`. A surface that is told a bundle is outdated calls `genui/projects/recompile`, which gives the project another round once its retries are spent. `recompiling:true` means it is being compiled or will be shortly; `false` means there is nothing to wait for: with `compiled:true` it is current, and otherwise its source was refused by this version, or no project of yours has that ID, revision and key. Rounds under way are not repeated.
 - **Data vs source revisions:** Business data updates use `genui/views/pushData` (`host.on("taku.data", ...)`), avoiding recompilation. Source or asset changes compile a new `projectRevision` while Chat turn, Panel, and Feed IDs stay stable.
-- **State outlives the view:** the last `state` a project reports with `taku.state` is kept for its `presentationRef` and given back as `host.params.state` when the same `projectId` is mounted there again, unless its `params` carry a `state` of their own. Automatic reminders cards are never kept.
+- **State outlives the view:** the last `state` a project reports with `taku.state` is kept for its `presentationRef` and given back as `host.params.state` when the same `projectId` is mounted there again, unless its `params` carry a `state` of their own. Only Panels and ordinary Feed cards are kept: a card in Chat, one of a system service (`feed:rec.connector.*`, `feed:memory.*`, `feed:dining.calendar.*`), and what `taku.ready` reports are not.
 - **`className`:** a `.tsx` or `.jsx` file is compiled with React's `className` attribute read as `class`. Write `class`; the declarations know nothing else.
 - **A new version takes over once it draws:** `genui/views/get` returns `confirmed:true` after the first frame of the bound project. One that fails before that is replaced by the last version that drew, or by the text fallback, and is named in `refused` with its `code`; fix the source and submit again.
 - **Unused projects are deleted:** a project that no view, card or recent build has used for 7 days is marked, except the 64 most recently used reusable ones, and goes a day or more later. Finding, reading or reusing it, or a card that names it, takes the mark away. Nothing is deleted while Home cannot say which cards it holds.
@@ -70,7 +70,7 @@ A smaller shape chooses what matters again: it never holds a full card made smal
 
 ## Native Broker Tool (`taku_phone.genui`)
 
-Actions: `capabilities`, `find_projects`, `get_project`, `submit_project`, `list_builds`, `get_build`, `cancel_build`, `open_build`, `get_view`, `push_data`, `dispatch_operation`, `get_receipt`. Interrupting a turn automatically cancels any pending build submitted during that turn.
+Actions: `capabilities`, `find_projects`, `get_project`, `submit_project`, `list_builds`, `get_build`, `cancel_build`, `open_build`, `get_view`, `push_data`, `dispatch_operation`, `get_receipt`. `submit_project` without a `presentationRef` is refused with `INVALID_ARGUMENT`. Interrupting a turn automatically cancels any pending build submitted during that turn.
 
 ## Writing the project
 

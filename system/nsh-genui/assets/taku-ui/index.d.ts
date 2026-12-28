@@ -29,7 +29,7 @@ export declare const TakuTokens: {
     fonts: {
         /** Space Grotesk, for the number or code a card is about. It has one weight: size it, do not embolden it. */
         readonly display: string;
-        /** Hanken Grotesk, with Noto Sans SC for Chinese. */
+        /** Hanken Grotesk, with the phone's own Noto Sans for Chinese. */
         readonly body: string;
         /** JetBrains Mono, for identifiers and code. */
         readonly mono: string;
