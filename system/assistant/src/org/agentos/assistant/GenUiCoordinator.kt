@@ -318,7 +318,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                     if (stillWanted && outcome is Compilation.Done && !presentationRef.startsWith(REMINDER_CARDS)) {
                         // From the same moment on, so that no receipt of an earlier card is settled in between.
                         if (publishesCard(input, presentationRef)) publishing[buildId] = presentationRef
-                        bind(ownerKey, presentationRef, build, params, fallbackText)
+                        bind(ownerKey, presentationRef, build, params, fallbackText, cardLayout(input))
                     }
                     saveJson(buildsFile, builds)
                     JSONObject(build.toString())
@@ -440,12 +440,20 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         saveJson(projectsFile, projects)
     }
 
-    private fun bind(ownerKey: String, ref: String, build: JSONObject, params: JSONObject?, fallbackText: String) {
+    private fun bind(ownerKey: String, ref: String, build: JSONObject, params: JSONObject?, fallbackText: String, layout: JSONObject?) {
         val previous = bindings.optJSONObject(ref)
         val candidate = JSONObject(build.toString())
             .put("params", params ?: previous?.optJSONObject("params") ?: JSONObject())
             .put("fallbackText", fallbackText.ifEmpty { previous?.optString("fallbackText", "").orEmpty() })
+        (layout ?: previous?.optJSONObject("layout"))?.let { candidate.put("layout", it) }
         putBinding(ownerKey, ref, GenUiBinding.next(previous, candidate), previous)
+    }
+
+    /** The frame Home is asked to give a Feed card, or null when [input] does not say. What Home does not know becomes the plain full card. */
+    private fun cardLayout(input: JSONObject): JSONObject? = input.optJSONObject("layout")?.let { asked ->
+        JSONObject()
+            .put("span", asked.optString("span").takeIf { it in CARD_SPANS } ?: PLAIN_SPAN)
+            .put("surface", asked.optString("surface").takeIf { it in CARD_SURFACES } ?: PLAIN_SURFACE)
     }
 
     private fun putBinding(ownerKey: String, ref: String, binding: JSONObject, previous: JSONObject?) {
@@ -678,12 +686,13 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /** Publishes [build] as a card of its own and binds it to the publication Home answers with. */
     private fun publishFeedCard(cardId: String, title: String, summary: String, presentationRef: String, build: JSONObject, params: JSONObject) {
         val now = clock()
+        val layout = synchronized(lock) { bindings.optJSONObject(presentationRef)?.optJSONObject("layout")?.let { JSONObject(it.toString()) } }
         val pinLabel = title.trim().take(24).ifBlank { "GenUI" }
         val card = JSONObject()
             .put("schema", "taku.feed-card/1")
             .put("id", cardId)
             .put("source", JSONObject().put("id", "agent").put("app", "Taku"))
-            .put("layout", JSONObject().put("span", "full").put("surface", "card"))
+            .put("layout", layout ?: JSONObject().put("span", PLAIN_SPAN).put("surface", PLAIN_SURFACE))
             .put("rank", 1.5 + now * 1e-14)
             .put("createdAt", now)
             .put("pinned", false)
@@ -1218,6 +1227,11 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         const val TARGET_ABI = "arm64-v8a"
         const val HOST_INTERFACE = "taku.genui/1"
         private const val REMINDER_CARDS = "feed:rec.connector."
+        /** `layout` of a `taku.feed-card/1` (FeedCard.kt). */
+        private const val PLAIN_SPAN = "full"
+        private const val PLAIN_SURFACE = "card"
+        private val CARD_SPANS = setOf(PLAIN_SPAN, "half")
+        private val CARD_SURFACES = setOf(PLAIN_SURFACE, "control", "media")
         /** In a stored project: why the versions stamped on it cannot compile its source. */
         private const val REFUSAL = "refusal"
         private val RECEIPTS = setOf("adopted", "drawn", "refused")

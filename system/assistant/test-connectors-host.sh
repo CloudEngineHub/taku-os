@@ -2,7 +2,7 @@
 # Host-only regression for the connector client (Connectors) against a fake Taku Workers gateway, and
 # for the project coordinator (GenUiCoordinator): what it keeps of an automatic reminders card, which
 # projects it compiles again after an update, which version a presentation goes back to, what
-# it deletes, and how the Agent designs a card for a system service.
+# it deletes, how the Agent designs a card for a system service, and the shape a card is published in.
 set -euo pipefail
 cd "$(python3 -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0")/../.."
 source scripts/android-env.sh
@@ -72,8 +72,8 @@ compile_jvm "$OUTPUT/genui/classes" "$OUTPUT/genui/fakes:$OUTPUT/classes:$JSON_J
   system/agent-app/contract/genui/org/agentos/genui/GenUiToolchain.kt \
   "$GENUI/org/agentos/lab/PhoneNativeTools.java" \
   system/assistant/broker/org/agentos/lab/PhoneGenUi.java \
-  "$GENUI"/org/agentos/lab/{ReminderCardDataTest,OutdatedProjectsTest,CandidateProjectsTest,UnusedProjectsTest,ComposedCardsTest}.java
-for test in ReminderCardDataTest OutdatedProjectsTest CandidateProjectsTest UnusedProjectsTest ComposedCardsTest; do
+  "$GENUI"/org/agentos/lab/{ReminderCardDataTest,OutdatedProjectsTest,CandidateProjectsTest,UnusedProjectsTest,ComposedCardsTest,CardLayoutTest}.java
+for test in ReminderCardDataTest OutdatedProjectsTest CandidateProjectsTest UnusedProjectsTest ComposedCardsTest CardLayoutTest; do
   "$JDK/bin/java" -cp "$OUTPUT/genui/fakes:$OUTPUT/genui/classes:$OUTPUT/classes:$JSON_JAR:$KOTLIN_LIB/kotlin-stdlib.jar:$ANDROID_JAR" \
     "org.agentos.lab.$test" | tee -a "$OUTPUT/result.txt"
 done

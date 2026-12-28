@@ -9,20 +9,43 @@ Taku OS compiles model-authored **NSH TSX projects** (with `taku-ui`; `genui/cap
 ```sh
 D=content://org.agentos.assistant.open-access
 taku_call "$D" genui/capabilities '{}'
-taku_call "$D" genui/projects/find '{"presentationRef":"chat:t1:turn2","query":"scoreboard"}'
+taku_call "$D" genui/projects/find '{"presentationRef":"feed:lakers-tonight","query":"scoreboard"}'
 taku_call "$D" genui/projects/get '{"projectId":"proj-abc","projectRevision":1}'
 taku_call "$D" genui/projects/recompile '{"projectId":"proj-abc","projectRevision":1,"artifactKey":"art-abc"}'
-taku_call "$D" genui/builds/submit '{"requestId":"req-1","presentationRef":"chat:t1:turn1","expectedProjectRevision":0,"project":{"purpose":"Live basketball scoreboard","entry":"App.tsx","files":{"App.tsx":"..."},"reusable":true,"sourceIndependentOfConversation":true},"params":{"gameId":"g1","homeTeam":"Lakers","awayTeam":"Warriors"}}'
-taku_call "$D" genui/builds/submit '{"requestId":"req-2","presentationRef":"chat:t2:turn1","expectedProjectRevision":0,"project":{"projectId":"proj-abc","projectRevision":1},"params":{"gameId":"g2","homeTeam":"Warriors","awayTeam":"Celtics"}}'
-taku_call "$D" genui/builds/list '{"presentationRef":"chat:t1:turn1"}'
+taku_call "$D" genui/builds/submit '{"requestId":"req-1","presentationRef":"feed:lakers-tonight","layout":{"span":"half","surface":"card"},"expectedProjectRevision":0,"project":{"purpose":"Live basketball scoreboard","entry":"App.tsx","files":{"App.tsx":"..."},"reusable":true,"sourceIndependentOfConversation":true},"params":{"gameId":"g1","homeTeam":"Lakers","awayTeam":"Warriors"}}'
+taku_call "$D" genui/builds/submit '{"requestId":"req-2","presentationRef":"panel:season-tracker","expectedProjectRevision":0,"project":{"projectId":"proj-abc","projectRevision":1},"params":{"gameId":"g2","homeTeam":"Warriors","awayTeam":"Celtics"}}'
+taku_call "$D" genui/builds/list '{"presentationRef":"feed:lakers-tonight"}'
 taku_call "$D" genui/builds/get '{"buildId":"bld-123"}'
 taku_call "$D" genui/builds/cancel '{"buildId":"bld-123","requestId":"cancel-1"}'
 taku_call "$D" genui/builds/open '{"buildId":"bld-123"}'
-taku_call "$D" genui/views/get '{"presentationRef":"chat:t1:turn1"}'
-taku_call "$D" genui/views/pushData '{"presentationRef":"chat:t1:turn1","data":{"homeScore":102,"awayScore":98}}'
-taku_call "$D" genui/views/dispatch '{"presentationRef":"chat:t1:turn1","projectRevision":1,"requestId":"op-1","operationId":"switchTab","args":{"tab":"box"}}'
+taku_call "$D" genui/views/get '{"presentationRef":"feed:lakers-tonight"}'
+taku_call "$D" genui/views/pushData '{"presentationRef":"feed:lakers-tonight","data":{"homeScore":102,"awayScore":98}}'
+taku_call "$D" genui/views/dispatch '{"presentationRef":"feed:lakers-tonight","projectRevision":1,"requestId":"op-1","operationId":"switchTab","args":{"tab":"box"}}'
 taku_call "$D" genui/views/receipts/get '{"receiptId":"rcpt-123"}'
 ```
+
+## Where a card lives
+
+Every submit names its place in `presentationRef`. Choose by how the user will use it, and tell them where it is.
+
+| `presentationRef` | For |
+|---|---|
+| `feed:<slug>` | **Home Feed.** Something to see at a glance and act on soon: a flight today, a delivery, a score, the weather, one number with its trend. One focal point, one action at most. |
+| `panel:<slug>` | **Panels.** Something the user keeps and comes back to: a tracker, a plan, a dashboard, a calculator, a controller. Several parts, edited again and again. |
+| `chat:<threadId>:<turnId>` | Only when the user asks to have it inside the conversation. |
+
+The same slug updates the same card or Panel. When both fit, a thing that is over by tonight goes to the Feed and one that is filled in tomorrow goes to a Panel.
+
+A Feed card also takes a `layout` beside `presentationRef`. Without one it is a full-width card; a new version without one keeps the layout it had.
+
+| `layout` | Shape | Body |
+|---|---|---|
+| `{"span":"full","surface":"card"}` | Full width, as high as its content, up to 480 | A complete card |
+| `{"span":"half","surface":"card"}` | A square tile; two stand side by side | One `TakuMetric` or `TakuRingGauge` and a line below |
+| `{"span":"full","surface":"control"}` or `"half"` | A capsule 64 high | `TakuPill` alone |
+| `{"span":"full","surface":"media"}` or `"half"` | No frame and no inset of Home's | `TakuCard tone="accent"`, a photograph or a Canvas to the edge; in a half tile with `class="flex-1"` |
+
+A smaller shape chooses what matters again: it never holds a full card made small.
 
 ## Contract & Reuse Rules
 
@@ -31,6 +54,8 @@ taku_call "$D" genui/views/receipts/get '{"receiptId":"rcpt-123"}'
 - **Adapt / derive:** Call `genui/projects/get` to read authorized source, then submit modified source with `derivedFrom: {"projectId":"...","projectRevision":N}`. Prior revisions and existing presentation bindings remain untouched.
 - **After an update of NSH or `taku-ui`:** Taku Assistant compiles stored projects again by itself, under the same `artifactKey`. A surface that is told a bundle is outdated calls `genui/projects/recompile`, which gives the project another round once its retries are spent. `recompiling:true` means it is being compiled or will be shortly; `false` means there is nothing to wait for: with `compiled:true` it is current, and otherwise its source was refused by this version, or no project of yours has that ID, revision and key. Rounds under way are not repeated.
 - **Data vs source revisions:** Business data updates use `genui/views/pushData` (`host.on("taku.data", ...)`), avoiding recompilation. Source or asset changes compile a new `projectRevision` while Chat turn, Panel, and Feed IDs stay stable.
+- **State outlives the view:** the last `state` a project reports with `taku.state` is kept for its `presentationRef` and given back as `host.params.state` when the same `projectId` is mounted there again, unless its `params` carry a `state` of their own. Automatic reminders cards are never kept.
+- **`className`:** a `.tsx` or `.jsx` file is compiled with React's `className` attribute read as `class`. Write `class`; the declarations know nothing else.
 - **A new version takes over once it draws:** `genui/views/get` returns `confirmed:true` after the first frame of the bound project. One that fails before that is replaced by the last version that drew, or by the text fallback, and is named in `refused` with its `code`; fix the source and submit again.
 - **Unused projects are deleted:** a project that no view, card or recent build has used for 7 days is marked, except the 64 most recently used reusable ones, and goes a day or more later. Finding, reading or reusing it, or a card that names it, takes the mark away. Nothing is deleted while Home cannot say which cards it holds.
 - **`taku-ui`:** Always available from the fixed on-device dependency set (`import { TakuSurface, TakuCard, TakuButton, TakuChip, TakuBadge, TakuInput, TakuTabs, TakuDialog, TakuKeyValue, TakuSectionHeader, TakuEmptyState, TakuDivider, TakuSwitch, TakuSlider, TakuProgress, TakuMetric, TakuRoute, TakuMatrixCell, TakuSegmentedBar, TakuRingGauge, TakuPill, TakuStatRow, TakuMotion, TakuTokens } from "taku-ui"`). Full docs, `.d.ts` declarations, and tokens are returned by `genui/capabilities`.
@@ -51,18 +76,24 @@ Actions: `capabilities`, `find_projects`, `get_project`, `submit_project`, `list
 
 ### Syntax
 
-- Import primitives from "nsh" ({ host, mount, signal, token, Text, View, Scroll, Canvas, List }) and components from "taku-ui".
+- Import primitives from "nsh" ({ host, mount, signal, token, Text, View, Scroll, Canvas, List }) and components from "taku-ui". There is no Pressable: use TakuButton, or Button from "nsh/base" around any shape of your own.
+- Use class="..." (NEVER className="..."). The root is <TakuSurface>, which gives text its color and the card its inset.
 - End App.tsx with mount(App); an export default alone renders blank.
 - Read a signal with s() and write it with s.set(next) or s.update(fn), never s.value or useState. A component runs once; only JSX expressions that read a signal run again.
+- What the user sets must survive leaving the page: start from host.params?.state and call host.call("taku.state", { state: { ... }, operations: [] }) after every change. The host gives the last state back.
 - Long lists: <List each={rows} estimatedItemSize={44}>{(item) => <Text>{item().label}</Text>}</List>.
 - Charts: import { Plot, Bar, Grid, PlotAxis } from "nsh/base/plot"; <Plot data={rows} xScale={{ type: "band", paddingInner: 0.3, paddingOuter: 0.2 }} yScale={{ type: "linear", domain: [lo, hi] }} style={{ height: 180 }}><Bar value="temp" cornerRadii={4} style={{ fill: token("chart-1") }} /><PlotAxis placement="bottom" /><PlotAxis placement="left" /></Plot>.
+- Motion runs on the UI thread: TakuMotion for an entrance, class="transition-all duration-150" for a state change, createMotion() with style={m.style} and m.play("shake"), createAnimatedValue(0) with x.spring(1) or x.timing(1, { duration: 240 }) in a style or a Canvas, LayoutAnimation before a layout change.
 
 ### Layout
 
-- One focal point per card: the fact the user came for, largest. At most one primary button (variant="brand"); any other is "secondary" or "ghost".
-- TakuBadge marks an exception (late, failed, running low), never a count such as "3 items" or a normal state, and never the brand color for decoration.
-- Say each fact once. Delete every sentence the user can act without: what the card is, how it works, where the data came from.
-- Color only carries meaning (a state, the one action) and only comes from Taku's classes and tokens: never a hex value, gradient or tint for looks.
-- No card inside a card, no border around a filled block, no small label above a title, no 01/02 numbering.
-- Hierarchy comes from size, weight and space: at most three text sizes, gap-2 within a group, gap-4 between groups.
-- A button names its result: "Reply to Ada", "Pay $12". Never "OK", "Confirm" or "View".
+- One focal point per card: the fact the user came for, in TakuMetric or class="font-display text-5xl tabular-nums", at least twice the size of anything else. The rest is quiet: text-sm, text-muted-foreground.
+- Show data in its own shape, never as a column of text lines: TakuRoute for a trip, TakuMatrixCell for habits by day or seats, TakuSegmentedBar for how a whole divides, TakuRingGauge for one share, TakuStatRow for a list of amounts, TakuPill for one line of state.
+- The components are a start, not a limit. When the user wants a look, a drawing or a motion of their own, compose it freely with Canvas, Plot, createMotion, createAnimatedValue and transitions.
+- Keep nine tenths of a card in ink on its surface. The signal color #FF5A1F (tone="brand", bg-accent) marks the single thing that matters now; green, yellow and red only say a state. Take colors from classes and tokens, so light and dark both work, unless the user names a palette.
+- Hierarchy comes from size, weight and space: at most three text sizes beside the focal one, gap-2 within a group, gap-4 or more between groups. Values line up on the right edge, names on the left.
+- No box in a box: space before a line, a line before a fill, a fill before a frame. No border around a filled block, no small label above a title, no 01/02 numbering.
+- Say each fact once and let the form explain itself. Never write how to use it ("tap to check, tap again to undo"), what it cannot do ("refresh is not supported"), where the data came from, or a disabled button for either.
+- At most one primary button (variant="brand"), named for its result: "Reply to Ada", "Pay $12". Never "OK", "Confirm" or "View". Any other is "secondary" or "ghost".
+- TakuBadge marks an exception (late, failed, running low), never a count such as "3 items" or a normal state.
+- Motion explains a change or an arrival, once, under 300 ms and without overshoot. Nothing loops, and nothing grows from zero.

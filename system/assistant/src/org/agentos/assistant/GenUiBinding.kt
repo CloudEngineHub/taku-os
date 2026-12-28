@@ -19,9 +19,9 @@ internal object GenUiBinding {
     private const val SETTLED = "settled"
     private const val MAX_SETTLED = 16
 
-    /** What a version is: the project, the build it came from, what it was designed for, and what it is shown with. */
+    /** What a version is: the project, the build it came from, what it was designed for, and what it is shown with and in. */
     private val VERSION = arrayOf(
-        "projectId", "projectRevision", "artifactKey", "buildId", "reused", "derivedFrom", "params", "fallbackText", "design", "publication",
+        "projectId", "projectRevision", "artifactKey", "buildId", "reused", "derivedFrom", "params", "fallbackText", "layout", "design", "publication",
     )
     private val PROJECT = arrayOf("projectId", "projectRevision", "artifactKey")
     private val REFERENCE = arrayOf(*PROJECT, "buildId")

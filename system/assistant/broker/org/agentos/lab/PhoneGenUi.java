@@ -9,7 +9,8 @@ import org.json.JSONObject;
 
 /**
  * Broker-registered model tool (`genui`) for discovering, reusing, compiling, opening,
- * inspecting, and operating on-device NSH TSX GenUI projects across Chat, Panels, and Home Feed.
+ * inspecting, and operating on-device NSH TSX GenUI projects on Home Feed, Panels, and, where the user
+ * asks for it, in Chat.
  */
 final class PhoneGenUi {
     private static final String OPEN_ACCESS_URI = "content://org.agentos.assistant.open-access";
@@ -35,6 +36,9 @@ final class PhoneGenUi {
                     .put("dispatch_operation")
                     .put("get_receipt")))
             .put("presentationRef", new JSONObject().put("type", "string").put("maxLength", 200))
+            .put("layout", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                .put("span", new JSONObject().put("type", "string").put("enum", new JSONArray().put("full").put("half")))
+                .put("surface", new JSONObject().put("type", "string").put("enum", new JSONArray().put("card").put("control").put("media")))))
             .put("query", new JSONObject().put("type", "string").put("maxLength", 200))
             .put("cursor", new JSONObject().put("type", "string").put("maxLength", 64))
             .put("projectId", new JSONObject().put("type", "string").put("maxLength", 128))
@@ -54,11 +58,14 @@ final class PhoneGenUi {
 
         return PhoneNativeTools.tool(
             "genui",
-            "Discover, reuse, compile on-device, inspect, and interact with global NSH TSX GenUI embedded inline inside Taku Chat, Panels, and Home Feed. "
-                + "Target surface via presentationRef: omit (default chat:<threadId>:<turnId>) to render INLINE inside this Chat reply; "
-                + "use 'panel:<slug>' to automatically publish/update a live inline Panel page on the user's Panels screen; "
-                + "use 'feed:<slug>' to automatically publish a live inline card on Home Feed. "
-                + "Do NOT call open_build for normal Chat, Panels, or Home Feed cards — they render inline inside Taku directly. "
+            "Discover, reuse, compile on-device, inspect, and interact with global NSH TSX GenUI on the user's Home Feed and Panels. "
+                + "Every submit_project names its place in presentationRef, and submitting publishes or updates it there: "
+                + "'feed:<slug>' for something to see at a glance and act on soon (a flight today, a delivery, a score, the weather, one number); "
+                + "'panel:<slug>' for something the user keeps and comes back to (a tracker, a plan, a dashboard, a calculator), with several parts. "
+                + "Use 'chat:<threadId>' only when the user explicitly asks to have it inside the conversation. "
+                + "A Feed card also takes layout {span, surface}: full/card is the ordinary card; half/card a square tile for one number; "
+                + "control a capsule 64 high for one TakuPill; media has no frame or inset, for TakuCard tone=\"accent\" or a picture to the edge. "
+                + "Do NOT call open_build for these; Taku shows them by itself. "
                 + "Before authoring a new NSH TSX project, call find_projects to reuse a matching owner project revision. "
                 + "Submit complete snapshots (entry, files, optional assets, purpose, inputContract, operationContract, reusable) or reuse {projectId, projectRevision}.\n"
                 + GenUiGuide.RULES,
@@ -107,6 +114,7 @@ final class PhoneGenUi {
                 if (args.has("derivedFrom")) payload.put("derivedFrom", args.getJSONObject("derivedFrom"));
                 if (args.has("params")) payload.put("params", args.getJSONObject("params"));
                 if (args.has("fallbackText")) payload.put("fallbackText", args.optString("fallbackText", ""));
+                if (args.has("layout")) payload.put("layout", args.opt("layout"));
                 break;
             case "list_builds":
                 method = "genui/builds/list";

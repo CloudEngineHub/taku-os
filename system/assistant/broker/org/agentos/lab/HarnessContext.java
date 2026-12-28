@@ -38,16 +38,19 @@ final class HarnessContext {
               If `genui` is not in this conversation's tool list (an older resumed thread), submit
               the exact same JSON payload via shell:
               content call --uri content://org.agentos.assistant.open-access --method genui/builds/submit --arg '<json>'
-              including `"threadId":"$CODEX_THREAD_ID"`, and using presentationRef "chat:$CODEX_THREAD_ID"
-              for an inline Chat card or "panel:<slug>" for a Home Panel.
-            - Target surface via `presentationRef`:
-              * Omit `presentationRef` (default `chat:<threadId>:<turnId>`) to render INLINE inside
-                this Chat reply.
-              * Use `panel:<slug>` to publish/update a live interactive Panel page on Home Panels.
-              * Use `feed:<slug>` to publish an inline card on Home Feed.
-              * Do NOT call `open_build` — Chat, Panels, and Feed render inline automatically.
-            - Keep your text reply concise (1-2 sentences); the interactive NSH card itself renders
-              inline in the chat message or Panel.
+              including `"threadId":"$CODEX_THREAD_ID"` and the same presentationRef.
+            - Always name where it lives with `presentationRef`, chosen by how the user will use it:
+              * `feed:<slug>` for Home Feed: something to see at a glance and act on soon. A flight
+                today, a delivery, a score, the weather, one number with its trend.
+              * `panel:<slug>` for Panels: something the user keeps and comes back to. A tracker, a
+                plan, a dashboard, a calculator, a controller, with several parts.
+              * When both fit: over by tonight goes to the Feed, filled in tomorrow goes to a Panel.
+              * `chat:$CODEX_THREAD_ID` only when the user explicitly asks to have it in this conversation.
+            - A Feed card takes a `layout` too: {span:"full"|"half", surface:"card"|"control"|"media"}.
+              Half is a square tile for one number; control is a capsule 64 high for one TakuPill;
+              media has no frame or inset, for a TakuCard with tone="accent" or a picture to the edge.
+            - Do NOT call `open_build`: the Feed and Panels show the card by themselves.
+            - Reply in one or two sentences that say where it is now, not what it contains.
 
             """ + GenUiGuide.RULES;
     private static HarnessStore store;
