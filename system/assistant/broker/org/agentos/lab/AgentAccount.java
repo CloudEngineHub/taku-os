@@ -104,7 +104,7 @@ final class AgentAccount {
 
     private static void finish() throws Exception {
         if (!completedSuccessfully) {
-            fail(unreachable(completedError) ? "network" : "expired");
+            fail(unreachable(completedError) ? "network" : lapsed(completedError) ? "expired" : "unavailable");
             return;
         }
         clearAttempt();
@@ -135,6 +135,16 @@ final class AgentAccount {
         return detail.contains("error sending request") || detail.contains("request or response body error")
                 || detail.startsWith("Assistant connection timed out")
                 || detail.startsWith("Assistant network connection failed");
+    }
+
+    /**
+     * Whether a started sign-in ran out, was cancelled or was declined, in Codex 0.161.0's words
+     * (codex-rs `login` and `app-server`). Any other text is the service's or runtime's own error.
+     */
+    private static boolean lapsed(String detail) {
+        return detail.startsWith("device auth timed out") || detail.equals("Login timed out")
+                || detail.endsWith("Login was not completed") || detail.endsWith("Login cancelled")
+                || detail.endsWith("Sign-in failed: access_denied");
     }
 
     private static void fail(String reason) throws Exception {

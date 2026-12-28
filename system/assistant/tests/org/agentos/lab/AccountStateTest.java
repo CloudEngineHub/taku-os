@@ -15,10 +15,10 @@ public final class AccountStateTest {
     /** The failure shown after a pending device-code sign-in completes with the runtime's [error]. */
     private static String ended(String error) throws Exception {
         AgentAccount.starting();
-        AgentAccount.started(new JSONObject().put("type", "chatgptDeviceCode").put("loginId", error)
+        AgentAccount.started(new JSONObject().put("type", "chatgptDeviceCode").put("loginId", "ended: " + error)
                 .put("verificationUrl", "https://auth.openai.com/codex/device").put("userCode", "TEST-ONLY"));
         AgentAccount.event(new JSONObject().put("method", "account/login/completed").put("params",
-                new JSONObject().put("loginId", error).put("success", false).put("error", error)));
+                new JSONObject().put("loginId", "ended: " + error).put("success", false).put("error", error)));
         check(view().getString("phase").equals("failed") && view().getString("code").isEmpty());
         return view().getString("failure");
     }
@@ -81,8 +81,14 @@ public final class AccountStateTest {
             check(!view().toString().contains("oauth/token"));
         }
         check(ended("Token exchange failed: " + unreachable).equals("network"));
-        check(ended("device auth timed out after 15 minutes").equals("expired"));
-        check(ended("device auth failed with status 400 Bad Request").equals("expired"));
+        for (String detail : new String[] {"device auth timed out after 15 minutes", "Login timed out", "Login was not completed",
+                "Login server error: Login cancelled", "Login server error: Sign-in failed: access_denied"})
+            check(ended(detail).equals("expired"));
+        // The service's own errors are not an expired code.
+        for (String detail : new String[] {"device auth failed with status 500 Internal Server Error", "",
+                "device code exchange failed: token endpoint returned status 429 Too Many Requests",
+                "Login server error: Codex is not enabled for your workspace. Contact your workspace administrator to request access to Codex."})
+            check(ended(detail).equals("unavailable"));
         AgentAccount.cancelled();
         check(view().getString("failure").isEmpty());
         System.out.println(
