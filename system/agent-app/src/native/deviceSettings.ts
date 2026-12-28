@@ -54,3 +54,10 @@ export const nativeDeviceGateway: DeviceGateway = {
   ensureWake: () => native().ensureWake(),
   openPage: page => native().openDevicePage(page),
 };
+
+/** Asks for Taku Audio's microphone over the current page; its App info when the dialog cannot open. */
+export async function allowMicrophone(device: DeviceGateway = nativeDeviceGateway): Promise<void> {
+  try { await device.requestPermissions(false); } catch {
+    try { await device.openPage('audioApp'); } catch { /* No Android app to ask. */ }
+  }
+}

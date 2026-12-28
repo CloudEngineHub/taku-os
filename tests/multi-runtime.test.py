@@ -40,7 +40,7 @@ class MultiRuntimeContractTest(unittest.TestCase):
         self.assertIn("RuntimeUiBridge.redactChallenges", open_access)
         # The open-access provider now delegates the trusted-only gate to the shared policy.
         self.assertIn("AgentOpenAccessPolicy.denial(method, trusted", open_access)
-        self.assertIn("CREDENTIAL_METHODS.contains(method) && !trusted", policy)
+        self.assertIn('if (CREDENTIAL_METHODS.contains(method)) return trusted ? null : "PERMISSION_DENIED";', policy)
         self.assertIn('method.startsWith("runtime/")', policy)
         for group, actions in (("CONTROL_READS", reads), ("CREDENTIAL_METHODS", trusted)):
             methods = policy.split(f"{group} = Set.of(", 1)[1].split(");", 1)[0]

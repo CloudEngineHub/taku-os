@@ -23,6 +23,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/ProactiveEventContext.java \
  system/assistant/broker/org/agentos/lab/ProactiveEventJobs.java \
  system/assistant/broker/org/agentos/lab/ProactiveEventSources.java \
+ system/assistant/broker/org/agentos/lab/ConnectorSafety.java \
  system/assistant/broker/org/agentos/lab/DeviceContextGate.java \
  system/assistant/broker/org/agentos/lab/OneTimeCodeFilter.java \
  system/assistant/broker/org/agentos/lab/SensitiveAppPolicy.java \
@@ -32,6 +33,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/SessionRemovals.java \
  system/assistant/broker/org/agentos/lab/CleanupWork.java \
  system/assistant/broker/org/agentos/lab/BoundedUtf8.java \
+ system/assistant/broker/org/agentos/lab/AgentAccount.java \
  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
  system/assistant/broker/org/agentos/lab/VideoUnderstandClient.java \
  system/assistant/broker/org/agentos/lab/LocationBridge.java \
@@ -53,6 +55,21 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/RedditPhoneActions.java \
  system/assistant/broker/org/agentos/lab/RedditSearchProxy.java \
  system/assistant/broker/org/agentos/lab/CalendarBridge.java \
+ system/assistant/broker/org/agentos/lab/CallsBridge.java \
+ system/assistant/broker/org/agentos/lab/NativeProviderCall.java \
+ system/assistant/broker/org/agentos/lab/PhotosBridge.java \
+ system/assistant/broker/org/agentos/lab/ClockBridge.java \
+ system/assistant/broker/org/agentos/lab/DeviceSettingsBridge.java \
+ system/assistant/broker/org/agentos/lab/FilesBridge.java \
+ system/assistant/broker/org/agentos/lab/ContactsBridge.java \
+ system/assistant/broker/org/agentos/lab/SmsBridge.java \
+ system/assistant/broker/org/agentos/lab/NotificationsBridge.java \
+ system/assistant/broker/org/agentos/lab/MediaBridge.java \
+ system/assistant/broker/org/agentos/lab/WeatherBridge.java \
+ system/assistant/broker/org/agentos/lab/RecorderBridge.java \
+ system/assistant/broker/org/agentos/lab/CameraBridge.java \
+ system/assistant/broker/org/agentos/lab/SmsConfirmation.java \
+ system/assistant/broker/org/agentos/lab/SensitiveActionConfirmation.java \
  system/assistant/broker/org/agentos/lab/TurnStep.java \
  system/assistant/broker/org/agentos/lab/AgentSessionReducer.java \
  system/assistant/broker/org/agentos/lab/ImeReplyError.java \
@@ -70,6 +87,9 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/TakuProxyRelay.java \
  system/assistant/broker/org/agentos/lab/TakuCreditsCatalog.java \
  system/assistant/broker/org/agentos/lab/Connectors.java \
+ system/assistant/broker/org/agentos/lab/ConnectorFeed.java \
+ system/assistant/broker/org/agentos/lab/FeedAgent.java \
+ system/assistant/broker/org/agentos/lab/FeedTurns.java \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/broker/org/agentos/lab/ConnectorTools.java \
  system/assistant/broker/org/agentos/lab/CardMediaPolicy.java \
@@ -124,6 +144,7 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/SessionRemovals.java \
  system/assistant/broker/org/agentos/lab/CleanupWork.java \
  system/assistant/broker/org/agentos/lab/BoundedUtf8.java \
+ system/assistant/broker/org/agentos/lab/AgentAccount.java \
  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
  system/assistant/broker/org/agentos/lab/VideoUnderstandClient.java \
  system/assistant/broker/org/agentos/lab/LocationBridge.java \
@@ -144,6 +165,21 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/RedditPhoneActions.java \
  system/assistant/broker/org/agentos/lab/RedditSearchProxy.java \
  system/assistant/broker/org/agentos/lab/CalendarBridge.java \
+ system/assistant/broker/org/agentos/lab/CallsBridge.java \
+ system/assistant/broker/org/agentos/lab/NativeProviderCall.java \
+ system/assistant/broker/org/agentos/lab/PhotosBridge.java \
+ system/assistant/broker/org/agentos/lab/ClockBridge.java \
+ system/assistant/broker/org/agentos/lab/DeviceSettingsBridge.java \
+ system/assistant/broker/org/agentos/lab/FilesBridge.java \
+ system/assistant/broker/org/agentos/lab/ContactsBridge.java \
+ system/assistant/broker/org/agentos/lab/SmsBridge.java \
+ system/assistant/broker/org/agentos/lab/NotificationsBridge.java \
+ system/assistant/broker/org/agentos/lab/MediaBridge.java \
+ system/assistant/broker/org/agentos/lab/WeatherBridge.java \
+ system/assistant/broker/org/agentos/lab/RecorderBridge.java \
+ system/assistant/broker/org/agentos/lab/CameraBridge.java \
+ system/assistant/broker/org/agentos/lab/SmsConfirmation.java \
+ system/assistant/broker/org/agentos/lab/SensitiveActionConfirmation.java \
  system/assistant/broker/org/agentos/lab/TurnStep.java \
  system/assistant/broker/org/agentos/lab/AgentSessionReducer.java \
  system/assistant/broker/org/agentos/lab/ImeReplyError.java \
@@ -161,6 +197,10 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/TakuProxyRelay.java \
  system/assistant/broker/org/agentos/lab/TakuCreditsCatalog.java \
  system/assistant/broker/org/agentos/lab/Connectors.java \
+ system/assistant/broker/org/agentos/lab/ConnectorFeed.java \
+ system/assistant/broker/org/agentos/lab/ConnectorSafety.java \
+ system/assistant/broker/org/agentos/lab/FeedAgent.java \
+ system/assistant/broker/org/agentos/lab/FeedTurns.java \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/broker/org/agentos/lab/ConnectorTools.java \
  system/assistant/broker/org/agentos/lab/CardMediaPolicy.java \
@@ -175,11 +215,17 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/tests/native-routing/org/agentos/lab/CodexTaskOwnershipTest.java \
  system/assistant/tests/native-routing/org/agentos/lab/LiveTaskProgressTest.java \
  system/assistant/tests/native-routing/org/agentos/lab/ModelRefusalsTest.java \
- system/assistant/tests/native-routing/org/agentos/lab/CodexModelDefaultTest.java
+ system/assistant/tests/native-routing/org/agentos/lab/CodexModelDefaultTest.java \
+ system/assistant/tests/native-routing/org/agentos/lab/CodexSignInTest.java \
+ system/assistant/tests/native-routing/org/agentos/lab/NativeCallDispatchTest.java \
+ system/assistant/tests/org/agentos/lab/AccountStateTest.java
 "$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexTaskOwnershipTest | tee "$task_out/task-ownership-result.txt"
 "$JDK/bin/java" -cp "$task_out/task-ownership:$task_json" org.agentos.lab.LiveTaskProgressTest | tee -a "$task_out/task-ownership-result.txt"
 "$JDK/bin/java" -cp "$task_out/task-ownership:$task_json" org.agentos.lab.ModelRefusalsTest | tee -a "$task_out/task-ownership-result.txt"
 "$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexModelDefaultTest | tee -a "$task_out/task-ownership-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexSignInTest | tee -a "$task_out/task-ownership-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.NativeCallDispatchTest | tee -a "$task_out/task-ownership-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.AccountStateTest | tee -a "$task_out/task-ownership-result.txt"
 
 # Compile the production broker to catch drift in the native screen lease and callback adapters.
 compile_jvm "$task_out/dining" "$task_json:$ANDROID_JAR:$TASK_BROKER_LIBRARIES" \

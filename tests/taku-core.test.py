@@ -14,7 +14,7 @@ CORE = 'vendor/taku/image/core/taku-core.mk'
 EMU = 'image/devices/emu64a/product.mk'
 EMU_X86_64 = 'image/emulator/lineage_taku_emu_x86_64.mk'
 ARM64_ONLY = ('taku-appkit-native-tools', 'TakuInputMethod', 'TakuAudioEngine', 'taku-magpie-runtime',
-              'taku-codex-runtime', 'taku-code-mode-host', 'taku-acp-runtimes')
+              'taku-codex-runtime', 'taku-code-mode-host', 'taku-acp-runtimes', 'taku-acp-opencode-emulator')
 CODEX_ARCHIVES = ('taku-codex-runtime-archive', 'taku-code-mode-runtime-archive')
 FIELDS = (
     'PRODUCT_PACKAGES', 'PRODUCT_PACKAGES_DEBUG', 'PRODUCT_COPY_FILES',
@@ -99,7 +99,7 @@ class TakuCoreTest(unittest.TestCase):
                   for name in runtime_files}
         required_packages = {
             'TakuSetupWizard',
-            'TakuSurfaces', 'TakuArrival', 'TakuNotebook', 'TakuSurf', 'TakuSurfBrowserOverlay',
+            'TakuSurfaces', 'TakuArrival', 'TakuNotebook', 'TakuSurf',
             'TakuWebPreview', 'taku-web', 'TakuMemory', 'TakuInputMethod', 'TakuAssistant', 'TakuAgent', 'TakuClock',
             'TakuWeather', 'TakuMusic', 'TakuAudioEngine', 'taku-netguard', 'taku-data-owner', 'taku-codex-runtime',
             'taku-code-mode-host', 'taku-magpie-gate', 'taku-magpie-runtime',
@@ -146,13 +146,27 @@ class TakuCoreTest(unittest.TestCase):
             self.assertNotIn('taku-acp-runtimes', packages)
             self.assertIn('taku-codex-runtime', packages)
 
+    def test_emulator_requires_opencode_launcher_and_host(self):
+        gate = runpy.run_path(str(ROOT / 'image/devices/emu64a/verify-device-artifacts.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in gate['REQUIRED_IMAGES']:
+                (root / name).touch()
+            for part, props in [('product', 'ro.product.product.device=taku_emu64a'),
+                                ('system_ext', 'ro.taku.image.target=emulator\nlineage.updater.uri=' + gate['NO_OTA_URI'])]:
+                target = root / part / 'etc/build.prop'
+                target.parent.mkdir(parents=True)
+                target.write_text(props)
+            with self.assertRaisesRegex(SystemExit, 'Missing OpenCode integration.*opencode-acp.*TakuAcpHost'):
+                gate['verify_product'](root)
+
     def test_emulator_core_has_no_extra_entries(self):
         profiles = [('userdebug', google, 'false', '') for google in ('', 'false', 'true')]
         pixel = expand((ROOT / 'image/taku.mk').read_text(), profiles)
         emulator = expand((ROOT / EMU).read_text(), profiles, emulator=True)
         for expected, actual in zip(pixel, emulator):
             for field, suffix in (
-                ('PRODUCT_PACKAGES', 'libaudiopreprocessing'),
+                ('PRODUCT_PACKAGES', 'libaudiopreprocessing taku-acp-opencode-emulator'),
                 ('PRODUCT_SYSTEM_EXT_PROPERTIES',
                  'ro.taku.image.target=emulator lineage.updater.uri=http://127.0.0.1:9/emulator-no-ota'),
             ):

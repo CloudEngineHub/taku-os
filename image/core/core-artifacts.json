@@ -72,7 +72,9 @@
     "SYSTEM_EXT/bin/taku-acp-run",
     "SYSTEM_EXT/bin/taku-acp-verify-tree",
     "SYSTEM_EXT/etc/taku-acp/exec-path.cjs",
-    "SYSTEM_EXT/etc/taku-acp/runtime-channel.json"
+    "SYSTEM_EXT/etc/taku-acp/runtime-channel.json",
+    "SYSTEM_EXT/priv-app/TakuMemory/TakuMemory.apk",
+    "SYSTEM_EXT/etc/default-permissions/taku-memory.xml"
   ],
   "requiredProductProperties": {
     "ro.boot.vendor.overlay.theme": "com.android.internal.systemui.navbar.gestural"
@@ -119,6 +121,7 @@
     "etc/taku-acp/lib/*",
     "etc/taku-acp/modules.*",
     "etc/taku-acp/downloads.txt",
+    "etc/taku-acp/opencode.txt",
     "etc/taku-acp/exec-path.cjs",
     "etc/taku-acp/OPENCODE-NOTICES",
     "etc/taku-acp/NODE-LICENSE"
@@ -134,16 +137,15 @@
     "TakuGodMode",
     "TakuAudioEngine",
     "TakuMemory",
+    "TakuNotebook",
     "TakuSurfaces",
     "TakuArrival",
     "TakuClock",
     "TakuMusic",
     "TakuWeather",
-    "TakuNotebook",
     "TakuTryOn",
     "TakuShoppingObserver",
     "TakuSurf",
-    "TakuSurfBrowserOverlay",
     "TakuGestureOverlay",
     "TakuGoogleAssistantOverlay",
     "TakuLockscreenFrameworkOverlay",
@@ -163,7 +165,6 @@
       "Android.bp",
       "system/**/Android.bp",
       "image/gestures/**/*.bp",
-      "image/browser/**/*.bp",
       "image/google-services/**/*.bp",
       "image/taku-core.mk",
       "image/product-branding.mk",

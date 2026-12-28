@@ -22,7 +22,8 @@ import org.json.JSONObject
  * Storage: whatever the current pins no longer name is reclaimed when idle ([reconcile]).
  */
 internal class RuntimeDownloads(
-    private val pins: File = File("/system_ext/etc/taku-acp/downloads.txt"),
+    private val pins: File = File("/system_ext/etc/taku-acp/downloads.txt").takeIf { it.isFile }
+        ?: File("/system_ext/etc/taku-acp/opencode.txt"),
     private val cache: File,
     private val prepare: () -> Unit = {},
     private val transport: Transport = CheckedTransport(),
@@ -41,7 +42,9 @@ internal class RuntimeDownloads(
                 Asset(name, hash, bytes.toLong(), url)
             }
             val legacy = listOf("node", "modules.tar.gz", "claude")
-            require(all.map { it.name } in listOf(legacy, legacy + "opencode"))
+            val names = all.map { it.name }
+            if (pins.name == "opencode.txt") require(names == listOf("opencode"))
+            else require(names == legacy || names == legacy + "opencode")
             all
         }.getOrDefault(emptyList())
     }
@@ -214,7 +217,7 @@ internal class RuntimeDownloads(
         }
         val modules = File(cache, "modules")
         if (Files.isSymbolicLink(modules.toPath()) || !modules.isDirectory) return
-        val current = assets.first { it.name == "modules.tar.gz" }.hash
+        val current = assets.firstOrNull { it.name == "modules.tar.gz" }?.hash ?: return
         val stale = System.currentTimeMillis() - STAGE_AGE_MS
         for (tree in modules.listFiles().orEmpty()) {
             // A recent stage may belong to an extraction in progress (taku-prepare-acp).

@@ -39,6 +39,8 @@ static int verified_fd(const char *component) {
     } else {
         if (getuid() < 10000) return -1;
         FILE *pins = fopen(LIB "/downloads.txt", "re");
+        if (!pins && errno == ENOENT && !strcmp(component, "opencode"))
+            pins = fopen(LIB "/opencode.txt", "re");
         if (!pins) return -1;
         char line[2048], name[32];
         int found = 0;

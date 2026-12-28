@@ -18,9 +18,28 @@ internal class RuntimeRegistry(
     internal val managed: (RuntimeProfile) -> Boolean = RuntimeHostClient::manages,
     private val hostInstalled: (String) -> Boolean = RuntimeHostClient::installed,
     private val hasOpenCodeLauncher: Boolean = File(HOSTED_OPENCODE_COMMAND).canExecute(),
+    private val openCodeHosted: Boolean = hosted || RuntimeHostClient.openCodeOnly,
 ) {
+    private fun hostedLogin(id: String) = if (id == HOSTED_OPENCODE_ID) openCodeHosted else hosted
+
     private val configFile = File(runtimeRoot, "agent-runtime.json")
     private val threadsDir = File(runtimeRoot, "threads")
+
+    @Synchronized
+    fun decisionRevision(): Long = readState().optLong("decisionRevision", 0)
+
+    // Keep a generation for the selected destination, never export endpoints or account material.
+    private fun advanceDecisionRoute(state: JSONObject) {
+        state.put("decisionRevision", state.optLong("decisionRevision", 0) + 1)
+    }
+
+    private fun accountChanged(id: String) {
+        val state = readState()
+        if (id == state.optString("active", CODEX_ID)) {
+            advanceDecisionRoute(state)
+            writeState(state)
+        }
+    }
 
     @Synchronized
     fun activeRuntimeId(): String {
@@ -60,7 +79,7 @@ internal class RuntimeRegistry(
         // OpenCode choice (activeRuntimeId), so keep listing it, as not installed, instead of
         // reporting an active runtime that no row represents.
         val chosen = state.optString("active") == HOSTED_OPENCODE_ID
-        if ((hosted && hasOpenCodeLauncher) || chosen) {
+        if ((openCodeHosted && hasOpenCodeLauncher) || chosen) {
             result.add(RuntimeProfile(
                 id = HOSTED_OPENCODE_ID,
                 name = if (custom.has(OPENCODE_ID)) "OpenCode (Nightly)" else "OpenCode",
@@ -109,6 +128,7 @@ internal class RuntimeRegistry(
         val target = profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
         requireSelectable(target)
         val state = readState()
+        if (target.id != state.optString("active", CODEX_ID)) advanceDecisionRoute(state)
         state.put("active", target.id).put("updatedAt", System.currentTimeMillis())
         writeState(state)
         return target
@@ -158,6 +178,7 @@ internal class RuntimeRegistry(
         }
 
         val state = readState()
+        if (state.optString("active") == id) advanceDecisionRoute(state)
         if (isBuiltInEditable) {
             val overrides = state.optJSONObject("overrides") ?: JSONObject().also { state.put("overrides", it) }
             overrides.put(
@@ -340,7 +361,7 @@ internal class RuntimeRegistry(
         // credentials into the downloaded runtime or advertise a stale login.
         val staleLogin = ((id == CLAUDE_ID && authKind == "subscription") ||
             (target.isLocalOpenCode && meta.optString("subscriptionPhase") == "connected")) &&
-            meta.optBoolean("hostedLogin", false) != hosted
+            meta.optBoolean("hostedLogin", false) != hostedLogin(id)
         val subPhase = if (staleLogin) "reauth_required" else
             meta.optString("subscriptionPhase", if (authKind == "subscription") "connected" else "idle")
         val goModels = if (target.isLocalOpenCode && !staleLogin) meta.optJSONArray("goModels") ?: JSONArray() else JSONArray()
@@ -525,6 +546,7 @@ internal class RuntimeRegistry(
             .put("subscriptionPhase", subPhase)
             .put("subscriptionPlan", existingMeta.optString("subscriptionPlan"))
             .put("updatedAt", System.currentTimeMillis())
+        accountChanged(id)
         writeSecretFile(accountMetaFile(id), meta.toString())
         return accountStatus(id)
     }
@@ -550,7 +572,7 @@ internal class RuntimeRegistry(
         val chosen = meta.optString("goModel").takeIf { it in models } ?: "kimi-k3".takeIf { it in models } ?: models.first()
         secretRoot.mkdirs()
         writeSecretFile(file, meta.put("id", id).put("connectionMode", "direct").put("authKind", "subscription")
-            .put("authMode", "subscription").put("hostedLogin", hosted).put("subscriptionPhase", "connected")
+            .put("authMode", "subscription").put("hostedLogin", hostedLogin(id)).put("subscriptionPhase", "connected")
             .put("subscriptionPlan", "OpenCode Go").put("goModels", JSONArray(models)).put("goModel", chosen)
             .put("updatedAt", System.currentTimeMillis()).toString())
         return accountStatus(id)
@@ -581,12 +603,13 @@ internal class RuntimeRegistry(
             .put("connectionMode", "direct")
             .put("authKind", if (phase == "idle") meta.optString("authKind", "none") else "subscription")
             .put("authMode", if (phase == "connected") "subscription" else "none")
-            .put("hostedLogin", hosted)
+            .put("hostedLogin", hostedLogin(id))
             .put("subscriptionPhase", phase)
             .put("subscriptionPlan", plan)
             .put("subscriptionCode", code)
             .put("subscriptionUrl", url)
             .put("updatedAt", System.currentTimeMillis())
+        accountChanged(id)
         writeSecretFile(accountMetaFile(id), meta.toString())
         return accountStatus(id)
     }
@@ -595,6 +618,7 @@ internal class RuntimeRegistry(
     fun clearAccount(id: String): JSONObject {
         val target = profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
         if (target.id == CODEX_ID) throw IOException("INVALID_RUNTIME_CONFIG")
+        accountChanged(id)
         apiKeyFile(id).let { if (it.exists()) it.delete() }
         accountMetaFile(id).let { if (it.exists()) it.delete() }
         return accountStatus(id)

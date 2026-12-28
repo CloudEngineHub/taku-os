@@ -23,7 +23,9 @@ import org.taku.acphost.updateError
 internal object RuntimeHostClient {
     private const val AUTHORITY = "org.taku.acphost"
     val enabled = File("/system_ext/etc/taku-acp/downloads.txt").isFile
-    fun manages(profile: RuntimeProfile) = enabled && profile.builtIn &&
+    val openCodeOnly = File("/system_ext/etc/taku-acp/opencode.txt").isFile
+    fun manages(profile: RuntimeProfile) = profile.builtIn &&
+        (enabled || (openCodeOnly && profile.id == RuntimeRegistry.HOSTED_OPENCODE_ID)) &&
         org.taku.acphost.runtimeLayouts[profile.id]?.acp == true && profile.transport == RuntimeProfile.TRANSPORT_ACP_STDIO &&
         profile.command == "/system_ext/bin/${profile.id}-acp"
 

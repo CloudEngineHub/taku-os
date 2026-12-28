@@ -16,14 +16,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,13 +35,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.facebook.react.modules.core.DefaultHardwareBackBtnHandler
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.agentos.agent.home.onboarding.OnboardingRules
-import org.agentos.agent.home.ui.onboarding.FirstRunMotion
 import org.agentos.agent.home.apps.HomePanelAnchor
-import org.agentos.agent.home.assistant.AgentGateway
 import org.agentos.agent.home.assistant.EntryMode
 import org.agentos.agent.home.assistant.SystemAssistantEntry
 import org.agentos.agent.home.panels.PanelDirectory
@@ -56,7 +48,6 @@ import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.ui.HomeController
 import org.agentos.agent.home.ui.HomeScreen
 import org.agentos.agent.home.ui.PAGE_HOME
-import org.agentos.agent.home.ui.PAGE_FEED
 import org.agentos.agent.home.ui.ReactCardPool
 import org.agentos.agent.home.ui.HomeGesturePolicy
 import android.view.View
@@ -141,27 +132,9 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
       LaunchedEffect(controller) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { controller.watchWorkspaceScreens() }
       }
-      // Resolve the first-run route before exposing either launcher page. Component builds
-      // without the assistant have no onboarding decision to wait for.
-      val onboarding by controller.onboarding.state.collectAsStateWithLifecycle()
-      val hasAccountSource = remember {
-        packageManager.resolveContentProvider(AgentGateway.AUTHORITY, 0) != null
-      }
-      var routeResolved by remember {
-        mutableStateOf(!hasAccountSource || !OnboardingRules.awaitsInitialRoute(onboarding.facts))
-      }
-      var routeTimedOut by remember { mutableStateOf(false) }
-      LaunchedEffect(routeResolved) {
-        // A missing or hung account RPC cannot strand an existing user on the wallpaper.
-        if (!routeResolved) {
-          delay(INITIAL_ROUTE_WAIT_MS)
-          routeTimedOut = true
-        }
-      }
-      val ready = routeResolved || routeTimedOut || !OnboardingRules.awaitsInitialRoute(onboarding.facts)
-      // INTRO and the greeting both enter on the Feed side of Home.
+      // "You’re all set" opens straight on the Feed (also after a restart at that step).
       val pager = rememberPagerState(
-        initialPage = if (!routeResolved || onboarding.step != null) PAGE_FEED else PAGE_HOME,
+        initialPage = if (controller.onboarding.state.value.step == org.agentos.agent.home.onboarding.OnboardingStep.ALL_SET) org.agentos.agent.home.ui.PAGE_FEED else PAGE_HOME,
       ) { controller.pageCount }
       val feedList = rememberLazyListState()
       val homeScroll = rememberScrollState()
@@ -186,7 +159,7 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
         controller.dismissWorkspaceTakeover()
         controller.setHomeEditing(false)
         // "You’re all set" keeps Home on the Feed until onboarding is done.
-        val home = if (OnboardingRules.overFeed(controller.onboarding.state.value.step)) org.agentos.agent.home.ui.PAGE_FEED else PAGE_HOME
+        val home = if (controller.onboarding.state.value.step == org.agentos.agent.home.onboarding.OnboardingStep.ALL_SET) org.agentos.agent.home.ui.PAGE_FEED else PAGE_HOME
         if (pager.currentPage != home) pager.animateScrollToPage(home) else homeScroll.animateScrollTo(0)
       }
       LaunchedEffect(panelRequest, controller.panelsLoaded, controller.directoryReads) {
@@ -261,25 +234,7 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
       val assistantState by controller.assistant.state.collectAsStateWithLifecycle()
       val browsing = !controller.backTargetOpen && assistantState.entry == org.agentos.agent.home.assistant.EntryMode.None
       LaunchedEffect(browsing) { setSideEdgesOwned(browsing) }
-      TakuTheme {
-        if (ready) {
-          // Request the destination before its first layout, including normal launcher for an
-          // existing account whose status was still loading when this Activity started.
-          SideEffect {
-            if (!routeResolved) {
-              pager.requestScrollToPage(if (onboarding.step != null) PAGE_FEED else PAGE_HOME)
-              routeResolved = true
-            }
-          }
-          FirstRunMotion { HomeScreen(controller, backdrop, pager, feedList, homeScroll, gestures) }
-        } else {
-          val canvas = TakuTheme.colors.canvas
-          Canvas(Modifier.fillMaxSize()) {
-            backdrop?.let { drawImage(it.sharp, dstSize = IntSize(size.width.toInt(), size.height.toInt())) }
-              ?: drawRect(canvas)
-          }
-        }
-      }
+      TakuTheme { HomeScreen(controller, backdrop, pager, feedList, homeScroll, gestures) }
     }
   }
 
@@ -400,6 +355,7 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
 
   override fun onResume() {
     super.onResume()
+    FeedRepository.get(this).onHomeResume()
     pool.host?.onHostResume(this, this)
     org.agentos.agent.home.onboarding.OnboardingRepository.get(this).setForeground(true)
     // Invalidation is only a hint; a resume reads the revision again.
@@ -467,7 +423,6 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
 
   private companion object {
     const val TAG = "TakuHomePanels"
-    const val INITIAL_ROUTE_WAIT_MS = 20_000L
     const val RETURN_FROM_WORKSPACE = "org.agentos.agent.home.extra.RETURN_FROM_WORKSPACE"
   }
 }

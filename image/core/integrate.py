@@ -23,10 +23,14 @@ PATCHES = (
     'apply-localapp-install-policy.py',
     'apply-island-patches.py',
     'apply-lockscreen-patches.py',
+    'apply-deskclock-patch.py',
     'apply-fingerprint-enrollment.py',
+    'apply-face-enrollment.py',
     'apply-credential-setup.py',
     'apply-seedvault-setup.py',
     'apply-emergency-dialer.py',
+    'apply-emergency-incall.py',
+    'apply-recovery-branding.py',
 )
 
 

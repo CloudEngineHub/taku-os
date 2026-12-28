@@ -170,6 +170,26 @@ sh_binary {
     system_ext_specific: true,
 }
 
+prebuilt_etc {
+    name: "taku-acp-opencode-pin",
+    src: "downloads/rom/opencode.txt",
+    filename_from_src: true,
+    sub_dir: "taku-acp",
+    system_ext_specific: true,
+}
+
+phony {
+    name: "taku-acp-opencode-emulator",
+    required: [
+        "taku-acp-opencode-pin",
+        "taku-acp-opencode-launcher",
+        "taku-acp-opencode-notices",
+        "TakuAcpHost",
+        "libtaku_acp_compat",
+        "taku-acp-run",
+    ],
+}
+
 phony {
     name: "taku-acp-on-demand",
     required: [
@@ -235,6 +255,8 @@ android_app {
 cc_library_shared {
     name: "libtaku_acp_compat",
     srcs: ["android-compat.c"],
+    // musl cannot relocate Android-packed pointers (including OpenCode's child argv).
+    pack_relocations: false,
     compile_multilib: "64",
     system_ext_specific: true,
     system_shared_libs: [],

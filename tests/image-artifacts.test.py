@@ -6,7 +6,7 @@ sys.path.insert(0,str(ROOT/'tests'))
 import apk_signing_fixture
 BUILD_NUMBER='20261020010000'
 BUILD_TIMESTAMP='1792458000'
-PLATFORM_APKS = ('TakuAssistant', 'TakuSetupWizard', 'TakuNotebook', 'TakuClock', 'TakuMusic', 'TakuGestureOverlay')
+PLATFORM_APKS = ('TakuAssistant', 'TakuSetupWizard', 'TakuMemory', 'TakuNotebook', 'TakuClock', 'TakuMusic', 'TakuGestureOverlay')
 WIZARD_APK = 'SYSTEM_EXT/priv-app/TakuSetupWizard/TakuSetupWizard.apk'
 WIZARD_POLICY = 'SYSTEM_EXT/etc/permissions/TakuSetupWizard.xml'
 BOOT_ANIMATION = 'PRODUCT/media/bootanimation.zip'
@@ -124,7 +124,7 @@ class ArtifactBoundary(unittest.TestCase):
             assistant_permissions='SYSTEM_EXT/etc/default-permissions/taku-assistant.xml'
             if omit!=assistant_permissions:
                 z.writestr(assistant_permissions,(ROOT/'system/assistant/default-permissions.xml').read_bytes())
-            for name in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/etc/default-permissions/taku-notebook.xml','SYSTEM_EXT/app/TakuClock/TakuClock.apk','SYSTEM_EXT/app/TakuMusic/TakuMusic.apk']:
+            for name in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/priv-app/TakuMemory/TakuMemory.apk','SYSTEM_EXT/etc/default-permissions/taku-memory.xml','SYSTEM_EXT/app/TakuClock/TakuClock.apk','SYSTEM_EXT/app/TakuMusic/TakuMusic.apk']:
                 if omit!=name:z.writestr(name,b'contract fixture only')
             for name in (ROOT / 'image/app-kit-files.txt').read_text().splitlines():
                 entry = 'SYSTEM_EXT/etc/taku/app-kit/' + name
@@ -152,6 +152,36 @@ class ArtifactBoundary(unittest.TestCase):
         product,results=self.fixture(**kw)
         p=subprocess.run([sys.executable,str(ROOT/'image/verify-artifacts.py'),str(product),str(results)],capture_output=True,text=True)
         return p,results
+    def test_emulator_opencode_pin(self):
+        pins = 'SYSTEM_EXT/etc/taku-acp/opencode.txt'
+        row = f"opencode {'4'*64} 40 https://nightly.taku.ai/runtimes/sha256/{'4'*64}/opencode"
+        for content, error in [(row, None), (row.replace('nightly.taku.ai', 'example.org'), 'Untrusted'),
+                               (row + '\n' + row, 'Incomplete')]:
+            with self.subTest(error=error):
+                result, _ = self.invoke(extra_entries={pins: content.encode()})
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_musl_compat_rejects_android_packed_pointers(self):
+        core = runpy.run_path(str(ROOT / 'image/core/verify-core-artifacts.py'))
+        raw = bytearray(208)
+        raw[:6] = b'\x7fELF\x02\x01'
+        struct.pack_into('<H', raw, 18, 183)
+        struct.pack_into('<Q', raw, 32, 64)
+        struct.pack_into('<HH', raw, 54, 56, 2)
+        struct.pack_into('<IIQQQQQQ', raw, 64, 1, 0, 0, 0, 0, len(raw), len(raw), 16384)
+        struct.pack_into('<IIQQQQQQ', raw, 120, 2, 0, 176, 176, 0, 32, 32, 8)
+        for tag in (0x6000000f, 0x60000011, 0x6fffe000, 7):
+            struct.pack_into('<QQ', raw, 176, tag, 1)
+            report = core['native_report']([('SYSTEM_EXT/lib64/libtaku_acp_compat.so', bytes(raw)),
+                                            ('SYSTEM_EXT/lib64/libother.so', bytes(raw))])
+            self.assertEqual(len(report['violations']), 0 if tag == 7 else 1)
+            if tag != 7:
+                self.assertIn('incompatible with musl', report['violations'][0])
+
     def test_on_demand_acp(self):
         paths = json.loads((ROOT/'image/core/core-artifacts.json').read_text())['onDemandAcp']
         entries = {path: b'fixture' for path in paths}
@@ -259,7 +289,7 @@ class ArtifactBoundary(unittest.TestCase):
         self.assertIn('Missing or stale Menu App image file: ' + entry, result.stderr)
 
     def test_notebook_and_default_permissions_are_part_of_the_image(self):
-        for entry in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/etc/default-permissions/taku-notebook.xml']:
+        for entry in ['SYSTEM_EXT/app/TakuNotebook/TakuNotebook.apk','SYSTEM_EXT/priv-app/TakuMemory/TakuMemory.apk','SYSTEM_EXT/etc/default-permissions/taku-memory.xml']:
             with self.subTest(entry=entry):
                 result,results=self.invoke(omit=entry)
                 self.assertNotEqual(result.returncode,0)

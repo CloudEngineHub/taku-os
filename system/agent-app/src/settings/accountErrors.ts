@@ -3,7 +3,10 @@ import type {AccountText, AccountTextKey} from '../i18n/accounts';
 const errorKeys: Record<string, AccountTextKey> = {
   INVALID_CREDENTIAL: 'errorInvalidCredential',
   SECRET_EMPTY: 'enterKey',
-  ACCOUNT_LOGIN_FAILED: 'errorLogin',
+  LOGIN_UNREACHABLE: 'phaseUnreachable',
+  LOGIN_UNAVAILABLE: 'phaseUnavailable',
+  TASK_RUNNING: 'errorLoginTaskRunning',
+  ACCOUNT_UNAVAILABLE: 'statusUnavailable',
   ACCOUNT_CANCEL_FAILED: 'errorCancel',
   KEY_OPERATION_FAILED: 'errorKeyOperation',
   USER_UNAVAILABLE: 'errorUser',

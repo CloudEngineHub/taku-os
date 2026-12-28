@@ -93,6 +93,26 @@ class PrivilegedPermissions(unittest.TestCase):
         with self.archive() as z, self.assertRaisesRegex(ValueError, 'not fully allowed: org.agentos.assistant'):
             G['audit'](z, G['permission_definitions'](self.tree), self.badge(z))
 
+    def test_camera_runtime_and_foreground_permissions_need_no_privileged_allowlist(self):
+        names = ('android.permission.CAMERA', 'android.permission.FOREGROUND_SERVICE_CAMERA')
+        attr = '{http://schemas.android.com/apk/res/android}name'
+        manifest = ET.parse(ROOT / 'system/assistant/AndroidManifest.xml').getroot()
+        requested = {element.get(attr) for element in manifest.findall('uses-permission')}
+        defaults = ET.parse(ROOT / 'system/assistant/default-permissions.xml').getroot()
+        grants = defaults.find("exception[@package='org.agentos.assistant']")
+        self.assertTrue(set(names) <= requested)
+        self.assertEqual(grants.find("permission[@name='android.permission.CAMERA']").get('fixed'), 'false')
+        policy = ET.parse(ROOT / 'system/assistant/privapp-permissions.xml').getroot()
+        self.assertTrue(set(names).isdisjoint({element.get('name') for element in policy.iter('permission')}))
+        # CAMERA is dangerous (0x1); FOREGROUND_SERVICE_CAMERA is normal/instant (0x1000).
+        tree = self.tree
+        for index, (name, level) in enumerate(zip(names, ('00000001', '00001000')), 3):
+            tree += f'E: permission (line={index})\n A: android:name(0x01010003)="{name}"\n A: android:protectionLevel(0x01010009)=0x{level}\n'
+            self.badging[b'assistant-apk'] += f"uses-permission: name='{name}'\n"
+        with self.archive() as z:
+            report = G['audit'](z, G['permission_definitions'](tree), self.badge(z))
+            self.assertEqual(report['applications']['org.agentos.assistant']['requiredPrivilegedPermissions'], [])
+
     def test_setup_wizard_privileged_requests_need_the_system_ext_policy(self):
         wizard = ROOT / 'system/setup-wizard'
         manifest = ET.parse(wizard / 'AndroidManifest.xml').getroot()
@@ -101,12 +121,19 @@ class PrivilegedPermissions(unittest.TestCase):
         requests = [node.attrib[name] for node in manifest.findall('uses-permission')]
         required = ['android.permission.' + key for key in (
             'CHANGE_COMPONENT_ENABLED_STATE', 'CHANGE_CONFIGURATION', 'CHANGE_OVERLAY_PACKAGES',
-            'MODIFY_DAY_NIGHT_MODE', 'SET_TIME', 'SET_TIME_ZONE', 'STATUS_BAR', 'WRITE_SECURE_SETTINGS')]
+            'MODIFY_DAY_NIGHT_MODE', 'READ_PRIVILEGED_PHONE_STATE', 'SET_TIME', 'SET_TIME_ZONE', 'STATUS_BAR',
+            'WRITE_EMBEDDED_SUBSCRIPTIONS',
+            'WRITE_SECURE_SETTINGS')]
         other = ['com.stevesoltys.seedvault.RESTORE_BACKUP', 'lineageos.permission.WRITE_SECURE_SETTINGS']
+        # ACCESS_KEYGUARD_SECURE_STORAGE is signature|setup and GET_INTENT_SENDER_INTENT signature (or
+        # signature|role): the platform certificate grants them.
         ordinary = ['android.permission.' + key for key in (
-            'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'BIND_EUICC_SERVICE', 'CHANGE_WIFI_STATE',
+            'ACCESS_KEYGUARD_SECURE_STORAGE', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'BIND_EUICC_SERVICE', 'CHANGE_WIFI_STATE',
+            'GET_INTENT_SENDER_INTENT',
             'NETWORK_SETTINGS', 'READ_BASIC_PHONE_STATE', 'USE_BIOMETRIC', 'USE_FINGERPRINT', 'WRITE_SETTINGS')]
-        self.assertCountEqual(requests, required + ordinary + other + ['lineageos.permission.WRITE_SETTINGS'])
+        # INTERNET (normal; the base tree above defines it) serves the in-wizard captive portal sign-in.
+        self.assertCountEqual(requests, required + ordinary + other +
+                              ['lineageos.permission.WRITE_SETTINGS', 'android.permission.INTERNET'])
         self.contents['SYSTEM_EXT/priv-app/TakuSetupWizard/TakuSetupWizard.apk'] = b'wizard-apk'
         self.badging[b'wizard-apk'] = (f"package: name='{package}'\n" +
                                       ''.join(f"uses-permission: name='{p}'\n" for p in requests))

@@ -63,15 +63,11 @@ internal object AiConnections {
         }
         try {
             if (magpie != null) view = settle()
-            try {
-                TaskRequests.control("account/login/start", JSONObject().put("type", type))
-            } catch (e: Exception) {
-                Log.w(TAG, "login start refused: ${e.message}")
-                throw IOException(if (e.message == "execution active") "TASK_RUNNING" else "LOGIN_UNAVAILABLE")
-            }
+            ChatGptLogin.start(type, ::account)
             view = awaitChallenge()
             if (chatGptConnected(view)) { markLanded(); return result(view, "none", includeChallenge) }
-            if (view.optString("phase") != "pending") throw IOException("LOGIN_UNAVAILABLE")
+            if (view.optString("phase") != "pending")
+                throw IOException(ChatGptLogin.failureCode(view))
         } catch (e: Exception) {
             restoreMagpie()
             throw e
@@ -245,49 +241,41 @@ internal object AiConnections {
      * to its Jev decision model and switched on, as the Jev settings page does. When no Jev model is
      * listed within the broker's budget the key stays saved and this throws `NO_DECISION_MODEL`, or
      * `MAGPIE_UNAVAILABLE` when Magpie's catalog never answered; [enableJev] finishes the job later.
+     * Jev switched off at any time after this was called stays off, with its binding: `SETTINGS_CHANGED`, key saved.
      */
     @JvmStatic
+    fun connectJev(context: Context, key: String): JSONObject = connectJev(context, key, JevSettings.SwitchOffWatch())
+
+    /** One connection at a time; [switchOffWatch] is from before the wait for another one. */
     @Synchronized
-    fun connectJev(context: Context, key: String): JSONObject {
+    private fun connectJev(context: Context, key: String, switchOffWatch: JevSettings.SwitchOffWatch): JSONObject {
         val result = try {
             NativeClient.exchange(JSONObject().put("op", "decision").put("action", "connect").put("key", key.trim()))
         } catch (e: Exception) {
             Log.w(TAG, "Jev key not saved: ${e.message}")
             throw IOException(if (e.message == "INVALID_KEY") "INVALID_KEY" else "KEY_NOT_SAVED")
         }
+        // Asked before the model: onboarding answers a missing one by switching Jev on later.
+        switchOffWatch.requireNone()
         val model = result.optString("model")
         // The key is saved either way; say whether Magpie lists no Jev model for it or never answered.
         if (model.isEmpty()) throw IOException(if (result.optBoolean("catalog", true)) "NO_DECISION_MODEL" else "MAGPIE_UNAVAILABLE")
-        return enable(context, model)
+        JevSettings.switchOn(context, model, switchOffWatch)
+        return jevStatus(context)
     }
 
     /**
-     * Switches Jev on with a Jev model Magpie already serves (the current binding when it is still
-     * listed, else jev-latest, else any Jev), so a configured Magpie needs no key. `NO_DECISION_MODEL`
-     * when there is none, which is when onboarding asks for a key.
+     * Switches Jev on with a Jev model Magpie already serves, so a configured Magpie needs no key: the same
+     * operation as the Jev settings' switch, so a chosen model is kept or reported, never replaced.
+     * `NO_DECISION_MODEL` when none was chosen and there is none, which is when onboarding asks for a key.
      */
     @JvmStatic
-    @Synchronized
     fun enableJev(context: Context): JSONObject {
-        val models = try {
-            JevApiClient().models().getJSONArray("models")
-        } catch (e: Exception) {
-            Log.w(TAG, "decision catalog unavailable: ${e.message}")
-            throw IOException("MAGPIE_UNAVAILABLE")
+        try {
+            JevSettings.setEnabled(context, true)
+        } catch (e: IOException) {
+            throw if (e.message == "JEV_MODEL_REQUIRED") IOException("NO_DECISION_MODEL", e) else e
         }
-        val bound = SceneRoutes.get(context, "jev")
-        val listed = (0 until models.length()).map { models.getJSONObject(it).getString("id") }
-        val model = bound.takeIf { it.isNotEmpty() && it in listed }
-            ?: listed.firstOrNull { it.lowercase().endsWith("jev-latest") }
-            ?: listed.firstOrNull { it.contains("jev", ignoreCase = true) }
-            ?: throw IOException("NO_DECISION_MODEL")
-        return enable(context, model)
-    }
-
-    private fun enable(context: Context, model: String): JSONObject {
-        SceneRoutes.bind(context, "jev", model, true)
-        if (!context.getSharedPreferences("agent-settings", 0).edit().putBoolean("jevEnabled", true).commit())
-            throw IOException("SETTINGS_WRITE_FAILED")
         return jevStatus(context)
     }
 }
