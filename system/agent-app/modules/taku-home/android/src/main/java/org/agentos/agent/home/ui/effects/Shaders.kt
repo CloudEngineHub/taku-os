@@ -25,7 +25,9 @@ object Shaders {
         float2 normal = normalize(max(q, 0.001)) * sign(p - size * 0.5);
         float edge = clamp(1.0 + sd / (12.0 * density), 0.0, 1.0);
         float2 at = clamp(p - normal * edge * edge * 5.0 * density, float2(0.5), size - 0.5);
-        half3 col = content.eval(at).rgb;
+        // A SurfaceView is a transparent hole in the scene; a pale ground keeps it from reading as black.
+        half4 c = content.eval(at);
+        half3 col = c.rgb + half3(0.95) * (1.0 - c.a);
         col = mix(col, half3(0.97, 0.98, 1.0), 0.24);
         float rim = exp(-abs(sd + 0.8 * density) / (0.65 * density));
         col = mix(col, half3(1.0), rim * 0.4);
@@ -118,7 +120,9 @@ object Shaders {
    * blurred feed, the "Live refractive glass" ellipse (GLASS refraction 1, depth 24,
    * light from the top, dispersion 1, 4 % milky fill, 8 % outer halo) and, while the entry
    * is expanded, the four additive prismatic glow blobs masked to the ellipse.
-   * `content` is already progressively blurred.
+   * `content` is already progressively blurred. Outside the ellipse the output keeps the
+   * content's premultiplied alpha, so a SurfaceView, a transparent hole in the scene, stays
+   * visible below the fade instead of turning black.
    */
   private const val BOTTOM_GLASS = """
     uniform shader content;
@@ -134,17 +138,22 @@ object Shaders {
     uniform float4 glowG;
     uniform half3 canvas;
 
-    half3 faded(float2 p) {
+    half4 faded(float2 p) {
       half4 c = content.eval(clamp(p, float2(0.5), size - 0.5));
       float g = clamp(p.y / fadeHeight, 0.0, 1.0) * 0.9;
-      return mix(c.rgb, canvas, g);
+      return mix(c, half4(canvas, 1.0), g);
+    }
+    // The glass is opaque, so what it refracts lies on the canvas where the scene has a hole.
+    half3 refracted(float2 p) {
+      half4 c = faded(p);
+      return c.rgb + canvas * (1.0 - c.a);
     }
     float blob(float2 p, float4 b) {
       float2 d = (p - b.xy) / b.zw;
       return exp(-0.5 * dot(d, d));
     }
     half4 main(float2 p) {
-      half3 base = faded(p);
+      half4 base = faded(p);
       float2 q = (p - ellipse.xy) / ellipse.zw;
       float len = length(q);
       float sd = (len - 1.0) * min(ellipse.z, ellipse.w);
@@ -152,8 +161,8 @@ object Shaders {
       if (sd > 0.0) {
         float sigma = 16.0 * density;
         float halo = 0.08 * exp(-0.5 * sd * sd / (sigma * sigma));
-        base *= 1.0 - halo;
-        if (sd > 1.0) return half4(base, 1.0);
+        base = mix(base, half4(0.0, 0.0, 0.0, 1.0), halo);
+        if (sd > 1.0) return base;
       }
       float inside = max(-sd, 0.0);
       float2 n = normalize(q / ellipse.zw + 1e-5);
@@ -161,9 +170,9 @@ object Shaders {
       float bend = t * t * depth * 0.45;
       float disp = t * t * 1.6 * density;
       half3 col;
-      col.r = faded(p - n * (bend + disp)).r;
-      col.g = faded(p - n * bend).g;
-      col.b = faded(p - n * (bend - disp)).b;
+      col.r = refracted(p - n * (bend + disp)).r;
+      col.g = refracted(p - n * bend).g;
+      col.b = refracted(p - n * (bend - disp)).b;
       // 4 % milky fill: #E3E3E3@64 % → #FFF@80 % → #FFF top→bottom of the ellipse.
       float gy = clamp((p.y - (ellipse.y - ellipse.w)) / (2.0 * ellipse.w), 0.0, 1.0);
       half3 tint = mix(canvas, half3(1.0), smoothstep(0.0, 0.5, gy));
@@ -183,7 +192,7 @@ object Shaders {
         col += glow * expand;
       }
       float aa = clamp(0.5 - sd, 0.0, 1.0);
-      return half4(mix(base, min(col, half3(1.0)), aa), 1.0);
+      return mix(base, half4(min(col, half3(1.0)), 1.0), aa);
     }
   """
 
