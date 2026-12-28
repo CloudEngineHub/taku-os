@@ -96,10 +96,17 @@ class IslandPublisherService : Service() {
     scope.launch {
       val gateway = AgentGateway(contentResolver)
       val demands = session.state.map(PollSendStatusDemand::from).distinctUntilChanged()
-      combine(demands, session.screenUsable, ::Pair).collectLatest { (demand, usable) ->
+      val expansions = session.state.map { it.expansionRequest }.distinctUntilChanged()
+      combine(demands, session.screenUsable, expansions, ::Triple).collectLatest { (demand, usable, _) ->
         val owner = demand?.owner
         if (pollObservation.value?.owner != owner) pollObservation.value = null
-        if (demand == null || owner == null || !usable || pollObservation.value?.receipt?.sent == true) return@collectLatest
+        if (demand == null || owner == null || pollObservation.value?.receipt?.sent == true) return@collectLatest
+        if (!usable) {
+          // A missed or deferred USER_PRESENT broadcast leaves screenUsable stale; sync live state so
+          // collectLatest restarts immediately when the screen is actually unlocked.
+          session.refreshScreenUsable()
+          return@collectLatest
+        }
         var attempts = 0
         var receipt: PollSendReceipt? = null
         while (isActive && demand.shouldRead(deviceUsable(), receipt, attempts)) {
@@ -117,7 +124,9 @@ class IslandPublisherService : Service() {
             }
           } catch (cancelled: CancellationException) {
             throw cancelled
-          } catch (_: Exception) {
+          } catch (failure: Exception) {
+            val code = (failure as? org.agentos.agent.home.assistant.GatewayException)?.code ?: failure.javaClass.simpleName
+            android.util.Log.w("TakuIsland", "Poll status read unavailable: $code")
             null
           }
           if (!owner.owns(session.state.value)) break
@@ -532,7 +541,7 @@ class IslandPublisherService : Service() {
       }
     }
     androidx.core.content.ContextCompat.registerReceiver(this, unlocked, android.content.IntentFilter(Intent.ACTION_USER_PRESENT),
-      androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+      androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     receivers += unlocked
     scope.launch {
       session.state.map { it.revealPending }.distinctUntilChanged().collectLatest { pending ->
