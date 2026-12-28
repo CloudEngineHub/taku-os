@@ -36,7 +36,7 @@ final class ModelConnection {
                 "--runtime", TaskBroker.ROOT.getPath());
     }
     static boolean local() { return false; }
-    static boolean busy() { return false; }
+    static boolean running() { return false; }
     static JSONObject settings() { return new JSONObject().put("model", "fixture"); }
     static JSONObject read() { throw new AssertionError("Model settings are outside this test"); }
 }
@@ -50,7 +50,7 @@ final class TurnProcesses {
     void close() {}
 }
 final class WorkspaceAdmissions {
-    boolean realtimeActive() { return false; }
+    boolean active() { return false; }
     static final class Ticket {}
     Ticket queue(String method, String thread) { return new Ticket(); }
     void requireCurrent(Ticket ticket) {}

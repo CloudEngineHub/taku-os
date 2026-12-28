@@ -643,7 +643,7 @@ internal object RuntimeManager {
             if (ModelConnection.local()) {
                 ModelConnection.control(JSONObject().put("action", "select").put("mode", "openai").put("model", ""))
             }
-            CodexAppServer.shared().login("chatgptDeviceCode")
+            CodexAppServer.login("chatgptDeviceCode")
             return resolveAccountStatus(profile)
         }
         if (id == RuntimeRegistry.CLAUDE_ID) {

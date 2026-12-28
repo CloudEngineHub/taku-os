@@ -198,8 +198,8 @@ final class ModelConnection {
     static JSONArray catalog() { throw new AssertionError("Model catalog is outside this routing test"); }
     static JSONArray publicModels(JSONArray catalog) { throw new AssertionError("Model catalog is outside this routing test"); }
     static boolean local() {return false;}
-    static boolean busy;
-    static boolean busy() {return busy;}
+    static boolean running;
+    static boolean running() {return running;}
     /** The class whose {@code main("runtime")} plays the app-server. */
     static String runtime = "org.agentos.lab.CodexTaskOwnershipTest";
     static java.util.List<String> command() {return java.util.List.of(System.getProperty("java.home")+"/bin/java","-cp",System.getProperty("java.class.path"),runtime,"runtime");}

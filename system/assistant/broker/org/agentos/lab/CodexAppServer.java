@@ -51,7 +51,8 @@ public final class CodexAppServer implements AutoCloseable {
     static PhoneNetwork network = PhoneNetwork.SYSTEM;
     /** The proxy this process was started with; Codex reads it from its environment only once. */
     private final String proxy;
-    long routeCheckedAt = System.nanoTime();
+    /** When the route is compared next; at once when work that held the process ends. */
+    volatile long routeCheckDue = System.nanoTime() + ROUTE_CHECK_NANOS;
     /** A sign-in request this process never answered can still finish and take over the next one. */
     private volatile boolean loginAbandoned;
     private final boolean magpie;
@@ -717,16 +718,30 @@ public final class CodexAppServer implements AutoCloseable {
         return !account.isNull("account");
     }
 
-    /** Starts one ChatGPT sign-in; one that yields no page or code ends as failed in the account view. */
-    void login(String type) throws Exception {
+    /**
+     * Starts one ChatGPT sign-in on the route in effect now, which the user may have just changed to
+     * retry; one that yields no page or code ends as failed in the account view.
+     */
+    static void login(String type) throws Exception {
+        CodexAppServer kept = shared;
+        if (kept != null) kept.routeCheckDue = System.nanoTime();
+        retireOutdated();
+        try {
+            shared().signIn(type);
+        } catch (Exception error) {
+            AgentAccount.failed(failureDetail(error));
+            throw error;
+        }
+    }
+
+    private void signIn(String type) throws Exception {
         if (signedIn() || !AgentAccount.loginId().isEmpty()) return;
         AgentAccount.starting();
         try {
             AgentAccount.started(call("account/login/start", new JSONObject().put("type", type)));
-        } catch (Exception error) {
-            loginAbandoned = error instanceof Unanswered;
-            AgentAccount.failed(failureDetail(error));
-            throw error;
+        } catch (Unanswered abandoned) {
+            loginAbandoned = true;
+            throw abandoned;
         }
     }
 
@@ -742,17 +757,27 @@ public final class CodexAppServer implements AutoCloseable {
     private boolean outdated() {
         if (loginAbandoned) return true;
         long now = System.nanoTime();
-        if (now - routeCheckedAt < ROUTE_CHECK_NANOS) return false;
-        routeCheckedAt = now;
+        if (now - routeCheckDue < 0) return false;
+        routeCheckDue = now + ROUTE_CHECK_NANOS;
         try { return !proxy.equals(route()); }
         catch (IOException unreadable) { return false; }
+    }
+
+    /** Whether something would be lost with this process. A task still queued starts on the next one. */
+    private boolean inUse() {
+        return !legacyPending.isEmpty() || !AgentAccount.loginId().isEmpty()
+                || ModelConnection.running() || NativeBridge.admissions.active();
     }
 
     /** Between tasks, drops a process whose route or sign-in is stale; the next request starts a new one. */
     private static void retireOutdated() {
         CodexAppServer server = shared;
-        if (server == null || !server.outdated() || !server.legacyPending.isEmpty() || !AgentAccount.loginId().isEmpty()
-                || ModelConnection.busy() || NativeBridge.admissions.realtimeActive()) return;
+        if (server == null) return;
+        if (server.inUse()) {
+            server.routeCheckDue = System.nanoTime();
+            return;
+        }
+        if (!server.outdated()) return;
         server.close();
         shared = null;
     }
@@ -1049,7 +1074,7 @@ public final class CodexAppServer implements AutoCloseable {
             String type = params.optString("type");
             if (!type.equals("chatgpt") && !type.equals("chatgptDeviceCode"))
                 throw new IOException("unsupported account mode");
-            try { server.login(type); }
+            try { login(type); }
             catch (Exception error) { throw new IOException("account operation failed"); }
             return new JSONObject();
         }
@@ -1072,13 +1097,15 @@ public final class CodexAppServer implements AutoCloseable {
     static void tick() throws Exception {
         retireOutdated();
         NativeBridge.tick();
-        if (shared != null) {
-            shared.pump(1);
+        // A sign-in or a connection switch on a socket worker can replace the shared process meanwhile.
+        CodexAppServer server = shared;
+        if (server != null) {
+            server.pump(1);
             // Drain already-arrived events even while idle, up to 2000 lines; processing one long-output event per 150ms would delay turn completion by minutes.
-            for (int i = 0; i < 2000 && shared != null && !shared.output.isEmpty(); i++) shared.pump(0);
-            if (AgentAccount.refreshRequested) {
+            for (int i = 0; i < 2000 && server == shared && !server.output.isEmpty(); i++) server.pump(0);
+            if (AgentAccount.refreshRequested && server == shared) {
                 AgentAccount.refreshRequested = false;
-                shared.signedIn();
+                server.signedIn();
             }
         }
     }
@@ -1269,6 +1296,7 @@ public final class CodexAppServer implements AutoCloseable {
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
             currentRequest = null;
+            server.routeCheckDue = System.nanoTime();
             activeThread = "";
             activeTurn = "";
         }
