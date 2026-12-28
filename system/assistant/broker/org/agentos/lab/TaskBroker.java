@@ -269,6 +269,7 @@ public final class TaskBroker {
         guard = new FileOutputStream(new File(ROOT, "broker.lock"));
         guardLock = guard.getChannel().tryLock();
         if (guardLock == null) return;
+        NotificationListenerSetup.initialize();
         if (Process.myUid() == Process.ROOT_UID) {
             command("/system/bin/chown", "system:system", ROOT.getParent());
             command("/system/bin/chown", "-R", "system:system", ROOT.getPath());
