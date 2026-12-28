@@ -1413,8 +1413,7 @@ final class DiningPollSend {
                 DiningPollSendEvidence.codedIdentity(
                         intent, DiningPollUi.value(question.getText()), options);
         AccessibilityNodeInfo mode = one(poll, "poll_type_text", true);
-        if (!List.of("Select one", "选择一个", "单选").contains(DiningPollUi.value(mode.getText())))
-            throw failure("POLL_MODE_UNVERIFIED");
+        DiningPollSendTarget.requireSingleChoiceMode(DiningPollUi.value(mode.getText()));
         AccessibilityNodeInfo row = poll;
         for (int i = 0; i < 8 && row != null && !id(row, "conversation_row_text_poll"); i++)
             row = row.getParent();

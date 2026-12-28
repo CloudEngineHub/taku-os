@@ -190,8 +190,8 @@ final class DiningPollSendTarget {
         if (voiceCount != 1 || !"android.widget.ImageButton".equals(voiceClass) || !voiceEnabled)
             throw new IOException("POLL_COMPOSER_UNVERIFIED");
         // WhatsApp's custom placeholder omits the Android hint flag. Only its exact
-        // observed text plus the empty-composer voice/send signature may stand for empty.
-        if (!showingHint && !text.isEmpty() && !text.equals("发消息"))
+        // observed placeholder text plus the empty-composer voice/send signature may stand for empty.
+        if (!showingHint && !text.isEmpty() && !text.equals("Message") && !text.equals("发消息"))
             throw new IOException("POLL_EXISTING_DRAFT_PRESERVED");
     }
 
@@ -221,6 +221,12 @@ final class DiningPollSendTarget {
             throw new IOException("POLL_CONTROL_CHANGED__CLASS");
         if (!clickable) throw new IOException("POLL_CONTROL_CHANGED__NOT_CLICKABLE");
         if (!actionPresent) throw new IOException("POLL_CONTROL_CHANGED__MISSING_ACTION_" + action);
+    }
+
+    static void requireSingleChoiceMode(String text) throws IOException {
+        String normalized = text == null ? "" : text.replaceAll("[\\p{Z}\\s]+", " ").strip();
+        if (!List.of("Select one", "选择一个", "单选").contains(normalized))
+            throw new IOException("POLL_MODE_UNVERIFIED");
     }
 
     static void requireForm(

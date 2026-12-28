@@ -38,6 +38,7 @@ compile_jvm "$OUTPUT/classes" "$ANDROID_JAR:$JSON_JAR" \
   system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
   system/assistant/broker/org/agentos/lab/PhoneConfirmation.java \
   system/assistant/broker/org/agentos/lab/CardMediaPolicy.java \
+  system/assistant/broker/org/agentos/lab/PinnedHttpsConnection.java \
   system/assistant/broker/org/agentos/lab/TakuServices.java \
   system/assistant/broker/org/agentos/lab/TakuServiceTools.java \
   system/assistant/broker/org/agentos/lab/ClawPipeline.java \

@@ -477,6 +477,7 @@ internal object RuntimeManager {
         } finally {
             activeAcpTurn = null
             releaseAttachment(runtime, mcpBridge, attachment.binding)
+            PhoneNativeTools.actionTurnEnded(threadId, turnId)
             PhoneGestures.endTurn(threadId, turnId)
         }
     }
