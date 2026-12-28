@@ -27,7 +27,8 @@ test('requests are serialized exactly as the gateway contract, with optional key
   await repository.read('  habit ');
   await repository.read('x'.repeat(500));
   await repository.setMode('auto');
-  await repository.setMode('yolo', true);
+  assert.equal((await repository.setMode('yolo', true)).code, 'ROOT_FOR_ALL_UNSUPPORTED');
+  await repository.setMode('yolo', false);
   await repository.setMode('manual', false);
   await repository.setScope('com.user.habittracker', 'memory.read', true);
   await repository.reset('com.user.habittracker');
@@ -37,7 +38,7 @@ test('requests are serialized exactly as the gateway contract, with optional key
     ['readAppPermissions', {query: 'habit'}],
     ['readAppPermissions', {query: 'x'.repeat(200)}],
     ['setAppPermissionMode', {mode: 'auto'}],
-    ['setAppPermissionMode', {mode: 'yolo', allowRootInYolo: true}],
+    ['setAppPermissionMode', {mode: 'yolo', allowRootInYolo: false}],
     ['setAppPermissionMode', {mode: 'manual', allowRootInYolo: false}],
     ['setAppPermissionScope', {packageName: 'com.user.habittracker', scope: 'memory.read', allowed: true}],
     ['resetAppPermission', {packageName: 'com.user.habittracker'}],

@@ -2,7 +2,7 @@
 # Host tests for the proactive event bus: engine semantics, file store, TaskBroker jobs, Harness context,
 # the first-party event sources (P0 and Android device sources), sender selectors and proposal snooze.
 # Needs only a JDK 17+ and network access for the pinned org.json jar (or TAKU_TEST_JSON_JAR); CI runs it
-# in the assistant-proactive-events job.
+# with `npm run verify` (check:assistant-host).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 JDK="${JAVA_HOME:-}"

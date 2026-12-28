@@ -36,7 +36,7 @@ am start -a org.agentos.action.AI_SETTINGS -p org.agentos.agent --es section voi
 
 Desktop voice input saves `primaryProfileId` (`zipformer` or `fal-whisper`), `fallbackProfileId` (null or the other profile), and `language` (`system`, `zh-CN`, or `en-US`) under `assistant-entry`. Use `configureDictation` with all three fields and `scope:"assistant-entry"`, or `resetDictation` with that scope. The GUI and Agent use the same root file and validator. Settings reads expose resolved system language, default provenance, errors and backend prerequisites without starting recognition. Corrupt preferences are reported as unreadable instead of displayed as defaults.
 
-The desktop opens `DICTATION` with `settingsScope:"assistant-entry"`; explicit language/profile and other purposes cannot be combined with that scope. Defaults remain local Zipformer, system language and no fallback. Explicit fal Whisper dictation transcribes the source audio without translation or a text model. Cloud capture is bounded to 60 seconds and finalization to 100 seconds. Local finalization is bounded to 5 seconds. Backend metadata exposes the absolute drain deadline. A saved fallback is selected once before capture for missing models, unsupported language or a missing fal key; runtime failures do not replay audio to another backend. Full chat and unscoped SDK requests retain their existing defaults.
+The desktop opens `DICTATION` with `settingsScope:"assistant-entry"`; explicit language/profile and other purposes cannot be combined with that scope. Defaults remain local Zipformer, system language and no fallback, also when a fal key is configured; a key saved for translation or Grok Voice never sends dictation audio to fal. After a fal key is saved while the scope is default, Settings asks whether to use fal Whisper and saves that choice only on confirmation. Explicit fal Whisper dictation transcribes the source audio without translation or a text model. Cloud capture is bounded to 60 seconds and finalization to 100 seconds. Local finalization is bounded to 5 seconds. Backend metadata exposes the absolute drain deadline. A saved fallback is selected once before capture for missing models, unsupported language or a missing fal key; runtime failures do not replay audio to another backend. Full chat and unscoped SDK requests retain their existing defaults.
 
 Dictation `Level` events report microphone PCM RMS loudness normalized from -60 dBFS to 0 dBFS into 0..1, measured over 100 ms windows. The desktop and Agent share the same bounded history with `levelSource:"pcm-rms"`; text arrivals do not drive the waveform. fal Whisper transcribes successive non-overlapping audio ranges during capture and publishes their accumulated text as replaceable previews. After capture, one whole-recording transcription replaces the preview, including an empty final result. One serial worker coalesces pending audio, so application-submitted preview audio is bounded to one recording duration plus the final recording. This is incremental file transcription, with updates dependent on provider completion.
 
@@ -160,8 +160,10 @@ not a general speech/noise classifier. Audible speech still uses `fal-ai/whisper
 credential, confirming it returns before network authentication. The authoritative
 `assistant/get.voice` state and ordinary audio events continue to expose the result.
 
-Whisper transport interruptions receive at most one retry per HTTP request, within the original
-final drain deadline. Authentication/protocol failures are not retried. A transient preview
+Whisper allows 30 seconds for reads within each 30-second HTTP call. Final requests may
+retry a transport interruption once within the original drain deadline. Recording stops cancel
+any outstanding preview before the full recording is submitted. Preview requests, authentication
+failures and protocol failures are never retried. A transient preview
 failure retains the unprocessed PCM and waits for additional audio; it does not terminate capture
 or busy-loop. Final recognition must still succeed before any transcript is submitted. Safe logs
 include only the provider host and exception type, never credentials, audio addresses or text.

@@ -135,6 +135,9 @@ public final class RecorderStoreTest {
             deletes++;rows.removeIf(r->(long)r[0]==ContentUris.parseId(uri));return 1;
         }
     }
+    // The real checkpoint path fsyncs on the runner. Give the worker a bounded
+    // I/O budget without changing the provider's 100 ms synchronous deadline.
+    private static final int WORKER_TIMEOUT_SECONDS = 15;
     private static int seq;
     private static JSONObject startArgs(String title, int seconds) {
         String key = "rec-card-" + (++seq);
@@ -155,7 +158,7 @@ public final class RecorderStoreTest {
     // start or stop. Observe that session without sending a second mutation.
     private static JSONObject awaitResult(Context context,String method,JSONObject ticket) throws Exception {
         String id=ticket.getString("sessionId");
-        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(WORKER_TIMEOUT_SECONDS);
         do {
             JSONObject state=request(context,"status",new JSONObject());
             JSONObject active=state.optJSONObject("activeSession"), save=state.optJSONObject("pendingSave");
@@ -170,11 +173,12 @@ public final class RecorderStoreTest {
             }
             Thread.sleep(10);
         } while (System.nanoTime()<deadline);
-        throw new AssertionError("Timed out waiting for recorder "+method+" for "+id);
+        throw new AssertionError("Timed out waiting for recorder "+method+" for "+id
+                +": "+request(context,"status",new JSONObject()));
     }
     private static JSONObject call(Context context,String method) throws Exception { return call(context,method,new JSONObject()); }
     private static JSONObject waitFor(Context context, String state) throws Exception {
-        long deadline=System.nanoTime()+4_000_000_000L;
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(WORKER_TIMEOUT_SECONDS);
         JSONObject status;
         do {
             status=call(context,"status");
@@ -274,7 +278,7 @@ public final class RecorderStoreTest {
         JSONObject stop=new JSONObject().put("sessionId",next.getString("sessionId"));
         JSONObject saving=request(context,"stop",stop);
         check(saving.getBoolean("pending"),"Slow save returns pending");
-        check(resolver.copying.await(1,TimeUnit.SECONDS),"Worker is copying");
+        check(resolver.copying.await(WORKER_TIMEOUT_SECONDS,TimeUnit.SECONDS),"Worker is copying");
         check(call(context,"status").getJSONObject("pendingSave").getString("phase").equals("SAVING"),"Save status is available");
         check(!VoiceRecorderService.visible&&!RecorderCapture.claimed,"Release microphone before publishing");
         int inserts=resolver.inserts;

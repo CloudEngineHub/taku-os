@@ -7,12 +7,28 @@ import java.io.File;
 final class HarnessContext {
     private static final String DINING_CANDIDATES = """
 
-            When the user requests restaurant candidates for a WhatsApp group meal, use an observed
-            Yelp results page. In Yelp's visible search form choose the exact city suggestion and
-            use the real Search control. If that route is unavailable, use open_yelp_search (when
-            available). After either route observe the settled Yelp page. Check that it shows new
-            results for the requested query and city. An input or App Link receipt is evidence of
-            dispatch only. If the results cannot be verified, report the failure.
+            For nearby restaurant recommendations around a named landmark or neighborhood, use
+            dining_nearby with area (landmark or neighborhood plus city) and optional countryCode.
+            For a specific restaurant by name and city, use dining_place (include yelpFields when
+            the user asks for facts on Yelp). Use each returned card's rating, reviewCount, and
+            media replyBlock in a composed reply; do not repeat a paid search.
+
+            For WhatsApp group meals resolve the area in order before asking the user:
+            1. Honor an explicit meeting area from the user or group chat. Never substitute a
+            different city for an explicit destination, even if unsupported.
+            2. Otherwise call location with action "dining_area" once for the authorized device city.
+            3. Ask for a city only if location fails or returns unsupported_region. Distinguish
+            missing location from unsupported coverage. Never infer a city from language or IP.
+            Never open Yelp for group meals, including for its default area or after an API failure.
+            Do not request com.yelp.android. Respect denials and cancellations.
+            State the search area and source. Once resolved, call dining_nearby first with groupMeal:true,
+            area, countryCode when known, requested cuisines and prices. Never send chat text,
+            participants or coordinates. Do not bypass approval or data restrictions.
+            Use recommendations with at least two distinct matching names and full branch addresses
+            (or the requested number if higher) directly as verified Yelp facts without requesting
+            a Yelp screen. Missing optional photos or ratings do not justify opening Yelp.
+            On missing or insufficient results report the shortfall and ask to adjust the search.
+            No App fallback and no repeat paid query.
 
             For verified options provide one top-level collection of distinct candidate names with
             stable IDs. Attach each candidate's actually observed facts in a companion collection

@@ -186,7 +186,7 @@ Non-secret account status is mirrored in `Settings.Global` (updated by the same 
 settings get global taku_account_state
 ```
 
-`taku_account_state` contains sanitized JSON only (`authState`, `userUnlocked`, `providerId`, `providerRegistered`, `transientOffline`, `priorityHint`, `relayGeneration`, `email`, `creditsBalance`, `creditsUpdatedAt`). Access tokens, refresh tokens, passwords, Keystore keys, and local relay tokens never enter Settings, command logs, or responses.
+`taku_account_state` contains sanitized JSON only (`authState`, `userUnlocked`, `providerId`, `providerRegistered`, `transientOffline`, `priorityHint`, `relayGeneration`, `email`, `creditsBalance`, `creditsUpdatedAt`, `creditsPools`). When `/payment/balance` reports dual pools, `creditsPools` carries `{monthly:{remaining, cap, resetsAt}, extraUsage:{remaining, nextExpiryAt}}`; otherwise it is `null`. Access tokens, refresh tokens, passwords, Keystore keys, and local relay tokens never enter Settings, command logs, or responses.
 
 Settings is the only GUI for this account: the account card at the top of Settings home (the email
 and balance, or **Not signed in**) opens **Account** (`/system-ai?section=taku` or `account`), whose
@@ -464,7 +464,10 @@ its Engine-derived status. `primaryProfileId` is `zipformer` or `fal-whisper`.
 `fallbackProfileId` must be present and is null or the other profile. `language`
 is `system`, `zh-CN`, or `en-US`. A cloud primary or fallback requires an existing
 readable fal Key. These commands make no online authentication or inference call.
-Defaults are local Zipformer, system language, and no fallback. Reset removes
+With no saved profile, the default is local Zipformer (even when a fal key is configured),
+system language and no fallback. Cloud dictation is always a saved choice: after a fal key is
+saved while this scope is default, Settings › Account › Voice asks whether recordings may go to
+fal Whisper and saves `primaryProfileId:"fal-whisper"` only when the user confirms. Reset removes
 only this scope and preserves keys, reading and translation settings.
 
 The view also returns `resolvedLanguage`, `isDefault`, `error`, and `backends`.
@@ -486,7 +489,10 @@ when the primary is local. Read the actual session `profileId` and `processing`.
 
 Whisper dictation sends audio to fal temporary storage and source transcription.
 During capture it transcribes successive audio ranges and publishes replaceable
-text previews. Stopping capture runs one full-recording transcription that
+text previews. Stopping capture cancels any in-flight preview and starts full-recording
+transcription without waiting for preview retries. Each HTTP call has a 30-second limit,
+including the read. A final transport failure may be retried once within the remaining
+drain time. The final transcription
 replaces the preview, including an empty final result. This uses fal Whisper's
 file interface, so preview updates depend on completed provider requests.
 Preview audio is processed once and the final request processes it again.

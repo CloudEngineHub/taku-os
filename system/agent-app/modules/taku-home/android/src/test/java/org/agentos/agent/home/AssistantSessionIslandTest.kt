@@ -10,6 +10,7 @@ import android.os.UserManager
 import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.agentos.agent.home.assistant.*
 import org.json.JSONObject
 import org.junit.After
@@ -223,8 +224,90 @@ class AssistantSessionIslandTest {
     assertEquals(IslandMode.Expanded, state.island)
   }
 
+  @Test fun missedUnlockBroadcastDoesNotLeaveDynamicIslandReportingPollStatusUnavailable() {
+    val sourceThread = "01a2ba99-f2d2-75a2-8fb8-71088e91ec10"
+    val executionThread = "01a2baa2-0ce8-7620-8581-3503bae3a241"
+    val intentId = "9535850d-afc2-49fa-b795-8577de7ac006"
+    val options = ReplyOptions(
+      replyId = "reply-452ed6cb9e9cbed724402f1fd55bfbcf",
+      key = "candidates",
+      turnId = "01a2ba9e-8b64-7992-8dfc-d76a198b6f39",
+      revision = 21L,
+      contractHash = "a5d0abfa72ba0fa48dc0e3638709b735ba60d286ccf64199a594c8f5973b958d",
+      title = "Restaurants",
+      summary = "",
+      items = listOf("Polenta Restaurant", "Piccolo Forno", "AltoVino").mapIndexed { index, label ->
+        ReplyOption("opt-$index", label, "", "", listOf(OptionFact("rating", "4.5", "Yelp", "", "")))
+      },
+    )
+    val source = PollPreparationSource(sourceThread, options, "newtest", "Where should we eat?", intentId)
+    val contentHash = PollSendRestoration.hash(PollSendRestoration.binding(source))
+    PollSendResumeStore.save(app, executionThread, source)
+    gateway.pollStatusResult = JSONObject()
+      .put("intentId", intentId)
+      .put("sourceThreadId", sourceThread)
+      .put("executionThreadId", executionThread)
+      .put("groupName", "newtest")
+      .put("question", "Where should we eat?")
+      .put("options", org.json.JSONArray(listOf("Polenta Restaurant", "Piccolo Forno", "AltoVino")))
+      .put("contentHash", contentHash)
+      .put("status", "sent")
+      .put("sent", true)
+      .put("anchor", "poll-send-code:85108080af15b14e8e21c2fa5694ecb5f82f2a75917663b490dd376758439f2e")
+      .put("sentAt", 1798427526157L)
+
+    // Simulate SCREEN_OFF setting cached usableScreen=false, followed by unlock without USER_PRESENT.
+    val usableScreen = ReflectionHelpers.getField<MutableStateFlow<Boolean>>(session, "usableScreen")
+    val keyguard = app.getSystemService(android.app.KeyguardManager::class.java)!!
+    shadowOf(keyguard).setKeyguardLocked(true)
+    usableScreen.value = false
+
+    val flow = ReflectionHelpers.getField<MutableStateFlow<AssistantState>>(session, "flow")
+    flow.value = AssistantState(
+      requestGeneration = 7L,
+      threadId = executionThread,
+      island = IslandMode.Expanded,
+      task = "completed",
+      pollPreparation = true,
+      pollSource = source,
+    )
+
+    val serviceController = Robolectric.buildService(org.agentos.agent.home.island.IslandPublisherService::class.java).create()
+    val service = serviceController.get()
+    try {
+      // While truly locked, watchPollStatus must not poll the gateway.
+      shadowOf(Looper.getMainLooper()).idle()
+      Thread.sleep(50)
+      shadowOf(Looper.getMainLooper()).idle()
+      assertEquals(0, gateway.pollStatusCalls.get())
+
+      // Now unlock the screen without sending ACTION_USER_PRESENT, and trigger a demand/expand.
+      shadowOf(keyguard).setKeyguardLocked(false)
+      flow.value = flow.value.copy(expansionRequest = flow.value.expansionRequest + 1)
+
+      val observation = ReflectionHelpers.getField<MutableStateFlow<org.agentos.agent.home.island.PollSendObservation?>>(
+        service, "pollObservation")
+      await { observation.value?.receipt?.sent == true }
+      assertTrue(session.screenUsable.value)
+      assertEquals("Sent to “newtest”.",
+        org.agentos.agent.home.island.pollSendPresentation(session.state.value, observation.value)?.body)
+      // Advance past the publisher's 250 ms sample tick on an SDK without notification promotion.
+      shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+      val notifications = app.getSystemService(android.app.NotificationManager::class.java)!!
+      assertTrue(notifications.activeNotifications.any { entry ->
+        val payload = entry.notification.extras.getString("taku.island.v2") ?: return@any false
+        JSONObject(payload).getJSONObject("expanded").getString("body") == "Sent to “newtest”."
+      })
+      assertEquals(1798427526157L, PollSendResumeStore.read(app, executionThread)?.optLong("confirmedAt"))
+    } finally {
+      serviceController.destroy()
+    }
+  }
+
   class ChatGateway : ContentProvider() {
     @Volatile var task = "completed"
+    @Volatile var pollStatusResult: JSONObject? = null
+    val pollStatusCalls = java.util.concurrent.atomic.AtomicInteger()
     /** Every `figurine/island` call's params; the reminder stays pending, and a claim would get the card. */
     val islandCalls = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
     override fun onCreate() = true
@@ -234,6 +317,10 @@ class AssistantSessionIslandTest {
         "figurine/island" -> {
           val params = JSONObject(arg ?: "{}").also { islandCalls += it }
           """{"island":"${if (params.optBoolean("claim")) "card" else "pending"}"}"""
+        }
+        "diningPoll" -> {
+          pollStatusCalls.incrementAndGet()
+          (pollStatusResult ?: return null).toString()
         }
         "readSession" -> """{"task":{"id":"job","state":"$task"}}"""
         "composer/read" -> """{"threadId":"chat","revision":"1","text":"draft","attachments":[],"pendingReceipts":[]}"""

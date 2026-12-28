@@ -184,8 +184,8 @@ PR #120 records the input/output hashes and validation scope. The framework used
 the shared Core with optional Google Apps disabled. This host validation does
 not establish production signing trust or physical-device acceptance.
 
-The offline regression suite contains 35 tests and is included in the passing
-`npm run verify` run. Run it separately with:
+The offline regression suite contains 35 tests and runs with the other image tooling
+checks (`npm run verify:image-tooling`). Run it separately with:
 
 ```sh
 python3 -B image/test_mixed_build.py

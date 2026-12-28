@@ -340,7 +340,19 @@ final class MemoryBridge {
             return new JSONObject().put("ok", true).put("result", new JSONObject()
                     .put("contactName", "Alice").put("numberSuffix", "0123").put("presentation", "allowed")).toString();
         }
-        if (args.length == 5 && args[4].equals("org.agentos.lab.PhoneLocationProbe")) {
+        if (args.length == 10 && args[5].equals("content://org.agentos.assistant.device-settings")
+                && args[7].equals("location/dining_area") && args[9].equals("{}")) {
+            if (locationFailure != null) throw locationFailure;
+            return new JSONObject().put("ok", true).put("result", new JSONObject()
+                    .put("pending", true).put("operationId", "dining-area")).toString();
+        }
+        if (args.length == 10 && args[5].equals("content://org.agentos.assistant.device-settings")
+                && args[7].equals("operation/status") && "dining-area".equals(new JSONObject(args[9]).optString("operationId"))) {
+            if (locationOutput.startsWith("TAKU_LOCATION_ERROR:"))
+                return new JSONObject().put("ok", false).put("code", locationOutput.substring(20)).toString();
+            return new JSONObject().put("ok", true).put("result", new JSONObject(locationOutput.substring(14))).toString();
+        }
+        if (args.length == 6 && args[4].equals("org.agentos.lab.PhoneLocationProbe") && "current".equals(args[5])) {
             if (locationFailure != null) throw locationFailure;
             if (locationOutput != null) return locationOutput;
         }
@@ -580,4 +592,8 @@ final class RuntimeManager {
         if (method.equals("turn/steer") && acpThreads.contains(params.optString("threadId"))) return new JSONObject();
         throw new AssertionError("Unexpected ACP control");
     }
+}
+
+final class NativePollTask {
+    static boolean interrupt(JSONObject params) { return false; }
 }
