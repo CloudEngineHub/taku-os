@@ -160,9 +160,9 @@ public final class CodexSignInTest {
             } catch (java.util.concurrent.CancellationException expected) { checks++; }
 
             NativeBridge.Call sent = new NativeBridge.Call("turn/steer", new JSONObject().put("threadId", thread));
-            sent.nativeSent = true;
+            sent.claimDispatch();
             timesOut(sent);
-            check(!sent.result.isDone(), "A request the runtime has can still be accepted");
+            check(!sent.result.isDone(), "A request already on its way to the runtime can still be accepted");
         }
     }
 

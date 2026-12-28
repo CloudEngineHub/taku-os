@@ -404,18 +404,12 @@ public final class CodexAppServer implements AutoCloseable {
         if (call.cleanup) {
             // Nonblocking inbox admission already happened on the removal worker. No execution
             // admission or observation callback is needed for its state queries and mutations.
-            if (call.result.isDone()) return;
-            int id = nextId.incrementAndGet();
-            NativeBridge.calls.put(id, call);
-            if (call.result.isDone()) { NativeBridge.calls.remove(id, call); return; }
-            JSONObject request = new JSONObject().put("id", id).put("method", call.method);
-            if (call.params != null) request.put("params", call.params);
-            call.nativeSent = true;
-            send(request);
+            sendNative(call);
             return;
         }
         NativeBridge.admissions.requireCurrent(call.admission);
         if (call.method.equals("taku/workspacePreflight")) {
+            call.claimDispatch();
             call.result.complete(workspacePreflight(call.params));
             return;
         }
@@ -446,13 +440,20 @@ public final class CodexAppServer implements AutoCloseable {
     // Resolve an invitation only after acquiring the same writer monitor as send().
     private synchronized void sendNative(NativeBridge.Call call) throws Exception {
         JSONObject outbound = call.dispatchParams();
+        call.claimDispatch();
         int id = nextId.incrementAndGet();
-        NativeBridge.admissions.beforeSend(id, call.admission);
-        NativeBridge.calls.put(id, call);
         JSONObject request = new JSONObject().put("id", id).put("method", call.method);
         if (outbound != null) request.put("params", outbound);
+        NativeBridge.admissions.beforeSend(id, call.admission);
+        NativeBridge.calls.put(id, call);
         call.nativeSent = true;
-        send(request);
+        try {
+            send(request);
+        } catch (Exception failed) {
+            // The admission stays: a failed write can still have delivered the request.
+            NativeBridge.calls.remove(id, call);
+            throw failed;
+        }
         starting(id, call.method, call.params);
     }
 

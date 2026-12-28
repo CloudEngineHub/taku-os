@@ -52,7 +52,7 @@ public final class DecisionDriver {
                         while(new File(stop.getParent(),"hold").exists() && !stop.exists())Thread.sleep(25);
                         require(waiting.delete());
                     }
-                    try{p=call.dispatchParams();}
+                    try{p=call.dispatchParams();call.claimDispatch();}
                     catch(Exception cancelled){
                         call.result.completeExceptionally(cancelled);
                         System.out.println("BLOCKED before write");
