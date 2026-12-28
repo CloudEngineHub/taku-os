@@ -28,17 +28,34 @@ final class NativeBridge {
   // Keep the queued request and the in-flight correlation table free of notification text.
   java.util.concurrent.Callable<String> invitationInput;
   JSONObject dispatchParams() throws Exception {
+   if(result.isDone())throw new java.util.concurrent.CancellationException();
    if(invitationInput==null)return params;
-   if(result.isDone() || !MemoryGen.owns(params.getString("threadId")))throw new java.util.concurrent.CancellationException();
+   if(!MemoryGen.owns(params.getString("threadId")))throw new java.util.concurrent.CancellationException();
    JSONObject outbound=new JSONObject(params.toString());
    outbound.getJSONArray("input").getJSONObject(0).put("text",invitationInput.call());
-   if(result.isDone())throw new java.util.concurrent.CancellationException();
    return outbound;
+  }
+  private enum Dispatch { QUEUED, CANCELLED, STARTED }
+  /**
+   * The caller giving up and the broker starting the request compete for the one transition out of QUEUED, so a
+   * request is either never started or keeps its result.
+   */
+  private final java.util.concurrent.atomic.AtomicReference<Dispatch> dispatch=
+    new java.util.concurrent.atomic.AtomicReference<>(Dispatch.QUEUED);
+  /** The broker starts this request: called once, before it is registered, sent or carried out. */
+  void claimDispatch(){
+   if(!dispatch.compareAndSet(Dispatch.QUEUED,Dispatch.STARTED))throw new java.util.concurrent.CancellationException();
+  }
+  /** The caller stops waiting: a request not started yet never runs; a started one may still be accepted. */
+  void giveUp(){
+   if(dispatch.compareAndSet(Dispatch.QUEUED,Dispatch.CANCELLED))result.cancel(false);
   }
   final String method; JSONObject params; final CompletableFuture<JSONObject> result=new CompletableFuture<>();
   WorkspaceAdmissions.Ticket admission;
   String workspaceRequestId="";
-  volatile boolean nativeSent,responseReceived;
+  /** Set before the write: from then on the runtime may have the request. */
+  volatile boolean nativeSent;
+  volatile boolean responseReceived;
   Guard workspaceGuard;
   boolean cleanup, workspaceHandback, codexMemory;
   /**
@@ -101,7 +118,7 @@ final class NativeBridge {
  private static final ExecutorService acpStops = boundedPool("acp-stop");
  private static void dispatchAcp(Call call,String thread) {
   try {
-   if (call.result.isDone()) return;
+   call.claimDispatch();
    if (call.method.startsWith("thread/")) {
     JSONObject view = RuntimeManager.readAcpThread(thread);
     if (call.method.equals("thread/read") ? !call.params.optBoolean("includeTurns") : call.params.optBoolean("excludeTurns"))
@@ -154,7 +171,7 @@ final class NativeBridge {
   if(!inbox.offer(call))throw new IOException("WORKSPACE_RUNTIME_BUSY");
   try{return call.result.get(CleanupWork.timeout(),TimeUnit.MILLISECONDS);}
   finally{
-   call.result.cancel(false);inbox.remove(call);
+   call.giveUp();inbox.remove(call);
    calls.entrySet().removeIf(entry->entry.getValue()==call);
   }
  }
@@ -164,6 +181,14 @@ final class NativeBridge {
   Call call = new Call(method, params);
   if (!enqueue(call)) throw new IOException("WORKSPACE_RUNTIME_BUSY");
   return call.result.get(25, TimeUnit.SECONDS);
+ }
+ /**
+  * Waits for a queued call. One not started in time is given up, so it neither runs later nor holds the
+  * runtime. A started one may still be accepted, and what follows from that (chat memory) needs its result.
+  */
+ static JSONObject await(Call call,long timeout,TimeUnit unit)throws Exception {
+  try{return call.result.get(timeout,unit);}
+  catch(TimeoutException|InterruptedException unanswered){call.giveUp();throw unanswered;}
  }
  static final Map<Integer,Call> calls=new ConcurrentHashMap<>();
  static final Map<String,JSONObject> requests=new LinkedHashMap<>();
@@ -608,7 +633,7 @@ final class NativeBridge {
      }
     }
     if(!enqueue(call))throw new IOException("Runtime is busy. Please retry later");
-    answer=call.result.get(40,TimeUnit.SECONDS);
+    answer=await(call,40,TimeUnit.SECONDS);
     break;
    }
    default:throw new IOException("Unsupported native operation");
@@ -731,7 +756,7 @@ final class NativeBridge {
   * workspace preflight) still pumps provider events but never starts another inbox call. */
  static void tick()throws Exception {if(initializing||CodexAppServer.booting||draining)return;draining=true;try{drainInbox();}finally{draining=false;}}
  private static boolean draining;
- private static void drainInbox()throws Exception {for(int n=0;n<4;n++){Call call=inbox.poll();if(call==null)break;if(call.result.isDone())continue;try{if(call.method.equals("taku/modelConnection")){call.result.complete(ModelConnection.control(call.params));continue;}if(call.method.equals("taku/liveTask")){call.result.complete(CodexAppServer.liveTask(call.params));continue;}if(call.method.equals("thread/start")&&!RuntimeManager.isActiveCodex()){if(call.codexMemory)throw new IOException("RUNTIME_CHANGED");call.result.complete(RuntimeManager.createAcpThread());continue;}if(Set.of("turn/start","turn/steer","thread/realtime/start").contains(call.method)&&call.params!=null&&!DedicatedScreensOnDevice.shared().agentAdmitted(call.params.optString("threadId")))throw new IOException("SCREEN_AGENT_PAUSED");initializing=true;CodexAppServer server;try{server=CodexAppServer.shared();}finally{initializing=false;}if(call.method.equals("thread/start")){JSONObject p=call.params;if(p==null)p=new JSONObject();if(!p.has("cwd"))p.put("cwd","/data/local/agentos/work");if(!p.has("approvalPolicy"))p.put("approvalPolicy","never");if(!p.has("sandbox"))p.put("sandbox","danger-full-access");if(!p.has("dynamicTools"))p.put("dynamicTools",toolDefinitions());call.params=p;}server.nativeRequest(call);}catch(Exception e){admissions.failedBeforeSend(call.admission);call.result.completeExceptionally(e);}}}
+ private static void drainInbox()throws Exception {for(int n=0;n<4;n++){Call call=inbox.poll();if(call==null)break;if(call.result.isDone()){admissions.failedBeforeSend(call.admission);continue;}try{if(call.method.equals("taku/modelConnection")){call.claimDispatch();call.result.complete(ModelConnection.control(call.params));continue;}if(call.method.equals("taku/liveTask")){call.claimDispatch();call.result.complete(CodexAppServer.liveTask(call.params));continue;}if(call.method.equals("thread/start")&&!RuntimeManager.isActiveCodex()){if(call.codexMemory)throw new IOException("RUNTIME_CHANGED");call.claimDispatch();call.result.complete(RuntimeManager.createAcpThread());continue;}if(Set.of("turn/start","turn/steer","thread/realtime/start").contains(call.method)&&call.params!=null&&!DedicatedScreensOnDevice.shared().agentAdmitted(call.params.optString("threadId")))throw new IOException("SCREEN_AGENT_PAUSED");initializing=true;CodexAppServer server;try{server=CodexAppServer.shared();}finally{initializing=false;}if(call.method.equals("thread/start")){JSONObject p=call.params;if(p==null)p=new JSONObject();if(!p.has("cwd"))p.put("cwd","/data/local/agentos/work");if(!p.has("approvalPolicy"))p.put("approvalPolicy","never");if(!p.has("sandbox"))p.put("sandbox","danger-full-access");if(!p.has("dynamicTools"))p.put("dynamicTools",toolDefinitions());call.params=p;}server.nativeRequest(call);}catch(Exception e){admissions.failedBeforeSend(call.admission);call.result.completeExceptionally(e);}}}
  static void acceptedSongSteer(Call call) {
   if(!"turn/steer".equals(call.method)||call.params==null)return;
   String thread=call.params.optString("threadId"),turn=call.params.optString("expectedTurnId");

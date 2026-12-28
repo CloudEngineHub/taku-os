@@ -91,10 +91,10 @@ function liveKey(snapshot: AudioSnapshot, id: string): boolean {
  * Settings › Voice (what the Taku Audio app was): voice AI and the microphone, Live Talk, "Hey
  * Taku", the voice features and the default translation model. Keys are in Account › API keys.
  */
-export function VoicePage() {
+export function VoicePage({params = {}}: {params?: Record<string, string>}) {
   const {t, push, device, toast} = useSettings();
   const {snapshot, failed, busy, apply, read} = useAudio(true);
-  const [sheet, setSheet] = useState<'live' | 'model' | null>(null);
+  const [sheet, setSheet] = useState<'live' | 'model' | null>(params.picker === 'live' ? 'live' : null);
   const [permissions, setPermissions] = useState(device.permissions);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') setPermissions(device.permissions()); });
@@ -135,6 +135,8 @@ export function VoicePage() {
         note={liveKey(snapshot, snapshot.live.profileId) ? t('liveProviderNote') : t('liveKeyMissing')}
         noteTone={liveKey(snapshot, snapshot.live.profileId) ? 'secondary' : 'destructive'}
         onPress={() => setSheet('live')} />
+      <ListRow label={t('manageVoiceKeys')} onPress={() => push({name: 'account', params: {from: 'voice',
+        key: snapshot.live.profileId === 'fal-grok' ? 'fal' : snapshot.live.profileId === 'moss-live' ? 'moss' : 'gemini'}})} />
       <ListRow type="toggle" label={t('lockedReads')} note={t('lockedReadsNote')} selected={snapshot.live.allowLockedReads} disabled={busy || !on}
         onValueChange={allowLockedReads => apply({action: 'configureLiveTalk', allowLockedReads})} />
     </ListGroup>

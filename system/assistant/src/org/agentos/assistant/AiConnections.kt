@@ -63,15 +63,11 @@ internal object AiConnections {
         }
         try {
             if (magpie != null) view = settle()
-            try {
-                TaskRequests.control("account/login/start", JSONObject().put("type", type))
-            } catch (e: Exception) {
-                Log.w(TAG, "login start refused: ${e.message}")
-                throw IOException(if (e.message == "execution active") "TASK_RUNNING" else "LOGIN_UNAVAILABLE")
-            }
+            ChatGptLogin.start(type, ::account)
             view = awaitChallenge()
             if (chatGptConnected(view)) { markLanded(); return result(view, "none", includeChallenge) }
-            if (view.optString("phase") != "pending") throw IOException("LOGIN_UNAVAILABLE")
+            if (view.optString("phase") != "pending")
+                throw IOException(ChatGptLogin.failureCode(view))
         } catch (e: Exception) {
             restoreMagpie()
             throw e

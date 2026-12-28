@@ -8,8 +8,12 @@ export interface LiveToastPayload {
   onAction?: () => void;
 }
 
+const MESSAGE_MS = 3_000;
+/** A toast with a button stays longer: it has to be read and then tapped. */
+const ACTION_MS = 6_000;
+
 /**
- * iOS-style pill toast (3s auto-dismiss, tap-to-fix or dismiss) for Live Talk (Spec B 2.1 & 2.2).
+ * iOS-style pill toast (auto-dismiss, tap-to-fix or dismiss) for Live Talk (Spec B 2.1 & 2.2).
  */
 export function LiveToast({
   toast,
@@ -26,16 +30,18 @@ export function LiveToast({
   }, [onDismiss]);
 
   const toastId = toast?.id ?? null;
+  const duration = toast?.onAction ? ACTION_MS : MESSAGE_MS;
   useEffect(() => {
     if (toastId === null) return;
-    const timer = setTimeout(() => dismissRef.current(toastId), 3_000);
+    const timer = setTimeout(() => dismissRef.current(toastId), duration);
     return () => clearTimeout(timer);
-  }, [toastId]);
+  }, [toastId, duration]);
 
   if (!toast) return null;
   return (
     <View style={[styles.wrap, {top}]} pointerEvents="box-none">
       <Pressable
+        key={toast.message}
         testID="live-toast"
         accessibilityRole={toast.onAction ? 'button' : 'alert'}
         accessibilityLiveRegion="polite"
@@ -45,10 +51,10 @@ export function LiveToast({
           action?.();
         }}
         style={({pressed}) => [styles.pill, pressed && styles.pressed]}>
-        <Text numberOfLines={2} style={styles.text}>
+        <Text numberOfLines={4} style={styles.text}>
           {toast.message}
         </Text>
-        {!!toast.actionLabel && <Text style={styles.action}>{toast.actionLabel}</Text>}
+        {!!toast.actionLabel && <Text numberOfLines={1} style={styles.action}>{toast.actionLabel}</Text>}
       </Pressable>
     </View>
   );
@@ -69,7 +75,7 @@ const styles = StyleSheet.create({
     maxWidth: 340,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: 999,
+    borderRadius: 22,
     backgroundColor: 'rgba(26, 27, 32, 0.96)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
@@ -84,6 +90,7 @@ const styles = StyleSheet.create({
   },
   text: {
     flexShrink: 1,
+    minWidth: 0,
     color: '#FFFFFF',
     fontSize: 13,
     lineHeight: 18,
@@ -91,6 +98,7 @@ const styles = StyleSheet.create({
   },
   action: {
     flexShrink: 0,
+    paddingHorizontal: 3,
     color: '#7BB6FF',
     fontSize: 13,
     lineHeight: 18,

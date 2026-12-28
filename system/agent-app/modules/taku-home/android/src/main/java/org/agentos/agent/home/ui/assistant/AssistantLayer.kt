@@ -55,8 +55,8 @@ fun BoxScope.AssistantLayer(
   // light the perimeter glow for an idle Live call or across transitions into fullscreen Live.
   WorkingGlow(active = shouldShowEdgeGlow(working = state.working, voiceContinuous = state.voiceContinuous && state.working))
 
-  VoiceHoldOverlay(scene, visible = state.entry == EntryMode.Voice, voice = voice,
-    zone = state.holdZone, continuous = state.voiceContinuous, session = session)
+  VoiceHoldOverlay(scene, visible = state.entry == EntryMode.Voice || state.liveTransition, voice = voice,
+    zone = state.holdZone, continuous = state.liveTransition, session = session)
 
   if (state.entry == EntryMode.Text) Box(Modifier.fillMaxSize().pointerInput(session) {
     detectTapGestures { session.closeEntry() }

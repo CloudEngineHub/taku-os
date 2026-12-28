@@ -643,12 +643,7 @@ internal object RuntimeManager {
             if (ModelConnection.local()) {
                 ModelConnection.control(JSONObject().put("action", "select").put("mode", "openai").put("model", ""))
             }
-            val server = CodexAppServer.shared()
-            if (!server.signedIn() && AgentAccount.loginId().isEmpty()) {
-                AgentAccount.starting()
-                val login = server.call("account/login/start", JSONObject().put("type", "chatgptDeviceCode"))
-                AgentAccount.started(login)
-            }
+            CodexAppServer.login("chatgptDeviceCode")
             return resolveAccountStatus(profile)
         }
         if (id == RuntimeRegistry.CLAUDE_ID) {

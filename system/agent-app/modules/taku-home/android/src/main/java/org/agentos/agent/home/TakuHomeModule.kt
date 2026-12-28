@@ -1,5 +1,6 @@
 package org.agentos.agent.home
 
+import android.content.Intent
 import com.facebook.react.bridge.ReactContext
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
@@ -10,7 +11,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.agentos.agent.home.feed.FeedGeneration
+import org.agentos.agent.home.onboarding.OnboardingRepository
 import org.agentos.agent.home.panels.PanelDirectory
 import org.json.JSONObject
 
@@ -69,6 +72,20 @@ class TakuHomeModule : Module() {
       } catch (e: org.agentos.agent.home.onboarding.OnboardingException) {
         JSONObject().put("ok", false).put("code", e.code).put("message", e.message).toString()
       }
+    }
+
+    AsyncFunction("canResumeSetup") Coroutine { ->
+      withContext(Dispatchers.IO) { OnboardingRepository.get(context).canResume() }
+    }
+
+    AsyncFunction("resumeSetup") Coroutine { ->
+      val app = context
+      withContext(Dispatchers.IO) { OnboardingRepository.get(app).resumeSetup() }
+      withContext(Dispatchers.Main) {
+        app.startActivity(Intent(app, HomeActivity::class.java).setAction(Intent.ACTION_MAIN)
+          .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+      }
+      true
     }
 
     // A committed directory change is only an invalidation token; the list rereads its pages.

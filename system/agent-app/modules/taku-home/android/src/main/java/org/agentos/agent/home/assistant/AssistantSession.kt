@@ -50,6 +50,7 @@ enum class IslandMode { Hidden, Expanded, Full, Collapsed }
 data class AssistantState(
   val entry: EntryMode = EntryMode.None,
   val voiceContinuous: Boolean = false,
+  val liveTransition: Boolean = false,
   val voicePaused: Boolean = false,
   val hintExpanded: Boolean = false,
   val voiceFailure: String? = null,
@@ -190,6 +191,41 @@ class AssistantSession private constructor(private val context: Context, private
   private var liveLaunchJob: Job? = null
   private var handoffOperation: Long? = null
   private var handoffActivityLaunched = false
+  private var liveCover: android.view.View? = null
+
+  // An existing MainActivity can still be showing Settings when Android brings it
+  // forward. Cover its stale content until the matching call's first layout.
+  private fun coverPreviousPage(host: android.app.Activity) {
+    if (!flow.value.liveTransition || !handoffActivityLaunched || liveCover != null) return
+    val parent = host.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+    val density = host.resources.displayMetrics.density
+    val cover = android.widget.FrameLayout(host).apply {
+      setBackgroundColor(android.graphics.Color.rgb(14, 15, 18))
+      isClickable = true
+      val wave = org.agentos.agent.home.VoiceWaveform(host)
+      wave.update(0f, false, true)
+      addView(wave, android.widget.FrameLayout.LayoutParams((66 * density).toInt(), (28 * density).toInt(),
+        android.view.Gravity.CENTER))
+    }
+    liveCover = cover
+    parent.addView(cover, -1, -1)
+    // Never trap the user behind the cover if the chat host fails to render.
+    cover.postDelayed({ if (liveCover === cover) removeLiveCover() }, 3000)
+  }
+
+  private fun removeLiveCover() {
+    val cover = liveCover ?: return
+    liveCover = null
+    (cover.parent as? android.view.ViewGroup)?.removeView(cover)
+  }
+
+  internal fun livePresented(id: String) {
+    if (liveFlow.value?.sessionId != id || !flow.value.liveTransition) return
+    val cover = liveCover
+    if (cover != null) cover.postOnAnimation { if (liveCover === cover) removeLiveCover() }
+    flow.update { it.copy(liveTransition = false) }
+  }
+
   private var handoffEditor: Editor? = null
   private val startedChats = mutableSetOf<android.app.Activity>()
   private var screenOffHandled = false
@@ -220,9 +256,10 @@ class AssistantSession private constructor(private val context: Context, private
   @Volatile private var liveLockedReads = false
   private var liveLockedReadsJob: Job? = null
   private val live = LiveTalk(context, scope, liveDelivery, { snapshot ->
+    if (!snapshot.open) removeLiveCover()
     val paused = snapshot.open && snapshot.muted
     if (flow.value.voiceContinuous != snapshot.open || flow.value.voicePaused != paused)
-      flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused) }
+      flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused, liveTransition = snapshot.open && it.liveTransition) }
     val previous = liveFlow.value
     liveFlow.value = snapshot
     // Audio levels and captions publish many times a second; the island and the glow follow only these.
@@ -287,10 +324,16 @@ class AssistantSession private constructor(private val context: Context, private
     // shared host onPause/AppState signal is too early for this cross-activity handoff.
     (context.applicationContext as? android.app.Application)?.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
       override fun onActivityStarted(activity: android.app.Activity) {
-        if (activity.javaClass.name == CHAT_ACTIVITY) { startedChats.add(activity); refreshLiveIsland() }
+        if (activity.javaClass.name == CHAT_ACTIVITY) {
+          coverPreviousPage(activity)
+          startedChats.add(activity)
+          refreshLiveIsland()
+        }
       }
       override fun onActivityStopped(activity: android.app.Activity) {
         if (activity.javaClass.name != CHAT_ACTIVITY) return
+        removeLiveCover()
+        if (flow.value.liveTransition) flow.update { it.copy(liveTransition = false) }
         startedChats.remove(activity)
         if (!activity.isChangingConfigurations && startedChats.isEmpty()) releaseLiveHost()
         refreshLiveIsland()
@@ -302,6 +345,7 @@ class AssistantSession private constructor(private val context: Context, private
           onChatVoiceFocus(ChatVoiceSession.get(context).visibleThread)
         }
         if (activity is AssistantOverlayActivity || activity.javaClass.name == "org.agentos.agent.home.HomeActivity") {
+          if (flow.value.liveTransition && handoffActivityLaunched) flow.update { it.copy(liveTransition = false) }
           if (flow.value.entry == EntryMode.Text) refreshDraft()
         }
       }
@@ -681,9 +725,9 @@ class AssistantSession private constructor(private val context: Context, private
       throw AssistantException("INVALID_ARGUMENT", "coordinates must be finite and dimensions positive")
     val zone = org.agentos.agent.home.ui.assistant.VoiceArcs(width, height, context.resources.displayMetrics.density)
       .zone(androidx.compose.ui.geometry.Offset(x, y), width * 16f / 412f)
-    val changed = zone != gesture.zone
+    val previous = gesture.zone
     gesture.move(zone); publishGesture()
-    return changed
+    return gesture.zone != previous
   }
 
   fun releaseHold() {
@@ -700,43 +744,52 @@ class AssistantSession private constructor(private val context: Context, private
 
   fun keepTalking() {
     if (!gesture.keepTalking()) return
+    if (refuseWithoutMicrophone(VoiceTarget.Hold)) return
     val gestureId = gesture.id
     val currentEditor = editor
     handoffEditor = currentEditor
     handoffActivityLaunched = false
+    // A refused open can close without endLiveTalk(). Its delayed host
+    // check must never cancel a retry that is still creating a thread.
+    liveLaunchJob?.cancel()
     live.begin(flow.value.threadId, handoff = true, entry = "keep_talking")
+    val launchSession = live.snapshot?.sessionId ?: return
+    fun ownsLaunch() = gesture.id == gestureId && live.snapshot?.let { it.open && it.sessionId == launchSession } == true
     // Bind and handshake the engine while the dictation lease is handed over and the chat opens.
+    liveEndpoint.handoff(android.os.SystemClock.uptimeMillis())
     live.prewarm()
     publishGesture()
     handoffOperation = delivery.handoff()
     apply(delivery.settle(voice.state.value, flow.value.draft))
     if (handoffOperation == null && !voiceStartPending) live.finishHandoff(null)
+    flow.update { it.copy(island = IslandMode.Hidden, liveTransition = true) }
     liveLaunchJob = scope.launch {
       try {
         // The microphone lease handoff (handingOff) and the visible-chat HOST_REQUIRED contract gate
         // the connection; no fixed wait is needed before opening the chat.
         val started = android.os.SystemClock.elapsedRealtime()
         val id = flow.value.threadId ?: liveDelivery.createThread()
-        if (live.snapshot?.open != true || gesture.id != gestureId) return@launch
-        live.snapshot?.sessionId?.let { live.noteConnectStage(it, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started) }
+        if (!ownsLaunch()) return@launch
+        live.noteConnectStage(launchSession, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started)
         live.bindHandoff(id)
         flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
         handoffActivityLaunched = true
         context.startActivity(Intent().setClassName(context.packageName, CHAT_ACTIVITY)
-          .putExtra("threadId", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+          .putExtra("threadId", id)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         connectLiveTalk()
         delay(10_000)
-        if (live.snapshot?.generation == 0L && !chatVisible(id)) {
+        if (ownsLaunch() && live.snapshot?.generation == 0L && !chatVisible(id)) {
           live.failHandoff("HOST_REQUIRED")
           revokeVoice()
         }
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        if (live.snapshot?.open == true && gesture.id == gestureId) {
+        if (ownsLaunch()) {
           live.failHandoff("THREAD_UNAVAILABLE")
           revokeVoice()
-          flow.update { it.copy(error = "THREAD_UNAVAILABLE") }
+          flow.update { it.copy(entry = EntryMode.None, error = "THREAD_UNAVAILABLE") }
         }
       }
     }
@@ -749,6 +802,8 @@ class AssistantSession private constructor(private val context: Context, private
     if (snapshot?.open == true && snapshot.threadId == id && snapshot.lifecycle in setOf("connecting", "active")) return
     if (snapshot?.open == true && snapshot.threadId != id)
       throw AssistantException("SESSION_CHANGED", "Live Talk belongs to another conversation")
+    if (MicrophoneAccess.missing(context))
+      throw AssistantException(MicrophoneAccess.DENIED, "Allow Taku Audio to use the microphone before starting Live Talk")
     revokeVoice(cancelCapture = false)
     if (voice !is EngineVoiceInput) voice.cancel()
     flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
@@ -1238,15 +1293,15 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   /**
-   * The user followed the "fal API key missing" prompt to the fal setup page: the prompt has done
-   * its job, so it leaves the island. Anything else on show (a reply, work in progress) stays. Once
-   * a key is saved, the next voice input simply works.
+   * The user followed the island's prompt for [error] (the fal setup page, the microphone
+   * permission): the prompt has done its job, so it leaves the island. Anything else on show (a
+   * reply, work in progress) stays. Once that is set up, the next voice input simply works.
    */
-  fun clearVoiceSetupError() {
-    if (flow.value.error != VOICE_FAL_KEY_MISSING) return
+  fun clearVoiceSetupError(error: String) {
+    if (flow.value.error != error) return
     revokeVoice()
     flow.update { s ->
-      if (s.error != VOICE_FAL_KEY_MISSING) s
+      if (s.error != error) s
       else s.copy(error = null, voiceFailure = null, entry = EntryMode.None,
         island = if (s.working || s.turn != null) s.island else IslandMode.Hidden)
     }
@@ -1378,6 +1433,7 @@ class AssistantSession private constructor(private val context: Context, private
     if (voiceDeviceUnavailable())
       throw AssistantException("DEVICE_LOCKED", "Wake and unlock the device before starting voice input")
     if (voiceStartPending) return
+    if (refuseWithoutMicrophone(target)) return
     if (voice.state.value.phase != VoicePhase.Idle) voice.cancel()
     flow.update { current ->
       val s = if (target == VoiceTarget.Hold) current.consumeSettledTurn() else current
@@ -1410,6 +1466,25 @@ class AssistantSession private constructor(private val context: Context, private
       delivery.begin(operation, settledDestination)
       apply(delivery.settle(voice.state.value, flow.value.draft))
     }
+  }
+
+  /**
+   * Without Taku Audio's microphone permission nothing is recorded: a hold ends here, so it neither
+   * shows the voice page nor hands over to a Live Talk that cannot start, and the island asks for
+   * the permission. Dictation keeps its text field. Every refusal asks SystemUI to expand the card
+   * again, since the user may have folded it after the previous one.
+   */
+  private fun refuseWithoutMicrophone(target: VoiceTarget): Boolean {
+    if (!MicrophoneAccess.missing(context)) return false
+    if (target == VoiceTarget.Hold) closeEntry()
+    flow.update { current ->
+      val s = if (target == VoiceTarget.Hold) current.consumeSettledTurn() else current
+      s.copy(activityId = s.activityId ?: UUID.randomUUID().toString(), hintExpanded = false,
+        island = if (s.island == IslandMode.Hidden || s.island == IslandMode.Collapsed) IslandMode.Expanded else s.island,
+        expansionRequest = ++expansionSequence,
+        error = voiceError(MicrophoneAccess.DENIED), voiceFailure = MicrophoneAccess.DENIED, retainedVoice = null)
+    }
+    return true
   }
 
   private fun cancelPendingVoiceStart() {
@@ -1764,27 +1839,6 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   // ---- Messages ------------------------------------------------------------------------
-
-  /** A starter runs in its own thread. Never displace an active editor, recording or task. */
-  internal fun suggestionBlocker(owner: AssistantState): String? {
-    val now = flow.value
-    if (!now.ownsRequest(owner.requestGeneration, owner.threadId) || now.activityId != owner.activityId ||
-        !canOpenText || !now.idle || now.turn?.active == true || now.overlayVisible || now.handoff != null ||
-        now.revealPending || live.snapshot?.open == true || openingConversation || editor.stagingMenu ||
-        pendingCharacterInputRequest != null) return "ASSISTANT_BUSY"
-    if (editor.edit != null || editor.writing || editor.saved?.pending != null ||
-        now.draft.isNotEmpty() || now.draftAttachmentNames.isNotEmpty() || composer.savedRequest(editor.threadId) != null)
-      return "DRAFT_PRESENT"
-    return null
-  }
-
-  /** The signed gateway accepted the task. If another surface took ownership during IPC,
-   * leave it alone. The accepted task is still accessible from the conversation list. */
-  internal fun showSuggestion(owner: AssistantState, threadId: String, taskId: String, text: String) {
-    if (flow.value.threadId == threadId || suggestionBlocker(owner) != null) return
-    resume(threadId)
-    flow.update { it.copy(task = "queued", taskId = taskId, pending = text) }
-  }
 
   /** Sends the current shared draft or hands off a new text request. */
   fun send(text: String, keepVoiceEntry: Boolean = false) {
@@ -2474,24 +2528,37 @@ class AssistantSession private constructor(private val context: Context, private
     /** Engine reason → the session error the island explains. */
     fun voiceError(code: String): String = when (code) {
       "POLICY_DISABLED", "POLICY_REVOKED", "CONSUMER_NOT_AUTHORIZED" -> "VOICE_DISABLED"
-      "PERMISSION_DENIED" -> "VOICE_PERMISSION_REQUIRED"
+      MicrophoneAccess.DENIED -> VOICE_PERMISSION_REQUIRED
       "RESOURCE_BUSY", "CAPTURE_SILENCED" -> "VOICE_BUSY"
       "NETWORK_FAILED" -> "VOICE_NETWORK_FAILED"
       "PROVIDER_TIMEOUT", "PROCESSING_TIMEOUT" -> "VOICE_TIMEOUT"
       "PROVIDER_AUTH_FAILED" -> "VOICE_AUTH_FAILED"
-      "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED" -> "VOICE_PROVIDER_UNAVAILABLE"
+      "PROVIDER_RATE_LIMITED" -> "VOICE_RATE_LIMITED"
+      "PROVIDER_UNAVAILABLE" -> "VOICE_PROVIDER_UNAVAILABLE"
       // The chosen dictation backend runs on fal and no fal key is saved (skipped in onboarding).
       "PROVIDER_NOT_CONFIGURED" -> VOICE_FAL_KEY_MISSING
       else -> "VOICE_UNAVAILABLE"
     }
     /** Voice input needs a fal API key; the island's tap opens the fal setup page (Figma 1379:2782). */
     const val VOICE_FAL_KEY_MISSING = "VOICE_FAL_KEY_MISSING"
+    /** Taku Audio may not use the microphone; the island's tap asks for the permission. */
+    const val VOICE_PERMISSION_REQUIRED = "VOICE_PERMISSION_REQUIRED"
     const val EXTRA_DRAFT = "org.agentos.agent.extra.DRAFT"
     private const val POLL_MS = 1_500L
     /** How long Taku may keep "working" with no network before the home stops it (issue #25 F3). */
     const val OFFLINE_GRACE_MS = 30_000L
     private const val TAG = "TakuAssistant"
     @Volatile private var instance: AssistantSession? = null
+
+    /** First frame of an incoming Keep talking call. Only read immutable StateFlow values
+     * on the JS thread, never initialize the session or perform I/O during render. */
+    internal fun pendingHandoff(): String? {
+      val session = instance ?: return null
+      if (!session.flow.value.liveTransition) return null
+      return session.liveState.value?.takeIf { it.open && it.lifecycle == "connecting" && it.threadId != null }
+        ?.json()?.toString()
+    }
+
     fun get(context: Context): AssistantSession = instance ?: synchronized(this) {
       instance ?: AssistantSession(context.applicationContext, AgentGateway(context.applicationContext.contentResolver)).also { instance = it }
     }

@@ -198,6 +198,8 @@ final class ModelConnection {
     static JSONArray catalog() { throw new AssertionError("Model catalog is outside this routing test"); }
     static JSONArray publicModels(JSONArray catalog) { throw new AssertionError("Model catalog is outside this routing test"); }
     static boolean local() {return false;}
+    static boolean running;
+    static boolean running() {return running;}
     /** The class whose {@code main("runtime")} plays the app-server. */
     static String runtime = "org.agentos.lab.CodexTaskOwnershipTest";
     static java.util.List<String> command() {return java.util.List.of(System.getProperty("java.home")+"/bin/java","-cp",System.getProperty("java.class.path"),runtime,"runtime");}
@@ -355,7 +357,8 @@ final class MemoryBridge {
 final class MemoryGen {
     static final java.util.List<JSONObject> events=new java.util.ArrayList<>();
     static void event(JSONObject event) { events.add(new JSONObject(event.toString())); }
-    static boolean owns(String thread) {return false;}
+    static volatile String owned="";
+    static boolean owns(String thread) {return !owned.isEmpty()&&owned.equals(thread);}
     static JSONObject run(String kind,String input,String choice) throws Exception {throw new java.io.IOException("No title model on the host");}
 }
 final class ImeReplies { static JSONObject control(JSONObject input,int uid) { return new JSONObject(); } }
@@ -524,17 +527,6 @@ final class HarnessContext {
     static void started(String thread,JSONObject seed) {}
     static void turnStarted(String thread,String turn,String task) {}
     static JSONObject read(String thread) {return new JSONObject();}
-}
-final class AgentAccount {
-    static boolean refreshRequested;
-    static void event(JSONObject event) {}
-    static void gateway(boolean ready,String message) {}
-    static void read(JSONObject account) {}
-    static String loginId() {return "";}
-    static void starting() {}
-    static void started(JSONObject login) {}
-    static void cancelled() {}
-    static void failed() {}
 }
 final class AgentSkills {
     static void refresh(CodexAppServer server,boolean force) {}

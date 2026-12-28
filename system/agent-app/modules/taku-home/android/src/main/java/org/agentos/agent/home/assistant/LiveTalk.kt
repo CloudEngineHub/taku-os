@@ -821,17 +821,18 @@ internal class LiveTalk(
   }
 
   /**
-   * The engine refused the open request before naming a provider, so a missing key may be fal's or
-   * Gemini's: ask Taku Audio which one, and offer the fal connection card only for fal. The answer
+   * When a missing credential prevents the open response, use the selected live profile
+   * to route to the right key. Never overwrite a provider reported by the engine. The answer
    * applies to this exact failure; a reconnect or close in the meantime discards it.
    */
   private fun resolveSetup(s: Session, code: String) {
     val generation = s.view.generation
     scope.launch {
       val settings = withContext(Dispatchers.IO) { LiveTalkSetup.readAudioSettings(context) }
-      val service = LiveTalkSetup.service(code, null, settings) ?: return@launch
+      val provider = settings?.optJSONObject("live")?.optString("profileId")?.takeIf { it.isNotBlank() } ?: return@launch
+      val service = LiveTalkSetup.service(code, null, settings)
       val same = session === s && s.view.lifecycle == "closed" && s.view.generation == generation && s.view.error == code
-      if (same) update(s) { it.copy(setup = service) }
+      if (same) update(s) { it.copy(provider = it.provider ?: provider, setup = service) }
     }
   }
 

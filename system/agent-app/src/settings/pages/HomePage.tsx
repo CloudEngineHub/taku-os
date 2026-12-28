@@ -1,15 +1,19 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {AppState, View} from 'react-native';
-import {AccountCard, ListGroup, ListRow, space, type StatusTone} from '../../design-system';
+import {AppState, Pressable, View} from 'react-native';
+import {
+  AccountCard, buttonPaint, ListGroup, ListRow, opacity, radius, size, SmoothSurface, space,
+  TakuIcon, TakuText, useTakuTheme, type StatusTone,
+} from '../../design-system';
+import {canResumeSetup, resumeSetup} from '../../native/aiSetup';
 import {useChatAppearance} from '../../chat/chatTheme';
 import {saveChatAppearance} from '../../native/chatAppearance';
 import {createNativeAppPermissionsRepository} from '../../model/appPermissionsRepository';
-import {hasAnyGrant, rootExposure, type AppPermissionsSnapshot} from '../../model/appPermissions';
+import {hasAnyGrant, type AppPermissionsSnapshot} from '../../model/appPermissions';
 import {permissionTextFor} from '../../i18n/permissions';
 import type {SettingsText} from '../../i18n/settings';
 import {failureText, Note, Page, SelectSheet, useOperation, useSettings} from '../kit';
 import {useGatewayRead} from '../hooks';
-import {callSections, initials, runtimeName, type RuntimeList, type TakuAccountSummary} from '../model';
+import {CODEX, callSections, initials, runtimeName, runtimeSetupReminder, type RuntimeList, type TakuAccountSummary} from '../model';
 
 type Receipt = {undo?: Record<string, unknown>};
 
@@ -39,10 +43,14 @@ export function accountSummary(account: TakuAccountSummary | undefined, enabled:
 export function HomePage() {
   const {t, call, push, route, toast, system, refreshSystem, language} = useSettings();
   const {busy, run} = useOperation();
+  const {colors} = useTakuTheme();
   const appearance = useChatAppearance();
   const [themeSheet, setThemeSheet] = useState(false);
   const [now] = useState(Date.now);
-  const runtimes = useGatewayRead<RuntimeList>('runtime/list');
+  const runtimes = useGatewayRead<RuntimeList>('runtime/list', {}, {
+    intervalMs: 2000, follow: list => runtimeSetupReminder(list)?.state === 'checking',
+  });
+  const reminder = runtimes.failed ? null : runtimeSetupReminder(runtimes.value);
   const permissionText = permissionTextFor(language);
   const [permissions, setPermissions] = useState<AppPermissionsSnapshot | null>(null);
   const permissionRepository = useMemo(() => createNativeAppPermissionsRepository((action, params) => call(action, params)), [call]);
@@ -59,6 +67,7 @@ export function HomePage() {
 
   if (!system) return null;
   const enabled = system.enabled;
+  const action = buttonPaint(colors, 'primary', busy);
   const account = accountSummary(system.takuAccount, enabled, t);
   const activeRuntime = runtimes.value?.runtimes.find(runtime => runtime.id === runtimes.value?.active);
   const memoryApp = system.apps.find(app => app.id === 'memory');
@@ -82,9 +91,30 @@ export function HomePage() {
     permissions.apps.some(app => hasAnyGrant(app.effectiveScopes))
       ? permissionText('entryAllowed', {n: permissions.apps.filter(app => hasAnyGrant(app.effectiveScopes)).length}) : null,
   ].filter(Boolean).join(' · ') : undefined;
-  const rootForAll = permissions ? rootExposure(permissions) === 'all' : false;
-
   return <Page title={t('title')}>
+    {reminder?.state === 'disconnected' ? <Pressable accessibilityRole="button" accessibilityLabel={t('finishSetup')} disabled={busy}
+      accessibilityState={{disabled: busy, busy}} style={({pressed}) => ({opacity: pressed ? opacity.pressed : 1})}
+      onPress={() => void run(async () => {
+        // Only the dismissed Codex wizard can resume. A later sign-out or another
+        // runtime goes straight to that runtime's account page.
+        if (reminder.id === CODEX && await canResumeSetup()) {
+          if (!await resumeSetup()) toast(t('setupUnavailable'), 'error');
+        } else {
+          push({name: 'runtime', params: {id: reminder.id}});
+        }
+      })}>
+      <SmoothSurface fill={colors.fills.tagBackground} radius={radius.cardsAndMenus}
+        style={{flexDirection: 'row', alignItems: 'center', gap: space.small, padding: space.regular, paddingLeft: space.standard}}>
+        <View style={{width: size.statusDot, height: size.statusDot, borderRadius: radius.full, backgroundColor: colors.accents.red}} />
+        <TakuText variant="body/16-24" style={{flex: 1}}>{t('finishSetup')}</TakuText>
+        {/* The entire reminder is one tap target and one TalkBack action. */}
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: space.tight, minHeight: size.button.compact,
+          paddingHorizontal: space.regular, borderRadius: radius.full, backgroundColor: action.fill}}>
+          <TakuText variant="label/14" color={action.label}>{t('continueSetup')}</TakuText>
+          <TakuIcon name="arrowRight" size={size.buttonIcon.compact} color={action.icon} />
+        </View>
+      </SmoothSurface>
+    </Pressable> : null}
     <AccountCard initial={account.initial} name={account.name} status={account.status} onPress={() => push({name: 'account'})} />
     <ListGroup title={t('groupTaku')}>
       <ListRow type="toggle" label={t('enableTaku')} note={enabled ? t('enableTakuNote') : t('enableTakuOffNote')} selected={enabled}
@@ -98,8 +128,7 @@ export function HomePage() {
       <ListRow label={t('keyboard')} disabled={!enabled} onPress={() => push({name: 'keyboard'})} />
     </ListGroup>
     <ListGroup title={t('groupAccess')}>
-      <ListRow label={t('appAccess')} value={rootForAll ? undefined : permissionSummary}
-        status={rootForAll ? {tone: 'error', label: permissionText('entryRootForAll')} : undefined} onPress={() => push({name: 'appAccess'})} />
+      <ListRow label={t('appAccess')} value={permissionSummary} onPress={() => push({name: 'appAccess'})} />
       <ListRow type="toggle" label={t('screenshots')} note={t('screenshotsNote')} selected={system.assistScreenshotsEnabled}
         disabled={busy || !enabled} onValueChange={value => mutate('manageSystemAi', {operation: 'setAssistScreenshots', enabled: value})} />
       <ListRow label={t('proactivity')} disabled={!enabled} onPress={() => route('/proactive-events')} />

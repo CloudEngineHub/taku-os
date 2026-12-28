@@ -119,6 +119,7 @@
     "etc/taku-acp/lib/*",
     "etc/taku-acp/modules.*",
     "etc/taku-acp/downloads.txt",
+    "etc/taku-acp/opencode.txt",
     "etc/taku-acp/exec-path.cjs",
     "etc/taku-acp/OPENCODE-NOTICES",
     "etc/taku-acp/NODE-LICENSE"
