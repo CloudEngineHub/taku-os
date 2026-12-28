@@ -45,8 +45,17 @@ def verify_product(product, with_core=True, core_config=None, tryon_preinstall=F
     if with_core:
         core = runpy.run_path(str(CORE), run_name='emu64a_device_core')
         try:
+            tree = core['ProductTree'](product)
+            names = set(tree.namelist())
+            required = {'SYSTEM_EXT/bin/opencode-acp', 'SYSTEM_EXT/bin/taku-acp-run',
+                        'SYSTEM_EXT/priv-app/TakuAcpHost/TakuAcpHost.apk',
+                        'SYSTEM_EXT/lib64/libtaku_acp_compat.so', 'SYSTEM_EXT/etc/taku-acp/OPENCODE-NOTICES'}
+            if 'SYSTEM_EXT/etc/taku-acp/downloads.txt' not in names:
+                required.add('SYSTEM_EXT/etc/taku-acp/opencode.txt')
+            if required - names:
+                raise core['CoreViolation']('Missing OpenCode integration: ' + ', '.join(sorted(required - names)))
             report['core'] = core['verify_archive'](
-                core['ProductTree'](product), core_config, tryon_preinstall=tryon_preinstall)
+                tree, core_config, tryon_preinstall=tryon_preinstall)
         except core['CoreViolation'] as error:
             raise SystemExit(str(error))
     return report

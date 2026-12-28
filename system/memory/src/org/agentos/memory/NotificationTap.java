@@ -38,7 +38,7 @@ public final class NotificationTap extends NotificationListenerService {
    // A rejected reservation is an older post and must not become an untracked job.
    reserved=compare || capture;
    boolean home=compare && store.conflictCards.enabled() && store.conflictCards.supportedHome();
-   var ticket=reserved?store.invitations.posted(sbn.getKey(),pkg,sbn.getPostTime(),compare,home):null;
+   var ticket=reserved?store.invitations.posted(sbn.getKey(),pkg,sbn.getPostTime(),compare,home,capture):null;
    publishEvent(sbn,n,x,pkg,t,b,compare?ticket:null);
    if(!capture || ticket==null)return;
    long generation=store.prefs.getLong("generation",0);String label=t.isEmpty()?pkg:t;
@@ -48,7 +48,7 @@ public final class NotificationTap extends NotificationListenerService {
     finally{ticket.endCapture();}
    });
   }catch(Exception e){try{MemoryStore.get(this).failed("Notification",e);}catch(Exception ignored){}}
-  finally{if(!reserved && MemoryStore.instance!=null)MemoryStore.instance.invitations.remove(sbn.getKey(),sbn.getPostTime());}
+  finally{if(!reserved && MemoryStore.instance!=null)MemoryStore.instance.invitations.filtered(sbn.getKey(),sbn.getPostTime());}
  }
  /**
   * The `notification` proactive event source: every app's notification (same skips as above), except Taku's own

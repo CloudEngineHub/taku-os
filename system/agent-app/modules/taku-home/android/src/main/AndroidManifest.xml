@@ -21,7 +21,6 @@
   <permission android:name="org.agentos.agent.permission.BIND_OUTFIT_PREPARING"
     android:protectionLevel="signature|knownSigner" android:knownCerts="@array/outfit_tryon_signers" />
   <queries>
-    <package android:name="com.google.android.gms" />
     <provider android:authorities="org.taku.musicwidgets.control" />
     <package android:name="com.whatsapp" />
     <package android:name="org.lineageos.aperture" />
@@ -89,6 +88,10 @@
       android:exported="false" android:launchMode="singleTop" android:excludeFromRecents="true"
       android:taskAffinity="org.agentos.agent.setup" android:screenOrientation="portrait"
       android:windowSoftInputMode="adjustNothing" android:theme="@style/Theme.TakuAssistantOverlay" />
+    <!-- The island's "Allow microphone": clears the prompt, then Taku Audio shows Android's dialog over the current app. -->
+    <activity android:name="org.agentos.agent.home.assistant.MicrophoneAccessActivity"
+      android:exported="false" android:excludeFromRecents="true" android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay" />
     <!-- Feed sheets open in a task of their own (no affinity) above the Home that opened them, so the
          app's main task (its account page, a conversation) is never brought up behind them and closing
          them returns to the Feed. -->

@@ -21,7 +21,7 @@ internal fun testSetupTiming() {
     val face = WelcomeFrame()
     with(face) {
         sample(0, true)
-        // Closed pose shared with the last boot frame and the launch drawable.
+        // Replay starts with the closed eyes from the first boot frame.
         near(offset, 22f)
         near(width, 21.6f)
         near(height, 4.8f)
@@ -38,7 +38,13 @@ internal fun testSetupTiming() {
         near(lookX, -18f)
         sample(1200, true)
         near(lookX, 18f)
-        sample(1500, true)
+        check(WelcomeFrame.BOOT_HANDOFF == 1500L)
+        sample(WelcomeFrame.BOOT_HANDOFF, true)
+        near(width, 24f)
+        near(height, 48f)
+        near(offset, 22f)
+        near(lookY, 0f)
+        check(heading == 0f && rings == 0f && controls == 0f && footer == 0f)
         near(lookX, 0f)
         near(shrink, 0f)
         sample(1853, true)
@@ -63,5 +69,23 @@ internal fun testSetupTiming() {
         sample(3400, false)
         near(lookY, 7f)
         near(height, 30f)
+        // While the face fills the window, the eyes-only redraw box holds both eyes with margin.
+        var widest = 0f
+        var tallest = 0f
+        for (t in 0L..1500L) {
+            sample(t, true)
+            if (shrink > 0f) break
+            widest = maxOf(widest, eyesHalfWidth)
+            tallest = maxOf(tallest, eyesHalfHeight)
+        }
+        check(widest > 50f && widest + 4f < WelcomeFrame.EYES_BOX_WIDTH / 2f) { "eyes $widest dp wide" }
+        check(tallest > 25f && tallest + 4f < WelcomeFrame.EYES_BOX_HEIGHT / 2f) { "eyes $tallest dp tall" }
     }
+    // Orbit masks are keyed by radius and pixels per unit only. Color, opacity, rotation and
+    // scale are applied per frame, so they never invalidate a mask.
+    val inner = RingRaster(115f, 2.625f)
+    check(inner == RingRaster(115f, 2.625f) && inner.hashCode() == RingRaster(115f, 2.625f).hashCode())
+    check(inner != RingRaster(115f, 3.5f) && inner != RingRaster(147f, 2.625f))
+    check(inner.side == 617 && RingRaster(147f, 2.625f).side == 785)
+    check(RingRaster(93f, 1f).side >= 2 * (93 + 1) + 2)
 }

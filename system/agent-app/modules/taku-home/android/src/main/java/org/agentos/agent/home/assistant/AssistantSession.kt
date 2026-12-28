@@ -769,9 +769,9 @@ class AssistantSession private constructor(private val context: Context, private
       throw AssistantException("INVALID_ARGUMENT", "coordinates must be finite and dimensions positive")
     val zone = org.agentos.agent.home.ui.assistant.VoiceArcs(width, height, context.resources.displayMetrics.density)
       .zone(androidx.compose.ui.geometry.Offset(x, y), width * 16f / 412f)
-    val changed = zone != gesture.zone
+    val previous = gesture.zone
     gesture.move(zone); publishGesture()
-    return changed
+    return gesture.zone != previous
   }
 
   fun releaseHold() {
@@ -788,6 +788,7 @@ class AssistantSession private constructor(private val context: Context, private
 
   fun keepTalking() {
     if (!gesture.keepTalking()) return
+    if (refuseWithoutMicrophone(VoiceTarget.Hold)) return
     val gestureId = gesture.id
     val currentEditor = editor
     handoffEditor = currentEditor
@@ -837,6 +838,8 @@ class AssistantSession private constructor(private val context: Context, private
     if (snapshot?.open == true && snapshot.threadId == id && snapshot.lifecycle in setOf("connecting", "active")) return
     if (snapshot?.open == true && snapshot.threadId != id)
       throw AssistantException("SESSION_CHANGED", "Live Talk belongs to another conversation")
+    if (MicrophoneAccess.missing(context))
+      throw AssistantException(MicrophoneAccess.DENIED, "Allow Taku Audio to use the microphone before starting Live Talk")
     revokeVoice(cancelCapture = false)
     if (voice !is EngineVoiceInput) voice.cancel()
     flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
@@ -1330,15 +1333,15 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   /**
-   * The user followed the "fal API key missing" prompt to the fal setup page: the prompt has done
-   * its job, so it leaves the island. Anything else on show (a reply, work in progress) stays. Once
-   * a key is saved, the next voice input simply works.
+   * The user followed the island's prompt for [error] (the fal setup page, the microphone
+   * permission): the prompt has done its job, so it leaves the island. Anything else on show (a
+   * reply, work in progress) stays. Once that is set up, the next voice input simply works.
    */
-  fun clearVoiceSetupError() {
-    if (flow.value.error != VOICE_FAL_KEY_MISSING) return
+  fun clearVoiceSetupError(error: String) {
+    if (flow.value.error != error) return
     revokeVoice()
     flow.update { s ->
-      if (s.error != VOICE_FAL_KEY_MISSING) s
+      if (s.error != error) s
       else s.copy(error = null, voiceFailure = null, entry = EntryMode.None,
         island = if (s.working || s.turn != null) s.island else IslandMode.Hidden)
     }
@@ -1473,6 +1476,7 @@ class AssistantSession private constructor(private val context: Context, private
     if (voiceDeviceUnavailable())
       throw AssistantException("DEVICE_LOCKED", "Wake and unlock the device before starting voice input")
     if (voiceStartPending) return
+    if (refuseWithoutMicrophone(target)) return
     if (voice.state.value.phase != VoicePhase.Idle) voice.cancel()
     flow.update { current ->
       val s = if (target == VoiceTarget.Hold) current.consumeSettledTurn() else current
@@ -1505,6 +1509,25 @@ class AssistantSession private constructor(private val context: Context, private
       delivery.begin(operation, settledDestination)
       apply(delivery.settle(voice.state.value, flow.value.draft))
     }
+  }
+
+  /**
+   * Without Taku Audio's microphone permission nothing is recorded: a hold ends here, so it neither
+   * shows the voice page nor hands over to a Live Talk that cannot start, and the island asks for
+   * the permission. Dictation keeps its text field. Every refusal asks SystemUI to expand the card
+   * again, since the user may have folded it after the previous one.
+   */
+  private fun refuseWithoutMicrophone(target: VoiceTarget): Boolean {
+    if (!MicrophoneAccess.missing(context)) return false
+    if (target == VoiceTarget.Hold) closeEntry()
+    flow.update { current ->
+      val s = if (target == VoiceTarget.Hold) current.consumeSettledTurn() else current
+      s.copy(activityId = s.activityId ?: UUID.randomUUID().toString(), hintExpanded = false,
+        island = if (s.island == IslandMode.Hidden || s.island == IslandMode.Collapsed) IslandMode.Expanded else s.island,
+        expansionRequest = ++expansionSequence,
+        error = voiceError(MicrophoneAccess.DENIED), voiceFailure = MicrophoneAccess.DENIED, retainedVoice = null)
+    }
+    return true
   }
 
   private fun cancelPendingVoiceStart() {
@@ -1766,26 +1789,6 @@ class AssistantSession private constructor(private val context: Context, private
   }
 
   // ---- Messages ------------------------------------------------------------------------
-
-  /** A starter runs in its own thread. Never displace an active editor, recording or task. */
-  internal fun suggestionBlocker(owner: AssistantState): String? {
-    val now = flow.value
-    if (!now.ownsRequest(owner.requestGeneration, owner.threadId) || now.activityId != owner.activityId ||
-        !canOpenText || !now.idle || now.turn?.active == true || now.overlayVisible || now.handoff != null ||
-        now.revealPending || live.snapshot?.open == true || openingConversation || editor.stagingMenu) return "ASSISTANT_BUSY"
-    if (editor.edit != null || editor.writing || editor.saved?.pending != null ||
-        now.draft.isNotEmpty() || now.draftAttachmentNames.isNotEmpty() || composer.savedRequest(editor.threadId) != null)
-      return "DRAFT_PRESENT"
-    return null
-  }
-
-  /** The signed gateway accepted the task. If another surface took ownership during IPC,
-   * leave it alone. The accepted task is still accessible from the conversation list. */
-  internal fun showSuggestion(owner: AssistantState, threadId: String, taskId: String, text: String) {
-    if (flow.value.threadId == threadId || suggestionBlocker(owner) != null) return
-    resume(threadId)
-    flow.update { it.copy(task = "queued", taskId = taskId, pending = text) }
-  }
 
   /** Sends the current shared draft or hands off a new text request. */
   fun send(text: String) = submitInput(text, EntryMode.Text, characterTextInvocation)
@@ -2504,7 +2507,7 @@ class AssistantSession private constructor(private val context: Context, private
     /** Engine reason → the session error the island explains. */
     fun voiceError(code: String): String = when (code) {
       "POLICY_DISABLED", "POLICY_REVOKED", "CONSUMER_NOT_AUTHORIZED" -> "VOICE_DISABLED"
-      "PERMISSION_DENIED" -> "VOICE_PERMISSION_REQUIRED"
+      MicrophoneAccess.DENIED -> VOICE_PERMISSION_REQUIRED
       "RESOURCE_BUSY", "CAPTURE_SILENCED" -> "VOICE_BUSY"
       "NETWORK_FAILED" -> "VOICE_NETWORK_FAILED"
       "PROVIDER_TIMEOUT", "PROCESSING_TIMEOUT" -> "VOICE_TIMEOUT"
@@ -2516,6 +2519,8 @@ class AssistantSession private constructor(private val context: Context, private
     }
     /** Voice input needs a fal API key; the island's tap opens the fal setup page (Figma 1379:2782). */
     const val VOICE_FAL_KEY_MISSING = "VOICE_FAL_KEY_MISSING"
+    /** Taku Audio may not use the microphone; the island's tap asks for the permission. */
+    const val VOICE_PERMISSION_REQUIRED = "VOICE_PERMISSION_REQUIRED"
     const val EXTRA_DRAFT = "org.agentos.agent.extra.DRAFT"
     private const val POLL_MS = 1_500L
     /** How long Taku may keep "working" with no network before the home stops it (issue #25 F3). */
