@@ -27,6 +27,13 @@ internal class OnboardingIsland(private val context: Context) {
   private val manager = context.getSystemService(NotificationManager::class.java)
   private var shown: String? = null
 
+  fun download(name: String, percent: Long) = post("download-$percent",
+    JSONObject().put("type", "animation").put("name", "ai-working"), "Downloading $percent%",
+    "Downloading $name", "Return to setup to pause the download.", timeoutS = 900)
+
+  fun ready(name: String) = post("ready", JSONObject().put("type", "icon").put("pic", "check"),
+    "Ready to set up", "$name is ready", "Return to setup to connect.", timeoutS = 300)
+
   fun signingIn() = post("signing", JSONObject().put("type", "animation").put("name", "ai-working"), "Signing...",
     "Signing in to ChatGPT", "Finish signing in on the ChatGPT page, then Taku continues setup.", timeoutS = 900)
 

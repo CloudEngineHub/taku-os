@@ -102,6 +102,33 @@ enum class OnboardingAction(val id: String) {
 }
 
 object OnboardingRules {
+  const val AGENT_SETTING = "taku_onboarding_agent"
+  val agents = listOf("codex", "opencode", "claude", "dsh")
+  fun codexOnly(ids: List<String>) = ids == listOf("codex")
+
+  fun agentKey(id: String, key: String) {
+    val prefix = when (id) {
+      "claude" -> "sk-ant-"
+      "dsh" -> "sk-"
+      else -> throw OnboardingException("INVALID_SERVICE", "This agent does not accept a key here")
+    }
+    if (!key.startsWith(prefix) || key.length <= prefix.length || key.length > 4096 ||
+      key.any { it.isWhitespace() || it.isISOControl() || it == ',' })
+      throw OnboardingException("INVALID_CREDENTIAL", "Enter a complete $prefix… key")
+  }
+
+  fun canResume(facts: OnboardingFacts) = facts.stored == OnboardingStep.DISMISSED &&
+    facts.phoneReady && facts.ai == AiAccess.UNAVAILABLE
+
+  /** Never commit a late verification or handshake after Back, dismiss or another choice. */
+  fun activate(current: () -> Boolean, verify: () -> Unit, test: () -> Boolean, select: () -> Unit) {
+    if (!current()) return
+    verify()
+    if (!current()) return
+    if (!test()) throw OnboardingException("RUNTIME_UNAVAILABLE", "Agent could not start")
+    if (current()) select()
+  }
+
   const val SETTING = "taku_onboarding_step"
   /** Per-user opt-in; only the exact value "1" enables replay. Defaults off. */
   const val TEST_SETTING = "taku_onboarding_test_mode"
@@ -153,7 +180,9 @@ object OnboardingRules {
   /** The early steps take over Home; "all set" sits over the real Home. */
   fun takesOverHome(step: OnboardingStep?): Boolean = step != null && step != OnboardingStep.ALL_SET && !isTerminal(step)
 
-  fun resume(current: OnboardingStep?): OnboardingStep {
+  fun resume(current: OnboardingStep?, ai: AiAccess = AiAccess.UNAVAILABLE): OnboardingStep {
+    if (ai == AiAccess.AVAILABLE) throw OnboardingException("ALREADY_COMPLETED", "AI is already connected")
+    if (ai == AiAccess.UNKNOWN) throw OnboardingException("ACCOUNT_UNAVAILABLE", "Check the account again")
     if (current != OnboardingStep.DISMISSED) throw OnboardingException("WRONG_STEP", "resume requires dismissed setup")
     return OnboardingStep.CONNECT_AI
   }

@@ -65,11 +65,21 @@ final class AccountStatus {
         worker.start();
     }
 
+    private static JSONObject withRuntime() throws IOException {
+        JSONObject view = raw();
+        try {
+            return view.put("agentRuntime", NativeClient.exchange(
+                    new JSONObject().put("op", "runtime").put("action", "activeAccount"), 6000));
+        } catch (Exception unavailable) {
+            throw new IOException("ACCOUNT_UNAVAILABLE", unavailable);
+        }
+    }
+
     /** The shareable status; throws `ACCOUNT_UNAVAILABLE` when the broker cannot be reached. */
     static JSONObject read() throws IOException {
         JSONObject view;
         try {
-            view = raw();
+            view = withRuntime();
         } catch (IOException e) {
             throw new IOException("ACCOUNT_UNAVAILABLE", e);
         }
@@ -84,7 +94,7 @@ final class AccountStatus {
     static JSONObject readWithDeviceCode() throws IOException {
         JSONObject view;
         try {
-            view = raw();
+            view = withRuntime();
         } catch (IOException e) {
             throw new IOException("ACCOUNT_UNAVAILABLE", e);
         }
@@ -101,15 +111,17 @@ final class AccountStatus {
     }
 
     /**
-     * Drops sign-in artifacts (`url`, `code`) and adds `chatgptConnected` (the broker's own
-     * `account/read` returned a ChatGPT account) and `aiAvailable` (that, or Magpie mode running
-     * with at least one model, the broker's own readiness check). `phase:"loading"` or
-     * `"verifying"` means not yet settled.
+     * Keep the ChatGPT indicator independent from the selected runtime. Older account-only
+     * snapshots describe Codex. Never include device codes or login URLs in the public view.
      */
     static JSONObject status(JSONObject view) {
         try {
             boolean connected = view.optBoolean("connected");
             String kind = view.optString("kind");
+            JSONObject agent = view.optJSONObject("agentRuntime");
+            boolean codex = connected && ("chatgpt".equals(kind) || "magpie".equals(kind));
+            boolean available = agent == null || "codex".equals(agent.optString("id"))
+                    ? codex : agent.optBoolean("installed") && agent.optBoolean("configured") && agent.optBoolean("verified");
             return new JSONObject()
                     .put("connected", connected)
                     .put("phase", view.optString("phase", "loading"))
@@ -118,7 +130,8 @@ final class AccountStatus {
                     .put("message", view.optString("message"))
                     .put("failure", view.optString("failure"))
                     .put("chatgptConnected", connected && "chatgpt".equals(kind))
-                    .put("aiAvailable", connected && ("chatgpt".equals(kind) || "magpie".equals(kind)));
+                    .put("agentRuntime", agent)
+                    .put("aiAvailable", available);
         } catch (org.json.JSONException impossible) {
             throw new IllegalStateException(impossible);
         }

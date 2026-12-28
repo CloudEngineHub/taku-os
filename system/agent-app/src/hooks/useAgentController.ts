@@ -136,6 +136,13 @@ const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const EMPTY_PLUGINS: readonly ComposerPlugin[] = [];
 const EMPTY_RECOVERY: readonly ComposerRecovery[] = [];
 
+const setupErrors: Record<string, [string, string]> = {
+  NO_ACCOUNT: ['Connect an AI agent to continue. Your draft is saved.', '请连接 AI 助手后继续。草稿已保留。'],
+  RUNTIME_NOT_FOUND: ['Choose an installed agent to continue.', '请选择已安装的助手。'],
+  RUNTIME_UNAVAILABLE: ['The Agent service is unavailable. Open Settings to check the connection.', 'Agent 服务暂不可用，请打开设置检查连接。'],
+  RUNTIME_NOT_INSTALLED: ['The selected agent runtime is not installed or needs repair after an update. Open Taku AI to install it or choose another runtime.', '所选 Agent 运行时未安装或需要在更新后修复。请打开 Taku AI 安装，或选择其他运行时。'],
+};
+
 export function useAgentController() {
   const [session, setSession] = useState<SessionView | null>(null);
   // The conversation can be ready before its history index. Only a successful listing can be empty.
@@ -292,8 +299,7 @@ export function useAgentController() {
       THREAD_BUSY: ['This conversation is already working. Refresh to add a requirement to its active turn.', '此会话正在执行，请刷新后向当前轮次补充要求。'],
       TURN_STARTED: ['The queued task has started. Refresh to stop the active turn.', '排队任务已开始执行，请刷新后停止当前轮次。'],
       BUSY: ['Agent is busy. Please try again.', 'Agent 正忙，请稍后重试。'],
-      RUNTIME_UNAVAILABLE: ['The Agent service is unavailable. Open Settings to check the connection.', 'Agent 服务暂不可用，请打开设置检查连接。'],
-      RUNTIME_NOT_INSTALLED: ['The selected agent runtime is not installed or needs repair after an update. Open Taku AI to install it or choose another runtime.', '所选 Agent 运行时未安装或需要在更新后修复。请打开 Taku AI 安装，或选择其他运行时。'],
+      ...setupErrors,
       HISTORY_UNAVAILABLE: ['Conversation history could not refresh. Please try again.', '会话列表暂未刷新，请稍后重试。'],
       WORKSPACE_UNAVAILABLE: ['Workspace preview is temporarily unavailable.', '工作区预览暂不可用。'],
       DRAFT_RESTORE_UNAVAILABLE: ['Your saved draft could not be restored. Refresh before sending.', '暂时无法恢复已保存的草稿，请刷新后再发送。'],
@@ -1671,6 +1677,7 @@ export function useAgentController() {
 
   return {
     session, threads, workspaces, loading, restoring, busy,
+    setupErrorCode: Object.keys(setupErrors).find(code => setupErrors[code].includes(draftError || error || selectionError || readError || '')),
     draftReady: draftAvailable, sending, acceptsNext, error: draftError || error || selectionError || readError, draft,
     historyError, workspaceError, visible,
     primaryThreadId, isMainChat: isMainConversation(selected, primaryThreadId),

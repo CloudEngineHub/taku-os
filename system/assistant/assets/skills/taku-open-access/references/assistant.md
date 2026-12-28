@@ -325,6 +325,7 @@ taku_call "$D" runtime/install/cancel '{"id":"dsh"}'
 taku_call "$D" runtime/select '{"id":"codex"}'
 taku_call "$D" runtime/uninstall '{"id":"dsh"}'
 taku_call "$D" runtime/test '{"id":"claude"}'
+taku_call "$D" runtime/account/verify '{"id":"dsh"}'
 taku_call "$D" runtime/test '{"id":"dsh"}'
 taku_call "$D" runtime/configure '{"id":"acp:host-claude","name":"Claude Bridge","transport":"acp_tcp","endpoint":"127.0.0.1:3435"}'
 taku_call "$D" runtime/test '{"id":"acp:host-claude"}'
@@ -351,6 +352,20 @@ taku_call "$D" runtime/account/cancel '{"id":"codex"}'
 taku_call "$D" runtime/account/clear '{"id":"claude"}'
 taku_call "$D" runtime/account/auth '{"id":"acp:host-claude","methodId":"oauth"}'
 ```
+
+For onboarding, use `runtime/list` to find a supported built-in, then `runtime/read {id}`.
+Check `download.remainingBytes` against `freeBytes` and confirm the cost with the user,
+especially when `metered` is true. Confirm a new quote after `RUNTIME_COST_CHANGED`.
+A busy download returns `RUNTIME_DOWNLOAD_BUSY`. Only pause it with permission.
+Retry a paused download explicitly with `runtime/install`. Poll until installed.
+
+After login or saving credentials, call `runtime/account/verify {id}`. This checks the
+subscription, lists models with the saved key or checks the Magpie catalog. It returns
+account status with `verified:true` on success. Handle `INVALID_CREDENTIAL`, `NETWORK_FAILED`,
+`QUOTA_EXCEEDED`, `NO_MODEL` or a concurrent change (`RUNTIME_CHANGED`) before proceeding.
+Then call `runtime/test {id}` for startup and only on success call `runtime/select {id}`.
+Keep the current choice on failure, including `TASKS_RUNNING`. See [Home](home.md)
+for choosing and resuming the same agent through the onboarding provider.
 
 `runtime/*` and `runtime/account/*` manage Taku OS's multi-runtime agent harness (`codex`, `claude`, `dsh`, `opencode` on supported Pixel Nightly builds, or custom `acp:<slug>` profiles) and their unified per-runtime connection & account model: `connectionMode` is either `"direct"` (provider **Subscription** login via `runtime/account/login` when `supportsSubscription == true` such as `codex` or `claude`, or isolated direct `api_key`) or `"magpie"` (routes through local Magpie `127.0.0.1:3425` with an optional `magpieModel` slug from the Magpie catalog), matching Settings: **Agent › Runtime** (`runtime/select`) and **Agent › Model** (`runtime/account/save` `connectionMode`/`magpieModel`; for Codex `manageSystemAi selectConnection`), **Account › Agent runtimes** (subscription sign-in, API key and base URL, sign out), and **Developer › Runtime bridges** (`runtime/configure`, `runtime/test`, `runtime/remove`). Errors: `RUNTIME_NOT_FOUND`, `RUNTIME_NOT_INSTALLED` (also a selected `opencode` on an image without it, listed as not installed), `RUNTIME_UNAVAILABLE`, `TASKS_RUNNING`, `INVALID_RUNTIME_CONFIG`, `INVALID_CREDENTIAL`, `UNSUPPORTED_RUNTIME_CAPABILITY`.
 

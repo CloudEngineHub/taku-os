@@ -70,7 +70,24 @@ public final class JevSettingsTest {
         throw new AssertionError("no group for " + binding);
     }
 
+    private static void activeRuntimeStatus() throws Exception {
+        JSONObject agent = new JSONObject().put("id", "opencode").put("installed", true)
+                .put("configured", true).put("verified", true);
+        JSONObject account = new JSONObject().put("agentRuntime", agent);
+        check(AccountStatus.status(account).getBoolean("aiAvailable"), "OpenCode works without ChatGPT");
+        account.put("kind", "chatgpt").put("connected", true);
+        for (String flag : java.util.List.of("installed", "configured", "verified")) {
+            agent.put(flag, false);
+            JSONObject status = AccountStatus.status(account);
+            check(!status.getBoolean("aiAvailable") && status.getBoolean("chatgptConnected"), flag);
+            agent.put(flag, true);
+        }
+        agent.put("id", "codex");
+        check(AccountStatus.status(account).getBoolean("aiAvailable"), "Codex retains ChatGPT readiness");
+    }
+
     public static void main(String[] args) throws Exception {
+        activeRuntimeStatus();
         // Reported on a phone: Taku Credits serves jev-latest, nothing was chosen, and switching on failed.
         phone("", decision("other/decider"), decision(CREDITS));
         same("", manage("readJev").getString("selected"));

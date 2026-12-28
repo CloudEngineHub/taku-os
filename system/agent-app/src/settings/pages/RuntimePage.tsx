@@ -202,8 +202,9 @@ function RuntimeAccountGroups({runtime, onChanged, fromAgent}: {
       {account.openCode && account.keyMasked && account.directModel ? <ListRow label={account.directModel}
         note={account.authKind === 'api_key' ? t('runtimeApiKey') : t('rtUse', {name: account.directModel})}
         disabled={busy || account.authKind === 'api_key'} onPress={() => void run(async () => {
-          onChanged(await call<RuntimeAccount>('runtime/account/save', {id: runtime.id, connectionMode: 'direct',
-            authKind: 'api_key', directModel: account.directModel, baseUrl: account.baseUrl ?? ''}));
+          await call('runtime/account/save', {id: runtime.id, connectionMode: 'direct',
+            authKind: 'api_key', directModel: account.directModel, baseUrl: account.baseUrl ?? ''});
+          onChanged(await call<RuntimeAccount>('runtime/account/verify', {id: runtime.id}));
           toast(t('updated'));
         })} /> : null}
       {account.baseUrl ? <ListRow type="info" label={t('baseUrl').replace(/ \(.*\)|（.*）/, '')} value={account.baseUrl} /> : null}
@@ -229,7 +230,7 @@ function RuntimeAccountGroups({runtime, onChanged, fromAgent}: {
 
 /** The API key and its optional base URL; the key goes from the native field to the gateway. */
 function ApiKeyDialog({runtime, onSaved}: {runtime: AgentRuntime; onSaved: (account: RuntimeAccount) => void}) {
-  const {t, toast} = useSettings();
+  const {t, toast, call} = useSettings();
   const account = runtime.account ?? {};
   const name = runtimeName(runtime);
   const [directModel, setDirectModel] = useState(account.directModel || 'gpt-4.1-mini');
@@ -244,10 +245,10 @@ function ApiKeyDialog({runtime, onSaved}: {runtime: AgentRuntime; onSaved: (acco
         autoCapitalize="none" autoCorrect={false} keyboardType="url" />
     </DialogField></>}
     onSubmit={async field => {
-      const next = await field.submit<RuntimeAccount>('runtime/account/save',
+      await field.submit<RuntimeAccount>('runtime/account/save',
         {id: runtime.id, connectionMode: 'direct', authKind: 'api_key', magpieModel: '', baseUrl: baseUrl.trim(),
           ...(account.openCode ? {directModel: directModel.trim()} : {})});
-      onSaved(next);
+      onSaved(await call<RuntimeAccount>('runtime/account/verify', {id: runtime.id}));
       toast(t('keySaved'));
     }} />;
 }

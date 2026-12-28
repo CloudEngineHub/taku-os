@@ -26,6 +26,7 @@ internal object RuntimeUiBridge {
         "runtime/account/login",
         "runtime/account/cancel",
         "runtime/account/auth",
+        "runtime/account/verify",
     )
 
     /**
@@ -64,6 +65,10 @@ internal object RuntimeUiBridge {
             "runtime/configure" -> {
                 PanelProtocol.exact(input, setOf("id", "name", "transport", "command", "args", "endpoint", "useMagpie", "tlsPin", "token"))
                 "configure"
+            }
+            "runtime/account/verify" -> {
+                PanelProtocol.exact(input, setOf("id"))
+                "accountVerify"
             }
             "runtime/account/read" -> {
                 PanelProtocol.exact(input, setOf("id"))
@@ -129,6 +134,23 @@ internal object RuntimeUiBridge {
             payload.remove("apiKey")
             payload.remove("code")
         }
+    }
+
+    /** Add the device's current cost constraints to both public projections of a quote. */
+    @JvmStatic
+    fun withNetwork(context: android.content.Context, result: JSONObject): JSONObject {
+        fun annotate(item: JSONObject) {
+            val download = item.optJSONObject("download") ?: return
+            download.put("metered", runCatching {
+                context.getSystemService(android.net.ConnectivityManager::class.java)!!.isActiveNetworkMetered
+            }.getOrDefault(true))
+            download.put("freeBytes", android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes)
+        }
+        annotate(result)
+        result.optJSONArray("runtimes")?.let { list ->
+            for (i in 0 until list.length()) annotate(list.getJSONObject(i))
+        }
+        return result
     }
 
     /** Third-party callers never receive pending device codes or login URLs. */

@@ -90,6 +90,7 @@ export function useAssistantModel(runtimes: RuntimesRead) {
         onPress: () => choose(async () => {
           await call('runtime/account/save', {id: active.id, connectionMode: 'direct', authKind: 'api_key',
             directModel: account.directModel, baseUrl: account.baseUrl ?? ''});
+          await call('runtime/account/verify', {id: active.id});
         })}
       : {key: 'setup', label: t('rtAddDirect'), selected: false, signIn: true, onPress: openAccount}]});
   } else {
@@ -98,6 +99,7 @@ export function useAssistantModel(runtimes: RuntimesRead) {
       ? {key: 'default', label: t('runtimeDefault'), note: credential === 'subscription' ? t('directSubscriptionNote', {name}) : t('directKeyNote'),
         selected: account.connectionMode !== 'magpie', onPress: () => choose(async () => {
           await call('runtime/account/save', {id: active.id, connectionMode: 'direct', authKind: credential, magpieModel: '', baseUrl: account.baseUrl ?? ''});
+          await call('runtime/account/verify', {id: active.id});
         })}
       : {key: 'sign-in', label: t('signIn'), note: t('directMissingNote'), selected: false, signIn: true,
         onPress: () => push({name: 'runtime', params: {id: active.id}})}]});

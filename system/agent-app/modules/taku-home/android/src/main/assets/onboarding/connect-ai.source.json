@@ -4,6 +4,27 @@
   "name": "2-x connect AI service pages",
   "assets": [
     {
+      "asset": "dsh.svg",
+      "layer": "dsh",
+      "size": "24x24",
+      "usage": "Original vector mark for the TAKU-607 agent picker and connection heading.",
+      "sha256": "0ae2c40199c7af14c45593b4d1dad8eae4acc310f817da912c895a5ba6f0061a"
+    },
+    {
+      "asset": "opencode.svg",
+      "layer": "opencode",
+      "size": "24x24",
+      "usage": "Original vector mark for the TAKU-607 agent picker and connection heading.",
+      "sha256": "252efaf9faa6695c174d891b7b2ec4d53ac8a33e2b1be84a8fc3ad4d68c1ca76"
+    },
+    {
+      "asset": "claude.svg",
+      "layer": "claude",
+      "size": "24x24",
+      "usage": "Original vector mark for the TAKU-607 agent picker and connection heading.",
+      "sha256": "ac23266f81bdc449542e80200203ffc06a463aff52e17da9b8f20613ebe025e1"
+    },
+    {
       "asset": "chatgpt-openai.svg",
       "node": "1379:2425",
       "layer": "OpenAI",

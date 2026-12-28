@@ -29,6 +29,7 @@ object MultiRuntimeHostTest {
     fun main(args: Array<String>) {
         if ("--stdio-peer" in args) return stdioPeer()
         if ("--mock-only" !in args) testRuntimeRegistry()
+        testVerificationResponses()
         testSelectionSurvivesMissingDownload()
         testMissingRuntimeEndsTaskWithItsCode()
         testHostedOpenCode()
@@ -57,6 +58,18 @@ object MultiRuntimeHostTest {
      * invalidated, stays selected: new tasks go to its ACP path (and fail there with a runtime
      * error), never to Codex. The selection is not rewritten, so it does not come back later either.
      */
+    private fun testVerificationResponses() {
+        val catalog = JSONObject().put("data", JSONArray().put(JSONObject().put("id", "example"))).toString()
+        RuntimeVerification.checkResponse(200, catalog)
+        for ((status, expected) in listOf(401 to "INVALID_CREDENTIAL", 403 to "INVALID_CREDENTIAL",
+            402 to "QUOTA_EXCEEDED", 429 to "QUOTA_EXCEEDED", 302 to "NETWORK_FAILED", 503 to "NETWORK_FAILED",
+            200 to "NO_MODEL")) {
+            val failure = runCatching { RuntimeVerification.checkResponse(status, catalog, "absent") }.exceptionOrNull()
+            check(failure?.message == expected)
+        }
+        check(runCatching { RuntimeVerification.checkResponse(200, "{}") }.exceptionOrNull()?.message == "NETWORK_FAILED")
+    }
+
     private fun testSelectionSurvivesMissingDownload() {
         val root = Files.createTempDirectory("taku-rt-selection").toFile()
         try {
@@ -768,6 +781,9 @@ object MultiRuntimeHostTest {
 
             val migrated = RuntimeRegistry(root, secrets, hosted = true)
             check(migrated.accountStatus("claude").getBoolean("configured"))
+            check(!savedClaude.getBoolean("verified"))
+            registry.recordVerification("claude", savedClaude, true)
+            check(migrated.accountStatus("claude").getBoolean("verified"))
             // Switch Claude to Via Magpie with explicit model selection
             val claudeMagpie = registry.saveAccount(
                 id = "claude",
@@ -778,6 +794,7 @@ object MultiRuntimeHostTest {
                 apiKey = null,
             )
             check(claudeMagpie.getBoolean("configured"))
+            check(!claudeMagpie.getBoolean("verified"))
             check(claudeMagpie.getString("connectionMode") == "magpie")
             check(claudeMagpie.getString("magpieModel") == "anthropic/claude-sonnet-4")
 

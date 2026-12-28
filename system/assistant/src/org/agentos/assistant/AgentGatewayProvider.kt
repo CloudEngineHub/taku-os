@@ -192,7 +192,7 @@ class AgentGatewayProvider : ContentProvider() {
                 method == AgentGatewayProtocol.COMPOSER_ATTACH -> ComposerAttachments.attach(context!!, request, extras, callerUid, callerPid)
                 method == AgentGatewayProtocol.LIVE_SEND_MESSAGE -> liveSend(request, extras)
                 method.startsWith("accounts/") -> AssistantAccounts.command(context!!, method, request, extras, challenge = true)
-                method.startsWith("runtime/") -> RuntimeUiBridge.execute(method, request, extras)
+                method.startsWith("runtime/") -> AiConnections.runtimeAccount(context!!, method, request, extras)
                 method == "manageAssistant" -> AssistantManagement.execute(context!!, request, extras)
                 method == "relayControl" -> TakuRelayControl.gateway(context!!, request)
                 method in TakuAccountUi.ACTIONS -> TakuAccountUi.execute(context!!, method, request, extras)

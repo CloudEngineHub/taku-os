@@ -50,9 +50,18 @@ class OnboardingRepository internal constructor(context: Context) {
     val signIn: DeviceCodeSignIn?,
     /** Why the last ChatGPT sign-in did not connect, until it is retried or left. */
     val signInFailure: SignInFailure?,
+    val agents: List<AgentOption> = emptyList(),
+    val chosenAgent: String? = null,
+    val agentFailure: String? = null,
+    val magpie: Boolean = false,
+    val agentBusy: Boolean = false,
+    val validating: Boolean = false,
+    val catalogFailed: Boolean = false,
   ) {
     val step: OnboardingStep? get() = (decision as? OnboardingDecision.Show)?.step
-    val canFinish: Boolean get() = step == OnboardingStep.CONNECT_AI && OnboardingRules.canFinish(facts)
+    val agent get() = agents.find { it.id == chosenAgent }
+    val canFinish: Boolean get() = step == OnboardingStep.CONNECT_AI && OnboardingRules.canFinish(facts) &&
+      (chosenAgent == null || agent?.connected == true && !validating && !agentBusy && agentFailure == null)
     /**
      * Arriving at the ChatGPT page asks for a device code right away, but only when there is no AI yet: starting a
      * sign-in switches a working Magpie away (and is refused while a task runs), so with Magpie serving, Connect waits
@@ -71,6 +80,7 @@ class OnboardingRepository internal constructor(context: Context) {
   private val island = OnboardingIsland(app)
 
   @Volatile private var ai = AiAccess.UNKNOWN
+  @Volatile private var availableAgent: String? = null
   @Volatile private var services = Services.UNKNOWN
   @Volatile private var signIn: DeviceCodeSignIn? = null
   @Volatile private var signInFailure: SignInFailure? = null
@@ -93,6 +103,19 @@ class OnboardingRepository internal constructor(context: Context) {
   @Volatile private var userName: String? = null
   @Volatile private var nameKnown = false
   @Volatile private var foreground = false
+
+  private val runtimes = OnboardingAgents(app, gateway)
+  private val agentCalls = Any()
+  @Volatile private var generation = 0L
+  @Volatile private var chosen = Settings.Secure.getString(resolver, OnboardingRules.AGENT_SETTING)
+    ?.takeIf { it in OnboardingRules.agents }
+  @Volatile private var options = emptyList<AgentOption>()
+  @Volatile private var agentError: String? = null
+  @Volatile private var magpie = false
+  @Volatile private var agentBusy = false
+  @Volatile private var validating = false
+  @Volatile private var catalogFailed = false
+  private var transferWatch: Job? = null
 
   private val mutable = MutableStateFlow(snapshotOf(facts()))
   val state: StateFlow<State> = mutable
@@ -129,13 +152,17 @@ class OnboardingRepository internal constructor(context: Context) {
    */
   fun setForeground(foreground: Boolean) {
     this.foreground = foreground
-    if (foreground) island.clear()
+    if (foreground) {
+      transferWatch?.cancel()
+      island.clear()
+    } else watchTransfer()
     poll?.cancel()
     poll = if (!foreground) null else scope.launch {
       runCatching { refresh() }.onFailure { Log.w(TAG, "onboarding refresh failed", it) }
       while (isActive && !OnboardingRules.isTerminal(state.value.facts.stored)) {
         // An unreachable gateway (no assistant on this build, broker down) backs off to 1 min.
-        delay((POLL_MS shl accountFailures.coerceAtMost(4)).coerceAtMost(MAX_POLL_MS))
+        delay(if (options.any { it.transferring || it.pending }) SIGN_IN_POLL_MS
+          else (POLL_MS shl accountFailures.coerceAtMost(4)).coerceAtMost(MAX_POLL_MS))
         runCatching { refresh() }.onFailure { Log.w(TAG, "onboarding refresh failed", it) }
       }
     }
@@ -149,8 +176,9 @@ class OnboardingRepository internal constructor(context: Context) {
   fun refresh(full: Boolean = false): State {
     val stored = stored()
     val pending = !OnboardingRules.isTerminal(stored) && stored != OnboardingStep.ALL_SET
-    if (full || pending) readAccount()
+    if (full || pending || stored == OnboardingStep.DISMISSED) readAccount()
     if (full || stored == OnboardingStep.CONNECT_AI) {
+      readAgents()
       // A saved key still waiting for its model stays "connecting", not "not connected".
       val jev = readJev().let { if (it != Connection.CONNECTED && jevWatch?.isActive == true) Connection.CONNECTING else it }
       val fal = readFal()
@@ -172,8 +200,8 @@ class OnboardingRepository internal constructor(context: Context) {
       OnboardingAction.SUBMIT_NAME -> saveName(OnboardingRules.name(rawName))
       OnboardingAction.SET_UP -> readName()
       OnboardingAction.SKIP_NAME, OnboardingAction.EXPLORE -> Unit
-      OnboardingAction.FINISH -> if (!OnboardingRules.canFinish(facts))
-        throw OnboardingException("AI_NOT_CONNECTED", "connect ChatGPT (or Magpie) before finishing")
+      OnboardingAction.FINISH -> if (!snapshotOf(facts).canFinish)
+        throw OnboardingException("AI_NOT_CONNECTED", "connect the chosen agent before finishing")
     }
     next = OnboardingRules.resolve(next, nameSet(), facts.testMode)
     write(next)
@@ -204,6 +232,7 @@ class OnboardingRepository internal constructor(context: Context) {
    * sign-in from the moment it was asked for.
    */
   fun beginSignIn(): Long {
+    if (chosen == "codex") validating = true
     val begun = synchronized(factsLock) {
       signInFailure = null
       attempt = signInGeneration
@@ -398,6 +427,176 @@ class OnboardingRepository internal constructor(context: Context) {
     }
   }
 
+  private fun readAgents() {
+    val token = generation
+    val rows = try { runtimes.list(availableAgent.takeIf { ai == AiAccess.AVAILABLE }) }
+    catch (_: Exception) {
+      catalogFailed = true
+      return
+    }
+    if (token != generation) return
+    catalogFailed = rows.isEmpty()
+    options = rows
+    if (chosen in listOf("opencode", "dsh")) {
+      val hasModels = runCatching {
+        call("manageSystemAi", JSONObject().put("operation", "readConnection")).optJSONArray("models")?.length() ?: 0
+      }.getOrDefault(0) > 0
+      if (token != generation) return
+      magpie = hasModels
+    }
+    val agent = rows.find { it.id == chosen } ?: return
+    if (agent.pending) validating = true
+    if (agent.id != "codex" && agent.phase == "failed" && validating) {
+      agentError = agent.failure.ifBlank { if (agent.id == "opencode") "EXPIRED" else "INVALID_CREDENTIAL" }
+      validating = false
+    }
+    if (agent.id == "codex" && signInFailure != null) validating = false
+  }
+
+  private fun watchTransfer() {
+    val agent = options.find { it.transferring } ?: return
+    transferWatch?.cancel()
+    transferWatch = scope.launch {
+      while (isActive && !foreground && stored() == OnboardingStep.CONNECT_AI) {
+        val current = runCatching { AgentOption(agent.id, call("runtime/read", JSONObject().put("id", agent.id)), false, false) }
+          .getOrNull() ?: break
+        if (!isActive || foreground || stored() != OnboardingStep.CONNECT_AI) return@launch
+        if (current.installed) { island.ready(agent.name); return@launch }
+        if (!current.transferring) break
+        island.download(agent.name, current.percent)
+        delay(SIGN_IN_POLL_MS)
+      }
+      island.clear()
+    }
+  }
+
+  private fun saveChoice(id: String?) {
+    if (!Settings.Secure.putString(resolver, OnboardingRules.AGENT_SETTING, id))
+      throw OnboardingException("SETTINGS_WRITE_FAILED", "Could not save the agent")
+    chosen = id
+  }
+
+  fun chooseAgent(id: String) {
+    if (options.isEmpty()) readAgents()
+    synchronized(lock) {
+      if (stored() != OnboardingStep.CONNECT_AI) throw OnboardingException("WRONG_STEP", "Open Connect AI first")
+      if (options.none { it.id == id }) throw OnboardingException("RUNTIME_NOT_FOUND", "Agent unavailable")
+      if (chosen != id) {
+        leaveAgent(keepChoice = true)
+        saveChoice(id)
+      }
+      publish()
+    }
+  }
+
+  fun leaveAgent(keepChoice: Boolean = false): Unit = synchronized(lock) {
+    val id = chosen
+    val retired = ++generation
+    if (id == "codex") leaveSignIn()
+    if (id in listOf("opencode", "claude") && (agentBusy || options.any { it.id == id && it.pending })) {
+      scope.launch {
+        synchronized(agentCalls) {
+          if (chosen == id && generation != retired && stored() == OnboardingStep.CONNECT_AI) return@synchronized
+          runCatching { call("runtime/account/cancel", JSONObject().put("id", id)) }
+        }
+      }
+    }
+    if (!keepChoice) saveChoice(null)
+    agentBusy = false
+    magpie = false
+    validating = false
+    agentError = null
+    publish()
+    Unit
+  }
+
+  fun connectAgent() {
+    val s = refresh()
+    val agent = s.agent ?: throw OnboardingException("CHOOSE_AGENT", "Choose an agent first")
+    if (!agent.installed) throw OnboardingException("RUNTIME_NOT_INSTALLED", "Confirm the download with runtime/install")
+    if (agent.connected && !validating || agent.pending) return
+    when {
+      agent.saved -> agentAction(agent, "activate")
+      agent.id == "codex" -> connect(OnboardingService.CHATGPT)
+      agent.id == "dsh" -> throw OnboardingException("KEY_SOURCE_REQUIRED", "Use runtime/account/save")
+      else -> agentAction(agent, "login")
+    }
+  }
+
+  /** A pending choice is never the system default. Only the last successful handoff may select it. */
+  fun agentAction(agent: AgentOption, action: String, value: String = "") {
+    val id = agent.id
+    val token = synchronized(lock) {
+      if (stored() != OnboardingStep.CONNECT_AI || id != chosen) throw OnboardingException("WRONG_STEP", "Agent changed")
+      if (agentBusy) throw OnboardingException("BUSY", "Already connecting")
+      agentBusy = true
+      agentError = null
+      publish()
+      generation
+    }
+    fun current() = generation == token && chosen == id && stored() == OnboardingStep.CONNECT_AI
+    val target = JSONObject().put("id", id)
+    try {
+      synchronized(agentCalls) {
+        if (!current()) return
+        when (action) {
+          "download" -> runtimes.download(agent, value.ifEmpty { null })
+          "pause" -> call("runtime/install/cancel", target)
+          "login" -> {
+            if (agent.id !in listOf("opencode", "claude")) throw OnboardingException("INVALID_SERVICE", "No subscription")
+            if (!agent.pending || value == "restart") {
+              if (agent.pending) call("runtime/account/cancel", target)
+              call("runtime/account/login", target)
+            }
+            if (current()) validating = true
+          }
+          "cancel" -> {
+            call("runtime/account/cancel", target)
+            if (current()) validating = false
+          }
+          "code" -> {
+            runtimes.credential(id, value, true)
+            if (current()) validating = true
+          }
+          "key", "magpie", "activate" -> {
+            if (action == "key") runtimes.credential(id, value, false)
+            if (action == "magpie") {
+              // An OpenCode Go attempt owns the account until it is cancelled.
+              if (id == "opencode" && agent.pending) call("runtime/account/cancel", target)
+              if (!current()) return
+              call("runtime/account/save", JSONObject().put("id", id)
+                .put("connectionMode", "magpie").put("magpieModel", ""))
+            }
+            OnboardingRules.activate(::current, {
+              if (!call("runtime/account/verify", target).optBoolean("verified"))
+                throw OnboardingException("INVALID_CREDENTIAL", "Account verification failed")
+            }, { call("runtime/test", target).optBoolean("ok") }, {
+              if (call("runtime/select", target).optString("active") != id)
+                throw OnboardingException("RUNTIME_UNAVAILABLE", "Agent was not selected")
+            })
+            if (current()) validating = false
+          }
+          else -> throw OnboardingException("INVALID_ARGUMENT", "Unknown setup action")
+        }
+      }
+    } catch (e: Exception) {
+      val code = (e as? OnboardingException)?.code ?: (e as? GatewayException)?.code ?: "RUNTIME_UNAVAILABLE"
+      if (current()) { agentError = code; validating = false }
+      throw OnboardingException(code, "Agent setup failed")
+    } finally {
+      if (current()) {
+        runCatching { refresh() }.onFailure { if (current()) agentError = "ACCOUNT_UNAVAILABLE" }
+        synchronized(lock) {
+          if (current()) {
+            agentBusy = false
+            publish()
+            if (!foreground && action == "download") watchTransfer()
+          }
+        }
+      }
+    }
+  }
+
   /** Cancels a pending ChatGPT sign-in, as the account page's "Cancel this sign-in". */
   fun cancelSignIn(): State {
     abandonSignIn()
@@ -410,6 +609,7 @@ class OnboardingRepository internal constructor(context: Context) {
   /** Exit immediately without calling the broker, changing credentials or waiting for a key save. */
   fun dismiss(): State = synchronized(lock) {
     write(OnboardingRules.dismiss(stored()))
+    leaveAgent(keepChoice = true)
     poll?.cancel()
     signInWatch?.cancel()
     retireSignIn()
@@ -417,11 +617,16 @@ class OnboardingRepository internal constructor(context: Context) {
     publish()
   }
 
-  fun canResume() = stored() == OnboardingStep.DISMISSED && phoneReady()
+  fun canResume(): Boolean {
+    if (stored() != OnboardingStep.DISMISSED) return false
+    readAccount()
+    return OnboardingRules.canResume(publish().facts)
+  }
 
   /** A deliberate return from Settings. Never reset the name, credentials or test mode. */
   fun resumeSetup() = synchronized(lock) {
-    val step = OnboardingRules.resume(stored())
+    readAccount()
+    val step = OnboardingRules.resume(stored(), ai)
     if (!phoneReady()) throw OnboardingException("NOT_READY", "Unlock and finish device setup first")
     write(step)
     publish()
@@ -430,6 +635,7 @@ class OnboardingRepository internal constructor(context: Context) {
 
   /** Start over without clearing accounts or Memory. Test mode keeps the intro visible. */
   fun reset(): State = synchronized(lock) {
+    leaveAgent()
     write(OnboardingStep.INTRO)
     retireSignIn()
     refresh().also { if (foreground) setForeground(true) }
@@ -443,7 +649,7 @@ class OnboardingRepository internal constructor(context: Context) {
       .put("setting", OnboardingRules.SETTING)
       .put("testModeSetting", OnboardingRules.TEST_SETTING)
       .put("testMode", s.facts.testMode)
-      .put("canResume", s.facts.stored == OnboardingStep.DISMISSED && s.facts.phoneReady)
+      .put("canResume", OnboardingRules.canResume(s.facts))
       .put("stored", s.facts.stored?.id ?: JSONObject.NULL)
       .put("visible", decision is OnboardingDecision.Show)
       .put("step", s.step?.id ?: JSONObject.NULL)
@@ -454,11 +660,25 @@ class OnboardingRepository internal constructor(context: Context) {
       .put("canFinish", s.canFinish)
       .put("canDismiss", s.step == OnboardingStep.CONNECT_AI)
       .put("services", JSONObject()
-        .put("chatgpt", s.services.chatgpt.id)
+        .put("agent", JSONObject().put("runtime", s.chosenAgent ?: s.agents.find { it.active }?.id ?: JSONObject.NULL)
+          .put("connection", (s.agent ?: s.agents.find { it.active })?.connection?.id ?: Connection.UNKNOWN.id))
         .put("jev", s.services.jev.id)
         .put("fal", s.services.fal?.id ?: JSONObject.NULL))
-      .put("chatgptSignIn", s.signIn?.let { JSONObject().put("url", it.url).put("code", it.code) } ?: JSONObject.NULL)
-      .put("chatgptFailure", s.signInFailure?.id ?: JSONObject.NULL)
+      .put("agents", org.json.JSONArray().also { list -> s.agents.forEach { list.put(it.describe()) } })
+      .put("chosenAgent", s.chosenAgent ?: JSONObject.NULL)
+      .put("agentSignIn", if (s.step == OnboardingStep.CONNECT_AI) challenge(s) else JSONObject.NULL)
+      .put("agentFailure", s.agentFailure ?: s.agent?.failure?.takeIf { it.isNotEmpty() }
+        ?: s.signInFailure?.id?.takeIf { s.chosenAgent == "codex" } ?: JSONObject.NULL)
+  }
+
+  private fun challenge(state: State): Any {
+    val agent = state.agent ?: return JSONObject.NULL
+    val codex = agent.id == "codex"
+    val url = if (codex) state.signIn?.url else agent.url
+    if (url.isNullOrBlank()) return JSONObject.NULL
+    return JSONObject().put("runtime", agent.id).put("url", url)
+      .put("kind", if (agent.id == "claude") "paste_code" else "device_code")
+      .put("code", if (codex) state.signIn?.code else agent.code)
   }
 
   private fun shownStep(facts: OnboardingFacts): OnboardingStep = when (val decision = OnboardingRules.decide(facts)) {
@@ -525,7 +745,8 @@ class OnboardingRepository internal constructor(context: Context) {
   private fun snapshotOf(facts: OnboardingFacts) =
     State(facts, OnboardingRules.decide(facts), userName.takeIf { OnboardingRules.isNameSet(it) }, services,
       signIn.takeIf { services.chatgpt == Connection.CONNECTING },
-      signInFailure.takeIf { facts.stored == OnboardingStep.CONNECT_AI })
+      signInFailure.takeIf { facts.stored == OnboardingStep.CONNECT_AI },
+      options, chosen, agentError, magpie, agentBusy, validating, catalogFailed)
 
   private fun facts() = OnboardingFacts(stored(), phoneReady(), ai, nameSet(),
     Settings.Secure.getString(resolver, OnboardingRules.TEST_SETTING) == "1")
@@ -535,6 +756,7 @@ class OnboardingRepository internal constructor(context: Context) {
   private fun stored(): OnboardingStep? = OnboardingStep.parse(Settings.Secure.getString(resolver, OnboardingRules.SETTING))
 
   private fun write(step: OnboardingStep) {
+    if (step == OnboardingStep.COMPLETED) saveChoice(null)
     val saved = try {
       Settings.Secure.putString(resolver, OnboardingRules.SETTING, step.id)
     } catch (e: SecurityException) {
@@ -577,7 +799,7 @@ class OnboardingRepository internal constructor(context: Context) {
     val read = when {
       account.optBoolean("aiAvailable") -> AiAccess.AVAILABLE
       // Still reading, or a finished sign-in being confirmed: not settled either way.
-      phase in UNSETTLED_PHASES -> AiAccess.UNKNOWN
+      phase in UNSETTLED_PHASES && (account.optJSONObject("agentRuntime")?.optString("id") ?: "codex") == "codex" -> AiAccess.UNKNOWN
       else -> AiAccess.UNAVAILABLE
     }
     val chatgpt = when {
@@ -591,7 +813,11 @@ class OnboardingRepository internal constructor(context: Context) {
     synchronized(factsLock) {
       // Read before the sign-in was retired: it may still show it as pending.
       if (generation != signInGeneration) return
-      if (read != AiAccess.UNKNOWN) { ai = read; settledAt = SystemClock.elapsedRealtime() }
+      if (read != AiAccess.UNKNOWN) {
+        availableAgent = account.optJSONObject("agentRuntime")?.optString("id") ?: "codex"
+        ai = read
+        settledAt = SystemClock.elapsedRealtime()
+      }
       else if (!withinGrace()) ai = AiAccess.UNKNOWN
       if (chatgpt != Connection.UNKNOWN || !withinGrace()) {
         signInFailure = OnboardingRules.signInFailure(chatgpt, account.optString("failure"), signInFailure,

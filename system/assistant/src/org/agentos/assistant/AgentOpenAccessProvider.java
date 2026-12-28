@@ -229,7 +229,7 @@ public final class AgentOpenAccessProvider extends ContentProvider {
             JSONObject result;
             if (diningPoll) result = DiningPollAccess.execute(context, method, input);
             else if (method.startsWith("runtime/")) {
-                result = RuntimeUiBridge.execute(method, input, extras);
+                result = AiConnections.runtimeAccount(context, method, input, extras);
                 if (!AppPermissionCatalog.isTrustedSubject(ctx, caller, AppPermissionCatalog.SCOPE_TAKU_CONTROL)) {
                     RuntimeUiBridge.redactChallenges(result);
                 }

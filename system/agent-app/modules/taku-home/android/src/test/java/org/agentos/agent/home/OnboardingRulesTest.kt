@@ -19,6 +19,37 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class OnboardingRulesTest {
+  @Test fun onlyTheSingleCodexImageSkipsTheChooser() {
+    assertTrue(OnboardingRules.codexOnly(listOf("codex")))
+    assertFalse(OnboardingRules.codexOnly(emptyList()))
+    assertFalse(OnboardingRules.codexOnly(OnboardingRules.agents))
+    assertEquals(listOf("codex", "opencode", "claude", "dsh"), OnboardingRules.agents)
+  }
+
+  @Test fun verifiedBeforeLaunchAndSelectionMustStillBeWanted() {
+    for (cancel in listOf("verify", "test", "never")) {
+      val calls = mutableListOf<String>()
+      OnboardingRules.activate({ cancel !in calls }, { calls += "verify" },
+        { calls += "test"; true }, { calls += "select" })
+      assertEquals(when (cancel) {
+        "verify" -> listOf("verify")
+        "test" -> listOf("verify", "test")
+        else -> listOf("verify", "test", "select")
+      }, calls)
+    }
+    val failed = runCatching { OnboardingRules.activate({ true }, {}, { false }) { fail() } }.exceptionOrNull()
+    assertEquals("RUNTIME_UNAVAILABLE", (failed as OnboardingException).code)
+    val done = runCatching { OnboardingRules.resume(OnboardingStep.DISMISSED, AiAccess.AVAILABLE) }.exceptionOrNull()
+    assertEquals("ALREADY_COMPLETED", (done as OnboardingException).code)
+  }
+
+  @Test fun keyShapeIsCheckedBeforeCallingTheBroker() {
+    OnboardingRules.agentKey("claude", "sk-ant-fixture")
+    OnboardingRules.agentKey("dsh", "sk-fixture")
+    for (invalid in listOf("sk-x", "sk-ant-", "sk-ant-a b", "sk-ant-a,b", "sk-ant-" + "x".repeat(4090)))
+      assertTrue(runCatching { OnboardingRules.agentKey("claude", invalid) }.isFailure)
+  }
+
   @Test fun resumeOnlyReopensDeferredSetup() {
     assertEquals(OnboardingStep.CONNECT_AI, OnboardingRules.resume(OnboardingStep.DISMISSED))
     for (step in listOf(null, OnboardingStep.INTRO, OnboardingStep.CONNECT_AI, OnboardingStep.COMPLETED)) {

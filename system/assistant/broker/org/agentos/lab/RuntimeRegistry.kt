@@ -392,6 +392,7 @@ internal class RuntimeRegistry(
             .put("authMode", compatAuthMode)
             .put("authKind", if (configured || subPhase == "pending") authKind else "none")
             .put("configured", configured)
+            .put("verified", configured && meta.optBoolean("verified", subConnected && authKind == "subscription"))
             .put("openCode", target.isLocalOpenCode)
             .put("directModel", meta.optString("directModel"))
             .put("goModel", if (goConnected) goModel else "")
@@ -536,6 +537,7 @@ internal class RuntimeRegistry(
             .put("connectionMode", connMode)
             .put("authMode", compatAuthMode)
             .put("authKind", resolvedAuthKind)
+            .put("verified", resolvedAuthKind == "subscription" && subPhase == "connected")
             .put("magpieModel", cleanModel)
             .put("keyMasked", if (resolvedAuthKind == "api_key") masked else existingMeta.optString("keyMasked"))
             .put("baseUrl", if (oc && !directKey) savedBase else cleanBase)
@@ -571,7 +573,7 @@ internal class RuntimeRegistry(
         val meta = if (file.isFile) JSONObject(file.readText()) else JSONObject()
         val chosen = meta.optString("goModel").takeIf { it in models } ?: "kimi-k3".takeIf { it in models } ?: models.first()
         secretRoot.mkdirs()
-        writeSecretFile(file, meta.put("id", id).put("connectionMode", "direct").put("authKind", "subscription")
+        writeSecretFile(file, meta.put("id", id).put("verified", true).put("connectionMode", "direct").put("authKind", "subscription")
             .put("authMode", "subscription").put("hostedLogin", hostedLogin(id)).put("subscriptionPhase", "connected")
             .put("subscriptionPlan", "OpenCode Go").put("goModels", JSONArray(models)).put("goModel", chosen)
             .put("updatedAt", System.currentTimeMillis()).toString())
@@ -604,6 +606,7 @@ internal class RuntimeRegistry(
             .put("authKind", if (phase == "idle") meta.optString("authKind", "none") else "subscription")
             .put("authMode", if (phase == "connected") "subscription" else "none")
             .put("hostedLogin", hostedLogin(id))
+            .put("verified", phase == "connected")
             .put("subscriptionPhase", phase)
             .put("subscriptionPlan", plan)
             .put("subscriptionCode", code)
@@ -612,6 +615,15 @@ internal class RuntimeRegistry(
         accountChanged(id)
         writeSecretFile(accountMetaFile(id), meta.toString())
         return accountStatus(id)
+    }
+
+    @Synchronized
+    fun recordVerification(id: String, expected: JSONObject, verified: Boolean) {
+        val file = accountMetaFile(id)
+        if (!file.isFile || accountStatus(id).optLong("updatedAt") != expected.optLong("updatedAt"))
+            throw IOException("RUNTIME_CHANGED")
+        val meta = JSONObject(file.readText())
+        writeSecretFile(file, meta.put("verified", verified).toString())
     }
 
     @Synchronized

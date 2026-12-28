@@ -28,14 +28,14 @@ class MultiRuntimeContractTest(unittest.TestCase):
         bridge = (ROOT / "system/assistant/src/org/agentos/assistant/RuntimeUiBridge.kt").read_text(encoding="utf-8")
         reads = ("list", "read", "account/read")
         trusted = ("configure", "select", "remove", "install", "install/cancel", "uninstall",
-                   "account/save", "account/clear", "account/login", "account/cancel", "account/auth")
+                   "account/save", "account/clear", "account/login", "account/cancel", "account/auth", "account/verify")
         for action in (*reads, *trusted, "test"):
             self.assertIn(f'"runtime/{action}"', proto)
             self.assertIn(f'"runtime/{action}"', bridge)
         self.assertIn('method.startsWith("runtime/")', provider)
         self.assertIn('method.startsWith("runtime/")', open_access)
-        self.assertIn("RuntimeUiBridge.execute(method, request, extras)", provider)
-        self.assertIn("RuntimeUiBridge.execute(method, input, extras)", open_access)
+        self.assertIn("AiConnections.runtimeAccount(context!!, method, request, extras)", provider)
+        self.assertIn("AiConnections.runtimeAccount(context, method, input, extras)", open_access)
         self.assertIn("RuntimeUiBridge.redactChallenges", open_access)
         # The open-access provider now delegates the trusted-only gate to the shared policy.
         self.assertIn("AgentOpenAccessPolicy.denial(method, trusted", open_access)

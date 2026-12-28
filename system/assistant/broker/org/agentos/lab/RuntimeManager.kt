@@ -133,6 +133,12 @@ internal object RuntimeManager {
     @Throws(Exception::class)
     fun control(input: JSONObject): JSONObject {
         val action = input.optString("action", "list")
+        // No manager monitor across a provider request or CLI probe.
+        if (action == "activeAccount") return activeAccount()
+        if (action == "accountVerify") {
+            val id = input.getString("id")
+            return usingRuntime(id) { verifyAccount(id) }
+        }
         if (action == "accountAuth") {
             val id = input.getString("id")
             if (id != RuntimeRegistry.CLAUDE_ID || input.optString("code").isBlank()) {
@@ -211,6 +217,7 @@ internal object RuntimeManager {
                     ModelConnection.control(JSONObject().put("action", "select").put("mode", targetMode).put("model", model))
                     resolveAccountStatus(registry.profile(id)!!)
                 } else {
+                    if (id == RuntimeRegistry.CLAUDE_ID) stopClaudeLoginProcess()
                     val saved = registry.saveAccount(id, input)
                     openCodeAccount.cancel(id)
                     closeInstance(id)
@@ -309,7 +316,7 @@ internal object RuntimeManager {
         if (!registry.isInstalled(profile)) throw IOException("RUNTIME_NOT_INSTALLED")
         val started = System.nanoTime()
         if (profile.id == RuntimeRegistry.CODEX_ID) {
-            val ver = runCatching { TaskBroker.command(profile.command, "--version").trim() }.getOrDefault("codex")
+            val ver = runCatching { TaskBroker.command(profile.command, "--version").trim() }.getOrElse { throw IOException("RUNTIME_UNAVAILABLE") }
             val latencyMs = (System.nanoTime() - started) / 1_000_000L
             return RuntimeTestResult(
                 ok = true,
@@ -641,10 +648,17 @@ internal object RuntimeManager {
         }
         if (!RuntimeRegistry.supportsSubscription(id)) throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
         if (id == RuntimeRegistry.CODEX_ID) {
-            if (ModelConnection.local()) {
-                ModelConnection.control(JSONObject().put("action", "select").put("mode", "openai").put("model", ""))
+            // The public bridges run the same rollback watcher as Home. Also restore a
+            // synchronous failure for internal callers of the Broker action.
+            val previous = ModelConnection.settings()
+            val switched = previous.optString("mode") == "magpie"
+            if (switched) ModelConnection.control(JSONObject().put("action", "select").put("mode", "openai"))
+            try {
+                CodexAppServer.login("chatgptDeviceCode")
+            } catch (failure: Exception) {
+                if (switched) ModelConnection.control(previous.put("action", "select"))
+                throw failure
             }
-            CodexAppServer.login("chatgptDeviceCode")
             return resolveAccountStatus(profile)
         }
         if (id == RuntimeRegistry.CLAUDE_ID) {
@@ -772,12 +786,11 @@ internal object RuntimeManager {
                 urlLatch.countDown()
             }
             val exitCode = runCatching { proc.waitFor() }.getOrDefault(-1)
-            val wasCancelled = synchronized(claudeLoginLock) {
-                if (claudeLoginProcess === proc) claudeLoginProcess = null
-                claudeLoginCancelled
-            }
-            if (!wasCancelled) {
-                val status = probeClaudeAuthStatus()
+            if (claudeLoginProcess !== proc) return@Thread
+            val status = probeClaudeAuthStatus()
+            synchronized(this) {
+                if (claudeLoginProcess !== proc || claudeLoginCancelled) return@Thread
+                claudeLoginProcess = null
                 if (exitCode == 0 || status?.optBoolean("loggedIn", false) == true) {
                     val plan = status?.optString("subscriptionType", status.optString("plan", ""))
                         ?.takeIf { it.isNotEmpty() } ?: "Pro / Max"
@@ -851,9 +864,65 @@ internal object RuntimeManager {
             return resolveAccountStatus(profile)
         }
         if (id == RuntimeRegistry.CLAUDE_ID) {
+            val current = registry.accountStatus(id)
+            if (current.optJSONObject("subscription")?.optString("phase") !in setOf("pending", "verifying"))
+                return current
             stopClaudeLoginProcess()
         }
         return registry.updateSubscriptionState(id, "idle")
+    }
+
+    /** Keep the account socket a RAM-only read. This projection contains no credential or challenge. */
+    private fun activeAccount(): JSONObject {
+        val id = activeRuntimeId()
+        val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
+        val account = resolveAccountStatus(profile)
+        val magpie = account.optString("connectionMode") == "magpie"
+        val configured = account.optBoolean("configured")
+        val installed = registry.isInstalled(profile)
+        val verified = when {
+            !installed || !configured -> false
+            magpie -> hasModels()
+            id == RuntimeRegistry.CODEX_ID -> account.optJSONObject("subscription")?.optBoolean("connected") == true
+            else -> account.optBoolean("verified")
+        }
+        return JSONObject().put("id", id).put("name", profile.name).put("installed", installed)
+            .put("configured", configured).put("verified", verified)
+    }
+
+    private fun hasModels() = runCatching { ModelConnection.publicModels(ModelConnection.catalog()).length() > 0 }
+        .getOrDefault(false)
+
+    private fun verifyAccount(id: String): JSONObject {
+        val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
+        if (!registry.isInstalled(profile)) throw IOException("RUNTIME_NOT_INSTALLED")
+        val account = resolveAccountStatus(profile)
+        val sub = account.optJSONObject("subscription")
+        val magpie = account.optString("connectionMode") == "magpie"
+        try {
+            when {
+                magpie -> {
+                    val models = try { ModelConnection.publicModels(ModelConnection.catalog()) }
+                        catch (_: Exception) { throw IOException("NETWORK_FAILED") }
+                    if (models.length() == 0) throw IOException("NO_MODEL")
+                }
+                !account.optBoolean("configured") -> throw IOException("INVALID_CREDENTIAL")
+                account.optString("authKind") == "api_key" ->
+                    RuntimeVerification.checkKey(id, account, registry.readApiKey(id))
+                sub?.optBoolean("connected") != true -> throw IOException("INVALID_CREDENTIAL")
+                profile.isLocalOpenCode -> if (account.optJSONArray("goModels")?.length() == 0) throw IOException("NO_MODEL")
+                id == RuntimeRegistry.CLAUDE_ID -> if (probeClaudeAuthStatus()?.optBoolean("loggedIn") != true)
+                    throw IOException("INVALID_CREDENTIAL")
+                id != RuntimeRegistry.CODEX_ID -> throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
+            }
+        } catch (error: IOException) {
+            if (id != RuntimeRegistry.CODEX_ID && !magpie && account.optLong("updatedAt") > 0)
+                registry.recordVerification(id, account, false)
+            throw error
+        }
+        if (id != RuntimeRegistry.CODEX_ID && account.optLong("updatedAt") > 0)
+            registry.recordVerification(id, account, true)
+        return account.put("verified", true)
     }
 
     private fun resolveAccountStatus(profile: RuntimeProfile): JSONObject {

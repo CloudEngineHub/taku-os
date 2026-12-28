@@ -1,4 +1,5 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
+import {canResumeSetup, resumeSetup} from '../../native/aiSetup';
 import {ListGroup, ListRow, SkeletonRow} from '../../design-system';
 import {agyView, type AgyStatus} from '../../model/agyGemini';
 import {AudioKeys, OpenRouterKeys, ProfileName} from '../AccountSettings';
@@ -18,6 +19,12 @@ export function AccountPage({params}: {params: Record<string, string>}) {
   const voiceFirst = params.from === 'translation' || params.from === 'voice';
   const runtimes = useGatewayRead<RuntimeList>('runtime/list', {}, {intervalMs: 2000,
     follow: list => list.runtimes.some(runtime => runtimeEntry(runtime, runtime.id === list.active, t).poll)});
+  const [resume, setResume] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void canResumeSetup().then(value => { if (active) setResume(value); });
+    return () => { active = false; };
+  }, [runtimes.value]);
   const agy = useGatewayRead<AgyStatus>('accounts/agyRead');
   const agySummary = agy.value ? agyView(agy.value) : null;
   const [signOut, setSignOut] = useState<TakuSignOutAction | null>(null);
@@ -32,6 +39,9 @@ export function AccountPage({params}: {params: Record<string, string>}) {
       onSignOut={setSignOut} />
     <ProfileName />
     <NotedGroup title={t('groupRuntimes')} note={t('runtimeChooseInAgent')}>
+      {resume ? <ListRow type="action" label={t('finishSetup')} onPress={() => void run(async () => {
+        if (!await resumeSetup()) setResume(false);
+      })} /> : null}
       {runtimes.value ? runtimes.value.runtimes.filter(runtime => runtime.builtIn !== false || runtime.account?.openCode || runtime.id === 'codex').map(runtime => {
         const entry = runtimeEntry(runtime, runtime.id === runtimes.value?.active, t);
         return <ListRow key={runtime.id} label={runtimeName(runtime)} status={entry.status} download={entry.download}

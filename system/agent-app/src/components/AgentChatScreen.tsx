@@ -48,7 +48,7 @@ import {useDictation, type DictationFailure} from '../chat/useDictation';
 import {dictationFailureText, dictationSetupText, failureOf, insertDictation, type DictationSetup, type DraftSelection} from '../chat/dictationText';
 import {useReplySpeechState, useVoiceChatFocus} from '../chat/useVoiceChatFocus';
 import {stopReplySpeech} from '../native/voice';
-import {openAiSetup} from '../native/aiSetup';
+import {canResumeSetup, openAiSetup} from '../native/aiSetup';
 import {allowMicrophone} from '../native/deviceSettings';
 import {DictationBar} from './DictationBar';
 import {ChatSidebar} from '../chat/ChatSidebar';
@@ -97,6 +97,7 @@ export interface AgentChatScreenProps {
   /** The entry takes the text of the next message although an action runs. */
   acceptsNext?: boolean;
   error?: string;
+  setupErrorCode?: string;
   historyError?: string;
   workspaceError?: string;
   draft: string;
@@ -219,6 +220,22 @@ function PendingSubmissionCard({text, language, held, onRetry, onContinue}: {tex
   </View>;
 }
 
+function AgentSetupAction({language, code}: {language: Language; code?: string}) {
+  const [visible, setVisible] = useState(false);
+  const eligible = !!code && ['NO_ACCOUNT', 'RUNTIME_UNAVAILABLE', 'RUNTIME_NOT_INSTALLED', 'RUNTIME_NOT_FOUND'].includes(code);
+  useEffect(() => {
+    if (!eligible) return;
+    let alive = true;
+    const check = () => void canResumeSetup().then(show => { if (alive) setVisible(show); });
+    check();
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') check(); });
+    return () => { alive = false; subscription.remove(); };
+  }, [eligible]);
+  return visible && eligible ? <Pressable accessibilityRole="button" style={styles.pendingRetry} onPress={() => openAiSetup('agent')}>
+    <Label role="meta">{language === 'zh' ? '连接 AI 助手' : 'Connect AI agent'}</Label>
+  </Pressable> : null;
+}
+
 /**
  * [afresh] is offered on TAKU's own conversation only: when a request fails there, TAKU can carry
  * on in a new conversation instead of leaving the user with a main conversation that cannot answer.
@@ -234,6 +251,7 @@ function FailedTaskCard({failure, language, busy, draftReady, onRestore, onDismi
         disabled={busy} onPress={() => onDismiss(failure.taskId)}/>}
     </View>
     {!!failure.message && <Label selectable role="meta">{taskMessage(language, failure.messageCode, failure.message, failure.messageNotes)}</Label>}
+    <AgentSetupAction language={language} code={failure.messageCode} />
     {!!failure.prompt && <OriginalRequestPreview text={failure.prompt} language={language}/>}
     <Label role="caption" style={styles.secondary}>{t(busy || draftReady ? 'restoreDraftExplanation' : 'restoreNeedsDraft')}</Label>
     <Pressable testID="restore-failed-task" accessibilityRole="button" accessibilityLabel={t('restoreFailedRequest')}
@@ -1326,6 +1344,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
           : <IconButton name="refresh" label={t('refresh')} color={chatColors.icon} onPress={props.onRefresh}/>}
         {!!errorKey && <IconButton testID="dismiss-error" name="close" label={t('dismissError')} color={chatColors.icon} onPress={() => setDismissedError(errorKey)}/>}
       </View>
+      <AgentSetupAction language={language} code={props.error ? props.setupErrorCode : taskFailure?.messageCode} />
       {errorExpanded && !!banner.detail && <ScrollView style={styles.errorDetail} contentContainerStyle={styles.errorDetailContent} nestedScrollEnabled>
         <Label selectable role="caption" style={styles.errorText}>{banner.detail}</Label>
       </ScrollView>}

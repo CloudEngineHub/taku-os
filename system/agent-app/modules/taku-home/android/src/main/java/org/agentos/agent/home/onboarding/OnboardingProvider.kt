@@ -43,6 +43,7 @@ class OnboardingProvider : ContentProvider() {
       fun credentials() {
         if (!trusted) throw OnboardingException("PERMISSION_DENIED", "only Agents and system components can sign in or save keys")
       }
+      if (!trusted && method !in setOf("onboarding/get", "ai-setup/get")) credentials()
       val p = if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg)
       val repo = OnboardingRepository.get(ctx)
       fun only(vararg keys: String) {
@@ -64,9 +65,17 @@ class OnboardingProvider : ContentProvider() {
         }
         "ai-setup/open" -> {
           only("service")
-          val s = setupService()
-          ServiceSetup.open(ctx, s)
-          JSONObject().put("service", s.id).put("connection", repo.serviceStatus(s).id).put("opened", true)
+          if (p.optString("service") == "agent") {
+            if (repo.state.value.step != OnboardingStep.CONNECT_AI) repo.resumeSetup()
+            ctx.startActivity(android.content.Intent(ctx, org.agentos.agent.home.HomeActivity::class.java)
+              .setAction(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+              .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            JSONObject().put("service", "agent").put("opened", true)
+          } else {
+            val s = setupService()
+            ServiceSetup.open(ctx, s)
+            JSONObject().put("service", s.id).put("connection", repo.serviceStatus(s).id).put("opened", true)
+          }
         }
         else -> null
       }
@@ -83,17 +92,25 @@ class OnboardingProvider : ContentProvider() {
           repo.perform(OnboardingAction.SUBMIT_NAME, p.getString("name"))
         }
         "onboarding/skip-name" -> { only(); repo.perform(OnboardingAction.SKIP_NAME) }
+        "onboarding/choose-agent" -> { only("runtime"); repo.chooseAgent(p.getString("runtime")) }
         "onboarding/connect" -> {
           only("service", "key")
           credentials()
-          val service = OnboardingService.parse(p.optString("service"))
-            ?: throw OnboardingException("INVALID_SERVICE", "service must be chatgpt, jev or fal")
-          if (service == OnboardingService.CHATGPT && p.has("key")) throw OnboardingException("UNSUPPORTED_PARAMETER", "chatgpt signs in through the official page; no key")
-          repo.connect(service, if (p.isNull("key")) null else p.optString("key"))
+          if (p.optString("service") == "agent") {
+            only("service")
+            repo.connectAgent()
+          } else {
+            val service = OnboardingService.parse(p.optString("service"))?.takeIf { it != OnboardingService.CHATGPT }
+              ?: throw OnboardingException("INVALID_SERVICE", "service must be agent, jev or fal")
+            repo.connect(service, if (p.isNull("key")) null else p.optString("key"))
+          }
         }
         // Cancelling a sign-in is an account change; the Agent gateway keeps account/login/* to
         // root as well.
-        "onboarding/cancel-sign-in" -> { only(); credentials(); repo.cancelSignIn() }
+        "onboarding/cancel-sign-in" -> { only(); credentials()
+          val agent = repo.state.value.agent
+          if (agent == null || agent.id == "codex") repo.cancelSignIn()
+          else if (agent.pending) repo.agentAction(agent, "cancel") }
         "onboarding/finish" -> { only(); repo.perform(OnboardingAction.FINISH) }
         "onboarding/resume" -> { only(); repo.resumeSetup() }
         "onboarding/dismiss" -> { only(); repo.dismiss() }
@@ -103,7 +120,7 @@ class OnboardingProvider : ContentProvider() {
       }
       // The offline escape must not wait for a broker/account refresh before replying.
       val described = repo.describe(refreshSources = method != "onboarding/dismiss")
-      if (!trusted) described.put("chatgptSignIn", JSONObject.NULL)
+      if (!trusted) described.put("agentSignIn", JSONObject.NULL)
       out.putString("result", JSONObject().put("ok", true).put("result", described).toString())
     } catch (e: OnboardingException) {
       out.putString("result", JSONObject().put("ok", false).put("code", e.code).put("message", e.message).toString())

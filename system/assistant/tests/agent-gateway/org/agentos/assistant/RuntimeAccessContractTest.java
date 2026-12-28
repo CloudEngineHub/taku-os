@@ -18,6 +18,7 @@ import org.json.JSONObject;
  */
 public final class RuntimeAccessContractTest {
     private static final Map<String, String> ACTIONS = Map.of(
+            "runtime/account/verify", "accountVerify",
             "runtime/install", "install",
             "runtime/install/cancel", "cancelInstall",
             "runtime/uninstall", "uninstall");

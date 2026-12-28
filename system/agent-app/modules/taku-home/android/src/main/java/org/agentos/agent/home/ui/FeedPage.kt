@@ -23,6 +23,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.agentos.agent.home.onboarding.OnboardingRules
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalContext
 import org.agentos.agent.home.steward.StewardComputers
@@ -97,6 +101,8 @@ fun feedIndex(cards: List<FeedCard>, cardId: String): Int? = rows(cards).indexOf
 @Composable
 fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, listState: LazyListState, topInset: Dp, bottomInset: Dp) {
   val context = LocalContext.current.applicationContext
+  val setup by controller.onboarding.state.collectAsState()
+  val scope = rememberCoroutineScope()
   val paired by remember(context) { StewardComputers.paired(context) }.collectAsState(initial = false)
   val feedRows = remember(state.cards) { rows(state.cards) }
   var pinnedBounds by remember { mutableStateOf(Rect.Zero) }
@@ -147,7 +153,16 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
         }
       }
       if (state.emptyState != null) item(key = "welcome", contentType = "welcome") {
-        FeedWelcomeCard(backdrop, Modifier.padding(horizontal = TakuSpacing.gutter)) { controller.feedCardTapped(); controller.openTextInput() }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+          FeedWelcomeCard(backdrop, Modifier.padding(horizontal = TakuSpacing.gutter)) { controller.feedCardTapped(); controller.openTextInput() }
+          if (OnboardingRules.canResume(setup.facts)) {
+            Box(Modifier.clip(CircleShape).background(TakuTheme.colors.fillControl).clickable(role = Role.Button) {
+              scope.launch(Dispatchers.IO) { runCatching { controller.onboarding.resumeSetup() } }
+            }.padding(horizontal = 20.dp, vertical = 12.dp)) {
+              BasicText("Set up AI", style = TakuTheme.type.bodyLgMedium.copy(color = TakuTheme.colors.textPrimary))
+            }
+          }
+        }
       }
       // Keep a failed request distinguishable from a successfully loaded, empty Feed.
       if (state.cards.isEmpty() && !state.loading && state.error != null) item(key = "empty", contentType = "empty") {

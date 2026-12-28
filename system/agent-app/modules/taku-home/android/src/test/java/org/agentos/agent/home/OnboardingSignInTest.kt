@@ -62,6 +62,44 @@ class OnboardingSignInTest {
     scope.cancel()
   }
 
+  @Test fun failedVerificationNeverStartsOrSelectsThePendingRuntime() {
+    gateway.verified = false
+    repository.chooseAgent("dsh")
+    val failure = runCatching { repository.connectAgent() }.exceptionOrNull()
+    assertEquals("INVALID_CREDENTIAL", (failure as org.agentos.agent.home.onboarding.OnboardingException).code)
+    assertEquals(listOf("runtime/account/verify"), gateway.runtimeCalls)
+    assertEquals(false, repository.describe().getBoolean("canFinish"))
+    assertEquals("INVALID_CREDENTIAL", repository.state.value.agentFailure)
+  }
+
+  @Test fun laterKeepsTheChoiceAndResumeDoesNotChangeTheActiveRuntime() {
+    repository.chooseAgent("dsh")
+    repository.dismiss()
+    assertTrue(repository.canResume())
+    assertEquals("dsh", Settings.Secure.getString(app.contentResolver, OnboardingRules.AGENT_SETTING))
+    repository.resumeSetup()
+    val resumed = repository.describe()
+    assertEquals("connect_ai", resumed.getString("step"))
+    assertEquals("dsh", resumed.getString("chosenAgent"))
+    assertTrue(gateway.runtimeCalls.isEmpty())
+  }
+
+  @Test fun selectingDoesNotCommitUntilVerifiedAndTested() {
+    repository.refresh()
+    repository.chooseAgent("dsh")
+    assertTrue(gateway.runtimeCalls.isEmpty())
+    repository.connectAgent()
+    assertEquals(listOf("runtime/account/verify", "runtime/test", "runtime/select"), gateway.runtimeCalls)
+    val result = repository.describe()
+    assertTrue(result.getBoolean("canFinish"))
+    assertEquals("dsh", result.getJSONObject("services").getJSONObject("agent").getString("runtime"))
+    assertEquals(Connection.NOT_CONNECTED, repository.state.value.services.chatgpt)
+    repository.dismiss()
+    assertEquals("dsh", repository.state.value.chosenAgent)
+    assertEquals("ALREADY_COMPLETED", (runCatching { repository.resumeSetup() }.exceptionOrNull()
+      as org.agentos.agent.home.onboarding.OnboardingException).code)
+  }
+
   @Test fun aLateErrorAfterBackStaysOffTheNextVisit() = backThenReopen { it.refuse() }
 
   @Test fun aLateCodeAfterBackIsCancelledAndNeverShown() = backThenReopen { it.accept() }
@@ -156,6 +194,8 @@ class OnboardingSignInTest {
 
   /** The assistant gateway and the broker's single account view behind it. */
   class FakeGateway : ContentProvider() {
+    var verified = true
+    val runtimeCalls = CopyOnWriteArrayList<String>()
     val signInCalls = CopyOnWriteArrayList<String>()
     val starts = CopyOnWriteArrayList<Start>()
     @Volatile var phase = "disconnected"
@@ -166,12 +206,22 @@ class OnboardingSignInTest {
       return starts[index]
     }
 
-    fun account(): JSONObject = JSONObject().put("phase", phase).put("failure", if (phase == "failed") "network" else "").apply {
+    fun account(): JSONObject = JSONObject().put("agentRuntime", JSONObject().put("id", if ("runtime/select" in runtimeCalls) "dsh" else "codex"))
+      .put("aiAvailable", "runtime/select" in runtimeCalls).put("phase", phase).put("failure", if (phase == "failed") "network" else "").apply {
       if (phase == "pending") put("url", "https://auth.openai.com/codex/device").put("code", code)
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
       val envelope = when (method) {
+        "runtime/list" -> JSONObject().put("ok", true).put("result", JSONObject()
+          .put("active", if ("runtime/select" in runtimeCalls) "dsh" else "codex")
+          .put("runtimes", org.json.JSONArray().put(JSONObject().put("id", "codex").put("installed", true))
+            .put(JSONObject().put("id", "dsh").put("installed", true)
+              .put("account", JSONObject().put("configured", true).put("authKind", "api_key")))))
+        "runtime/account/verify", "runtime/test", "runtime/select" -> {
+          runtimeCalls += method
+          JSONObject().put("ok", true).put("result", JSONObject().put("ok", true).put("verified", verified).put("active", "dsh"))
+        }
         "connectChatGpt" -> {
           signInCalls += "connect"
           Start(starts.size + 1, this).also { starts += it }.result()

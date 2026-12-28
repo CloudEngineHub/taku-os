@@ -17,6 +17,7 @@ internal class OpenCodeAccount(
         @Volatile var code = ""
         @Volatile var url = ""
         @Volatile var phase = "starting"
+        @Volatile var error = ""
     }
     private val attempts = mutableMapOf<String, Attempt>()
     // A background CLI sign-out. A new sign-in waits until it is done so the CLI never
@@ -32,6 +33,7 @@ internal class OpenCodeAccount(
         val attempt = attempts[id] ?: return account
         val phase = attempt.phase
         account.getJSONObject("subscription").put("phase", phase)
+            .put("error", attempt.error)
             .put("url", if (phase == "pending") attempt.url else "")
             .put("code", if (phase == "pending") attempt.code else "")
         return account
@@ -65,7 +67,10 @@ internal class OpenCodeAccount(
             synchronized(this) {
                 if (attempts[id] === attempt) {
                     if (runCatching { registry.connectGo(id, result.getOrThrow()) }.isSuccess) attempts.remove(id)
-                    else attempt.phase = "failed"
+                    else {
+                        if (result.getOrNull()?.isEmpty() == true) attempt.error = "NO_MODEL"
+                        attempt.phase = "failed"
+                    }
                 }
             }
         }

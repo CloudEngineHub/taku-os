@@ -124,20 +124,16 @@ is unknown again. While it is pending, Home re-checks every 3 s in the foregroun
 sign-in and verification, and after AI connects, until **Continue** (`onboarding/finish`), which
 moves to **You’re all set** (`all_set`). On the Jev and fal key forms, **Skip for now** advances
 to the next service or finishes the last step without saving a key. The AI introduction,
-ChatGPT sign-in and connected pages offer **Set up later** (`onboarding/dismiss`). It writes `dismissed` and immediately
-restores Home without requiring AI or showing a misleading connected/all-set screen. It does not
-clear the name, accounts or keys; an already submitted connection may still complete. Configure AI
-later from Settings → Finish Setting Up Taku. Settings checks
-`content call --uri content://org.agentos.assistant.open-access --method runtime/list`.
-Find the entry whose `id` matches `active`. The reminder appears when its `account.configured`
-is explicitly false, even after completed setup. Hide it during loading, sign-in or verification,
-on unknown or failed reads, and for custom bridges that manage their own login. Local OpenCode
-uses its runtime account. Jev, fal, inactive runtimes and the process running state do not affect it.
+runtime setup and connected pages offer **Set up later** (`onboarding/dismiss`). Home
+returns immediately. A confirmed download continues, pending login is cancelled, and the
+name, saved credentials, files and pending choice (`Settings.Secure.taku_onboarding_agent`)
+are kept. Completion clears that choice. Home never reopens a dismissed card automatically.
 
-For Codex, `onboarding/get.canResume` means the user dismissed setup and the phone is ready.
-It controls where Continue leads. When true, call `onboarding/resume` with no parameters to
-restore `connect_ai` without replaying name setup, then bring Home to the foreground.
-Other steps return `WRONG_STEP`, a locked or unprovisioned device returns `NOT_READY`.
+When `onboarding/get.canResume` is true (dismissed, ready and AI unavailable), the empty Feed,
+chat connection errors and Settings can return to this step. Use `onboarding/resume` then
+bring Home forward, or `ai-setup/open` with `{"service":"agent"}` to do both.
+Resume can return `NOT_READY`, `WRONG_STEP`, `ACCOUNT_UNAVAILABLE` (unknown) or
+`ALREADY_COMPLETED` (working AI). Settings → Account → Agent runtimes shares the same accounts.
 Otherwise Continue opens the selected runtime's account page. See [runtime account commands](assistant.md)
 for `runtime/account/read` and sign-in options. During `intro`, `name` and
 `connect_ai` Home composes only the wallpaper, the empty-Home message and the card (no Feed, home
@@ -152,7 +148,7 @@ not a Feed item and is not the SystemUI island, so `feed/list` never contains it
 Progress is per Android user in `Settings.Secure` `taku_onboarding_step`
 (`intro`, `name`, `connect_ai`, `all_set`, `completed`, `dismissed`; missing or unknown means `intro`). A factory reset
 clears it, so onboarding runs again. Before the AI step, confirmed available AI
-(`aiAvailable:true`: a ChatGPT sign-in, or Magpie running with a model) writes `completed`, even
+(`aiAvailable:true`: the active runtime has usable AI) writes `completed`, even
 if the card was never shown (existing users). At `connect_ai` it enables Continue instead, so Jev
 and Fal can still be added; `all_set` waits for I’ll explore. Neither `completed` nor `dismissed` restarts automatically, including after reboot or OTA. Losing AI afterwards does not
 restart it. An unknown account state never completes it. The name is Memory's `userName`
@@ -166,10 +162,11 @@ content call --uri $O --method onboarding/get
 content call --uri $O --method onboarding/set-up                 # intro → name ("Set up Taku")
 content call --uri $O --method onboarding/submit-name --arg '{"name":"Deki"}'   # name → connect_ai ("Continue")
 content call --uri $O --method onboarding/skip-name              # name → connect_ai ("Skip for now")
-# AI step (connect_ai only). The card walks ChatGPT → Jev → Fal one page at a time ("Connect AI
-# Agent", then each page's Connect / "Skip for now" / "Next"); the pages are card navigation only,
-# not stored state, and these calls work whichever page the card shows:
-content call --uri $O --method onboarding/connect --arg '{"service":"chatgpt"}'  # device-code sign-in; the card shows chatgptSignIn
+# connect_ai. Choose a supported id from agents. This does not change the active runtime.
+content call --uri $O --method onboarding/choose-agent --arg '{"runtime":"opencode"}'
+content call --uri $O --method onboarding/connect --arg '{"service":"agent"}'
+# Poll onboarding/get for agentSignIn and agentFailure. After authorization call connect again
+# to verify the account, test startup and select it if Home has not already done so.
 content call --uri $O --method onboarding/cancel-sign-in
 content call --uri $O --method onboarding/connect --arg '{"service":"jev"}'   # use a Jev Magpie already serves (the card tries this on opening the Jev page)
 content call --uri $O --method onboarding/connect --arg '{"service":"jev","key":"apikey_..."}'   # TypeSafe or OpenRouter key
@@ -177,6 +174,9 @@ content call --uri $O --method onboarding/connect --arg '{"service":"fal","key":
 content call --uri $O --method onboarding/finish                 # connect_ai → all_set (last page's "Continue" or "Skip for now"; needs available AI)
 content call --uri $O --method onboarding/explore                # all_set → completed ("I’ll explore")
 content call --uri $O --method onboarding/dismiss                # connect_ai → dismissed ("Set up later"); no parameters or working AI needed
+# To resume after dismissal use one of these
+content call --uri $O --method onboarding/resume
+content call --uri $O --method ai-setup/open --arg '{"service":"agent"}'
 # Jev or Fal skipped during onboarding: the same setup page (Figma 2-3 / 2-5) at any step,
 # with the same validation as the card. Answers {service, connection[, opened]}.
 content call --uri $O --method ai-setup/get --arg '{"service":"jev"}'      # connection: not_connected | connecting | connected | unknown
@@ -210,25 +210,21 @@ harmless. On other unfinished steps it returns `WRONG_STEP`.
 
 Every method returns `{ok:true,result}` with the state (`dismiss` reads local progress only so
 it never waits for an account/network refresh; service fields retain the last observed values):
-`{setting, testModeSetting, testMode, stored, visible, step, hiddenReason, phoneReady, ai, nameSet, canFinish, canDismiss, services, chatgptSignIn, chatgptFailure}`, where
-`services` is `{chatgpt, jev, fal}`, each `not_connected`, `connecting`, `connected` or `unknown`
-(`fal` is `null` when Taku Audio is not installed; the card then has no Fal page). `step` is the
-card being shown (`null` when hidden). `canDismiss` is true on `connect_ai`. `hiddenReason` is `completed`, `dismissed`, `ai_available`,
-`ai_unknown` or `phone_not_ready`. `ai` is `available`, `unavailable` or `unknown`. `nameSet` is `null` when
-Memory could not be read. `chatgptSignIn` is `{url, code}` exactly as the card shows them while a
-ChatGPT device-code sign-in is pending (`services.chatgpt` is `connecting` and the broker phase is
-`pending`), and `null` otherwise, including when the broker's URL is not an `https` page on
-`auth.openai.com` or `chatgpt.com` (that sign-in is then cancelled and reported as `unavailable`).
-`chatgptFailure` says why this card's last ChatGPT sign-in ended: `network` (the authorization
-service could not be reached), `expired` (the code ran out or was not approved), `task_running`,
-`unavailable`, or `null`. It stays until the next attempt or until the page is left. Retry with
-`onboarding/connect` for ChatGPT.
+`{setting, testModeSetting, testMode, stored, visible, step, hiddenReason, phoneReady, ai, nameSet, canFinish, canDismiss, canResume, services, agents, chosenAgent, agentSignIn, agentFailure}`.
+`services.agent` is `{runtime,connection}`. Connection values are `not_connected`, `connecting`,
+`connected` and `unknown`, also used for `services.jev` and `services.fal` (null without Audio).
+`agents` lists built-ins as `{id,name,installed,download,connection}`. `chosenAgent` is the
+pending choice or null. Check `canFinish` before finishing. `ai` describes the active runtime
+(available, unavailable or unknown). A hidden card reports a null step and a hiddenReason.
+A null nameSet means Memory was unavailable.
 
-Callers: Agents and ADB (root, system, shell) and platform-signed components have full access. A
-third-party app needs App Permission Center `taku.control` (default deny); even then
-`chatgptSignIn` is always `null` for it, and `onboarding/connect` and `ai-setup/connect` (starting
-a sign-in, saving a key) are refused with `PERMISSION_DENIED`. No method ever returns a Jev or Fal
-key. Errors are `{ok:false,code,message}`:
+`agentSignIn` is null or `{runtime,kind,url,code}`. Deliver device codes only to the user.
+For `paste_code` the user brings a code back from the page. Never log either kind of challenge.
+`agentFailure` contains the last failure or null. See [runtime commands](assistant.md) for
+download confirmation, credential input, login, verification and errors.
+Root, system, shell and platform-signed callers can make changes. Other apps need
+`taku.control` even to read, cannot see agentSignIn and cannot change onboarding.
+No key is returned. Errors are `{ok:false,code,message}`.
 
 | Code | Meaning |
 |---|---|
@@ -241,27 +237,31 @@ key. Errors are `{ok:false,code,message}`:
 | `UNSUPPORTED_PARAMETER` | An argument the method does not take |
 | `SETTINGS_WRITE_FAILED` | `taku_onboarding_step` could not be written |
 | `AI_NOT_CONNECTED` | `finish` before AI is available |
-| `INVALID_SERVICE` | `service` is not `chatgpt`, `jev` or `fal` |
+| `INVALID_SERVICE` | Use `agent`, `jev` or `fal` for onboarding/connect |
 | `INVALID_KEY` | A blank key, over 4096 characters, or with whitespace or commas; for Jev, not a TypeSafe (`apikey_…`) or OpenRouter (`sk-or-v1-…`) key |
 | `KEY_NOT_SAVED`, `MAGPIE_UNAVAILABLE`, `NO_DECISION_MODEL`, `AUDIO_UNAVAILABLE` | The key store rejected or could not take the key. With a Jev `key`, `NO_DECISION_MODEL` and `MAGPIE_UNAVAILABLE` are not errors: the key is saved, `services.jev` reads `connecting`, and onboarding keeps retrying `jev/enable` every 5 s for up to 3 minutes (then `not_connected` and a card notice). Without a key, `NO_DECISION_MODEL` means a key is needed |
 | `JEV_MODEL_UNAVAILABLE`, `JEV_IMAGE_MODEL_REQUIRED`, `SETTINGS_CHANGED` | Jev without a key: the chosen model is no longer served (it is kept; choose another with `bindSystemAi` or `bindSystemAiModel`), no listed Jev accepts images, or the Jev settings changed meanwhile. With a key, `SETTINGS_CHANGED` means Jev was switched off meanwhile (it stays off) or a connection switch took too long; the key is saved |
 | `TASK_RUNNING`, `LOGIN_UNREACHABLE`, `LOGIN_UNAVAILABLE`, `ACCOUNT_UNAVAILABLE` | ChatGPT sign-in could not start (see `account/login/start`) |
-| `PERMISSION_DENIED` | A third-party app without a `taku.control` grant, or one calling a credential method (`connect`) |
+| `PERMISSION_DENIED` | A third-party app without a `taku.control` grant, or one attempting any change |
+| `CHOOSE_AGENT`, `RUNTIME_NOT_FOUND` | Choose a listed runtime |
+| `RUNTIME_NOT_INSTALLED` | Confirm the size and use runtime/install first |
+| `KEY_SOURCE_REQUIRED` | Supply a credential through runtime/account/save |
 | `UNKNOWN_METHOD` | Not one of the methods above |
 
-The `connect_ai` card walks the services one page at a time (Figma 2-0 to 2-5): a greeting with
-**Connect AI Agent**, then **ChatGPT**, **Jev** and **Fal** (no Fal page when Taku Audio is not
-installed), with a progress bar (green once a service is connected) and a back chevron (Android
-Back does the same; leaving ChatGPT mid-sign-in cancels it). A service that is already connected
-shows "… Connected" with the next step and is not managed there. The pages are card navigation
-only; the stored step stays `connect_ai`.
+The greeting offers the built-in agents available on this image. With only Codex,
+Connect AI Agent goes straight to ChatGPT. The stages are Agent → Jev → Fal (if installed).
+Within `connect_ai` the user can go back to change agents. Confirm downloads before login.
+OpenCode Go uses a device code, Claude uses a pasted authorization code or Anthropic key,
+and DeepSeek Harness takes a DeepSeek key. OpenCode and DeepSeek also offer Magpie when
+its catalog has models. Only successful verification and startup lead to runtime/select.
+Leaving an unfinished sign-in cancels it. Returning does not restart a paused download.
 
-**ChatGPT** asks for a device code on arrival when no AI is available yet (`account/login/start`
+**ChatGPT** asks**ChatGPT** asks for a device code on arrival when no AI is available yet (`account/login/start`
 with `type:"chatgptDeviceCode"`, `open:false`); when Magpie already serves a model it waits for
 Connect, because a sign-in switches Magpie away. Nothing opens: the page shows three steps, the
-official link (`chatgptSignIn.url`, printed without `https://`) and the one-time code
-(`chatgptSignIn.code`), each with a copy button. Connect stays disabled while the sign-in waits
-for approval on another device. When a sign-in fails, the reason (`chatgptFailure`) replaces the
+official link (`agentSignIn.url`, printed without `https://`) and the one-time code
+(`agentSignIn.code`), each with a copy button. Connect stays disabled while the sign-in waits
+for approval on another device. When a sign-in fails, the reason (`agentFailure`) replaces the
 steps and the button reads **Try again**. The page turns connected by itself
 when the account lands. If the user leaves Home while it is pending, the island shows "Signing…"
 and a brief "Connected" when the account lands (only while Home is away), and the assistant
@@ -526,8 +526,10 @@ access and Home uses the signature-protected gateway. `account/login/start` and
 ```sh
 # ChatGPT sign-in and AI availability (the same broker account view as the account page and Home
 # onboarding; no sign-in URL or one-time code). chatgptConnected:true only after the broker's
-# account/read returned a ChatGPT account; aiAvailable:true for that or for Magpie mode
-# (kind:"magpie") running with at least one model. phase:"loading" or "verifying" means not yet
+# account/read returned a ChatGPT account. aiAvailable follows agentRuntime
+# {id,name,installed,configured,verified}. Codex needs ChatGPT or working Magpie.
+# Other built-ins require installation, configuration and verification. Magpie needs models.
+# A Codex phase of "loading" or "verifying" means the ChatGPT read has not yet
 # settled. A cold broker's loading snapshot starts a background account/read (one at a time,
 # with retry backoff); it never starts sign-in or changes the model connection.
 # ACCOUNT_UNAVAILABLE when the broker cannot be reached.

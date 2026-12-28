@@ -82,7 +82,7 @@ internal class AgentGatewayProtocol private constructor() {
             "runtime/list", "runtime/read", "runtime/select", "runtime/configure", "runtime/test", "runtime/remove",
             "runtime/install", "runtime/install/cancel", "runtime/uninstall",
             "runtime/account/read", "runtime/account/save", "runtime/account/clear",
-            "runtime/account/login", "runtime/account/cancel", "runtime/account/auth")
+            "runtime/account/login", "runtime/account/cancel", "runtime/account/auth", "runtime/account/verify")
         /**
          * Calls served from the gateway's own preferences and stream handoff, never waiting on the
          * Broker: the draft the chat restores on open, the main-conversation mark, and the session
@@ -397,7 +397,7 @@ internal class AgentGatewayProtocol private constructor() {
                 "runtime/list", "runtime/read", "runtime/select", "runtime/configure", "runtime/test", "runtime/remove",
                 "runtime/install", "runtime/install/cancel", "runtime/uninstall",
                 "runtime/account/read", "runtime/account/save", "runtime/account/clear",
-                "runtime/account/login", "runtime/account/cancel", "runtime/account/auth" -> return input
+                "runtime/account/login", "runtime/account/cancel", "runtime/account/auth", "runtime/account/verify" -> return input
                 "manageAssistant", "requests/list", "requests/read", "requests/respond", "requests/submit", "requests/cancel" -> return input
                 "pluginManager" -> java.util.Set.of("operation", "argument", "name", "arguments")
                 "connectors" -> java.util.Set.of("operation", "id", "risk", "policy", "trigger", "enabled", "cardId", "actionId", "confirmation", "revision", "sent", "text", "cc")

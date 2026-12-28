@@ -1,6 +1,10 @@
 package org.agentos.agent.home.ui.onboarding
 
 import android.app.Activity
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.imePadding
+import org.agentos.agent.home.onboarding.AgentOption
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -159,6 +163,16 @@ internal class OnboardingActions(val context: Context, val repository: Onboardin
   private var startingSignIn by mutableStateOf<Long?>(null)
   val isStartingSignIn: Boolean get() = startingSignIn != null
 
+  fun choose(id: String) = launchAction { withContext(Dispatchers.IO) { repository.chooseAgent(id) } }
+
+  fun retryList() = launchAction { withContext(Dispatchers.IO) { repository.refresh() } }
+
+  fun agent(option: AgentOption, operation: String, value: String = "") {
+    scope.launch {
+      guarded(report = {}) { withContext(Dispatchers.IO) { repository.agentAction(option, operation, value) } }
+    }
+  }
+
   fun perform(action: OnboardingAction, name: String? = null) = launchAction {
     withContext(Dispatchers.IO) { repository.perform(action, name) }
   }
@@ -191,6 +205,8 @@ internal class OnboardingActions(val context: Context, val repository: Onboardin
   }
 
   /** Leaves the ChatGPT page: a sign-in under way is cancelled, and coming back starts a new one. */
+  fun resetStart() { startingSignIn = null }
+
   fun leaveChatGpt() {
     startingSignIn = null
     repository.leaveSignIn()
@@ -426,19 +442,31 @@ private fun NameStep(actions: OnboardingActions) {
  * (FINISH, "You’re all set"). A service that is already connected shows its connected state
  * with the way forward; it is not managed here.
  */
-private enum class AiPage { INTRO, CHATGPT, JEV, FAL }
+private enum class AiPage { INTRO, AGENTS, AGENT, JEV, FAL }
 
 @Composable
 private fun ConnectAiStep(state: OnboardingRepository.State, actions: OnboardingActions) {
-  val services = state.services
-  var pageId by rememberSaveable { mutableStateOf(AiPage.INTRO.name) }
+  val connected = state.agent?.connected == true && state.canFinish && state.agentFailure == null
+  val services = state.services.copy(chatgpt = if (connected) Connection.CONNECTED else Connection.NOT_CONNECTED)
+  var pageId by rememberSaveable(state.chosenAgent) {
+    mutableStateOf(if (state.chosenAgent != null) AiPage.AGENT.name else AiPage.INTRO.name)
+  }
+  var previous by rememberSaveable { mutableStateOf<String?>(null) }
+  val onlyCodex = OnboardingRules.codexOnly(state.agents.map { it.id })
+  val view = LocalView.current
+  DisposableEffect(view) {
+    val window = view.context.findActivity()?.window
+    val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+    val added = window != null && window.attributes.flags and secure == 0
+    if (added) window?.addFlags(secure)
+    onDispose { if (added) window?.clearFlags(secure) }
+  }
   // Fal is null when Taku Audio is not installed: the flow then ends at Jev.
-  val pages = listOfNotNull(AiPage.CHATGPT, AiPage.JEV, AiPage.FAL.takeIf { services.fal != null })
+  val pages = listOfNotNull(AiPage.AGENT, AiPage.JEV, AiPage.FAL.takeIf { services.fal != null })
   val page = AiPage.valueOf(pageId).let { if (it == AiPage.FAL && services.fal == null) AiPage.JEV else it }
 
   fun open(next: AiPage) {
     when (next) {
-      AiPage.CHATGPT -> if (state.asksForCode) actions.connectChatGpt()
       // Arriving at Jev first tries a Jev model Magpie already serves (no key needed).
       AiPage.JEV -> if (services.jev == Connection.NOT_CONNECTED) actions.enableJev()
       else -> Unit
@@ -451,14 +479,21 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
   }
   fun back() {
     when (page) {
-      AiPage.CHATGPT -> {
-        actions.leaveChatGpt()
-        pageId = AiPage.INTRO.name
+      AiPage.AGENT -> {
+        previous = state.chosenAgent
+        if (previous == "codex") actions.resetStart()
+        actions.repository.leaveAgent()
+        pageId = if (onlyCodex) AiPage.INTRO.name else AiPage.AGENTS.name
       }
-      AiPage.JEV -> pageId = AiPage.CHATGPT.name
+      AiPage.JEV -> pageId = AiPage.AGENT.name
       AiPage.FAL -> pageId = AiPage.JEV.name
+      AiPage.AGENTS -> { previous = null; pageId = AiPage.INTRO.name }
       AiPage.INTRO -> Unit
     }
+  }
+  LaunchedEffect(state.chosenAgent) {
+    if (state.chosenAgent != null) pageId = AiPage.AGENT.name
+    else if (page == AiPage.AGENT || previous != null && !onlyCodex) pageId = if (onlyCodex) AiPage.INTRO.name else AiPage.AGENTS.name
   }
   // System back follows the card's chevron; on the first page it stays a no-op (OnboardingLayer).
   BackHandler(enabled = page != AiPage.INTRO) { back() }
@@ -470,9 +505,17 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
     },
     label = "onboardingAiPage",
   ) { shown ->
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-      if (shown == AiPage.INTRO) {
-        AiIntro(state.userName) { open(AiPage.CHATGPT) }
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+      if (shown == AiPage.INTRO || shown == AiPage.AGENTS) {
+        if (shown == AiPage.AGENTS) {
+          BackChevron { back() }
+          BasicText("Choose your AI agent", style = TakuTheme.type.headingLg.copy(color = TakuTheme.colors.islandTextStrong))
+          AgentChoices(state, actions, previous, expanded = true)
+        } else {
+          AiIntro(state.userName)
+          if (onlyCodex && !state.catalogFailed) Primary("Connect AI Agent", !actions.busy) { actions.choose("codex") }
+          else AgentChoices(state, actions, previous)
+        }
       } else {
         BackChevron { back() }
         ServiceProgress(pages, shown, services)
@@ -480,14 +523,19 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
         val connection = connectionOf(services, service)
         when {
           connection == Connection.CONNECTED -> {
-            ServiceTitle(service, connected = true)
+            if (shown == AiPage.AGENT && state.agent != null) AgentTitle(state.agent!!, true)
+            else ServiceTitle(service, connected = true)
             val next = pages.getOrNull(pages.indexOf(shown) + 1)
             val nextLabel = next?.let { "Next: ${it.service.label}" } ?: "Continue"
             Row(Modifier.fillMaxWidth()) {
               IslandButton(nextLabel, IslandButtonStyle.Primary, enabled = !actions.busy) { forward(shown) }
             }
           }
-          service == OnboardingService.CHATGPT -> ChatGptPage(state, actions)
+          shown == AiPage.AGENT -> {
+            val agent = state.agent
+            if (agent == null || state.catalogFailed) RetryAgents(actions)
+            else androidx.compose.runtime.key(agent.id) { AgentPage(agent, state, actions, ::back) }
+          }
           else -> {
             // KeyPage already offers Skip for now, which advances just this service.
             KeyPage(service, connection, actions) { forward(shown) }
@@ -520,9 +568,9 @@ private fun connectionOf(services: Services, service: OnboardingService): Connec
   OnboardingService.FAL -> services.fal ?: Connection.NOT_CONNECTED
 }
 
-/** 1379:2239: the greeting and "Connect AI Agent", which opens the ChatGPT page. */
+/** 1379:2239 greeting, followed by the agent choices on multi-runtime images. */
 @Composable
-private fun AiIntro(userName: String?, onStart: () -> Unit) {
+private fun AiIntro(userName: String?) {
   val c = TakuTheme.colors
   val type = TakuTheme.type
   val greeting = buildAnnotatedString {
@@ -532,14 +580,11 @@ private fun AiIntro(userName: String?, onStart: () -> Unit) {
       withStyle(SpanStyle(fontFamily = type.bodyXlMedium.fontFamily, fontWeight = type.bodyXlMedium.fontWeight, color = c.islandTextStrong)) { append(userName) }
       append(".")
     }
-    append("\nSet up AI connections so I can answer and help with tasks.")
+    append("\nChoose an AI agent to help with tasks. You can change it later in Settings.")
   }
   // The frame draws a back chevron here; there is no step to return to from the AI step (the name
   // is saved or skipped for good), so this page keeps the eyes like the other first pages.
   Header { BasicText(greeting, style = type.bodyXl.copy(color = c.islandText)) }
-  Row(Modifier.fillMaxWidth()) {
-    IslandButton("Connect AI Agent", IslandButtonStyle.Primary, enabled = true, onClick = onStart)
-  }
 }
 
 /** The 32 dp back chevron at the top of each service page. */
@@ -604,7 +649,7 @@ internal fun ServiceTitle(service: OnboardingService, connected: Boolean) {
 
 /** Connected: the existing check in a solid white 20 dp disc (the primary button's colours). */
 @Composable
-private fun ConnectedDisc() {
+internal fun ConnectedDisc() {
   val c = TakuTheme.colors
   Box(Modifier.size(20.dp).background(c.islandAction, CircleShape), contentAlignment = Alignment.Center) {
     TakuIcon(TakuIcons.Check, 12.dp, tint = c.islandActionText)
@@ -613,7 +658,7 @@ private fun ConnectedDisc() {
 
 /** The Figma title marks, 20 dp: OpenAI in white, Jev centre-cropped into a circle, fal. */
 @Composable
-private fun ServiceMark(service: OnboardingService) {
+internal fun ServiceMark(service: OnboardingService) {
   when (service) {
     OnboardingService.CHATGPT -> SvgAsset("onboarding/chatgpt-openai.svg", 20.dp, 20.dp, tint = TakuTheme.colors.islandInk)
     OnboardingService.JEV -> AssetBitmap("onboarding/jev-mark.png", 20.dp, Modifier.size(20.dp).clip(CircleShape), ContentScale.Crop)
@@ -628,7 +673,7 @@ private fun ServiceMark(service: OnboardingService) {
  * if it did, and asks again. It turns into the connected state (1379:2454) when the account lands.
  */
 @Composable
-private fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingActions) {
+internal fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingActions) {
   val chatgpt = state.services.chatgpt
   val failure = state.signInFailure
   val waiting = chatgpt == Connection.CONNECTING || actions.isStartingSignIn
@@ -702,37 +747,8 @@ internal fun KeyPage(service: OnboardingService, connection: Connection, actions
   }
   Step(2, "Create and copy an API key")
   Step(3, "Paste the key below") {
-    BasicTextField(
-      value = draft,
-      onValueChange = { if (it.length <= 4096) { draft = it; error = null } },
-      enabled = !connecting,
-      singleLine = true,
-      textStyle = type.bodyLg.copy(color = c.islandText),
-      cursorBrush = SolidColor(c.islandInk),
-      visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-      keyboardActions = KeyboardActions(onDone = { save() }),
-      modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$who API key" },
-      decorationBox = { field ->
-        Well(Modifier.height(48.dp)) {
-          Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (draft.isEmpty()) BasicText("API key", style = type.bodyLg.copy(color = c.islandPlaceholder), maxLines = 1)
-            field()
-          }
-          // The eye shows the key's state: open while shown (the default), slashed while masked.
-          Box(
-            Modifier
-              .size(32.dp)
-              .clip(CircleShape)
-              .clickable { shown = !shown }
-              .semantics { role = Role.Button; contentDescription = if (shown) "Hide key" else "Show key" },
-            contentAlignment = Alignment.Center,
-          ) {
-            if (shown) SvgAsset("onboarding/eye.svg", 18.1495.dp, 18.dp) else SvgAsset("onboarding/eye-off.svg", 18.dp, 18.dp)
-          }
-        }
-      },
-    )
+    SecretInput(draft, "$who API key", "API key", connecting, shown, { shown = !shown },
+      { draft = it; error = null }, ::save)
     error?.let {
       BasicText(it, style = type.bodyMd.copy(color = c.islandTextStrong), modifier = Modifier.padding(horizontal = 12.dp))
     }
@@ -756,9 +772,47 @@ internal fun KeyPage(service: OnboardingService, connection: Connection, actions
   }
 }
 
+@Composable
+internal fun SecretInput(draft: String, label: String, hint: String, connecting: Boolean, shown: Boolean,
+  toggle: () -> Unit, change: (String) -> Unit, save: () -> Unit) {
+    val type = TakuTheme.type
+    val c = TakuTheme.colors
+    BasicTextField(
+      value = draft,
+      onValueChange = { if (it.length <= 4096) change(it) },
+      enabled = !connecting,
+      singleLine = true,
+      textStyle = type.bodyLg.copy(color = c.islandText),
+      cursorBrush = SolidColor(c.islandInk),
+      visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+      keyboardActions = KeyboardActions(onDone = { save() }),
+      modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+      decorationBox = { field ->
+        Well(Modifier.height(48.dp)) {
+          Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (draft.isEmpty()) BasicText(hint, style = type.bodyLg.copy(color = c.islandPlaceholder), maxLines = 1)
+            field()
+          }
+          // The eye shows the key's state: open while shown (the default), slashed while masked.
+          Box(
+            Modifier
+              .size(32.dp)
+              .clip(CircleShape)
+              .clickable(enabled = !connecting, onClick = toggle)
+              .semantics { role = Role.Button; contentDescription = if (shown) "Hide key" else "Show key" },
+            contentAlignment = Alignment.Center,
+          ) {
+            if (shown) SvgAsset("onboarding/eye.svg", 18.1495.dp, 18.dp) else SvgAsset("onboarding/eye-off.svg", 18.dp, 18.dp)
+          }
+        }
+      },
+    )
+}
+
 /** A numbered step: the number in a 28 dp Surface/200 ring, 8 dp, the instruction; then its well. */
 @Composable
-private fun Step(number: Int, text: String, content: (@Composable () -> Unit)? = null) {
+internal fun Step(number: Int, text: String, content: (@Composable () -> Unit)? = null) {
   val c = TakuTheme.colors
   val type = TakuTheme.type
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -774,7 +828,7 @@ private fun Step(number: Int, text: String, content: (@Composable () -> Unit)? =
 
 /** Surface/50 row, radius 24, 12 dp in at the start and 8 dp elsewhere, at least 48 dp tall. */
 @Composable
-private fun Well(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun Well(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
   Row(
     modifier
       .fillMaxWidth()
@@ -793,11 +847,11 @@ private fun Well(modifier: Modifier = Modifier, content: @Composable RowScope.()
  * in until the value arrives; the button shows the white check disc for a moment once copied.
  */
 @Composable
-private fun CopyWell(what: String, value: String?, style: TextStyle, copied: Boolean, onCopy: () -> Unit) {
+internal fun CopyWell(what: String, value: String?, style: TextStyle, copied: Boolean, onOpen: (() -> Unit)? = null, onCopy: () -> Unit) {
   val c = TakuTheme.colors
   Well {
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-      if (value != null) BasicText(value, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      if (value != null) BasicText(value, if (onOpen == null) Modifier else Modifier.clickable(onClick = onOpen), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
       else WorkingDots(ink = c.islandInk)
     }
     Box(
@@ -944,7 +998,7 @@ private fun AssetBitmap(path: String, drawn: Dp, modifier: Modifier, contentScal
 
 /** Rasterizes a bundled SVG at display density without changing its geometry; [tint] recolours it. */
 @Composable
-private fun SvgAsset(path: String, width: Dp, height: Dp, tint: Color? = null) {
+internal fun SvgAsset(path: String, width: Dp, height: Dp, tint: Color? = null) {
   val context = LocalContext.current
   val density = LocalDensity.current
   val w = with(density) { width.roundToPx() }

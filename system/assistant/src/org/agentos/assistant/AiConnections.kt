@@ -79,6 +79,17 @@ internal object AiConnections {
         return result(view, opened, includeChallenge)
     }
 
+    @JvmStatic
+    fun runtimeAccount(context: Context, method: String, input: JSONObject, extras: android.os.Bundle?): JSONObject {
+        if (input.optString("id") == "codex" && method in setOf("runtime/account/login", "runtime/account/cancel")) {
+            RuntimeUiBridge.brokerRequest(method, input)
+            if (method.endsWith("/login")) startChatGpt(context, "chatgptDeviceCode", false, true, false)
+            else cancelChatGpt()
+            return RuntimeUiBridge.execute("runtime/account/read", JSONObject().put("id", "codex"), null)
+        }
+        return RuntimeUiBridge.withNetwork(context, RuntimeUiBridge.execute(method, input, extras))
+    }
+
     /** Cancels a pending sign-in, as "Cancel this sign-in" on the account page does; Magpie comes back if it was switched away. */
     @JvmStatic
     fun cancelChatGpt(): JSONObject {

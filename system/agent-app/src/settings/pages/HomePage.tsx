@@ -13,7 +13,7 @@ import {permissionTextFor} from '../../i18n/permissions';
 import type {SettingsText} from '../../i18n/settings';
 import {failureText, Note, Page, SelectSheet, useOperation, useSettings} from '../kit';
 import {useGatewayRead} from '../hooks';
-import {CODEX, callSections, initials, runtimeName, runtimeSetupReminder, type RuntimeList, type TakuAccountSummary} from '../model';
+import {callSections, initials, runtimeName, runtimeSetupReminder, type RuntimeList, type TakuAccountSummary} from '../model';
 
 type Receipt = {undo?: Record<string, unknown>};
 
@@ -95,9 +95,7 @@ export function HomePage() {
     {reminder?.state === 'disconnected' ? <Pressable accessibilityRole="button" accessibilityLabel={t('finishSetup')} disabled={busy}
       accessibilityState={{disabled: busy, busy}} style={({pressed}) => ({opacity: pressed ? opacity.pressed : 1})}
       onPress={() => void run(async () => {
-        // Only the dismissed Codex wizard can resume. A later sign-out or another
-        // runtime goes straight to that runtime's account page.
-        if (reminder.id === CODEX && await canResumeSetup()) {
+        if (await canResumeSetup()) {
           if (!await resumeSetup()) toast(t('setupUnavailable'), 'error');
         } else {
           push({name: 'runtime', params: {id: reminder.id}});
