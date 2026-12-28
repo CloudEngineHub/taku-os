@@ -334,7 +334,8 @@ taku_call "$D" runtime/account/read '{"id":"claude"}'
 taku_call "$D" runtime/account/save '{"id":"claude","connectionMode":"direct","authKind":"api_key","apiKey":"SK_ANT_KEY"}'
 taku_call "$D" runtime/account/save '{"id":"claude","connectionMode":"magpie","magpieModel":"openai/gpt-5"}'
 taku_call "$D" runtime/account/save '{"id":"dsh","connectionMode":"magpie","magpieModel":"deepseek/deepseek-reasoner"}'
-# Pixel Nightly with the built-in OpenCode launcher. Confirm remainingBytes before installing.
+# Pixel Nightly or ARM64 emulator with the built-in OpenCode launcher.
+# On ARM64 emulators Claude Code and DSH remain preinstalled. Confirm remainingBytes before installing OpenCode.
 taku_call "$D" runtime/read '{"id":"opencode"}'
 taku_call "$D" runtime/install '{"id":"opencode"}'
 # Poll runtime/read until installed. Test before selecting for new chats.
