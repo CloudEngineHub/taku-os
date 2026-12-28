@@ -27,4 +27,5 @@ internal object MicrophoneAccess {
 
   /** Taku Audio's App info, where the user can enable it and allow the microphone by hand. */
   fun appInfo(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$AUDIO_PACKAGE"))
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import org.agentos.agent.home.assistant.*
 import org.agentos.agent.home.island.IslandPublisherService
+import org.agentos.agent.home.island.VoiceSetupPrompt
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -162,6 +163,19 @@ class AssistantMicrophoneAccessTest {
     assertEquals(ComponentName(app, MicrophoneAccessActivity::class.java), shadowOf(button.actionIntent).savedIntent.component)
   }
 
+  @Test fun everyVoiceSetupButtonHasAnIdSystemUiAccepts() {
+    val service = Robolectric.buildService(IslandPublisherService::class.java).get()
+    val ids = VoiceSetupPrompt.entries.map { prompt ->
+      val card = service.assistantCard(AssistantState(error = prompt.error), VoiceState(), null)
+      val suggestions = card.payload.getJSONObject("expanded").getJSONObject("assistant").getJSONArray("suggestions")
+      assertEquals(1, suggestions.length())
+      suggestions.getString(0).also { assertEquals(prompt.actionLabel, card.actions.getParcelable(it, Notification.Action::class.java)!!.title) }
+    }
+    assertEquals(listOf("fal_key", "microphone"), ids)
+    // The rule of IslandPayload.validKey in system/island; one bad id rejects the whole card.
+    for (id in ids) assertTrue(id, id.matches(Regex("[a-z][a-z0-9_]{0,31}")))
+  }
+
   @Test fun everyRefusalAsksTheIslandToExpandAgain() {
     session.beginDesktopHold()
     val first = state.expansionRequest
@@ -190,6 +204,15 @@ class AssistantMicrophoneAccessTest {
     val opened = shadowOf(page).nextStartedActivity
     assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened.action)
     assertEquals(Uri.parse("package:$AUDIO"), opened.data)
+    assertTrue(opened.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    assertTrue(page.isFinishing)
+  }
+
+  @Test fun aPhoneWithNeitherPageLeavesNoEmptyActivityBehind() {
+    shadowOf(app).checkActivities(true)
+    session.beginDesktopHold()
+    val page = Robolectric.buildActivity(MicrophoneAccessActivity::class.java, MicrophoneAccessActivity.intent(app)).create().get()
+    assertNull(shadowOf(page).nextStartedActivity)
     assertTrue(page.isFinishing)
   }
 

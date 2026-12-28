@@ -29,9 +29,10 @@ private fun localAppReady(kind: LocalAppKind, zh: Boolean) = when (kind) {
   LocalAppKind.Figurine -> if (zh) "3D 手办 已就绪" else "3D Figurine is ready"
 }
 
-/** A voice failure the user fixes with one tap: the card's title and its button, which the card's own tap runs too. */
+/** A voice failure the user fixes with one tap: the card's title and its button, which the card's own tap runs too.
+ * SystemUI rejects the whole card unless [actionId] is lower case with underscores (IslandPayload.validKey). */
 internal enum class VoiceSetupPrompt(val error: String, val title: String, val actionId: String, val actionLabel: String) {
-  FalKey(AssistantSession.VOICE_FAL_KEY_MISSING, "fal API key missing", "falKey", "Add fal key"),
+  FalKey(AssistantSession.VOICE_FAL_KEY_MISSING, "fal API key missing", "fal_key", "Add fal key"),
   Microphone(AssistantSession.VOICE_PERMISSION_REQUIRED, "Microphone access is off", "microphone", "Allow microphone");
 
   companion object {

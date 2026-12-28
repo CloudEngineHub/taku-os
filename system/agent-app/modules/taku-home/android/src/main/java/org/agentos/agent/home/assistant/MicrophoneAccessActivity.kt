@@ -13,20 +13,26 @@ import android.os.Bundle
 internal class MicrophoneAccessActivity : Activity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
-    AssistantSession.get(this).clearVoiceSetupError(AssistantSession.VOICE_PERMISSION_REQUIRED)
-    requestMicrophone()
-    finish()
+    try {
+      AssistantSession.get(this).clearVoiceSetupError(AssistantSession.VOICE_PERMISSION_REQUIRED)
+      requestMicrophone()
+    } finally {
+      finish()
+    }
   }
 
   /** A disabled Taku Audio, or one older than its permission page, cannot ask: its App info can still allow it. */
   private fun requestMicrophone() {
-    try {
-      startActivity(MicrophoneAccess.request())
-    } catch (_: ActivityNotFoundException) {
-      startActivity(MicrophoneAccess.appInfo())
-    } catch (_: SecurityException) {
-      startActivity(MicrophoneAccess.appInfo())
-    }
+    if (!opened(MicrophoneAccess.request())) opened(MicrophoneAccess.appInfo())
+  }
+
+  private fun opened(page: Intent): Boolean = try {
+    startActivity(page)
+    true
+  } catch (_: ActivityNotFoundException) {
+    false
+  } catch (_: SecurityException) {
+    false
   }
 
   companion object {
