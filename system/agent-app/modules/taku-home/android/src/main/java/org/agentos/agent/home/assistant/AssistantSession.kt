@@ -749,7 +749,12 @@ class AssistantSession private constructor(private val context: Context, private
     val currentEditor = editor
     handoffEditor = currentEditor
     handoffActivityLaunched = false
+    // A refused open can close without endLiveTalk(). Its delayed host
+    // check must never cancel a retry that is still creating a thread.
+    liveLaunchJob?.cancel()
     live.begin(flow.value.threadId, handoff = true, entry = "keep_talking")
+    val launchSession = live.snapshot?.sessionId ?: return
+    fun ownsLaunch() = gesture.id == gestureId && live.snapshot?.let { it.open && it.sessionId == launchSession } == true
     // Bind and handshake the engine while the dictation lease is handed over and the chat opens.
     liveEndpoint.handoff(android.os.SystemClock.uptimeMillis())
     live.prewarm()
@@ -764,8 +769,8 @@ class AssistantSession private constructor(private val context: Context, private
         // the connection; no fixed wait is needed before opening the chat.
         val started = android.os.SystemClock.elapsedRealtime()
         val id = flow.value.threadId ?: liveDelivery.createThread()
-        if (live.snapshot?.open != true || gesture.id != gestureId) return@launch
-        live.snapshot?.sessionId?.let { live.noteConnectStage(it, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started) }
+        if (!ownsLaunch()) return@launch
+        live.noteConnectStage(launchSession, "createThreadMs", android.os.SystemClock.elapsedRealtime() - started)
         live.bindHandoff(id)
         flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
         handoffActivityLaunched = true
@@ -774,17 +779,17 @@ class AssistantSession private constructor(private val context: Context, private
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         connectLiveTalk()
         delay(10_000)
-        if (live.snapshot?.generation == 0L && !chatVisible(id)) {
+        if (ownsLaunch() && live.snapshot?.generation == 0L && !chatVisible(id)) {
           live.failHandoff("HOST_REQUIRED")
           revokeVoice()
         }
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        if (live.snapshot?.open == true && gesture.id == gestureId) {
+        if (ownsLaunch()) {
           live.failHandoff("THREAD_UNAVAILABLE")
           revokeVoice()
-          flow.update { it.copy(error = "THREAD_UNAVAILABLE") }
+          flow.update { it.copy(entry = EntryMode.None, error = "THREAD_UNAVAILABLE") }
         }
       }
     }
