@@ -9,7 +9,7 @@ import java.text.Normalizer;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.*;
-import javax.net.ssl.HttpsURLConnection;
+import javax.net.SocketFactory;
 import org.json.*;
 
 /** Bounded restaurant lookup with account proxy and public-source fallback. */
@@ -538,25 +538,13 @@ final class RestaurantMetadataResolver {
             return ascii.length() <= 4096 ? ascii : "";
         } catch (Exception invalid) { return ""; }
     }
-    private static boolean publicAddress(InetAddress address) {
-        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                || address.isSiteLocalAddress() || address.isMulticastAddress()) return false;
-        byte[] b = address.getAddress();
-        int first = b[0] & 255, second = b[1] & 255, third = b[2] & 255;
-        if (b.length == 4) {
-            return first != 0 && first < 224
-                    && !(first == 100 && (second & 0xc0) == 64)
-                    && !(first == 192 && ((second == 0 && (third == 0 || third == 2))
-                            || (second == 88 && third == 99)))
-                    && !(first == 198 && (second == 18 || second == 19 || (second == 51 && third == 100)))
-                    && !(first == 203 && second == 0 && third == 113);
-        }
-        return b.length == 16 && (first & 0xe0) == 0x20
-                && !(first == 0x20 && second == 1 && (third < 2 || (third == 0x0d && b[3] == (byte) 0xb8)))
-                && !(first == 0x20 && second == 2)
-                && !(first == 0x3f && second == 0xff && (third & 0xf0) == 0);
-    }
+    interface DnsResolver { InetAddress[] resolve(String host) throws UnknownHostException; }
+
     private static Response http(String initial, int timeout, String bearer) throws Exception {
+        return http(initial, timeout, bearer, InetAddress::getAllByName);
+    }
+
+    static Response http(String initial, int timeout, String bearer, DnsResolver dns) throws Exception {
         if (CookieHandler.getDefault() != null) throw new IOException("AMBIENT_AUTH_DISABLED");
         long deadline = System.nanoTime() + timeout * 1_000_000L;
         String url = initial;
@@ -565,19 +553,19 @@ final class RestaurantMetadataResolver {
             if (normalized.isEmpty()) throw new IOException("UNSAFE_URL");
             url = normalized;
             URI uri = new URI(url);
-            for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
-                if (!publicAddress(address)) throw new IOException("PRIVATE_ADDRESS");
+            if (!bearer.isEmpty() && !"api.yelp.com".equals(uri.getHost())) throw new IOException("CREDENTIAL_ORIGIN_INVALID");
+            List<InetAddress> addresses = List.of(dns.resolve(uri.getHost()));
+            if (addresses.isEmpty()) throw new UnknownHostException();
+            for (InetAddress address : addresses) {
+                if (!CardMediaPolicy.publicAddress(address)) throw new IOException("PRIVATE_ADDRESS");
             }
             int left = (int)((deadline - System.nanoTime()) / 1_000_000); if (left <= 0) throw new SocketTimeoutException();
-            HttpsURLConnection connection = (HttpsURLConnection) uri.toURL().openConnection();
+            HttpURLConnection connection = PinnedHttpsConnection.open(uri, addresses, SocketFactory.getDefault());
             connection.setConnectTimeout(left); connection.setReadTimeout(left);
             connection.setInstanceFollowRedirects(false); connection.setUseCaches(false);
             connection.setRequestProperty("User-Agent", "TakuOS-RestaurantMetadata/1.0 (public metadata; https://github.com/taku-os)");
             connection.setRequestProperty("Accept", "application/ld+json, application/json, text/html");
-            if (!bearer.isEmpty()) {
-                if (!"api.yelp.com".equals(uri.getHost())) throw new IOException("CREDENTIAL_ORIGIN_INVALID");
-                connection.setRequestProperty("Authorization", "Bearer " + bearer);
-            }
+            if (!bearer.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + bearer);
             try {
                 int status = connection.getResponseCode();
                 if (Set.of(301,302,303,307,308).contains(status) && bearer.isEmpty()) {

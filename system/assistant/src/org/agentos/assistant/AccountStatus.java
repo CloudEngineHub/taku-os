@@ -116,6 +116,7 @@ final class AccountStatus {
                     .put("kind", kind)
                     .put("plan", view.optString("plan"))
                     .put("message", view.optString("message"))
+                    .put("failure", view.optString("failure"))
                     .put("chatgptConnected", connected && "chatgpt".equals(kind))
                     .put("aiAvailable", connected && ("chatgpt".equals(kind) || "magpie".equals(kind)));
         } catch (org.json.JSONException impossible) {

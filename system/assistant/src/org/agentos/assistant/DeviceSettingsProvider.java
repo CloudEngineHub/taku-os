@@ -23,21 +23,12 @@ public final class DeviceSettingsProvider extends ContentProvider {
             JSONObject input = NativeAppAccess.parseRequest(arg, 32_000);
             long identity = Binder.clearCallingIdentity();
             try {
-                if ("location/dining_area".equals(method)) {
-                    if (input.length() != 0 || android.os.Process.myUid() != android.os.Process.SYSTEM_UID)
-                        throw new IllegalArgumentException("LOCATION_AREA_UNAVAILABLE");
-                    answer = NativeAppAccess.ok(org.agentos.lab.PhoneLocationProbe.diningArea(getContext()));
-                } else {
-                    answer = NativeAppAccess.ok(DeviceSettingsStore.dispatch(uid, getContext(), method, input));
-                }
+                answer = NativeAppAccess.ok(DeviceSettingsStore.dispatch(uid, getContext(), method, input));
             }
             finally { Binder.restoreCallingIdentity(identity); }
         } catch (Exception failure) {
             String code = failure instanceof SecurityException ? "SETTINGS_PERMISSION_DENIED" : failure.getMessage();
-            if ("location/dining_area".equals(method)) {
-                if (failure instanceof SecurityException) code = "LOCATION_PERMISSION_REQUIRED";
-                else if (code == null || !code.matches("LOCATION_[A-Z_]+")) code = "LOCATION_UNAVAILABLE";
-            } else if (code == null || !DeviceSettingsLogic.ERRORS.contains(code)) code = "SETTINGS_PROVIDER_ERROR";
+            if (code == null || !DeviceSettingsLogic.ERRORS.contains(code)) code = "SETTINGS_PROVIDER_ERROR";
             answer = NativeAppAccess.error(code, code);
         }
         Bundle out = new Bundle(); out.putString("result", answer.toString()); return out;

@@ -185,6 +185,9 @@ public final class SongMicTest {
         check(!Service.running && AudioRecord.opened.isEmpty(), "late promotion stopped without recording");
         reset(); AudioRecord.onRead = () -> host.service.onDestroy();
         fails(5, "capture", "SONG_MIC_SERVICE_STOPPED");
+        // Real Android teardown invokes onDestroy() when stopSelf() runs after a completed sample;
+        // detaching host before stopSelf() must keep the sample intact instead of reporting STOPPED.
+        reset(); success(8);
         reset(); AudioRecord.onRead = () -> host.service.onStartCommand(PendingIntent.cancel, 0, 2);
         fails(5, "capture", "SONG_CANCELLED");
         Intent staleCancel = PendingIntent.cancel;

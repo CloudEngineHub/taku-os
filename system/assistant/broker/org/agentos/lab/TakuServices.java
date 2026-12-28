@@ -22,7 +22,6 @@ import java.net.SocketAddress;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
@@ -3306,37 +3305,7 @@ final class TakuServices {
     private static HttpURLConnection openPinnedHttps(
             URI uri, List<InetAddress> addresses, SocketFactory sockets) throws Exception {
         try {
-            Class<?> factoryClass = Class.forName("libcore.net.http.HttpURLConnectionFactory");
-            Class<?> dnsClass = Class.forName("libcore.net.http.Dns");
-            Object factory = factoryClass.getMethod("createInstance").invoke(null);
-            String expectedHost = uri.getHost().toLowerCase(Locale.ROOT);
-            Object dns = java.lang.reflect.Proxy.newProxyInstance(
-                    dnsClass.getClassLoader(),
-                    new Class<?>[]{dnsClass},
-                    (proxy, method, args) -> {
-                        switch (method.getName()) {
-                            case "lookup":
-                                if (!(args[0] instanceof String)
-                                        || !expectedHost.equals(((String) args[0]).toLowerCase(Locale.ROOT))) {
-                                    throw new UnknownHostException();
-                                }
-                                return addresses;
-                            case "equals":
-                                return proxy == args[0];
-                            case "hashCode":
-                                return System.identityHashCode(proxy);
-                            case "toString":
-                                return "TakuServicePinnedDns";
-                            default:
-                                throw new UnsupportedOperationException();
-                        }
-                    });
-            factoryClass.getMethod("setDns", dnsClass).invoke(factory, dns);
-            factoryClass.getMethod("setNewConnectionPool", int.class, long.class, TimeUnit.class)
-                    .invoke(factory, 0, 1L, TimeUnit.SECONDS);
-            return (HttpURLConnection) factoryClass.getMethod(
-                            "openConnection", URL.class, SocketFactory.class, Proxy.class)
-                    .invoke(factory, uri.toURL(), sockets, Proxy.NO_PROXY);
+            return PinnedHttpsConnection.open(uri, addresses, sockets);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
             throw new Failure("DOWNLOAD_BLOCKED", "Pinned HTTPS artifact downloader is unavailable on this runtime");
         }

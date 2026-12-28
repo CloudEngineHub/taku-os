@@ -12,6 +12,7 @@ python3 scripts/fetch-host-json.py "$task_json"
 # NativeBridge, all three field filters, and PhoneSubAgents are production sources.
 compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/BoundedUtf8.java \
+ system/assistant/broker/org/agentos/lab/AgentAccount.java \
  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
  system/assistant/broker/org/agentos/lab/VideoUnderstandClient.java \
  system/assistant/broker/org/agentos/lab/LocationBridge.java \
@@ -87,6 +88,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/broker/org/agentos/lab/ConnectorTools.java \
  system/assistant/broker/org/agentos/lab/CardMediaPolicy.java \
+ system/assistant/broker/org/agentos/lab/PinnedHttpsConnection.java \
  system/assistant/broker/org/agentos/lab/TakuServices.java \
  system/assistant/broker/org/agentos/lab/TakuServiceTools.java \
  system/assistant/broker/org/agentos/lab/ClawPipeline.java \

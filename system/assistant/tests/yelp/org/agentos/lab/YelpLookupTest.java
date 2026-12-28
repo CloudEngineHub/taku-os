@@ -1,9 +1,13 @@
 package org.agentos.lab;
 
 import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import libcore.net.http.HttpURLConnectionFactory;
 import org.json.*;
 
 public final class YelpLookupTest {
@@ -278,6 +282,120 @@ public final class YelpLookupTest {
         check("timeout".equals(timedOut.getJSONArray("attempts").getJSONObject(0).getString("result")), "timeout recorded");
     }
 
+    private static void testPinnedRedirects() throws Exception {
+        InetAddress first = InetAddress.getByName("8.8.8.8"), second = InetAddress.getByName("1.1.1.1");
+        List<String> lookups = new ArrayList<>(), dials = new ArrayList<>();
+        HttpURLConnectionFactory.connector = (url, address) -> {
+            dials.add(url.getHost() + "@" + address.getHostAddress());
+            return new HttpURLConnection(url) {
+                public void connect() {}
+                public void disconnect() {}
+                public boolean usingProxy() { return false; }
+                public int getResponseCode() {
+                    check(!getInstanceFollowRedirects(), "Redirects always go back through validation");
+                    return url.getHost().equals("restaurant.example.org") ? 302 : 200;
+                }
+                public String getHeaderField(String name) { return "Location".equals(name) ? PHOTO : null; }
+                public java.io.InputStream getInputStream() { return new java.io.ByteArrayInputStream(new byte[]{'o','k'}); }
+            };
+        };
+        try {
+            var result = RestaurantMetadataResolver.http(PAGE, 3000, "", host -> {
+                lookups.add(host);
+                return new InetAddress[]{lookups.size() == 1 ? first : second};
+            });
+            check(lookups.equals(List.of("restaurant.example.org", "images.example.org"))
+                    && dials.equals(List.of("restaurant.example.org@8.8.8.8", "images.example.org@1.1.1.1"))
+                    && PHOTO.equals(result.url()) && "ok".equals(result.body()), "One vetted dial per hop keeps each URL hostname");
+            dials.clear();
+            try {
+                RestaurantMetadataResolver.http(PAGE, 3000, "", host -> host.equals("restaurant.example.org")
+                        ? new InetAddress[]{first} : new InetAddress[]{second, InetAddress.getLoopbackAddress()});
+                throw new AssertionError("Mixed redirect addresses should be rejected");
+            } catch (IOException blocked) {
+                check("PRIVATE_ADDRESS".equals(blocked.getMessage()) && dials.equals(List.of("restaurant.example.org@8.8.8.8")),
+                        "Reject the whole redirect before opening a connection");
+            }
+        } finally { HttpURLConnectionFactory.connector = null; }
+    }
+
+    private static JSONObject business(String id, String name, JSONObject location) throws JSONException {
+        return new JSONObject().put("business_id", id).put("name", name).put("location", location);
+    }
+
+    private static TakuBusinessProxy.Response searchRows(JSONArray rows) throws JSONException {
+        return new TakuBusinessProxy.Response(200, new JSONObject().put("business_search_result", rows).toString());
+    }
+
+    private static void testGroupBranches() throws Exception {
+        JSONObject city = new JSONObject().put("display_address", new JSONArray().put("Oakland, CA"));
+        JSONArray rows = new JSONArray().put(business("a", "Cafe", city)).put(business("b", "Bistro", city));
+        YelpNearbyLookup lookup = new YelpNearbyLookup(proxyWith((method, uri, headers, timeout) -> searchRows(rows)));
+        JSONObject args = new JSONObject().put("area", "Oakland, CA");
+        check(lookup.search(args).getJSONArray("cards").length() == 2, "Ordinary lookup still allows coarse addresses");
+        args.put("groupMeal", true);
+        JSONObject none = lookup.search(args);
+        check(none.getJSONArray("cards").length() == 0 && none.getInt("eligibleCount") == 0
+                && "insufficient_candidates".equals(none.getString("status")), "City-only labels never become poll choices");
+        rows.put(business("zip", "Zip", new JSONObject().put("formatted_address", "Oakland, CA 94607")));
+        rows.put(business("c", "Cafe", new JSONObject(city.toString()).put("address1", "10 Main St").put("city", "Oakland")));
+        JSONObject one = lookup.search(args);
+        check("insufficient_candidates".equals(one.getString("status")) && one.getInt("eligibleCount") == 1
+                && "10 Main St, Oakland".equals(one.getJSONArray("cards").getJSONObject(0).getString("address")),
+                "Use structured street over a city-only display address, never a postcode alone");
+        rows.put(business("d", "Bistro", new JSONObject().put("formatted_address", "Pier 1.5, Oakland, CA")));
+        check("recommendations".equals(lookup.search(args).getString("status")), "A formatted pier identifies a branch");
+    }
+
+    private static void testCardBudget() throws Exception {
+        JSONObject street = new JSONObject().put("address1", "1 Main St");
+        JSONObject args = new JSONObject().put("area", "Oakland").put("groupMeal", true);
+        JSONArray rows = new JSONArray();
+        for (String id : List.of("a", "b")) rows.put(business(id, "Large " + id, street)
+                .put("price", "$".repeat(8000)).put("rating", 5));
+        rows.put(business("c", "Cafe", street)).put(business("d", "Bistro", street));
+        YelpNearbyLookup lookup = new YelpNearbyLookup(proxyWith((method, uri, headers, timeout) -> searchRows(rows)));
+        JSONObject result = lookup.search(args);
+        JSONArray cards = result.getJSONArray("cards");
+        check("recommendations".equals(result.getString("status")) && cards.length() == 2
+                && "c".equals(cards.getJSONObject(0).getString("yelpBusinessId"))
+                && "d".equals(cards.getJSONObject(1).getString("yelpBusinessId"))
+                && result.toString().getBytes(StandardCharsets.UTF_8).length <= 7500,
+                "Oversized prices cannot hide both smaller choices");
+
+        // Individually bounded fields can still exceed the remaining budget after UTF-8 encoding.
+        for (int i = 0; i < 2; i++) rows.put(i, business("big-" + i, i == 0 ? "First" : "CAFE",
+                new JSONObject().put("address1", "1 " + "街".repeat(395)))
+                .put("url", "https://www.yelp.com/biz/" + "x".repeat(470))
+                .put("photo_url", "https://a.yelpcdn.com/" + "x".repeat(470)).put("rating", 5));
+        result = lookup.search(args);
+        cards = result.getJSONArray("cards");
+        check(cards.length() == 3 && "big-0".equals(cards.getJSONObject(0).getString("yelpBusinessId"))
+                && "c".equals(cards.getJSONObject(1).getString("yelpBusinessId"))
+                && "d".equals(cards.getJSONObject(2).getString("yelpBusinessId"))
+                && result.toString().getBytes(StandardCharsets.UTF_8).length <= 7500,
+                "An omitted card neither stops the scan nor claims the smaller branch's normalized name");
+    }
+
+    private static void testCountryScope() throws Exception {
+        List<String> requests = new ArrayList<>();
+        YelpNearbyLookup lookup = new YelpNearbyLookup(proxyWith((method, uri, headers, timeout) -> {
+            requests.add(uri.getQuery().replace('+', ' '));
+            return searchRows(new JSONArray()
+                    .put(business("ma", "US Cafe", new JSONObject().put("country", "US").put("address1", "1 Main St")))
+                    .put(business("uk", "GB Cafe", new JSONObject().put("country_code", "GB").put("address1", "2 High St"))));
+        }));
+        var turn = new RestaurantMetadataResolver.YelpCalls();
+        JSONObject args = new JSONObject().put("area", "Cambridge");
+        for (String country : List.of("US", "GB", "gb")) {
+            JSONArray cards = lookup.search(args.put("countryCode", country), turn).getJSONArray("cards");
+            check(cards.length() == 1 && cards.getJSONObject(0).getString("name").equalsIgnoreCase(country + " Cafe"),
+                    "Only the requested country survives for Cambridge");
+        }
+        check(requests.size() == 2 && requests.get(0).contains("location=Cambridge, US&")
+                && requests.get(1).contains("location=Cambridge, GB&"), "Country scopes both paid request and turn reuse");
+    }
+
     private static void testNearbyLookup() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         List<URI> uris = new ArrayList<>();
@@ -454,6 +572,10 @@ public final class YelpLookupTest {
         testProxyPathGuardAndErrors();
         testYelpBusinessResults();
         testSinglePlaceResolver();
+        testPinnedRedirects();
+        testGroupBranches();
+        testCardBudget();
+        testCountryScope();
         testNearbyLookup();
         System.out.println("YelpLookupTest: " + checks + " checks passed");
     }

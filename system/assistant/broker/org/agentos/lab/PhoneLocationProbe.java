@@ -21,7 +21,7 @@ public final class PhoneLocationProbe {
     static final long MAX_CACHED_AGE_MS = 120_000L;
     static final long LIVE_FIX_TIMEOUT_MS = 5_000L;
 
-    private static Location requestFreshFix(LocationManager manager, List<String> enabledProviders) {
+    private static Location requestFreshFix(LocationManager manager, List<String> enabledProviders) throws InterruptedException {
         List<String> candidates = new ArrayList<>();
         for (String preferred : new String[]{"fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER}) {
             if (enabledProviders.contains(preferred) && !candidates.contains(preferred)) candidates.add(preferred);
@@ -35,6 +35,7 @@ public final class PhoneLocationProbe {
         long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LIVE_FIX_TIMEOUT_MS);
         try {
             for (String provider : candidates) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
                 if (remainingMs <= 100) break;
                 CancellationSignal signal = new CancellationSignal();
@@ -43,8 +44,10 @@ public final class PhoneLocationProbe {
                     manager.getCurrentLocation(provider, signal, executor, pending::complete);
                     Location fresh = pending.get(Math.min(remainingMs, 3_000L), TimeUnit.MILLISECONDS);
                     if (fresh != null && fresh.hasAccuracy()) return fresh;
+                } catch (InterruptedException cancelled) {
+                    throw cancelled;
                 } catch (Exception ignored) {
-                    signal.cancel();
+                    // Try the next provider within the same deadline.
                 } finally {
                     signal.cancel();
                 }
@@ -57,6 +60,7 @@ public final class PhoneLocationProbe {
 
     // Keep coordinates out of the dining tool result and round before using the system geocoder.
     private static JSONObject diningArea(Context context, Location fix) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         if (fix.isMock() || !Float.isFinite(fix.getAccuracy()) || fix.getAccuracy() > 10000 || !Geocoder.isPresent())
             throw new IllegalStateException("LOCATION_AREA_UNAVAILABLE");
         CompletableFuture<List<Address>> pending = new CompletableFuture<>();
@@ -66,7 +70,7 @@ public final class PhoneLocationProbe {
                     public void onGeocode(List<Address> results) { pending.complete(results); }
                     public void onError(String error) { pending.complete(List.of()); }
                 });
-        // Leave room for the five-second fix and process startup within MemoryBridge's 12 s.
+        // Bound reverse geocoding separately from the live fix.
         List<Address> results;
         try {
             results = pending.get(5, TimeUnit.SECONDS);

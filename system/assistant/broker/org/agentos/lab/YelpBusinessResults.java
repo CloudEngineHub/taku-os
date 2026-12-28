@@ -82,16 +82,8 @@ final class YelpBusinessResults {
                 if (!flattened.isEmpty()) return flattened;
             }
         }
-        if (object.opt("address1") instanceof String street && !flattenLines(street).isEmpty()) {
-            lines.add(flattenLines(street));
-            for (String key : List.of("address2", "address3", "city", "state", "zip", "zip_code", "country")) {
-                if (object.opt(key) instanceof String line) {
-                    String flattened = flattenLines(line);
-                    if (!flattened.isEmpty()) lines.add(flattened);
-                }
-            }
-            return String.join(", ", lines);
-        }
+        String structured = streetAddress(object);
+        if (!structured.isEmpty()) return structured;
         for (String key : List.of("full_address", "address")) {
             if (row.opt(key) instanceof String direct) {
                 String flattened = flattenLines(direct);
@@ -99,6 +91,16 @@ final class YelpBusinessResults {
             }
         }
         return location instanceof String ? flattenLines((String) location) : "";
+    }
+
+    static String streetAddress(JSONObject location) {
+        if (!(location.opt("address1") instanceof String street) || street.isBlank()) return "";
+        List<String> lines = new ArrayList<>();
+        lines.add(flattenLines(street));
+        for (String key : List.of("address2", "address3", "city", "state", "zip", "zip_code", "country")) {
+            if (location.opt(key) instanceof String line && !line.isBlank()) lines.add(flattenLines(line));
+        }
+        return String.join(", ", lines);
     }
 
     static String photo(JSONObject row, UnaryOperator<String> validate) {

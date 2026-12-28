@@ -10,6 +10,7 @@ import android.os.UserManager
 import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.agentos.agent.home.assistant.*
 import org.json.JSONObject
 import org.junit.After
@@ -290,6 +291,13 @@ class AssistantSessionIslandTest {
       assertTrue(session.screenUsable.value)
       assertEquals("Sent to “newtest”.",
         org.agentos.agent.home.island.pollSendPresentation(session.state.value, observation.value)?.body)
+      // Advance past the publisher's 250 ms sample tick on an SDK without notification promotion.
+      shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+      val notifications = app.getSystemService(android.app.NotificationManager::class.java)!!
+      assertTrue(notifications.activeNotifications.any { entry ->
+        val payload = entry.notification.extras.getString("taku.island.v2") ?: return@any false
+        JSONObject(payload).getJSONObject("expanded").getString("body") == "Sent to “newtest”."
+      })
       assertEquals(1798427526157L, PollSendResumeStore.read(app, executionThread)?.optLong("confirmedAt"))
     } finally {
       serviceController.destroy()

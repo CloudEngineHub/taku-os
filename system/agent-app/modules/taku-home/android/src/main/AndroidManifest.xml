@@ -84,6 +84,10 @@
       android:exported="false" android:launchMode="singleTop" android:excludeFromRecents="true"
       android:taskAffinity="org.agentos.agent.setup" android:screenOrientation="portrait"
       android:windowSoftInputMode="adjustNothing" android:theme="@style/Theme.TakuAssistantOverlay" />
+    <!-- The island's "Allow microphone": clears the prompt, then Taku Audio shows Android's dialog over the current app. -->
+    <activity android:name="org.agentos.agent.home.assistant.MicrophoneAccessActivity"
+      android:exported="false" android:excludeFromRecents="true" android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay" />
     <!-- Feed sheets open in a task of their own (no affinity) above the Home that opened them, so the
          app's main task (its account page, a conversation) is never brought up behind them and closing
          them returns to the Feed. -->

@@ -60,8 +60,12 @@ final class YelpNearbyLookup {
         }
 
         String term = cuisines.length() == 0 ? "restaurants" : cuisines.getString(0) + " restaurants";
+        // The paid request path is also the turn cache key. Disambiguate same-named cities at source.
+        String destination = area;
+        if (!country.isEmpty() && !area.substring(area.lastIndexOf(',') + 1).strip().equalsIgnoreCase(country))
+            destination += ", " + country;
         String path = "/service/yelp_business/search/search_by_term?search_term=" + TakuBusinessProxy.encode(term)
-                + "&location=" + TakuBusinessProxy.encode(area) + "&limit=" + MAX_CANDIDATES + "&business_details_type=basic";
+                + "&location=" + TakuBusinessProxy.encode(destination) + "&limit=" + MAX_CANDIDATES + "&business_details_type=basic";
         JSONObject data;
         try {
             data = calls.get(proxy, path, null);
@@ -85,16 +89,21 @@ final class YelpNearbyLookup {
                 String name = text(row, "name", 120, true);
                 String id = text(row, "id", 160, false);
                 if (id.isEmpty()) id = text(row, "business_id", 160, true);
-                if (!id.matches("[A-Za-z0-9_-]+") || !seen.add(id) || row.optBoolean("is_closed")) continue;
-                String address = text(new JSONObject().put("value", YelpBusinessResults.address(row)), "value", 400, false);
-                if (address.isEmpty()) continue;
+                if (!id.matches("[A-Za-z0-9_-]+") || seen.contains(id) || row.optBoolean("is_closed")) continue;
+                JSONObject location = row.optJSONObject("location");
+                if (location == null) location = row;
+                String region = YelpBusinessResults.firstNonBlank(location, "country_code", "countryCode", "country");
+                if (!country.isEmpty() && region.matches("[a-zA-Z]{2}") && !country.equalsIgnoreCase(region)) continue;
+                String address = YelpBusinessResults.address(row);
+                if (groupMeal) address = branchAddress(location, address, area);
+                address = text(address, 400, true);
 
                 JSONObject card = boundary().put("name", name).put("yelpBusinessId", id)
                         .put("source", "taku_proxy_yelp_business").put("address", address);
                 String url = YelpBusinessResults.publicYelpUrl(YelpBusinessResults.firstNonBlank(row, "url", "business_url"), false);
                 String photo = YelpBusinessResults.photo(row, value -> YelpBusinessResults.publicYelpUrl(value, true));
                 card.put("url", url).put("image", photo).put("photoUrl", photo).put("photoVerified", false);
-                String price = YelpBusinessResults.price(row);
+                String price = text(YelpBusinessResults.price(row), 16, false);
                 if (!price.isEmpty()) card.put("priceRange", price);
                 Number rating = YelpBusinessResults.rating(row);
                 Integer reviews = YelpBusinessResults.reviewCount(row);
@@ -106,9 +115,10 @@ final class YelpNearbyLookup {
                         + Math.log10(1.0 + (reviews == null ? 0 : Math.min(1000000, reviews)));
                 card.put("score", score).put("savedMatch", saved == 1).put("cuisineMatch", cuisine == 1)
                         .put("priceMatch", priceMatch == 1)
-                        .put("rating", rating == null ? JSONObject.NULL : rating)
+                        .put("rating", rating == null ? JSONObject.NULL : rating.doubleValue())
                         .put("reviewCount", reviews == null ? JSONObject.NULL : reviews);
                 if (!photo.isEmpty()) media(card, "dining-" + ranked.size());
+                seen.add(id);
                 ranked.add(card);
             } catch (Exception malformed) {
                 // Drop malformed upstream candidates; never echo raw upstream data.
@@ -119,15 +129,46 @@ final class YelpNearbyLookup {
         ranked.sort((a, b) -> Double.compare(b.optDouble("score"), a.optDouble("score")));
         JSONArray cards = out.getJSONArray("cards");
         Set<String> pollNames = new HashSet<>();
+        // Reserve the longest status possible with nonempty cards, including the JSON envelope.
+        out.put("status", groupMeal ? "insufficient_candidates" : "recommendations");
+        int remaining = MAX_PAYLOAD_BYTES - out.toString().getBytes(StandardCharsets.UTF_8).length;
         for (JSONObject card : ranked) {
             if (cards.length() == MAX_CARDS) break;
-            if (groupMeal && !pollNames.add(normalize(card.getString("name")))) continue;
-            if (out.toString().getBytes(StandardCharsets.UTF_8).length
-                    + card.toString().getBytes(StandardCharsets.UTF_8).length > MAX_PAYLOAD_BYTES) break;
+            String name = normalize(card.getString("name"));
+            if (groupMeal && (name.isEmpty() || pollNames.contains(name))) continue;
+            int size = card.toString().getBytes(StandardCharsets.UTF_8).length + (cards.length() == 0 ? 0 : 1);
+            if (size > remaining) continue;
             cards.put(card);
+            remaining -= size;
+            if (groupMeal) pollNames.add(name);
         }
-        if (groupMeal && cards.length() == 1) return out.put("status", "insufficient_candidates");
+        if (groupMeal && !candidates.isEmpty() && cards.length() < 2) return out;
         return out.put("status", cards.length() == 0 ? "no_candidates_or_unsupported_region" : "recommendations");
+    }
+
+    private static String branchAddress(JSONObject location, String formatted, String area) {
+        // A display label can contain just the city and postcode even when a street is available.
+        String street = YelpBusinessResults.streetAddress(location);
+        if (!street.isEmpty() && isBranch(location, street, area, true)) {
+            String line = location.optString("address1").strip();
+            return formatted.startsWith(line) && formatted.length() > street.length() ? formatted : street;
+        }
+        return isBranch(location, formatted, area, false) ? formatted : "";
+    }
+
+    private static boolean isBranch(JSONObject location, String address, String area, boolean structured) {
+        if (address.isBlank() || address.length() > 400) return false;
+        String first = address.split("[,，]", 2)[0].strip();
+        String key = normalize(first);
+        if (!first.codePoints().anyMatch(Character::isLetter)) return false;
+        for (String field : List.of("city", "state", "country", "neighborhood")) {
+            if (key.equals(normalize(location.optString(field, "")))) return false;
+        }
+        for (String part : area.split("[,，]")) if (key.equals(normalize(part))) return false;
+        // In unstructured text a number in a later component may be only a postal code.
+        if (first.matches(".*\\s\\d{5}(?:-\\d{4})?$")) return false;
+        return structured || first.codePoints().anyMatch(Character::isDigit)
+                || first.matches("(?i).+\\s(?:st|street|ave|avenue|road|rd|blvd|boulevard|lane|ln|way|drive|dr|plaza|pier|station|market)\\.?");
     }
 
     private static JSONObject boundary() throws JSONException {
@@ -139,7 +180,7 @@ final class YelpNearbyLookup {
         if (list == null || list.length() > (priceOnly ? 4 : 20)) throw new IOException("DINING_ARGUMENT_INVALID");
         JSONArray clean = new JSONArray();
         for (int i = 0; i < list.length(); i++) {
-            String value = text(new JSONObject().put("value", list.get(i)), "value", 120, true);
+            String value = text(list.get(i), 120, true);
             if (priceOnly && !value.matches("\\${1,4}")) throw new IOException("DINING_ARGUMENT_INVALID");
             clean.put(value);
         }
@@ -170,7 +211,10 @@ final class YelpNearbyLookup {
     }
 
     private static String text(JSONObject object, String key, int max, boolean required) throws IOException {
-        Object raw = object.opt(key);
+        return text(object.opt(key), max, required);
+    }
+
+    private static String text(Object raw, int max, boolean required) throws IOException {
         if ((raw == null || raw == JSONObject.NULL) && !required) return "";
         if (!(raw instanceof String s) || s.length() > max || s.codePoints().anyMatch(Character::isISOControl)
                 || s.contains("://") || required && s.isBlank()) throw new IOException("DINING_ARGUMENT_INVALID");

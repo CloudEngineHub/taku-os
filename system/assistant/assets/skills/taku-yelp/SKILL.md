@@ -13,6 +13,7 @@ For nearby restaurant recommendations around a named landmark or neighborhood, c
 - Do not pass GPS coordinates, numeric street addresses, or URLs to `dining_nearby`.
 - For WhatsApp group meals use the area order below. For other current-location requests, first verify the actual authorized coarse area; if unavailable or unsupported, say so without substituting another city.
 - Yelp does not cover Mainland China; `countryCode:"CN"` returns `unsupported_region` without a paid query.
+- Include the known country code to distinguish cities with the same name. Group polls exclude locality-only results. If fewer than two valid choices remain, `insufficient_candidates` means the poll cannot proceed.
 - The tool makes one bounded 3-credit basic search through Taku Proxy, filters organic `business_search_result` entries (skipping ads and closed businesses), and returns up to three ranked cards with `httpStatus`, `candidateCount`, and `eligibleCount`.
 - Use each returned card's own `rating`, `reviewCount`, `priceRange`, `address`, and media `replyBlock` in a composed reply. The ranking `score` is not a Yelp rating. Missing fields are unknown; never invent ratings, substitute unrelated photos, or repeat a paid search to fill gaps.
 

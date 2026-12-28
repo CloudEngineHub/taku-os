@@ -165,7 +165,11 @@ For WhatsApp group meals, resolve the area in this order:
 
 For diagnostics the trusted owner-user provider call is
 `content call --uri content://org.agentos.assistant.device-settings --method location/dining_area --arg '{}'`.
-It accepts no fields and returns only available city/region (`area`) and country
+It accepts no fields and returns a ticket with `pending:true` and `operationId`.
+Use the same UID and URI with `--method operation/status --arg '{"operationId":"<id>"}'`
+until the result is final, or `operation/cancel` with the same argument to stop.
+Do not resubmit the lookup while pending. The broker handles polling for the tool.
+The final result contains only available city/region (`area`) and country
 (`countryCode`), never coordinates. The tool applies coverage checks. Errors
 include `LOCATION_DISABLED`, `LOCATION_PERMISSION_REQUIRED`, `LOCATION_FIX_STALE`,
 `LOCATION_FIX_UNAVAILABLE`, `LOCATION_AREA_UNAVAILABLE` and `LOCATION_GEOCODER_TIMEOUT`.

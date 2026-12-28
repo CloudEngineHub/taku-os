@@ -198,6 +198,8 @@ final class ModelConnection {
     static JSONArray catalog() { throw new AssertionError("Model catalog is outside this routing test"); }
     static JSONArray publicModels(JSONArray catalog) { throw new AssertionError("Model catalog is outside this routing test"); }
     static boolean local() {return false;}
+    static boolean running;
+    static boolean running() {return running;}
     /** The class whose {@code main("runtime")} plays the app-server. */
     static String runtime = "org.agentos.lab.CodexTaskOwnershipTest";
     static java.util.List<String> command() {return java.util.List.of(System.getProperty("java.home")+"/bin/java","-cp",System.getProperty("java.class.path"),runtime,"runtime");}
@@ -341,6 +343,11 @@ final class MemoryBridge {
         if (args.length == 10 && args[5].equals("content://org.agentos.assistant.device-settings")
                 && args[7].equals("location/dining_area") && args[9].equals("{}")) {
             if (locationFailure != null) throw locationFailure;
+            return new JSONObject().put("ok", true).put("result", new JSONObject()
+                    .put("pending", true).put("operationId", "dining-area")).toString();
+        }
+        if (args.length == 10 && args[5].equals("content://org.agentos.assistant.device-settings")
+                && args[7].equals("operation/status") && "dining-area".equals(new JSONObject(args[9]).optString("operationId"))) {
             if (locationOutput.startsWith("TAKU_LOCATION_ERROR:"))
                 return new JSONObject().put("ok", false).put("code", locationOutput.substring(20)).toString();
             return new JSONObject().put("ok", true).put("result", new JSONObject(locationOutput.substring(14))).toString();
@@ -362,7 +369,8 @@ final class MemoryBridge {
 final class MemoryGen {
     static final java.util.List<JSONObject> events=new java.util.ArrayList<>();
     static void event(JSONObject event) { events.add(new JSONObject(event.toString())); }
-    static boolean owns(String thread) {return false;}
+    static volatile String owned="";
+    static boolean owns(String thread) {return !owned.isEmpty()&&owned.equals(thread);}
     static JSONObject run(String kind,String input,String choice) throws Exception {throw new java.io.IOException("No title model on the host");}
 }
 final class ImeReplies { static JSONObject control(JSONObject input,int uid) { return new JSONObject(); } }
@@ -530,17 +538,6 @@ final class HarnessContext {
     static void started(String thread,JSONObject seed) {}
     static void turnStarted(String thread,String turn,String task) {}
     static JSONObject read(String thread) {return new JSONObject();}
-}
-final class AgentAccount {
-    static boolean refreshRequested;
-    static void event(JSONObject event) {}
-    static void gateway(boolean ready,String message) {}
-    static void read(JSONObject account) {}
-    static String loginId() {return "";}
-    static void starting() {}
-    static void started(JSONObject login) {}
-    static void cancelled() {}
-    static void failed() {}
 }
 final class AgentSkills {
     static void refresh(CodexAppServer server,boolean force) {}

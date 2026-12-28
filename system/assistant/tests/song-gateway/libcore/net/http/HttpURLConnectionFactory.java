@@ -14,6 +14,7 @@ import javax.net.SocketFactory;
 /** Exercises the Android factory wiring off-device without opening a socket. */
 public final class HttpURLConnectionFactory {
     public static List<InetAddress> routedAddresses;
+    public static java.util.function.BiFunction<URL, InetAddress, URLConnection> connector;
     private Dns dns;
     private boolean noIdleConnections;
 
@@ -35,6 +36,7 @@ public final class HttpURLConnectionFactory {
             throw new AssertionError("Pinned DNS accepted a different hostname");
         } catch (UnknownHostException expected) { }
         routedAddresses = dns.lookup(url.getHost());
+        if (connector != null) return connector.apply(url, routedAddresses.get(0));
         return url.openConnection(proxy);
     }
 }
