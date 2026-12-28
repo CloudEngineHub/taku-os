@@ -31,6 +31,13 @@ final class TaskExecution {
                 : "Preparing the independent execution screen…");
         TaskBroker.notifyUser(r.getString("id"));
         r.put("displayId", "");
+        // A registered share is a native transaction. Never pass it to a planning turn,
+        // including on validation failure, cancellation or uncertain delivery.
+        if (r.has("pollSendIntentId")) {
+            NativePollTask.run(dir, r);
+            TaskBroker.notifyUser(r.getString("id"));
+            return;
+        }
         if (!event) {
             Thread.sleep(700);
             if (!chat) {
