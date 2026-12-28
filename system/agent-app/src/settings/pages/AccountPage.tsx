@@ -15,7 +15,7 @@ export function AccountPage({params}: {params: Record<string, string>}) {
   const {t, accountText, call, push, back, refreshSystem} = useSettings();
   const {run} = useOperation();
   const fromConnectors = params.from === 'connectors';
-  const voiceFirst = params.from === 'translation';
+  const voiceFirst = params.from === 'translation' || params.from === 'voice';
   const runtimes = useGatewayRead<RuntimeList>('runtime/list', {}, {intervalMs: 2000,
     follow: list => list.runtimes.some(runtime => runtimeEntry(runtime, runtime.id === list.active, t).poll)});
   const agy = useGatewayRead<AgyStatus>('accounts/agyRead');
@@ -27,7 +27,7 @@ export function AccountPage({params}: {params: Record<string, string>}) {
     <ListRow type="destructive" label={accountText('takuSignOut')} disabled={signOut.disabled} onPress={signOut.onPress} />
   </ListGroup> : null;
   return <Page title={t('accountName')} footer={footer}>
-    {voiceFirst ? <AudioKeys /> : null}
+    {voiceFirst ? <AudioKeys preferred={params.key} /> : null}
     <TakuCreditsAccount fromConnectors={fromConnectors} onChanged={refreshSystem} onSignedIn={() => { if (fromConnectors) back(); }}
       onSignOut={setSignOut} />
     <ProfileName />

@@ -95,6 +95,7 @@ class OnboardingProvider : ContentProvider() {
         // root as well.
         "onboarding/cancel-sign-in" -> { only(); credentials(); repo.cancelSignIn() }
         "onboarding/finish" -> { only(); repo.perform(OnboardingAction.FINISH) }
+        "onboarding/resume" -> { only(); repo.resumeSetup() }
         "onboarding/dismiss" -> { only(); repo.dismiss() }
         "onboarding/explore" -> { only(); repo.perform(OnboardingAction.EXPLORE) }
         "onboarding/reset" -> { only(); repo.reset() }

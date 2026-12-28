@@ -19,6 +19,14 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class OnboardingRulesTest {
+  @Test fun resumeOnlyReopensDeferredSetup() {
+    assertEquals(OnboardingStep.CONNECT_AI, OnboardingRules.resume(OnboardingStep.DISMISSED))
+    for (step in listOf(null, OnboardingStep.INTRO, OnboardingStep.CONNECT_AI, OnboardingStep.COMPLETED)) {
+      val error = runCatching { OnboardingRules.resume(step) }.exceptionOrNull()
+      assertEquals("WRONG_STEP", (error as? OnboardingException)?.code)
+    }
+  }
+
   @Test fun dismissUnlocksHomeRegardlessOfAiAndSurvivesReplayOrRestart() {
     val saved = OnboardingRules.dismiss(OnboardingStep.CONNECT_AI)
     assertEquals(OnboardingStep.DISMISSED, saved)

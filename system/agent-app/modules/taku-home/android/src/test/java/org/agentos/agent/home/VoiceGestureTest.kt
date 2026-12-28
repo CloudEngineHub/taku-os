@@ -1,6 +1,7 @@
 package org.agentos.agent.home
 
 import org.agentos.agent.home.assistant.AssistantException
+import org.agentos.agent.home.assistant.HoldNotice
 import org.agentos.agent.home.assistant.VoiceGesture
 import org.junit.Assert.*
 import org.junit.Test
@@ -109,5 +110,20 @@ class VoiceGestureTest {
     assertTrue(g.prepare("gesture-0002", "agent", 200, 200))
     assertEquals(VoiceGesture.Zone.None, g.zone); assertEquals(0L, g.sequence)
     assertTrue(g.activate("gesture-0002"))
+  }
+
+  @Test fun keepTalkingShowsTheDataSharingNoticeBeforeReleaseAndWhileConnecting() {
+    val zone = VoiceGesture.Zone.KeepTalking
+    // Before release over Keep Talking: the gesture hint and the notice, also while the mic starts.
+    assertEquals(HoldNotice(HoldNotice.Hint.ReleaseToLive, true), HoldNotice.of(zone, false, false, false, false))
+    assertEquals(HoldNotice(HoldNotice.Hint.ReleaseToLive, true), HoldNotice.of(zone, false, false, false, true))
+    assertEquals(HoldNotice(null, true), HoldNotice.of(zone, false, true, false, false))
+    // Released into Live Talk: the hint goes, the notice stays until the call takes over.
+    assertEquals(HoldNotice(null, true), HoldNotice.of(VoiceGesture.Zone.None, true, false, false, false))
+    // Ordinary dictation zones never show it.
+    assertEquals(HoldNotice(HoldNotice.Hint.SpeakNow, false), HoldNotice.of(VoiceGesture.Zone.None, false, false, false, false))
+    assertEquals(HoldNotice(HoldNotice.Hint.ReleaseToSend, false), HoldNotice.of(VoiceGesture.Zone.None, false, false, false, true))
+    assertEquals(HoldNotice(HoldNotice.Hint.ReleaseToCancel, false), HoldNotice.of(VoiceGesture.Zone.Cancel, false, false, false, true))
+    assertEquals(HoldNotice(null, false), HoldNotice.of(VoiceGesture.Zone.None, false, false, true, true))
   }
 }

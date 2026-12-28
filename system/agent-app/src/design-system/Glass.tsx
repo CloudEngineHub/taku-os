@@ -1,7 +1,7 @@
 import {useId, useState, type ReactNode} from 'react';
 import {Platform, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewProps, type ViewStyle} from 'react-native';
 import {requireNativeView} from 'expo';
-import Svg, {Circle, Defs, LinearGradient, Path, Stop} from 'react-native-svg';
+import Svg, {Circle, Defs, LinearGradient, Path, Rect, Stop} from 'react-native-svg';
 import {overColor, parseColor} from './color';
 import {smoothRectPath} from './smoothCorners';
 import {shadow, shape, useTakuTheme, type TakuTheme} from './theme';
@@ -151,22 +151,28 @@ function gradientStop(color: string) {
  * its light to two fine arcs. The gradient spans the diagonal diameter of the
  * circle, so both highlights reach their peaks even on the 32 dp control.
  */
-export function FloatingControlGlass({diameter, backdropBlurred = false}: {diameter: number; backdropBlurred?: boolean}) {
+export function FloatingControlGlass({diameter, backdropBlurred = false, pill = false}: {
+  diameter: number; backdropBlurred?: boolean; pill?: boolean;
+}) {
   const {glass, scheme} = useTakuTheme();
+  const [size, onLayout] = useSize();
+  // The pill keeps the control's diameter as its height and follows the title's measured width.
+  const span = pill ? size?.width ?? 0 : diameter;
   const id = useId();
   const r = diameter / 2;
   const angle = glass.lightAngle * Math.PI / 180;
   const x = r * Math.cos(angle), y = r * Math.sin(angle);
-  const axis = {x1: r - x, y1: r + y, x2: r + x, y2: r - y, gradientUnits: 'userSpaceOnUse'} as const;
+  const axis = {x1: r - x, y1: r + y, x2: span - r + x, y2: r - y, gradientUnits: 'userSpaceOnUse'} as const;
   const {surface, tintStart, tintEnd, rimStart, rimEnd, innerEdge, rimWidth: width, rimFade} = glass.floatingControl;
   const optics = [glass.blur.soft, glass.refraction.soft, glass.depth.soft, glass.dispersion.soft, glass.lightAngle, 0];
   const near = gradientStop(rimStart), far = gradientStop(rimEnd);
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, webBehind, {borderRadius: r}, scheme === 'light' && {boxShadow: shadow.base}]}>
+    <View pointerEvents="none" onLayout={pill ? onLayout : undefined} style={[StyleSheet.absoluteFill, webBehind, {borderRadius: r}, scheme === 'light' && {boxShadow: shadow.base}]}>
       {/* Chat's EdgeBlur already frosts the whole header. Avoid recording the list again per button. */}
       {backdropBlurred ? <View style={[StyleSheet.absoluteFill, {borderRadius: r, backgroundColor: surface}]} />
         : <GlassLayer optics={optics} surface={surface} radius={r} rim={false} />}
-      <Svg width={diameter} height={diameter}>
+      {/* react-native-svg truncates numeric viewport widths to whole dp. Keep the pill's fractional width so the right rim fits. */}
+      {span > 0 && <Svg width={pill ? '100%' : diameter} height={diameter}>
         <Defs>
           <LinearGradient id={id + '-tint'} {...axis}>
             <Stop offset="0" {...gradientStop(tintStart)} />
@@ -180,10 +186,17 @@ export function FloatingControlGlass({diameter, backdropBlurred = false}: {diame
           </LinearGradient>
         </Defs>
         {/* On white, a narrow refracted edge separates the highlight from the canvas. */}
-        <Circle cx={r} cy={r} r={r - width} fill="none" stroke={innerEdge} strokeWidth={width} />
-        <Circle cx={r} cy={r} r={r - width / 2} fill={`url(#${id}-tint)`}
-          stroke={`url(#${id}-rim)`} strokeWidth={width} />
-      </Svg>
+        {pill ? <>
+          <Rect x={width} y={width} width={span - 2 * width} height={diameter - 2 * width} rx={r - width}
+            fill="none" stroke={innerEdge} strokeWidth={width} />
+          <Rect x={width / 2} y={width / 2} width={span - width} height={diameter - width} rx={r - width / 2}
+            fill={`url(#${id}-tint)`} stroke={`url(#${id}-rim)`} strokeWidth={width} />
+        </> : <>
+          <Circle cx={r} cy={r} r={r - width} fill="none" stroke={innerEdge} strokeWidth={width} />
+          <Circle cx={r} cy={r} r={r - width / 2} fill={`url(#${id}-tint)`}
+            stroke={`url(#${id}-rim)`} strokeWidth={width} />
+        </>}
+      </Svg>}
     </View>
   );
 }

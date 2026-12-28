@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {settingsTextFor} from '../i18n/settings.ts';
 import {
   acceptsRuntimeQuote, activeRuntime, bindingView, callReason, callSections, chatGptChoices, choicePressable, compatible, createCreditsRefresh, directCredential, goAccountParams, groupName, initials, jevChoices, latestCredits, limitWindows, magpieAccountParams, modelName, move,
-  officialPage, preferredName, readingLanguages, runtimeDownload, runtimeEntry, runtimeMagpieModels, runtimeName, runtimeStatus, settingsScrollPosition, settingsStack, tokenRows, validBridgeId, validGroupId, validSceneId, windowLabel,
+  officialPage, preferredName, readingLanguages, runtimeDownload, runtimeEntry, runtimeMagpieModels, runtimeName, runtimeSetupReminder, runtimeStatus, settingsScrollPosition, settingsStack, tokenRows, validBridgeId, validGroupId, validSceneId, whisperDictationOffer, windowLabel,
 } from './model.ts';
 
 const t = settingsTextFor('en');
@@ -262,6 +262,11 @@ test('a link to Settings opens its page over Home, Voice pages over Voice, and t
   assert.deepEqual(settingsStack(undefined, undefined), [{name: 'home'}]);
   assert.deepEqual(settingsStack('constructor', undefined), [{name: 'home'}]);
   assert.deepEqual(settingsStack('workspaces', undefined), [{name: 'home'}, {name: 'workspaces'}]);
+  assert.deepEqual(settingsStack('live-provider'), [{name: 'home'}, {name: 'voice', params: {picker: 'live'}}]);
+  for (const key of ['moss', 'gemini', 'fal']) {
+    assert.deepEqual(settingsStack('voice-keys', key), [{name: 'home'}, {name: 'account', params: {from: 'voice', key}}]);
+  }
+  assert.equal(settingsStack('voice-keys', 'unknown')[1].params.key, '');
   assert.deepEqual(settingsStack('app-access', undefined), [{name: 'home'}, {name: 'appAccess'}]);
   assert.deepEqual(settingsStack('voice-input', undefined), [{name: 'home'}, {name: 'voice'}, {name: 'voiceInput'}]);
   assert.deepEqual(settingsStack('call-translation', undefined), [{name: 'home'}, {name: 'voice'}, {name: 'translation', params: {page: 'call'}}]);
@@ -299,6 +304,37 @@ test('Settings displays the same DeepSeek Harness label on older and newer image
   assert.equal(runtimeName({id: 'dsh', name: 'DeepSeek Harness (DSH)'}), 'DeepSeek Harness');
   assert.equal(runtimeName({id: 'dsh', name: 'DeepSeek Harness'}), 'DeepSeek Harness');
   assert.equal(runtimeName({id: 'acp:custom', name: 'DeepSeek Harness (DSH)'}), 'DeepSeek Harness (DSH)');
+});
+
+test('setup follows only the selected runtime, independently of onboarding, Jev and fal', () => {
+  const codex = {id: 'codex', installed: true, running: false, account: {configured: true,
+    connectionMode: 'direct', subscription: {phase: 'connected', connected: true}}};
+  const claude = {id: 'claude', installed: true, account: {configured: false, subscription: {phase: 'idle'}}};
+  const runtimes = [codex, claude];
+  assert.equal(runtimeSetupReminder({active: 'codex', runtimes}), null);
+  assert.deepEqual(runtimeSetupReminder({active: 'claude', runtimes}), {state: 'disconnected', id: 'claude'});
+  for (const account of [{configured: true, authKind: 'api_key'}, {configured: true, connectionMode: 'magpie'}]) {
+    assert.equal(runtimeSetupReminder({active: 'claude', runtimes: [{...claude, account}]}), null);
+  }
+  const bridge = {...claude, builtIn: false, id: 'acp:custom'};
+  assert.equal(runtimeSetupReminder({active: bridge.id, runtimes: [bridge]}), null);
+  const local = {...bridge, account: {openCode: true, configured: false}};
+  assert.equal(runtimeSetupReminder({active: local.id, runtimes: [local]}).id, local.id);
+});
+
+test('setup does not flash while reading or authorizing and returns after a confirmed sign-out', () => {
+  const view = account => runtimeSetupReminder({active: 'codex', runtimes: [{id: 'codex', account}]});
+  assert.equal(runtimeSetupReminder(null), null);
+  assert.equal(runtimeSetupReminder({active: 'other', runtimes: [{id: 'codex', account: {configured: false}}]}), null);
+  for (const account of [undefined, {}, {configured: false, subscription: {phase: 'unknown'}}]) {
+    assert.equal(view(account), null);
+  }
+  for (const phase of ['loading', 'starting', 'pending', 'verifying']) {
+    assert.deepEqual(view({configured: false, subscription: {phase}}), {state: 'checking'});
+  }
+  for (const phase of ['disconnected', 'failed', 'reauth_required']) {
+    assert.deepEqual(view({configured: false, subscription: {phase}}), {state: 'disconnected', id: 'codex'});
+  }
 });
 
 const downloadable = (state, extras = {}) => ({
@@ -384,4 +420,27 @@ test('runtime downloads follow broker verification, transfer, pause and removal 
   assert.equal(view('installed').remove, true);
   assert.equal(view('unavailable', {}, true).fallback, true);
   assert.equal(view('unavailable').install, null);
+});
+
+test('a saved fal key offers fal Whisper dictation only for an unsaved scope, and only after confirmation', () => {
+  const backends = [{profileId: 'zipformer', available: true}, {profileId: 'fal-whisper', available: true}];
+  const snapshot = (isDefault, extra = {}) => ({fal: {configured: true}, dictation: {'assistant-entry': {isDefault, backends, ...extra}}});
+  // An unsaved scope (the upgrade case too): the confirmed choice is an explicit cloud profile.
+  assert.deepEqual(whisperDictationOffer(snapshot(true)), {action: 'configureDictation', scope: 'assistant-entry',
+    primaryProfileId: 'fal-whisper', fallbackProfileId: null, language: 'system'});
+  // A saved choice, local or cloud, is kept.
+  assert.equal(whisperDictationOffer(snapshot(false)), null);
+  // No readable key, a missing scope, or fal Whisper not usable here: nothing to offer.
+  assert.equal(whisperDictationOffer({...snapshot(true), fal: {configured: false}}), null);
+  assert.equal(whisperDictationOffer({fal: {configured: true}, dictation: {}}), null);
+  assert.equal(whisperDictationOffer(snapshot(true, {backends: [{profileId: 'fal-whisper', available: false}]})), null);
+  assert.equal(whisperDictationOffer(null), null);
+});
+
+test('the fal key note and the Whisper offer name fal as the destination in both languages', () => {
+  for (const text of [t, zh]) {
+    assert.match(text('falKeyNote'), /fal Whisper/);
+    assert.match(text('whisperOfferBody'), /fal/);
+    assert.notEqual(text('whisperOfferKeep'), text('cancel'));
+  }
 });

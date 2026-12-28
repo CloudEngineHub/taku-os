@@ -11,8 +11,9 @@ import {
 import {EdgeBlur} from '../native/EdgeBlur';
 import {VoiceEffect} from '../native/VoiceEffect';
 import {chatText} from './chatText';
+import {livePresented} from './useLiveTalk';
 import {liveLightStyle} from './liveGlow';
-import {formatCallDuration, liveVideoLabel, liveVideoSupported, nextVideoSource} from './liveVideo';
+import {followsBottom, formatCallDuration, liveTranscriptView, liveVideoLabel, liveVideoSupported, nextVideoSource} from './liveVideo';
 import {LiveHangupIcon, LiveMicOffIcon} from './LiveCallIcons';
 import {LiveCallButton, SELECTED_INK} from './LiveCallButton';
 import {GlassRim} from './ChatSurfaces';
@@ -21,7 +22,6 @@ import {chatBlur, chatMetrics, chatType} from './chatTheme';
 import {containsChinese} from '../theme';
 import type {LiveTalkState, LiveTranscriptEntry} from './useLiveTalk';
 
-const AUTO_SCROLL_THRESHOLD = 48;
 
 interface LiveCallScreenProps {
   voice: LiveTalkState;
@@ -36,14 +36,7 @@ interface LiveCallScreenProps {
   onHangup: () => void;
 }
 
-/**
- * Fullscreen Live Talk screen (Spec B 2.2 & 2.6, Figma 297:447).
- *
- * - Dedicated opaque dark surface (no chat bubbles showing behind it).
- * - Top bar: left sidebar button, centered "Live Talk" + gray "Connecting…" or m:ss/h:mm:ss timer, right minimize.
- * - Body: pure voice transcript only (Agent left white, User right gray, chat body type, top fade, auto-scroll).
- * - Bottom: Figma 297:447 round glass buttons [ScreenShare, Mic, Red Hangup] + bottom voice-light-field only.
- */
+/** Immersive Live Talk (297:433). Keep the in-progress caption out of completed messages. */
 export function LiveCallScreen({
   voice,
   language,
@@ -98,21 +91,25 @@ export function LiveCallScreen({
     return fallback;
   }, [voice.transcript, voice.output, voice.input, connectedAt]);
 
-  const lastEntry = transcript[transcript.length - 1];
-  const scrollSignal = `${transcript.length}:${lastEntry?.id ?? ''}:${lastEntry?.text.length ?? 0}`;
+  // Follow the rendered list, not the raw transcript: a caption finalized in place joins the
+  // list without changing the transcript's length, last ID or text.
+  const {partial, history, follow} = useMemo(() => liveTranscriptView(transcript), [transcript]);
 
   useEffect(() => {
-    if (!followBottom.current || transcript.length === 0) return;
+    if (!followBottom.current || history.length === 0) return;
     const id = requestAnimationFrame(() => {
       listRef.current?.scrollToEnd({animated: true});
     });
     return () => cancelAnimationFrame(id);
-  }, [scrollSignal, transcript.length]);
+  }, [follow, history.length]);
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const {contentOffset, contentSize, layoutMeasurement} = event.nativeEvent;
-    const distance = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    followBottom.current = distance <= AUTO_SCROLL_THRESHOLD;
+    followBottom.current = followsBottom(contentSize.height, contentOffset.y, layoutMeasurement.height);
+  };
+  // A new or re-wrapped message lays out after the effect above; keep the end in view if following.
+  const handleContentSize = () => {
+    if (followBottom.current && history.length > 0) listRef.current?.scrollToEnd({animated: true});
   };
 
   const liveLevel = !voice.muted || voice.playback.state === 'speaking' ? (voice.levels.at(-1) ?? 0) : 0;
@@ -123,7 +120,7 @@ export function LiveCallScreen({
 
   const chinese = language === 'zh';
   return (
-    <View testID="live-call-screen" style={styles.root}>
+    <View accessibilityViewIsModal testID="live-call-screen" style={styles.root} onLayout={() => livePresented(voice.sessionId)}>
       {/* Spec B 2.6: fullscreen Live ONLY mounts the bottom voice-light-field; never screen-edge-glow. */}
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <VoiceEffect kind="light" target="live" level={liveLevel} style={liveLightStyle(screenWidth)} />
@@ -166,16 +163,17 @@ export function LiveCallScreen({
       {/* Center pure transcript stream with native progressive top blur + fade (Spec B 2.2) */}
       <EdgeBlur
         style={styles.body}
-        topSharp={TOP_BLUR_SHARP}
+        topSharp={TRANSCRIPT_TOP_INSET}
         topFull={0}
         sigma={chatBlur.chromeSigma}
         fade>
         <FlatList
           ref={listRef}
           testID="live-call-transcript"
-          data={transcript}
+          data={history}
           keyExtractor={item => `${item.role}:${item.id}`}
           onScroll={handleScroll}
+          onContentSizeChange={handleContentSize}
           scrollEventThrottle={32}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.transcriptContent}
@@ -190,7 +188,12 @@ export function LiveCallScreen({
         />
       </EdgeBlur>
 
-      {/* Figma 297:443: 50 dp round glass buttons 16 dp apart, [Share screen, Mic] left and the red hang-up right. */}
+      <View style={styles.capture}>
+        <VoiceEffect kind="wave" target="live" level={liveLevel} flat={muted} style={styles.wave} />
+        {partial && <Text numberOfLines={3} style={[chatType.bodyMd(containsChinese(partial.text)), styles.caption]}>
+          “{partial.text}”
+        </Text>}
+      </View>
       <View style={[styles.controls, {paddingBottom: insetBottom + CONTROLS_BOTTOM}]}>
         <View style={styles.leftGroup}>
           <LiveCallButton
@@ -220,13 +223,14 @@ export function LiveCallScreen({
 }
 
 /** Live Talk is always dark: Main/Surface over the black canvas. */
-const BACKGROUND = '#0E0F12';
+const BACKGROUND = 'rgba(7,8,10,0.82)';
 const INK = '#FFFFFF';
 /** Figma 297:443: 50 dp buttons, 20 dp glyphs, the row 20 dp above the gesture area. */
 const BUTTON = 50;
 const ICON = 20;
 const CONTROLS_BOTTOM = 20;
-const TOP_BLUR_SHARP = 88;
+// The blur starts at the list edge below the header. Only scrolled content should enter it.
+const TRANSCRIPT_TOP_INSET = 48;
 
 const styles = StyleSheet.create({
   root: {
@@ -269,9 +273,9 @@ const styles = StyleSheet.create({
   },
   transcriptContent: {
     flexGrow: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
     paddingHorizontal: chatMetrics.side,
-    paddingTop: 48,
+    paddingTop: TRANSCRIPT_TOP_INSET,
     paddingBottom: 24,
     gap: 16,
   },
@@ -285,14 +289,18 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   agentLine: {
-    color: 'rgba(255,255,255,0.92)',
+    backgroundColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16,
+    color: INK,
     maxWidth: '88%',
   },
   userLine: {
-    color: 'rgba(255,255,255,0.56)',
-    textAlign: 'right',
+    color: SELECTED_INK, backgroundColor: 'rgba(255,255,255,0.84)',
+    paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16,
     maxWidth: '88%',
   },
+  capture: {alignItems: 'center', paddingHorizontal: 24, gap: 20, paddingBottom: 16},
+  wave: {width: 66, height: 28},
+  caption: {textAlign: 'center', color: INK},
   controls: {
     flexDirection: 'row',
     alignItems: 'center',

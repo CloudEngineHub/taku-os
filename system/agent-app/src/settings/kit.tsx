@@ -439,14 +439,16 @@ export function SecretInput({fieldRef, fieldId, placeholder, revealed = false, a
 /**
  * A dialog that sends one secret straight from the native field to the gateway. It keeps the
  * window out of screenshots while open, stays open on an error (shown under the field) and
- * closes once [onSubmit] resolves.
+ * closes once [onSubmit] resolves, then calls [onSaved] (which may present the next dialog).
  */
-export function SecretDialog({title, message, placeholder, confirmLabel, revealed = false, children, footer, onSubmit, errorText}: {
+export function SecretDialog({title, message, placeholder, confirmLabel, revealed = false, children, footer, onSubmit, onSaved, errorText}: {
   title: string; message?: string; placeholder: string; confirmLabel: string; revealed?: boolean; children?: ReactNode;
   /** Under the field, such as Delete for a saved key. */
   footer?: ReactNode;
   /** [fieldId] identifies the native field for calls that are not gateway calls (Taku Audio keys). */
   onSubmit: (field: SecretFieldHandle, fieldId: string) => Promise<void>;
+  /** After a successful submit, once this dialog is dismissed. */
+  onSaved?: () => void;
   /** The error to show for a failure, or null to show the generic one. */
   errorText?: (problem: unknown) => string | null;
 }) {
@@ -462,7 +464,7 @@ export function SecretDialog({title, message, placeholder, confirmLabel, reveale
     if (!entry || busy) return;
     setBusy(true);
     setFailure(null);
-    void onSubmit(entry, fieldId).then(() => overlay.dismiss(), problem => {
+    void onSubmit(entry, fieldId).then(() => { overlay.dismiss(); onSaved?.(); }, problem => {
       setBusy(false);
       setFailure({message: errorText?.(problem) ?? failureText(problem, t)});
     });
