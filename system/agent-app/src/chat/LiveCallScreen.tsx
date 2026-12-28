@@ -162,7 +162,7 @@ export function LiveCallScreen({
       {/* Center pure transcript stream with native progressive top blur + fade (Spec B 2.2) */}
       <EdgeBlur
         style={styles.body}
-        topSharp={TOP_BLUR_SHARP}
+        topSharp={TRANSCRIPT_TOP_INSET}
         topFull={0}
         sigma={chatBlur.chromeSigma}
         fade>
@@ -227,7 +227,8 @@ const INK = '#FFFFFF';
 const BUTTON = 50;
 const ICON = 20;
 const CONTROLS_BOTTOM = 20;
-const TOP_BLUR_SHARP = 88;
+// The blur starts at the list edge below the header. Only scrolled content should enter it.
+const TRANSCRIPT_TOP_INSET = 48;
 
 const styles = StyleSheet.create({
   root: {
@@ -272,7 +273,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'flex-start',
     paddingHorizontal: chatMetrics.side,
-    paddingTop: 48,
+    paddingTop: TRANSCRIPT_TOP_INSET,
     paddingBottom: 24,
     gap: 16,
   },
