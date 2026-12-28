@@ -10,7 +10,10 @@ final class TaskRequests {
     static org.json.JSONObject publishedOptions;
     /** The broker's answer to `thread/read`; a test that expects no broker call leaves it null. */
     static java.util.function.UnaryOperator<org.json.JSONObject> threadRead;
-    static org.json.JSONObject control(String method, org.json.JSONObject params) {
+    /** The broker's refusal of `account/login/start`; null while no test expects a sign-in. */
+    static String loginRefusal;
+    static org.json.JSONObject control(String method, org.json.JSONObject params) throws java.io.IOException {
+        if (loginRefusal != null && "account/login/start".equals(method)) throw new java.io.IOException(loginRefusal);
         if (threadRead == null || !"thread/read".equals(method)) throw new AssertionError(method);
         return threadRead.apply(params);
     }
