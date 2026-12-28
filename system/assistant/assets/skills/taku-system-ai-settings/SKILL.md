@@ -453,7 +453,8 @@ its Engine-derived status. `primaryProfileId` is `zipformer` or `fal-whisper`.
 `fallbackProfileId` must be present and is null or the other profile. `language`
 is `system`, `zh-CN`, or `en-US`. A cloud primary or fallback requires an existing
 readable fal Key. These commands make no online authentication or inference call.
-Defaults are local Zipformer, system language, and no fallback. Reset removes
+With no saved profile, the default is fal Whisper when a fal key is configured and local
+Zipformer otherwise, with system language and no fallback. Reset removes
 only this scope and preserves keys, reading and translation settings.
 
 The view also returns `resolvedLanguage`, `isDefault`, `error`, and `backends`.
@@ -475,7 +476,10 @@ when the primary is local. Read the actual session `profileId` and `processing`.
 
 Whisper dictation sends audio to fal temporary storage and source transcription.
 During capture it transcribes successive audio ranges and publishes replaceable
-text previews. Stopping capture runs one full-recording transcription that
+text previews. Stopping capture cancels any in-flight preview and starts full-recording
+transcription without waiting for preview retries. Each HTTP call has a 30-second limit,
+including the read. A final transport failure may be retried once within the remaining
+drain time. The final transcription
 replaces the preview, including an empty final result. This uses fal Whisper's
 file interface, so preview updates depend on completed provider requests.
 Preview audio is processed once and the final request processes it again.

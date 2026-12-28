@@ -2533,7 +2533,8 @@ class AssistantSession private constructor(private val context: Context, private
       "NETWORK_FAILED" -> "VOICE_NETWORK_FAILED"
       "PROVIDER_TIMEOUT", "PROCESSING_TIMEOUT" -> "VOICE_TIMEOUT"
       "PROVIDER_AUTH_FAILED" -> "VOICE_AUTH_FAILED"
-      "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED" -> "VOICE_PROVIDER_UNAVAILABLE"
+      "PROVIDER_RATE_LIMITED" -> "VOICE_RATE_LIMITED"
+      "PROVIDER_UNAVAILABLE" -> "VOICE_PROVIDER_UNAVAILABLE"
       // The chosen dictation backend runs on fal and no fal key is saved (skipped in onboarding).
       "PROVIDER_NOT_CONFIGURED" -> VOICE_FAL_KEY_MISSING
       else -> "VOICE_UNAVAILABLE"

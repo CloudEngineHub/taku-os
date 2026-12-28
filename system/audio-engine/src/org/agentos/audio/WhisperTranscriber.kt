@@ -12,10 +12,14 @@ import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal class PreviewSuperseded : Exception()
+
 internal class WhisperTranscriber(private val http: OkHttpClient = OkHttpClient.Builder()
+    .readTimeout(30,TimeUnit.SECONDS)
     .followRedirects(false).followSslRedirects(false)
     .connectTimeout(5,TimeUnit.SECONDS).callTimeout(30,TimeUnit.SECONDS).build()) : AutoCloseable {
     private val canceled=AtomicBoolean()
+    @Volatile private var previewsClosed=false
     @Volatile private var call: Call?=null
     private var uploadToken=""
     private var uploadAuthorization=""
@@ -26,43 +30,51 @@ internal class WhisperTranscriber(private val http: OkHttpClient = OkHttpClient.
         if(deadline!=null && SystemClock.elapsedRealtime()>=deadline)throw AudioFailure("PROCESSING_TIMEOUT","Whisper transcription timed out")
     }
 
-    fun prepare(key: String,deadline: Long?=null) {
+    fun prepare(key: String,deadline: Long?=null,preview: Boolean=false) {
         active(deadline)
         if(uploadAuthorization.isNotEmpty() && System.currentTimeMillis()<uploadExpiresAt-30000)return
         val result=execute(key,Request.Builder().url("https://rest.fal.ai/storage/auth/token?storage_type=fal-cdn-v3")
-            .header("Authorization","Key $key").post("{}".toRequestBody("application/json".toMediaType())).build(),deadline)
+            .header("Authorization","Key $key").post("{}".toRequestBody("application/json".toMediaType())).build(),deadline,preview)
         uploadToken=result.getString("token")
         uploadAuthorization=result.getString("token_type")+" "+uploadToken
         uploadExpiresAt=java.time.OffsetDateTime.parse(result.getString("expires_at")).toInstant().toEpochMilli()
     }
 
-    fun transcribe(key: String,language: String,pcm: ShortArray,count: Int=pcm.size,deadline: Long?=null,offset: Int=0): String {
+    fun transcribe(key: String,language: String,pcm: ShortArray,count: Int=pcm.size,deadline: Long?=null,offset: Int=0,
+                   preview: Boolean=false): String {
         require(offset in 0..pcm.size && count in 0..pcm.size-offset)
         active(deadline)
         if(!WhisperSignalGate.hasSignal(pcm,count,offset))return ""
-        prepare(key,deadline)
+        prepare(key,deadline,preview)
         val uploaded=execute(key,Request.Builder().url("https://v3.fal.media/files/upload")
             .header("Authorization",uploadAuthorization).header("X-Fal-File-Name","speech.wav")
             .header("X-Fal-Object-Lifecycle",JSONObject().put("expiration_duration_seconds",300).toString())
-            .post(PcmWaveBody(pcm,count,offset){active(deadline)}).build(),deadline)
+            .post(PcmWaveBody(pcm,count,offset){active(deadline)}).build(),deadline,preview)
         val address=uploaded.getString("access_url")
         if(!address.startsWith("https://"))throw AudioFailure("PROVIDER_PROTOCOL_ERROR","fal did not return an HTTPS audio URL")
         val body=JSONObject().put("audio_url",address).put("task","transcribe")
             .put("language",language.substringBefore('-')).put("chunk_level","none").put("diarize",false)
         val response=execute(key,Request.Builder().url("https://fal.run/fal-ai/whisper").header("Authorization","Key $key")
-            .post(body.toString().toRequestBody("application/json".toMediaType())).build(),deadline)
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build(),deadline,preview)
         val result=response.opt("text") as? String ?: throw AudioFailure("PROVIDER_PROTOCOL_ERROR","Whisper did not return a transcript")
         if(result.length>8192)throw AudioFailure("PROVIDER_PROTOCOL_ERROR","Whisper transcript is too long")
         return result.trim()
     }
 
-    private fun execute(key: String,request: Request,deadline: Long?): JSONObject {
+    // The capture thread calls this before sealing the PCM. The single network worker
+    // cannot start the final request until seal, so only a preview can be in flight.
+    fun finishPreviews() {
+        previewsClosed=true
+        call?.cancel()
+    }
+
+    private fun execute(key: String,request: Request,deadline: Long?,preview: Boolean): JSONObject {
         // One bounded retry for transport interruption. Never retry authentication/protocol
         // failures, never log URLs/tokens/audio, and always retain the final drain deadline.
         for(attempt in 0..1) {
-            try { return executeOnce(key,request,deadline) }
+            try { return executeOnce(key,request,deadline,preview) }
             catch(error: AudioFailure) {
-                if(attempt == 1 || error.code !in setOf("NETWORK_FAILED","PROVIDER_TIMEOUT"))throw error
+                if(preview || attempt == 1 || error.code !in setOf("NETWORK_FAILED","PROVIDER_TIMEOUT"))throw error
                 active(deadline)
                 Thread.sleep(250)
             }
@@ -70,13 +82,14 @@ internal class WhisperTranscriber(private val http: OkHttpClient = OkHttpClient.
         error("unreachable")
     }
 
-    private fun executeOnce(key: String,request: Request,deadline: Long?): JSONObject {
+    private fun executeOnce(key: String,request: Request,deadline: Long?,preview: Boolean): JSONObject {
         active(deadline)
         val operation=http.newCall(request)
         if(deadline!=null)operation.timeout().timeout(minOf(30000L,maxOf(1L,deadline-SystemClock.elapsedRealtime())),TimeUnit.MILLISECONDS)
         call=operation
         try {
             active(deadline)
+            if(preview && previewsClosed)throw PreviewSuperseded()
             operation.execute().use { response ->
                 val bytes=response.body?.byteStream()?.use{it.readNBytes(65537)} ?: ByteArray(0)
                 if(bytes.size>65536)throw AudioFailure("PROVIDER_PROTOCOL_ERROR","fal response is too large")
@@ -97,6 +110,7 @@ internal class WhisperTranscriber(private val http: OkHttpClient = OkHttpClient.
             }
         }catch(e: java.io.IOException){
             active(deadline)
+            if(preview && previewsClosed)throw PreviewSuperseded()
             val timeout=e is java.io.InterruptedIOException
             android.util.Log.w("TakuWhisper","Transport ${request.url.host}: ${e.javaClass.simpleName}")
             throw AudioFailure(if(timeout)"PROVIDER_TIMEOUT" else "NETWORK_FAILED",if(timeout)"Whisper request timed out" else "Whisper network request did not complete")

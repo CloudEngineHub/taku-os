@@ -160,8 +160,10 @@ not a general speech/noise classifier. Audible speech still uses `fal-ai/whisper
 credential, confirming it returns before network authentication. The authoritative
 `assistant/get.voice` state and ordinary audio events continue to expose the result.
 
-Whisper transport interruptions receive at most one retry per HTTP request, within the original
-final drain deadline. Authentication/protocol failures are not retried. A transient preview
+Whisper allows 30 seconds for reads within each 30-second HTTP call. Final requests may
+retry a transport interruption once within the original drain deadline. Recording stops cancel
+any outstanding preview before the full recording is submitted. Preview requests, authentication
+failures and protocol failures are never retried. A transient preview
 failure retains the unprocessed PCM and waits for additional audio; it does not terminate capture
 or busy-loop. Final recognition must still succeed before any transcript is submitted. Safe logs
 include only the provider host and exception type, never credentials, audio addresses or text.

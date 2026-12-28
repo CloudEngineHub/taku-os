@@ -64,7 +64,11 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
+import org.agentos.agent.home.assistant.AssistantSession
+import org.agentos.agent.home.assistant.VoicePhase
 import org.agentos.agent.home.assistant.VoiceState
+import org.agentos.agent.home.island.recognitionError
+import org.agentos.agent.home.island.recognizing
 import org.agentos.agent.home.design.TakuSpacing
 import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.design.voiceHintStyle
@@ -130,7 +134,7 @@ fun BoxScope.VoiceHoldOverlay(
   voice: VoiceState,
   zone: HoldZone,
   continuous: Boolean,
-  session: org.agentos.agent.home.assistant.AssistantSession,
+  session: AssistantSession,
 ) {
   val appear by animateFloatAsState(if (visible) 1f else 0f, if (visible) tween(320) else tween(260), label = "voiceAppear")
   if (appear <= 0.001f && !visible) return
@@ -267,7 +271,12 @@ fun BoxScope.VoiceHoldOverlay(
           },
       )
     }
-    if (!continuous && !shownVoice.startingHold) {
+    if (!continuous && (shownVoice.phase == VoicePhase.Finalizing || shownVoice.final)) {
+      val zh = context.resources.configuration.locales[0].language == "zh"
+      val status = if (shownVoice.phase == VoicePhase.Finalizing) recognizing(zh)
+        else shownVoice.error?.let { recognitionError(AssistantSession.voiceError(it), zh) }
+      if (status != null) BasicText(status, style = voiceHintStyle())
+    } else if (!continuous && !shownVoice.startingHold) {
       val hint = when (shownZone) {
         HoldZone.None -> if (shownVoice.transcript.isBlank()) org.agentos.agent.home.R.string.voice_hold_speak_now
           else org.agentos.agent.home.R.string.voice_release_send
