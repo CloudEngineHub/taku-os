@@ -10,6 +10,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantCardPresentationTest {
+  @Test fun releasedHoldReportsTranscriptionAndSpecificFailures() {
+    val hold = AssistantState(entry = EntryMode.Voice)
+    val finishing = VoiceState(operationId = 1, target = VoiceTarget.Hold, phase = VoicePhase.Finalizing)
+    assertFalse(assistantCardListening(hold, finishing))
+    assertEquals("Transcribing…", assistantCardHeadline(hold, finishing))
+    assertEquals("正在识别…", assistantCardHeadline(hold, finishing, zh = true))
+    for ((reason, label) in mapOf("PROVIDER_TIMEOUT" to "超时", "PROCESSING_TIMEOUT" to "超时",
+      "NETWORK_FAILED" to "网络", "PROVIDER_AUTH_FAILED" to "验证失败", "PROVIDER_RATE_LIMITED" to "频繁",
+      "PROVIDER_UNAVAILABLE" to "暂时不可用")) {
+      val failed = hold.copy(error = AssistantSession.voiceError(reason))
+      assertTrue(reason, assistantCardHeadline(failed, finishing, zh = true).contains(label))
+      assertNotEquals("Transcribing…", assistantCardHeadline(failed, finishing))
+    }
+  }
+
   @Test fun holdSaysListeningOnlyOnceTheMicrophoneRecords() {
     val hold = AssistantState(entry = EntryMode.Voice)
     val preparing = VoiceState(operationId = 1, target = VoiceTarget.Hold, phase = VoicePhase.Preparing)

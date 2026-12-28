@@ -635,7 +635,7 @@ public final class NativeBridgeRoutingTest {
         NativeBridge.setPhonePermission(thread, "readOnly");
         int before = PhoneNativeTools.executions.get(), request = 9200;
         for (String[] step : new String[][]{{"location", "current"}, {"travel_plan", "plan"},
-                {"location", "register"}, {"location", "cancel"}, {"travel_plan", "remind"}}) {
+                {"location", "dining_area"}, {"location", "register"}, {"location", "cancel"}, {"travel_plan", "remind"}}) {
             boolean allowed = request < 9202;
             NativeBridge.request(server, call(request, thread, turn, "taku_phone." + step[0], new JSONObject().put("action", step[1])));
             awaitReply(server, request);
@@ -812,7 +812,7 @@ public final class NativeBridgeRoutingTest {
         check(server.replies.get(guide).getBoolean("success"), "A contained read runs in a read-only conversation");
         JSONObject image = new JSONObject().put("pageUrl", "https://example.org/hotel?d=private").put("entity", "Hotel");
         JSONObject query = new JSONObject().put("query", "my home address is 1 Private Lane");
-        for (String tool : new String[]{"fetch_card_image", "public_discussion", "shopping_compare", "understand_video", "weather_lookup"}) {
+        for (String tool : new String[]{"fetch_card_image", "public_discussion", "shopping_compare", "dining_place", "dining_nearby", "understand_video", "weather_lookup"}) {
             int request = id++;
             NativeBridge.request(server, call(request, thread, turn, "taku_phone__" + tool, tool.equals("fetch_card_image") ? image : query));
             check(!server.replies.get(request).getBoolean("success") && NativeBridge.state(thread).getJSONArray("requests").length() == 0,
@@ -2666,6 +2666,47 @@ public final class NativeBridgeRoutingTest {
             NativeBridge.request(server, call(9744, thread, turn, "shopping_compare", product));
             check(!server.replies.get(9744).getBoolean("success") && PhoneNativeTools.executions.get() == before + 4,
                     "Read-only price search remains blocked after a connector read");
+
+            connectors.forgetDeletedThread(thread);
+            JSONObject nearby = new JSONObject().put("area", "Ferry Building, San Francisco, CA").put("countryCode", "US");
+            NativeBridge.setPhonePermission(thread, "readOnly");
+            NativeBridge.request(server, call(9745, thread, turn, "dining_nearby", nearby));
+            check(!server.replies.get(9745).getBoolean("success") && PhoneNativeTools.executions.get() == before + 4,
+                    "Read-only nearby restaurant search is blocked");
+            NativeBridge.setPhonePermission(thread, "ask");
+            NativeBridge.request(server, call(9746, thread, turn, "dining_nearby", nearby));
+            JSONObject nearbyApproval = NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0);
+            check(nearbyApproval.getString("method").equals("phone/action/requestApproval")
+                    && nearbyApproval.getJSONObject("params").getString("reason").contains("Taku credits")
+                    && nearbyApproval.getJSONObject("params").getJSONArray("approvalDetails").toList()
+                            .containsAll(java.util.List.of("area: Ferry Building, San Francisco, CA", "countryCode: US"))
+                    && PhoneNativeTools.executions.get() == before + 4,
+                    "Ask shows the full outbound nearby restaurant search arguments");
+            NativeBridge.respond(key(thread), new JSONObject().put("decision", "accept"));
+            awaitReply(server, 9746);
+            check(server.replies.get(9746).getBoolean("success") && PhoneNativeTools.executions.get() == before + 5,
+                    "Accepting nearby restaurant search dispatches once");
+            JSONObject place = new JSONObject().put("name", "Tartine Bakery").put("location", "San Francisco, CA");
+            NativeBridge.setPhonePermission(thread, "ask");
+            NativeBridge.request(server, call(9749, thread, turn, "dining_place", place));
+            JSONObject placeApproval = NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0);
+            check(placeApproval.getJSONObject("params").getString("reason").contains("public restaurant/map sources"),
+                    "dining_place without yelpFields discloses public fallback sources in approval reason");
+            NativeBridge.respond(key(thread), new JSONObject().put("decision", "decline"));
+            awaitReply(server, 9749);
+            check(!server.replies.get(9749).getBoolean("success") && PhoneNativeTools.executions.get() == before + 5,
+                    "Declining restaurant lookup does not dispatch");
+            NativeBridge.setPhonePermission(thread, "full");
+            NativeBridge.request(server, call(9747, thread, turn, "dining_place", place));
+            awaitReply(server, 9747);
+            check(server.replies.get(9747).getBoolean("success") && PhoneNativeTools.executions.get() == before + 6,
+                    "Restaurant lookup dispatches in Full mode");
+            connectors.recordUse(thread);
+            NativeBridge.request(server, call(9748, thread, turn, "dining_place", place));
+            check(!server.replies.get(9748).getBoolean("success")
+                    && server.replies.get(9748).getString("text").contains("connected app")
+                    && PhoneNativeTools.executions.get() == before + 6,
+                    "Connector use blocks restaurant lookup");
         } finally {
             complete(thread, turn);
             awaitCleanup();

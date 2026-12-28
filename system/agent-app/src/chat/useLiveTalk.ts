@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {requireOptionalNativeModule} from 'expo';
 import {NEW_TASK, threadOf, type SettleTaskThread} from '../model/singleChat';
+import {liveFullscreen, liveHandoffStep, type LiveHandoff} from './liveVideo';
 
 type Caption = {text: string; final: boolean};
 export type LiveTranscriptEntry = {
@@ -70,11 +71,17 @@ export type LiveTalkState = {
 };
 type Snapshot = {liveTalk: LiveTalkState | null};
 type Bridge = {
+  livePresented?(sessionId: string): Promise<void>;
+  pendingHandoff?(): string | null;
   liveState(): Promise<string>;
   liveAction(method: string, params: string): Promise<string>;
   addListener(event: 'onLiveTalk', listener: (event: {json: string}) => void): {remove(): void};
 };
 const native = requireOptionalNativeModule<Bridge>('TakuVoice');
+
+export function livePresented(sessionId: string) {
+  void native?.livePresented?.(sessionId).catch(() => {});
+}
 
 /**
  * The answers `assistant/live-start` gives only before it begins a call, so no thread comes of it.
@@ -105,7 +112,15 @@ export function useLiveTalk(conversation: string, loading: boolean, selectThread
   const origin = useRef({conversation, key});
   useEffect(() => { origin.current = {conversation, key}; }, [conversation, key]);
   const threadId = threadOf(conversation);
-  const [state, setState] = useState<LiveTalkState | null>(null);
+  // The async state subscription arrives after the first paint. Seed that paint
+  // from the native handoff so loading the thread never flashes the task page.
+  const [seed] = useState<LiveTalkState | null>(() => {
+    const json = native?.pendingHandoff?.();
+    return json ? JSON.parse(json) : null;
+  });
+  const [handoff, setHandoff] = useState<LiveHandoff | null>(() => seed
+    ? {sessionId: seed.sessionId, threadId: seed.threadId ?? null, conversation, loaded: false} : null);
+  const [state, setState] = useState<LiveTalkState | null>(seed);
   const [minimized, setMinimized] = useState(false);
   const latest = useRef<LiveTalkState | null>(null);
   const lastSessionId = useRef<string | null>(null);
@@ -166,8 +181,14 @@ export function useLiveTalk(conversation: string, loading: boolean, selectThread
   // An empty chat owns only a session that has no conversation yet or that it started itself, never a
   // detached session running for another conversation. Elsewhere the call shows as the floating card.
   const active = open && (threadId ? state?.threadId === threadId : hosting);
-  const fullscreen = active && !minimized;
-  const floating = open && (!active || minimized);
+  // Consumed once its first load settles, or as soon as another conversation is selected.
+  const handoffStep = handoff ? liveHandoffStep(handoff.threadId !== null, handoff.threadId === threadId,
+    handoff.conversation === conversation, handoff.loaded, loading) : 'end';
+  if (handoff && handoffStep === 'end') setHandoff(null);
+  if (handoff && handoffStep === 'loaded') setHandoff({...handoff, loaded: true});
+  const entering = handoffStep !== 'end' && open && loading && handoff?.sessionId === sessionId;
+  const fullscreen = liveFullscreen(active, entering, minimized);
+  const floating = open && !fullscreen;
   const minimize = useCallback(() => { if (open) setMinimized(true); }, [open]);
   const expand = useCallback(() => {
     if (!open || !state) return;

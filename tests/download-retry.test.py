@@ -75,5 +75,56 @@ class DownloadRetryTest(unittest.TestCase):
             self.assertEqual(list(Path(folder).iterdir()), [])
 
 
+class PinnedJarConcurrencyTest(unittest.TestCase):
+    """Side-by-side checks all find a cold cache and fetch the jar at once."""
+
+    def test_concurrent_cold_cache_writers_all_succeed(self):
+        import hashlib
+        import os
+        import threading
+        import pinned_json_jar
+
+        data = b'pinned jar bytes'
+        digest = hashlib.sha256(data).hexdigest()
+        writers = 4
+        barrier = threading.Barrier(writers)
+        real_replace = os.replace
+
+        def replace_after_all_wrote(src, dst):
+            barrier.wait(timeout=10)  # every writer has its file written before any rename
+            real_replace(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cache' / 'json.jar'
+            errors, results = [], []
+
+            def run():
+                try:
+                    results.append(pinned_json_jar.ensure(path, 'https://example.invalid/json.jar', digest))
+                except BaseException as error:  # noqa: BLE001 - reported below
+                    errors.append(error)
+
+            with patch('pinned_json_jar.download', return_value=data), \
+                    patch('pinned_json_jar.os.replace', side_effect=replace_after_all_wrote):
+                threads = [threading.Thread(target=run) for _ in range(writers)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=20)
+            self.assertEqual(errors, [])
+            self.assertEqual(results, [path] * writers)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ['json.jar'])
+
+    def test_a_mismatched_download_leaves_no_file(self):
+        import pinned_json_jar
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'json.jar'
+            with patch('pinned_json_jar.download', return_value=b'other bytes'), self.assertRaises(SystemExit):
+                pinned_json_jar.ensure(path, 'https://example.invalid/json.jar', '0' * 64)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
 if __name__ == '__main__':
     unittest.main()

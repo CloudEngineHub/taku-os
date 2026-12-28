@@ -28,6 +28,7 @@ final class DeviceSettingsStore {
     record Connectivity(boolean wifi, String wifiState, String bluetooth, boolean airplaneMode) {}
 
     interface Source {
+        JSONObject diningArea() throws Exception;
         Battery battery();
         Storage storage();
         Display display();
@@ -44,13 +45,21 @@ final class DeviceSettingsStore {
         default void pause(long millis) throws InterruptedException { Thread.sleep(millis); }
     }
 
-    private static final NativeProviderJobs JOBS = new NativeProviderJobs("DeviceSettingsWrite", 4, 2);
+    private static final NativeProviderJobs JOBS = new NativeProviderJobs("DeviceSettingsJob", 4, 2);
+    private static final String DINING_AREA = "location/dining_area";
 
     static JSONObject dispatch(int uid, Context context, String method, JSONObject input) throws Exception {
+        if (DINING_AREA.equals(method) && android.os.Process.myUid() != android.os.Process.SYSTEM_UID)
+            throw new IllegalArgumentException("LOCATION_AREA_UNAVAILABLE");
         return dispatch(uid, new Device(context), method, input);
     }
 
     static JSONObject dispatch(int uid, Source source, String method, JSONObject input) throws Exception {
+        if (DINING_AREA.equals(method)) {
+            if (input.length() != 0) throw new IllegalArgumentException("LOCATION_AREA_UNAVAILABLE");
+            // Only one fix at a time. Reads stay synchronous and writes retain their own reservations.
+            return JOBS.call(uid, method, input, DINING_AREA, true, source::diningArea);
+        }
         String resource = switch (method == null ? "" : method) {
             case "display/set", "volume/set", "dnd/set", "connectivity/set" -> method;
             default -> null;
@@ -205,6 +214,16 @@ final class DeviceSettingsStore {
         private final Context context;
         private final ContentResolver resolver;
         Device(Context context) { this.context = context; resolver = context.getContentResolver(); }
+        @Override public JSONObject diningArea() throws Exception {
+            try { return org.agentos.lab.PhoneLocationProbe.diningArea(context); }
+            catch (SecurityException denied) { throw new IllegalStateException("LOCATION_PERMISSION_REQUIRED"); }
+            catch (InterruptedException cancelled) { throw cancelled; }
+            catch (Exception failure) {
+                String code = failure.getMessage();
+                throw new IllegalStateException(code != null && code.startsWith("LOCATION_") && DeviceSettingsLogic.ERRORS.contains(code)
+                        ? code : "LOCATION_UNAVAILABLE");
+            }
+        }
         private <T> T service(Class<T> type) { return require(context.getSystemService(type)); }
         @Override public Battery battery() {
             Intent state = require(context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));

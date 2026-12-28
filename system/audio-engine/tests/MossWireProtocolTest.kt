@@ -278,14 +278,17 @@ fun main() {
     rejects("invalid JSON") { MossWireProtocol.parse("{") }
 
     // CON-373 HTTP & server error classification and signal quality.
-    check(MossWireProtocol.classifyHttpError(402, """{"error":{"type":"billing_error","code":"insufficient_credits"}}""") == "PROVIDER_BILLING", "HTTP 402 billing")
-    check(MossWireProtocol.classifyHttpError(400, """{"error":{"type":"billing_error","code":"insufficient_credits"}}""") == "PROVIDER_BILLING", "body billing error")
+    check(MossWireProtocol.classifyHttpError(402, """{"error":{"type":"billing_error","code":"insufficient_credits"}}""") == "PROVIDER_QUOTA_EXHAUSTED", "HTTP 402 billing")
+    check(MossWireProtocol.classifyHttpError(400, """{"error":{"type":"billing_error","code":"insufficient_credits"}}""") == "PROVIDER_QUOTA_EXHAUSTED", "body billing error")
+    check(MossWireProtocol.classifyHttpError(402, null) == "PROVIDER_BILLING")
+    check(MossWireProtocol.classifyServerError("payment_required") == "PROVIDER_BILLING")
+    check(MossWireProtocol.classifyServerError("quota_exceeded") == "PROVIDER_QUOTA_EXHAUSTED")
     check(MossWireProtocol.classifyHttpError(401, null) == "PROVIDER_AUTH_FAILED", "HTTP 401 auth")
     check(MossWireProtocol.classifyHttpError(403, null) == "PROVIDER_AUTH_FAILED", "HTTP 403 auth")
     check(MossWireProtocol.classifyHttpError(429, null) == "PROVIDER_RATE_LIMITED", "HTTP 429 rate limit")
     check(MossWireProtocol.classifyHttpError(502, null) == "NETWORK_FAILED", "HTTP 502 network")
     check(MossWireProtocol.classifyHttpError(0, null) == "NETWORK_FAILED", "transport network failure")
-    check(MossWireProtocol.classifyServerError("insufficient_credits", "billing_error") == "PROVIDER_BILLING", "server billing")
+    check(MossWireProtocol.classifyServerError("insufficient_credits", "billing_error") == "PROVIDER_QUOTA_EXHAUSTED", "server billing")
     check(MossWireProtocol.classifyServerError("invalid_api_key", "authentication_error") == "PROVIDER_AUTH_FAILED", "server auth")
     check(MossWireProtocol.classifyServerError("rate_limit_exceeded") == "PROVIDER_RATE_LIMITED", "server rate limit")
     check(MossWireProtocol.classifyServerError("other") == "PROVIDER_REJECTED", "server other rejected")
