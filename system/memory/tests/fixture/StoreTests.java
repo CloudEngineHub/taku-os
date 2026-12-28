@@ -581,11 +581,27 @@ public final class StoreTests extends Instrumentation {
   var large=new ImmediateRecall.Candidate("m-c","乙".repeat(101),1,1,1,"manual",.92f);
   check(ImmediateRecall.select(List.of(first,large,second),"").equals(List.of(first,second)),
           "skip entire over-budget excerpt and count Unicode code points");
+  var near=new ImmediateRecall.Candidate("m-main","木柜里的画板",1,1,1,"manual",1f);
+  var far=new ImmediateRecall.Candidate("m-other","工具箱里的颜料",1,1,1,"manual",.62f);
+  check(ImmediateRecall.select(List.of(near,far),"",true).equals(List.of(near)),"no weak second fact in a direct lookup");
+  check(ImmediateRecall.select(List.of(near,far),near.body(),true).equals(List.of(far)),"compare only against a usable primary");
   check(Recall.embedder(s.context)!=null,"use the actual on-device encoder");
   s.configure(new JSONObject().put("queryEnabled",false).put("enabled",false).put("takuChats",false));
   JSONObject manual=new JSONObject().put("operationId","only").put("allowUse",false).put("text",quiet);
   JSONObject local=s.explicitAction("explicitSave",manual,true);
   check(context(s,prompt).getString("state").equals("disabled"),"local save alone grants nothing");
+  var fact=s.explicitAction("explicitSave",new JSONObject().put("operationId","desk")
+          .put("text","我把折叠画板收在工作室的木柜里。").put("allowUse",true),true);
+  String question="我的折叠画板收在哪里？";
+  var answer=context(s,question);
+  check(answer.getJSONArray("items").getJSONObject(0).getString("id").equals(fact.getString("id"))
+          && !answer.has("profile") && !answer.has("board"),"direct saved fact without a history grant");
+  check(context(s,"不要使用我的记忆，我的折叠画板收在哪里？").getJSONArray("items").length()==0,
+          "this turn may decline saved context");
+  check(context(s,"什么时候出现了第一部电影？").getJSONArray("items").length()==0,"unrelated factual request");
+  s.explicitAction("explicitManage",fact.put("action","use").put("allowUse",false),true);
+  check(context(s,question).getJSONArray("items").length()==0,"a direct question never restores a grant");
+  s.explicitAction("explicitManage",fact.put("action","forget").put("revision",2),true);
   JSONObject grant=new JSONObject(local.toString()).put("action","use").put("allowUse",true);
   JSONObject shared=s.explicitAction("explicitManage",grant,true);
   String id=shared.getString("id");
@@ -642,7 +658,15 @@ public final class StoreTests extends Instrumentation {
   // Revoking only this grant preserves the independent source. Forgetting covers
   // automatic copies too (MemoryValidityTests.copies).
   s.explicitAction("explicitManage",dup.put("action","use").put("allowUse",false),true);
-  check(context(s,prompt).getJSONObject("profile").getString("text").contains(quiet),"relevant profile facts retained");
+  s.saveBoard(s.now(),new JSONObject().put("active",new JSONArray()).put("done",new JSONArray()));
+  for(String skip:List.of("这次不用记忆。","Don't use my memory. ")){
+   JSONObject omitted=context(s,skip+prompt);
+   check(!omitted.has("board")&&!omitted.has("profile")&&omitted.getJSONArray("items").length()==0,
+           "a memory opt-out also suppresses the board and profile for this turn");
+  }
+  JSONObject resumed=context(s,prompt);
+  check(resumed.has("board")&&resumed.getJSONObject("profile").getString("text").contains(quiet),
+          "the next turn still has the shared board and relevant profile facts");
   check(!context(s,unrelated).toString().contains(quiet),"irrelevant profile facts withheld");
   s.configure(new JSONObject().put("agentProfile",false));
   toolEligibility(s,earlier,prompt,false);
@@ -1025,9 +1049,14 @@ public final class StoreTests extends Instrumentation {
   store.configure(new JSONObject().put("queryEnabled",false));
   String note = "a".repeat(64);
   NotebookStore.change(Map.of(note, 1));
-  String linked = store.explicit.excerpt("linked-room", "I prefer a quiet hotel room", true,
-          new ExplicitMemory.Note(note,1),true).getString("id");
-  String other = store.explicit.manual("separate-room", "I prefer a hotel near transit", true).getString("id");
+  // Match PersonalLibrary and MemoryStore lock order. The index worker may
+  // otherwise hold the store while a second writer holds SQLite's transaction.
+  String linked, other;
+  synchronized(store){
+   linked = store.explicit.excerpt("linked-room", "I prefer a quiet hotel room", true,
+           new ExplicitMemory.Note(note,1),true).getString("id");
+   other = store.explicit.manual("separate-room", "I prefer a hotel near transit", true).getString("id");
+  }
   JSONObject request = new JSONObject().put("id", linked);
   var original=store.agentQuery("get",request);
   check(original.getString("noteId").equals(note),"verified excerpt");

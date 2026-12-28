@@ -45,12 +45,18 @@ final class RecallModel {
 
         // A direct match also works outside the learned topics. Only boost a
         // shared positive topic, never a pair of negative predictions.
+        float similarity(float[] v) { return Embedder.dot(vector, v); }
+
         float relevance(float[] v) {
+            return similarity(v) + topicBoost(v);
+        }
+
+        float topicBoost(float[] v) {
             float common = 0;
             for (int i = 2; i < topics.length; i++) {
                 if (topics[i] > 0) common = Math.max(common, topics[i] * margin(i, v));
             }
-            return Embedder.dot(vector, v) + 1.5f * common;
+            return 1.5f * common;
         }
     }
 

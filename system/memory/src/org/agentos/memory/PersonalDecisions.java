@@ -83,25 +83,70 @@ final class PersonalDecisions {
                 .putInt("personalMetered."+day,metered(day)+1).apply();
     }
 
-    // Cheap admission only. A clock on a delivery receipt is not by itself an invitation.
-    // Never guess a date, recipient or interval here. Those belong to classification.
+    // Admission only. Dates, participants and exact intervals are resolved by the model.
+    private static final String HOUR="(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)";
     private static final Pattern SPOKEN_TIME=Pattern.compile(
             "[零〇一二三四五六七八九十两兩]{1,3}\\s*[点點时時]|[0-9]{1,2}\\s*[點时時]|正午|午夜|"
-            + "(?i)\\b(?:at|from|until|around)\\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\b");
-    private static final Pattern INVITING=Pattern.compile(
-            "[?吗嗎]|一起|有空|方便|邀[约約请請]|见面|見面|参加|參加|開會|开会|聚餐|约个|改到|改成|"
-            + "要不要|咱们|咱們|请到|請到|碰头|碰頭|来我|來我|吃饭|吃飯|打球|"
-            + "(?i)\\b(?:invit(?:e[ds]?|ation)|join|meet(?:ing)?|let['’]?s|available|free|dinner|lunch|coffee|"
-            + "catch up|hang out|come over|how about|can you|wanna|reschedul\\w*|see you|please attend)\\b");
+            + "(?i)\\b(?:at|from|until|around|half[ -]past|quarter[ -](?:to|past|after))\\s+"+HOUR+"\\b");
+    private static final Pattern DIRECT=Pattern.compile(
+            "一起|一[块塊][儿兒]?|搭[个個]?伴|咱[们們俩倆]|碰(?:[个個]?[面头頭]|一下)|[见見][个個]?面|"
+            + "要不要|想不想|来不来|[来來]我|[过過][来來]一趟|[约約][个個你]|有空|吃[饭飯]|聚餐|聊聊|来参加|你来|你过来|出来坐|"
+            + "(?i)\\b(?:let['’]?s|come over|want to|wanna|can we|could we|are you (?:free|available)|"
+            + "meet|join|lunch|coffee|dinner|catch[ -]up|grab a|hang out|see you)\\b");
+    private static final Pattern POSSIBLE=Pattern.compile(
+            "[?吗嗎]|方便|邀[约約请請]|参加|參加|開會|开会|请到|請到|打球|"
+            + "(?i)\\b(?:invit(?:e[ds]?|ation)|meeting|available|free|how about|can you)\\b");
+
+    // Retiring an old version happens before this check. A cancellation or receipt
+    // can therefore remove a card without opening a fresh model session.
+    private static final Pattern RELAYED=Pattern.compile(
+            "^(?:[转轉][发發][^:：\\n]{0,16}|群通知|示例|例句)\\s*[:：]|(?i)^forwarded(?: message)?\\s*:");
+    private static final Pattern CANCEL=Pattern.compile(
+            "(?<![别不未])(?<!不要)取消|撤回|不办了|不用(?:来|來|等|去|开会|参加)|无需参加|改天再说|"
+            + "与你无关|和你无关|别来了|"
+            + "(?i)\\b(?<!not )(?:cancell?ed|called off|not invited|don['’]t come)\\b");
+    private static final Pattern REPLACEMENT=Pattern.compile(
+            "改[到成在为為]|换[到成]|重新[约約]|(?i)\\b(?:instead|reschedul\\w*|moved to)\\b");
+    private static final Pattern NEXT_CLAUSE=Pattern.compile("[。！？!?；;\\n]|\\.\\s");
+    private static final Pattern NEW_QUESTION=Pattern.compile("[?吗嗎]|方便|(?i)\\b(?:how about|can you)\\b");
+    private static final Pattern NOTICE=Pattern.compile(
+            "送达|配送|签收|取件|取快递|出票|已发货|开售|抢购|营业时间|系统维护|例行维护|"
+            + "停[水电服]|到账|余额|发票|禁止停车|注册成功|截止|提交.{0,8}(?:文件|报告|报表)|"
+            + "(?:文件|报表|材料).{0,5}发[给給]?我|(?:外卖|快递).{0,20}(?:到达|接听)|"
+            + "(?i)\\b(?:deliver(?:ed|y)|shipp(?:ed|ing)|package|trial ends?|invoice|"
+            + "submit|deadline|(?:send|email)\\b.{0,48}\\bby)\\b");
+
+    // If the same post asks about a new time after a cancellation or quote,
+    // leave the choice of which clause is current to the model.
+    private static boolean followUp(String text, int offset){
+        if(DIRECT.matcher(text).find(offset))return true;
+        return NEW_QUESTION.matcher(text).find(offset) && (Proactive.CLOCK.matcher(text).find(offset)
+                || Proactive.CLOCK_EN.matcher(text).find(offset) || SPOKEN_TIME.matcher(text).find(offset));
+    }
+
     static boolean candidate(String message){
-        String text=java.text.Normalizer.normalize(message,java.text.Normalizer.Form.NFKC);
+        String text=java.text.Normalizer.normalize(message,java.text.Normalizer.Form.NFKC).strip();
         var numeric=Proactive.CLOCK.matcher(text);
         var english=Proactive.CLOCK_EN.matcher(text);
         var spoken=SPOKEN_TIME.matcher(text);
         boolean n=numeric.find(), en=english.find(), word=spoken.find();
         if(!n && !en && !word)return false;
-        return INVITING.matcher(text).find() || (n && numeric.find()) || (en && english.find())
-                || (word && spoken.find());
+        boolean multiple=(n && numeric.find()) || (en && english.find()) || (word && spoken.find());
+        if(REPLACEMENT.matcher(text).find())return true;
+        // A forwarded block may be followed by the sender's own invitation.
+        if(RELAYED.matcher(text).find()){
+            var boundary=NEXT_CLAUSE.matcher(text);
+            return boundary.find() && followUp(text,boundary.end());
+        }
+        var cancelled=CANCEL.matcher(text);
+        if(cancelled.find()){
+            // A single cancelled range has two clocks but no new proposal.
+            var boundary=NEXT_CLAUSE.matcher(text);
+            return followUp(text,cancelled.end())
+                    || (boundary.find() && boundary.start()<cancelled.start() && DIRECT.matcher(text).find());
+        }
+        if(DIRECT.matcher(text).find())return true;
+        return (multiple || POSSIBLE.matcher(text).find()) && !NOTICE.matcher(text).find();
     }
 
     boolean enabled(String source){
