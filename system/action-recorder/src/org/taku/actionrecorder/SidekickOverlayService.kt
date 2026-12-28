@@ -484,8 +484,13 @@ class SidekickOverlayService : Service() {
     }
 
     private fun openNotebook() {
+        // The merged Memory app owns the library on new images. Older builds still ship
+        // the standalone Notebook launcher and do not understand the saved-page intent.
         val opened = runCatching {
             startActivity(Intent().setComponent(NOTEBOOK).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.recoverCatching {
+            startActivity(Intent().setClassName("org.agentos.memory", "org.agentos.memory.MemoryActivity")
+                .putExtra("page", "saved").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.isSuccess
         if (!opened) showTransient(getString(R.string.sidekick_notebook_unavailable), emptyList(), FEEDBACK_MS)
     }

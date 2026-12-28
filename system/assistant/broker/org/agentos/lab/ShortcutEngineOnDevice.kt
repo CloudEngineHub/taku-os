@@ -404,7 +404,7 @@ internal object ShortcutEngineOnDevice {
             val parsed = MemoryBridge.contentResult(out)
                 ?: throw IOException("NOTEBOOK_UNAVAILABLE")
             if (!parsed.optBoolean("ok", false)) {
-                throw IOException(parsed.optString("code", "NOTEBOOK_UNAVAILABLE"))
+                throw IOException(parsed.optString("error", parsed.optString("code", "NOTEBOOK_UNAVAILABLE")))
             }
             return parsed.optJSONObject("result") ?: JSONObject()
         }

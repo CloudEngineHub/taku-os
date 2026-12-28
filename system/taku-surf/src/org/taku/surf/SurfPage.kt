@@ -430,7 +430,7 @@ internal class SurfPage(private val view: WebView) {
                 ?: return
             if (response.optString("token") != matchedEndpoint.proof) return
             val selected = response.optString("selection", "").trim()
-            if (selected.length < 3) return
+            if (selected.length == 1) return
             val pageTitle = response.optString("title", "").trim().take(180)
             val pageUrl = httpSurfUrl(response.optString("url", "")).orEmpty()
             emitSelectionAccessibilityEvent(selected.take(1200), pageTitle, pageUrl)
@@ -452,9 +452,11 @@ internal class SurfPage(private val view: WebView) {
             setSource(view)
             fromIndex = 0
             toIndex = selection.length
-            text.add(selection)
-            if (pageUrl.isNotEmpty()) text.add(pageUrl)
-            if (pageTitle.isNotEmpty()) contentDescription = pageTitle
+            if (selection.isNotEmpty()) {
+                text.add(selection)
+                if (pageUrl.isNotEmpty()) text.add(pageUrl)
+                if (pageTitle.isNotEmpty()) contentDescription = pageTitle
+            }
         }
         val parent = view.parent
         if (parent != null) {

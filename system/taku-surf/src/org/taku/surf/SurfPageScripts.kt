@@ -155,22 +155,21 @@ private const val SURF_METADATA_HANDLER = """
       let lastSelSent = '';
       const reportSelection = () => {
         const active = document.activeElement;
-        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
-        const s = (window.getSelection ? window.getSelection().toString() : '').replace(/\s+/g, ' ').trim();
-        if (s.length < 3) {
-          if (!s) lastSelSent = '';
-          return;
-        }
+        const editable = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+        const raw = !editable && window.getSelection ? String(window.getSelection() || '') : '';
+        const normalized = raw.replace(/\s+/g, ' ').trim();
+        // An empty update ends the previous selection, including when focus enters an editor.
+        const s = normalized.length >= 2 ? normalized.slice(0, 1200) : '';
         if (s === lastSelSent) return;
-        lastSelSent = s;
         try {
           send(stringify({
             type: 'selection',
-            selection: s.slice(0, 1200),
+            selection: s,
             title: text(document.title),
             url: location.href.slice(0, 1024),
             token,
           }));
+          lastSelSent = s;
         } catch (_) {}
       };
       document.addEventListener('selectionchange', () => {

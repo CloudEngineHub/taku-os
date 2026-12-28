@@ -1763,8 +1763,7 @@ object AndroidUiAccess {
                 val src = event.source
                 if (src != null && (src.isPassword || src.isAccessibilityDataSensitive)) return
                 val fullText = src?.text?.toString()?.takeIf { it.isNotEmpty() }
-                    ?: event.text.firstOrNull()?.toString()
-                    ?: return
+                    ?: event.text.firstOrNull()?.toString().orEmpty()
                 val from = event.fromIndex
                 val to = event.toIndex
                 val editable = src?.isEditable == true
