@@ -93,6 +93,15 @@ class ImageToolingPathsTest(unittest.TestCase):
         self.assertFalse(glob_regex('package.json').match('system/agent-app/package.json'))
 
 
+class RequiredCheckTest(unittest.TestCase):
+    def test_core_reports_the_verify_matrix_even_on_failure(self):
+        text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        core = re.split(r'^  [\w-]+:', text.split('\n  core:\n', 1)[1], maxsplit=1, flags=re.M)[0]
+        self.assertIn('    needs: checks\n', core)
+        self.assertIn('    if: always()\n', core)
+        self.assertIn('run: test "${{ needs.checks.result }}" = success', core)
+
+
 class AndroidBundleBoundaryTest(unittest.TestCase):
     def test_source_check_runs_the_export_on_every_pull_request(self):
         text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')

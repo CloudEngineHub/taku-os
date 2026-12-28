@@ -36,6 +36,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/host-toolchain
       - run: python3 scripts/run-checks.py --shard ${{ matrix.shard }}/6 verify
+  # Keep the required check name stable when the verify matrix changes.
+  core:
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Require all verify shards to pass
+        run: test "${{ needs.checks.result }}" = success
   app-api:
     runs-on: ubuntu-latest
     timeout-minutes: 5
