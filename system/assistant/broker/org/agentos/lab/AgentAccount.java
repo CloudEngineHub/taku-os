@@ -8,7 +8,9 @@ final class AgentAccount {
     private static boolean connected;
     private static String phase = "loading", plan = "", kind = "", loginId = "";
     private static String url = "", code = "", message = "Checking account connection…";
-    private static String completedId = "";
+    /** Why the last sign-in failed: "network", "expired" (or not approved), "unavailable"; else empty. */
+    private static String failure = "";
+    private static String completedId = "", completedError = "";
     private static boolean completedSuccessfully;
     static boolean refreshRequested;
 
@@ -21,7 +23,7 @@ final class AgentAccount {
     }
 
     static void gateway(boolean ready, String detail) throws Exception {
-        clearChallenge();
+        clearAttempt();
         connected = ready; kind = "magpie"; plan = "";
         phase = ready ? "connected" : "disconnected";
         message = ready ? "Local Magpie is connected. The model service will be verified when requested." : detail;
@@ -38,13 +40,15 @@ final class AgentAccount {
                         .put("url", url)
                         .put("code", code)
                         .put("message", message)
+                        .put("failure", failure)
                         .toString();
     }
 
-    private static void clearChallenge() {
+    private static void clearAttempt() {
         loginId = "";
         url = "";
         code = "";
+        failure = "";
     }
 
     static void read(JSONObject response) throws Exception {
@@ -53,13 +57,13 @@ final class AgentAccount {
         kind = connected ? account.optString("type") : "";
         plan = connected ? account.optString("planType", "") : "";
         if (connected) {
-            clearChallenge();
+            clearAttempt();
             phase = "connected";
             message = "Account connected. You can start a conversation.";
         } else if (!phase.equals("pending")
                 && !phase.equals("starting")
                 && !phase.equals("failed")) {
-            clearChallenge();
+            clearAttempt();
             phase = "disconnected";
             message = "Connect an account to get started with Taku.";
         }
@@ -67,7 +71,7 @@ final class AgentAccount {
     }
 
     static void starting() throws Exception {
-        clearChallenge();
+        clearAttempt();
         phase = "starting";
         message = "Preparing official authorization…";
         publish();
@@ -80,7 +84,7 @@ final class AgentAccount {
         code = deviceCode ? response.getString("userCode") : "";
         phase = "pending";
         message = "Complete authorization on the official page. Connection status updates automatically.";
-        if (loginId.equals(completedId)) finish(completedSuccessfully);
+        if (loginId.equals(completedId)) finish();
         else publish();
     }
 
@@ -92,31 +96,56 @@ final class AgentAccount {
         if (method.equals("account/login/completed")) {
             completedId = params.optString("loginId", "");
             completedSuccessfully = params.optBoolean("success");
-            if (!loginId.isEmpty() && loginId.equals(completedId)) finish(completedSuccessfully);
+            completedError = params.optString("error", "");
+            if (!loginId.isEmpty() && loginId.equals(completedId)) finish();
             if (completedSuccessfully) refreshRequested = true;
         }
     }
 
-    private static void finish(boolean success) throws Exception {
-        clearChallenge();
-        phase = success ? "verifying" : "failed";
-        message = success ? "Authorization complete. Confirming your account…" : "Authorization was not completed or has expired. Please reconnect.";
+    private static void finish() throws Exception {
+        if (!completedSuccessfully) {
+            fail(unreachable(completedError) ? "network" : "expired");
+            return;
+        }
+        clearAttempt();
+        phase = "verifying";
+        message = "Authorization complete. Confirming your account…";
         // A success event alone never changes connected to true; account/read is authoritative.
-        refreshRequested |= success;
+        refreshRequested = true;
         publish();
     }
 
     static void cancelled() throws Exception {
-        clearChallenge();
+        clearAttempt();
         phase = "disconnected";
         message = "This sign-in was cancelled.";
         publish();
     }
 
-    static void failed() throws Exception {
-        clearChallenge();
+    /** A sign-in or account request that ended without an authorization page; {@code detail} is the runtime's error. */
+    static void failed(String detail) throws Exception {
+        fail(unreachable(detail) ? "network" : "unavailable");
+    }
+
+    /**
+     * Whether the runtime's request got no answer: reqwest's own words for a transport failure, or
+     * no reply to the broker in time. The text can hold a URL, so only this verdict leaves here.
+     */
+    private static boolean unreachable(String detail) {
+        return detail.contains("error sending request") || detail.contains("request or response body error")
+                || detail.startsWith("Assistant connection timed out")
+                || detail.startsWith("Assistant network connection failed");
+    }
+
+    private static void fail(String reason) throws Exception {
+        clearAttempt();
         phase = "failed";
-        message = "Cannot connect to the authorization service. Check your network and retry, or authorize in a browser.";
+        failure = reason;
+        message = switch (reason) {
+            case "network" -> "Cannot connect to the authorization service. Check your network and retry.";
+            case "expired" -> "Authorization was not completed or has expired. Please reconnect.";
+            default -> "The authorization service refused the request. Please retry later.";
+        };
         publish();
     }
 }

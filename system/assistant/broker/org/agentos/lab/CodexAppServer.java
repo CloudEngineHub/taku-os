@@ -35,7 +35,25 @@ public final class CodexAppServer implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicInteger nextId = new java.util.concurrent.atomic.AtomicInteger();
     private final Map<String, JSONObject> freshThreads = new HashMap<>();
     private static final class MissingThread extends IOException {}
+    private static final class Unanswered extends IOException {
+        Unanswered(String method) { super("Assistant connection timed out: " + method); }
+    }
+    /** The runtime refused a request; [detail] is its own text, for the broker only. */
+    private static final class Refused extends IOException {
+        final String detail;
+        Refused(String method, JSONObject error) {
+            super("Assistant connection failed: " + method + "（" + error.optInt("code") + "）");
+            detail = error.optString("message");
+        }
+    }
     private volatile boolean closed;
+    private static final long ROUTE_CHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
+    static PhoneNetwork network = PhoneNetwork.SYSTEM;
+    /** The proxy this process was started with; Codex reads it from its environment only once. */
+    private final String proxy;
+    long routeCheckedAt = System.nanoTime();
+    /** A sign-in request this process never answered can still finish and take over the next one. */
+    private volatile boolean loginAbandoned;
     private final boolean magpie;
     private final String workerRelayId;
     private final Map<String, String> threadModels = new HashMap<>();
@@ -242,6 +260,8 @@ public final class CodexAppServer implements AutoCloseable {
         ProcessBuilder builder = new ProcessBuilder(ModelConnection.command())
                 .redirectError(new File("/dev/null"));
         builder.environment().remove("TAKU_MAGPIE_KEY");
+        proxy = route();
+        builder.environment().put("TAKU_NETWORK_PROXY", proxy);
         String relayId = null;
         if (magpie) {
             MagpieWorkerRelay relay = MagpieWorkerRelay.shared();
@@ -652,7 +672,7 @@ public final class CodexAppServer implements AutoCloseable {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (!responses.containsKey(id)) {
             pump(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
-            if (System.nanoTime() > deadline) throw new IOException("Assistant connection timed out: " + method);
+            if (System.nanoTime() > deadline) throw new Unanswered(method);
         }
         JSONObject response = responses.remove(id);
         if (response.has("error") && response.getJSONObject("error").optInt("code") == -32600
@@ -661,13 +681,7 @@ public final class CodexAppServer implements AutoCloseable {
         if (response.has("error"))
             if (response.getJSONObject("error").optString("message").contains("routing discovery"))
                 throw new IOException("Assistant network connection failed. Check the phone network and local proxy.");
-        if (response.has("error"))
-            throw new IOException(
-                    "Assistant connection failed: "
-                            + method
-                            + "（"
-                            + response.getJSONObject("error").optInt("code")
-                            + "）");
+        if (response.has("error")) throw new Refused(method, response.getJSONObject("error"));
         JSONObject result = response.getJSONObject("result");
         rememberModel(method, params, result);
         return result;
@@ -701,6 +715,46 @@ public final class CodexAppServer implements AutoCloseable {
         JSONObject account = call("account/read", new JSONObject().put("refreshToken", false));
         AgentAccount.read(account);
         return !account.isNull("account");
+    }
+
+    /** Starts one ChatGPT sign-in; one that yields no page or code ends as failed in the account view. */
+    void login(String type) throws Exception {
+        if (signedIn() || !AgentAccount.loginId().isEmpty()) return;
+        AgentAccount.starting();
+        try {
+            AgentAccount.started(call("account/login/start", new JSONObject().put("type", type)));
+        } catch (Exception error) {
+            loginAbandoned = error instanceof Unanswered;
+            AgentAccount.failed(failureDetail(error));
+            throw error;
+        }
+    }
+
+    private static String failureDetail(Exception error) {
+        return error instanceof Refused ? ((Refused) error).detail : String.valueOf(error.getMessage());
+    }
+
+    private static String route() throws IOException {
+        String endpoint = network.endpoint();
+        return endpoint == null ? "" : endpoint;
+    }
+
+    private boolean outdated() {
+        if (loginAbandoned) return true;
+        long now = System.nanoTime();
+        if (now - routeCheckedAt < ROUTE_CHECK_NANOS) return false;
+        routeCheckedAt = now;
+        try { return !proxy.equals(route()); }
+        catch (IOException unreadable) { return false; }
+    }
+
+    /** Between tasks, drops a process whose route or sign-in is stale; the next request starts a new one. */
+    private static void retireOutdated() {
+        CodexAppServer server = shared;
+        if (server == null || !server.outdated() || !server.legacyPending.isEmpty() || !AgentAccount.loginId().isEmpty()
+                || ModelConnection.busy() || NativeBridge.admissions.realtimeActive()) return;
+        server.close();
+        shared = null;
     }
 
     void pump(long millis) throws Exception {
@@ -988,20 +1042,20 @@ public final class CodexAppServer implements AutoCloseable {
 
     private static JSONObject accountControl(
             CodexAppServer server, String method, JSONObject params) throws Exception {
+        if ("account/login/start".equals(method)) {
+            // Refused before anything starts, so the account view stays as it is.
+            if (server.magpie) throw new IOException("Manage Magpie services in Model connection.");
+            if (currentRequest != null) throw new IOException("execution active");
+            String type = params.optString("type");
+            if (!type.equals("chatgpt") && !type.equals("chatgptDeviceCode"))
+                throw new IOException("unsupported account mode");
+            try { server.login(type); }
+            catch (Exception error) { throw new IOException("account operation failed"); }
+            return new JSONObject();
+        }
         try {
             if ("account/read".equals(method)) {
                 server.signedIn();
-            } else if ("account/login/start".equals(method)) {
-                if (server.magpie) throw new IOException("Manage Magpie services in Model connection.");
-                if (currentRequest != null) throw new IOException("execution active");
-                if (server.signedIn()) return new JSONObject();
-                if (!AgentAccount.loginId().isEmpty()) return new JSONObject();
-                String type = params.optString("type");
-                if (!type.equals("chatgpt") && !type.equals("chatgptDeviceCode"))
-                    throw new IOException("unsupported account mode");
-                AgentAccount.starting();
-                JSONObject login = server.call(method, new JSONObject().put("type", type));
-                AgentAccount.started(login);
             } else if ("account/login/cancel".equals(method)) {
                 String id = AgentAccount.loginId();
                 if (!id.isEmpty()) server.call(method, new JSONObject().put("loginId", id));
@@ -1010,12 +1064,13 @@ public final class CodexAppServer implements AutoCloseable {
             // Queue responses contain no account metadata, code, URL, or token.
             return new JSONObject();
         } catch (Exception error) {
-            AgentAccount.failed();
+            AgentAccount.failed(failureDetail(error));
             throw new IOException("account operation failed");
         }
     }
 
     static void tick() throws Exception {
+        retireOutdated();
         NativeBridge.tick();
         if (shared != null) {
             shared.pump(1);

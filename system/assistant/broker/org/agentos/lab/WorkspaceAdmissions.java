@@ -80,6 +80,7 @@ final class WorkspaceAdmissions {
     synchronized void endSkillMaintenance(){skillMaintenance=false;}
     synchronized int pending(String thread){int count=0;for(Ticket ticket:pending)if(ticket.thread.equals(thread))count++;return count;}
     synchronized boolean realtimeActive(String thread){return realtime.containsKey(thread);}
+    synchronized boolean realtimeActive(){return !realtime.isEmpty();}
     synchronized void realtimeStopped(String thread){realtime.remove(thread);}
     // Delivery uncertainty survives a native transport restart; only a reconciled
     // receipt may release its reservation.
