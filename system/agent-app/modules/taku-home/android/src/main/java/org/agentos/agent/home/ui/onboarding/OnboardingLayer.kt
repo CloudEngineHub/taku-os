@@ -109,7 +109,6 @@ import kotlinx.coroutines.delay
 import org.agentos.agent.home.design.TakuIcon
 import org.agentos.agent.home.design.TakuIcons
 import org.agentos.agent.home.onboarding.Connection
-import org.agentos.agent.home.onboarding.AiAccess
 import org.agentos.agent.home.onboarding.OnboardingService
 import org.agentos.agent.home.onboarding.Services
 import org.agentos.agent.home.onboarding.SignInFailure
@@ -153,9 +152,12 @@ internal interface ServiceKeyActions {
 
 /** Runs card actions off the main thread, one at a time, through the shared repository. */
 @Stable
-private class OnboardingActions(val context: Context, val repository: OnboardingRepository, val scope: CoroutineScope) : ServiceKeyActions {
+internal class OnboardingActions(val context: Context, val repository: OnboardingRepository, val scope: CoroutineScope) : ServiceKeyActions {
   override var busy by mutableStateOf(false)
     private set
+  /** The sign-in this page is starting, apart from [busy]: leaving the page ends the wait, however long the start takes. */
+  private var startingSignIn by mutableStateOf<Long?>(null)
+  val isStartingSignIn: Boolean get() = startingSignIn != null
 
   fun perform(action: OnboardingAction, name: String? = null) = launchAction {
     withContext(Dispatchers.IO) { repository.perform(action, name) }
@@ -178,9 +180,21 @@ private class OnboardingActions(val context: Context, val repository: Onboarding
    * and the code ([ChatGptPage]) until the account lands on the user's other device, or why the
    * sign-in failed ([OnboardingRepository.State.signInFailure]), so nothing is reported here.
    */
-  fun connectChatGpt() = launchAction(onError = {}) { withContext(Dispatchers.IO) { repository.connect(OnboardingService.CHATGPT) } }
+  fun connectChatGpt() {
+    if (isStartingSignIn) return
+    val begun = repository.beginSignIn()
+    startingSignIn = begun
+    scope.launch {
+      try { guarded(report = {}) { withContext(Dispatchers.IO) { repository.startSignIn(begun) } } }
+      finally { if (startingSignIn == begun) startingSignIn = null }
+    }
+  }
 
-  fun cancelSignIn() = launchAction { withContext(Dispatchers.IO) { repository.cancelSignIn() } }
+  /** Leaves the ChatGPT page: a sign-in under way is cancelled, and coming back starts a new one. */
+  fun leaveChatGpt() {
+    startingSignIn = null
+    repository.leaveSignIn()
+  }
 
   /**
    * Saves a pasted Jev (TypeSafe or OpenRouter) or Fal key through the same store as its settings
@@ -225,22 +239,23 @@ private class OnboardingActions(val context: Context, val repository: Onboarding
   private fun launchAction(onError: ((String) -> Unit)? = null, block: suspend () -> Unit) {
     if (busy) return
     busy = true
-    val report: (String) -> Unit = onError ?: { toast(it) }
     scope.launch {
-      try {
-        block()
-      } catch (e: OnboardingException) {
-        Log.w(TAG, "${e.code}: ${e.message}")
-        report(message(e.code))
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        // Anything unexpected is a failed action, never a crashed Home.
-        Log.w(TAG, "onboarding action failed", e)
-        report(message(""))
-      } finally {
-        busy = false
-      }
+      try { guarded(onError ?: { toast(it) }, block) } finally { busy = false }
+    }
+  }
+
+  private suspend fun guarded(report: (String) -> Unit, block: suspend () -> Unit) {
+    try {
+      block()
+    } catch (e: OnboardingException) {
+      Log.w(TAG, "${e.code}: ${e.message}")
+      report(message(e.code))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      // Anything unexpected is a failed action, never a crashed Home.
+      Log.w(TAG, "onboarding action failed", e)
+      report(message(""))
     }
   }
 
@@ -423,11 +438,7 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
 
   fun open(next: AiPage) {
     when (next) {
-      // Arriving at ChatGPT asks for a device code right away, as the frame shows it, but only when
-      // there is no AI yet: starting a sign-in switches a working Magpie away (and is refused while
-      // a task runs), so with Magpie serving, Connect waits to be tapped.
-      AiPage.CHATGPT -> if (services.chatgpt == Connection.NOT_CONNECTED && state.signIn == null &&
-        state.signInFailure == null && state.facts.ai == AiAccess.UNAVAILABLE) actions.connectChatGpt()
+      AiPage.CHATGPT -> if (state.asksForCode) actions.connectChatGpt()
       // Arriving at Jev first tries a Jev model Magpie already serves (no key needed).
       AiPage.JEV -> if (services.jev == Connection.NOT_CONNECTED) actions.enableJev()
       else -> Unit
@@ -441,8 +452,7 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
   fun back() {
     when (page) {
       AiPage.CHATGPT -> {
-        // Leaving a sign-in in progress cancels it, as Cancel did; coming back starts a new one.
-        if (services.chatgpt == Connection.CONNECTING) actions.cancelSignIn() else actions.repository.clearSignInFailure()
+        actions.leaveChatGpt()
         pageId = AiPage.INTRO.name
       }
       AiPage.JEV -> pageId = AiPage.CHATGPT.name
@@ -621,7 +631,7 @@ private fun ServiceMark(service: OnboardingService) {
 private fun ChatGptPage(state: OnboardingRepository.State, actions: OnboardingActions) {
   val chatgpt = state.services.chatgpt
   val failure = state.signInFailure
-  val waiting = chatgpt == Connection.CONNECTING || actions.busy
+  val waiting = chatgpt == Connection.CONNECTING || actions.isStartingSignIn
   // After approval the broker verifies for a moment and no longer reports the code; keep the last
   // one on screen until the account lands instead of flashing back to empty wells. Once a
   // sign-in has ended its code is spent, so the next one starts without it.

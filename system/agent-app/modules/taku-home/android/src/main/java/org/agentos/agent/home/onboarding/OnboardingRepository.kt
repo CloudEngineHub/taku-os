@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.agentos.agent.home.assistant.AgentGateway
@@ -36,7 +37,7 @@ import org.json.JSONObject
  * - name: Memory `userName` (`content://org.agentos.memory.open-access`).
  * Blocking methods run on the caller's thread: an IO dispatcher or a provider binder thread.
  */
-class OnboardingRepository private constructor(context: Context) {
+class OnboardingRepository internal constructor(context: Context) {
   /** A one-off message for the screen setting up [service], such as why its connection failed. */
   data class Notice(val service: OnboardingService, val text: String)
 
@@ -52,6 +53,13 @@ class OnboardingRepository private constructor(context: Context) {
   ) {
     val step: OnboardingStep? get() = (decision as? OnboardingDecision.Show)?.step
     val canFinish: Boolean get() = step == OnboardingStep.CONNECT_AI && OnboardingRules.canFinish(facts)
+    /**
+     * Arriving at the ChatGPT page asks for a device code right away, but only when there is no AI yet: starting a
+     * sign-in switches a working Magpie away (and is refused while a task runs), so with Magpie serving, Connect waits
+     * to be tapped. A sign-in that failed waits for Try again.
+     */
+    val asksForCode: Boolean get() = services.chatgpt == Connection.NOT_CONNECTED && signIn == null &&
+      signInFailure == null && facts.ai == AiAccess.UNAVAILABLE
   }
 
   private val app = context.applicationContext
@@ -70,7 +78,13 @@ class OnboardingRepository private constructor(context: Context) {
   private var signInGeneration = 0L
   /** The [signInGeneration] of the sign-in this card last asked for or showed. */
   private var attempt = -1L
-  /** Guards read-modify-write of [ai], [services], [signInFailure], [signInGeneration], [attempt] and [settledAt] from concurrent readers. */
+  /** The [signInGeneration] of a sign-in whose start has not been answered yet, else -1. */
+  private var starting = -1L
+  /** A retired sign-in may still run at the broker: until it is cancelled there, the account speaks for it, not for this card. */
+  private var abandoned = false
+  /** Held across each broker call that starts or cancels a sign-in, so a cancel never overtakes the start it is for, nor hits the next one. */
+  private val signInCalls = Any()
+  /** Guards read-modify-write of [ai], [services], [signInFailure], [signInGeneration], [attempt], [starting], [abandoned] and [settledAt] from concurrent readers. */
   private val factsLock = Any()
   /** When the account last gave a settled answer ([SystemClock.elapsedRealtime]). */
   private var settledAt = 0L
@@ -170,7 +184,8 @@ class OnboardingRepository private constructor(context: Context) {
    * Connects one service from the AI step, through the same operation as its settings page:
    * ChatGPT starts device-code sign-in and returns at once with the official URL and one-time
    * code in [State.signIn] (nothing opens: the card shows them, to use on another device), or
-   * throws and keeps the reason in [State.signInFailure]; Jev and Fal save the pasted key. Jev
+   * throws and keeps the reason in [State.signInFailure] (the card itself uses [beginSignIn] and
+   * [startSignIn]); Jev and Fal save the pasted key. Jev
    * with no key switches on a Jev model Magpie already serves
    * (`NO_DECISION_MODEL` when there is none). A Jev key is saved even when Magpie has not listed
    * its model yet (the broker waits about 30 s): the chip then stays "connecting" while
@@ -179,32 +194,56 @@ class OnboardingRepository private constructor(context: Context) {
   fun connect(service: OnboardingService, rawKey: String? = null): State {
     if (shownStep(facts()) != OnboardingStep.CONNECT_AI)
       throw OnboardingException("WRONG_STEP", "services are connected on the connect_ai step")
-    when (service) {
-      OnboardingService.CHATGPT -> connectChatGpt()
-      OnboardingService.JEV, OnboardingService.FAL -> connectKeyed(service, rawKey)
+    if (service == OnboardingService.CHATGPT) return startSignIn(beginSignIn())
+    connectKeyed(service, rawKey)
+    return refresh()
+  }
+
+  /**
+   * Asks for a new sign-in, for [startSignIn] to carry out. Does not block, so that [leaveSignIn] retires a
+   * sign-in from the moment it was asked for.
+   */
+  fun beginSignIn(): Long {
+    val begun = synchronized(factsLock) {
+      signInFailure = null
+      attempt = signInGeneration
+      starting = signInGeneration
+      signInGeneration
+    }
+    publishSignIn()
+    return begun
+  }
+
+  /** Starts the sign-in [begun] at the broker, unless it was retired; how a retired one ends changes nothing here. */
+  fun startSignIn(begun: Long): State {
+    try {
+      val waiting = synchronized(signInCalls) {
+        cancelAbandoned()
+        if (synchronized(factsLock) { begun != signInGeneration }) return@synchronized false
+        val result = call("connectChatGpt")
+        result.optString("phase") == "pending" && showChallenge(begun, usableChallenge(result))
+      }
+      if (waiting) {
+        publish()
+        watchSignIn()
+      }
+    } catch (e: Exception) {
+      val failure = OnboardingRules.startFailure((e as? OnboardingException)?.code)
+      synchronized(factsLock) { if (begun == signInGeneration) signInFailure = failure }
+      refresh()
+      throw e
+    } finally {
+      synchronized(factsLock) { if (starting == begun) starting = -1L }
     }
     return refresh()
   }
 
-  private fun connectChatGpt() {
-    val generation = synchronized(factsLock) { signInFailure = null; attempt = signInGeneration; signInGeneration }
-    publish()
-    try {
-      val result = call("connectChatGpt")
-      if (result.optString("phase") != "pending") return
-      val challenge = usableChallenge(result)
-      synchronized(factsLock) {
-        signIn = challenge
-        services = services.copy(chatgpt = Connection.CONNECTING)
-      }
-    } catch (e: Exception) {
-      val failure = OnboardingRules.startFailure((e as? OnboardingException)?.code)
-      synchronized(factsLock) { if (generation == signInGeneration) signInFailure = failure }
-      refresh()
-      throw e
-    }
-    publish()
-    watchSignIn()
+  /** False when the sign-in [begun] was retired before its code came. */
+  private fun showChallenge(begun: Long, challenge: DeviceCodeSignIn?): Boolean = synchronized(factsLock) {
+    if (begun != signInGeneration) return@synchronized false
+    signIn = challenge
+    services = services.copy(chatgpt = Connection.CONNECTING)
+    true
   }
 
   /**
@@ -220,10 +259,40 @@ class OnboardingRepository private constructor(context: Context) {
     throw OnboardingException("LOGIN_UNAVAILABLE", "the sign-in page or code is not usable")
   }
 
-  /** Leaving the ChatGPT page drops the reason its last sign-in failed; coming back starts a new one. */
-  fun clearSignInFailure() {
-    synchronized(factsLock) { signInFailure = null }
-    scope.launch { publish() }
+  /**
+   * Leaving the ChatGPT page drops the reason its last sign-in failed and retires one still under way, at once;
+   * coming back starts a new one. The broker's part is cancelled in the background, once its start has answered.
+   */
+  fun leaveSignIn() {
+    val underWay = synchronized(factsLock) {
+      (starting == signInGeneration || services.chatgpt == Connection.CONNECTING).also { if (it) abandonSignIn() else retireSignIn() }
+    }
+    publishSignIn()
+    signInWatch?.cancel()
+    island.clear()
+    scope.launch {
+      if (!underWay) { publish(); return@launch }
+      runCatching { synchronized(signInCalls) { cancelAbandoned() } }.onFailure { Log.w(TAG, "could not cancel the sign-in that was left", it) }
+      refresh()
+    }
+  }
+
+  /** Retires the sign-in and leaves its broker part to [cancelAbandoned]. */
+  private fun abandonSignIn() = synchronized(factsLock) {
+    retireSignIn()
+    services = services.copy(chatgpt = Connection.NOT_CONNECTED)
+    abandoned = true
+  }
+
+  /** Under [signInCalls]: cancels what a retired sign-in left at the broker, before another one can start there. */
+  private fun cancelAbandoned() {
+    if (!synchronized(factsLock) { abandoned }) return
+    try {
+      call("cancelChatGpt")
+    } finally {
+      // Refused or not, the account now says what is left.
+      synchronized(factsLock) { abandoned = false }
+    }
   }
 
   /** The current sign-in is cancelled or abandoned: how it ends is no longer this card's failure. */
@@ -331,10 +400,10 @@ class OnboardingRepository private constructor(context: Context) {
 
   /** Cancels a pending ChatGPT sign-in, as the account page's "Cancel this sign-in". */
   fun cancelSignIn(): State {
-    call("cancelChatGpt")
+    abandonSignIn()
     signInWatch?.cancel()
-    retireSignIn()
     island.clear()
+    synchronized(signInCalls) { cancelAbandoned() }
     return refresh()
   }
 
@@ -438,6 +507,9 @@ class OnboardingRepository private constructor(context: Context) {
     return snapshotOf(facts).also { mutable.value = it }
   }
 
+  /** Shows a sign-in change at once: [publish] can wait for another action's provider call. */
+  private fun publishSignIn() = mutable.update { snapshotOf(it.facts) }
+
   private fun snapshotOf(facts: OnboardingFacts) =
     State(facts, OnboardingRules.decide(facts), userName.takeIf { OnboardingRules.isNameSet(it) }, services,
       signIn.takeIf { services.chatgpt == Connection.CONNECTING },
@@ -480,7 +552,7 @@ class OnboardingRepository private constructor(context: Context) {
    * than that, it is unknown again (and an unknown status never shows the card).
    */
   private fun readAccount() {
-    val generation = synchronized(factsLock) { signInGeneration }
+    val generation = synchronized(factsLock) { if (abandoned) return; signInGeneration }
     val account = try {
       gateway.call("readAccount").also { accountFailures = 0 }
     } catch (e: GatewayException) {
@@ -505,7 +577,7 @@ class OnboardingRepository private constructor(context: Context) {
     // Read the previous chip and write the new one atomically, so concurrent reads agree on
     // whether this card was signing in and neither overwrites the other's Jev or Fal update.
     synchronized(factsLock) {
-      // Read before a cancel: it may still show the cancelled sign-in as pending.
+      // Read before the sign-in was retired: it may still show it as pending.
       if (generation != signInGeneration) return
       if (read != AiAccess.UNKNOWN) { ai = read; settledAt = SystemClock.elapsedRealtime() }
       else if (!withinGrace()) ai = AiAccess.UNKNOWN
