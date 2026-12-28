@@ -1,7 +1,7 @@
 {
   "schema": "taku.recents-patch/1",
   "upstreamCommit": "e8af433fa8f0dcfeb01d304e827dd3f5d990d5d1",
-  "patchSha256": "7305cc0205f249840455aff9d3df577391188f638457d8ea24a8f74fd4b4a945",
+  "patchSha256": "20b92f46d6defb5e93247f540c0e09c40bb2d30fc4bc3d28ba426f2adcb2d2ac",
   "files": [
     {
       "path": "quickstep/AndroidManifest.xml",
@@ -26,7 +26,7 @@
     {
       "path": "quickstep/src/com/android/quickstep/RecentsActivity.java",
       "beforeSha256": "dba70c809acc1f12ab4ca70c1e194a550ebdb8b6327de50a0bee634f5435cd45",
-      "afterSha256": "6c138926e686cb0d2f33b05128f741442470d66f3593f051a019a535a37927a4"
+      "afterSha256": "3e07eb67855404f4bb8270b84b7fc6f76a410c29285628fa4c3d74a81aba7203"
     },
     {
       "path": "quickstep/src/com/android/quickstep/TakuRecentsBackdrop.java",

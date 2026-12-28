@@ -37,7 +37,9 @@ still feeds `MotionPauseDetector` before touch slop is crossed so rapid decelera
 immediately without losing initial velocity history, and uses `scaledTouchSlop` (matching stock Pixel Home)
 as the pause displacement threshold when swiping up over HOME. `AbsSwipeUpHandler` attaches `RecentsView`
 immediately over HOME and resolves non-fling upward swipes over HOME to `RECENTS` rather than re-dispatching
-`CATEGORY_HOME` back to page 0. `TaskAnimationManager` sets `setWillFinishToHome(true)` before finishing a
+`CATEGORY_HOME` back to page 0 (direct upward flings from HOME still send `CATEGORY_HOME` to return to
+page 0, while dismissing `RecentsActivity` passes `RETURN_FROM_WORKSPACE` on a copied Home intent so the
+user's active desktop page is preserved). `TaskAnimationManager` sets `setWillFinishToHome(true)` before finishing a
 3P-HOME transition whose target is `RECENTS`, preventing WM Shell from treating it as `returningToApp`.
 
 A translucent app over Taku Home (the Taku Agent chat, which blurs what lies under its window)

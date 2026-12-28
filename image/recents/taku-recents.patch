@@ -158,10 +158,27 @@ index afa87a5..c6a65ad 100644
          if (mRecentsView == null) {
              reasonString.append("mRecentsView is null");
 diff --git a/quickstep/src/com/android/quickstep/RecentsActivity.java b/quickstep/src/com/android/quickstep/RecentsActivity.java
-index 8c658c9..ea9d7f3 100644
+index 8c658c9..22404f8 100644
 --- a/quickstep/src/com/android/quickstep/RecentsActivity.java
 +++ b/quickstep/src/com/android/quickstep/RecentsActivity.java
-@@ -142,6 +142,33 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+@@ -21,6 +21,7 @@ import static android.view.RemoteAnimationTarget.MODE_CLOSING;
+ import static android.view.RemoteAnimationTarget.MODE_OPENING;
+ 
+ import static com.android.app.animation.Interpolators.FINAL_FRAME;
++import static com.android.launcher3.GestureNavContract.EXTRA_GESTURE_CONTRACT;
+ import static com.android.launcher3.Flags.blurOnMoreSurfaces;
+ import static com.android.launcher3.LauncherConstants.SavedInstanceKeys.RUNTIME_STATE;
+ import static com.android.launcher3.LauncherConstants.SavedInstanceKeys.RUNTIME_STATE_RECREATE_TO_UPDATE_THEME;
+@@ -119,6 +120,8 @@ import java.util.List;
+ public final class RecentsActivity extends StatefulActivity<RecentsState> implements
+         RecentsViewContainer,  InvariantDeviceProfile.OnIDPChangeListener {
+     private static final String TAG = "RecentsActivity";
++    private static final String EXTRA_RETURN_FROM_WORKSPACE =
++            "org.agentos.agent.home.extra.RETURN_FROM_WORKSPACE";
+ 
+     public static final ContextTracker.ActivityTracker<RecentsActivity> ACTIVITY_TRACKER =
+             new ContextTracker.ActivityTracker<>();
+@@ -142,6 +145,33 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
      private RemoteAnimationFactory mActivityLaunchAnimationRunner;
  
      private final Runnable mAnimationStartTimeoutRunnable = this::onAnimationStartTimeout;
@@ -195,7 +212,7 @@ index 8c658c9..ea9d7f3 100644
      private SplitSelectStateController mSplitSelectStateController;
      @Nullable
      private DesktopRecentsTransitionController mDesktopRecentsTransitionController;
-@@ -166,6 +193,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+@@ -166,6 +196,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
          // Setup root and child views
          inflateRootView(R.layout.fallback_recents_activity);
          LauncherRootView rootView = getRootView();
@@ -203,7 +220,7 @@ index 8c658c9..ea9d7f3 100644
          mDragLayer = rootView.findViewById(R.id.drag_layer);
          mScrimView = rootView.findViewById(R.id.scrim_view);
          ViewStub recentsViewStub = rootView.findViewById(R.id.overview_panel);
-@@ -410,6 +438,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+@@ -410,6 +441,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
  
      @Override
      protected void onStop() {
@@ -211,7 +228,7 @@ index 8c658c9..ea9d7f3 100644
          super.onStop();
          // Workaround for b/78520668, explicitly trim memory once UI is hidden
          onTrimMemory(TRIM_MEMORY_UI_HIDDEN);
-@@ -429,6 +458,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+@@ -429,6 +461,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
      @Override
      protected void onResume() {
          super.onResume();
@@ -219,7 +236,7 @@ index 8c658c9..ea9d7f3 100644
          AccessibilityManagerCompat.sendStateEventToTest(getBaseContext(), OVERVIEW_STATE_ORDINAL);
      }
  
-@@ -462,6 +492,8 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+@@ -462,6 +495,8 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
      @Override
      public void onWindowFocusChanged(boolean hasFocus) {
          super.onWindowFocusChanged(hasFocus);
@@ -228,7 +245,7 @@ index 8c658c9..ea9d7f3 100644
          if (!hasFocus) {
              AccessibilityManagerCompat.sendTestProtocolEventToTest(
                      this, LAUNCHER_ACTIVITY_LOST_WINDOW_FOCUS_MESSAGE);
-@@ -534,6 +566,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+@@ -534,6 +569,7 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
  
      @Override
      protected void onDestroy() {
@@ -236,6 +253,26 @@ index 8c658c9..ea9d7f3 100644
          RecentsView recentsView = getOverviewPanel();
          if (recentsView != null) {
              recentsView.destroy();
+@@ -594,7 +630,18 @@ public final class RecentsActivity extends StatefulActivity<RecentsState> implem
+                 new RemoteAnimationAdapter(runner, HOME_APPEAR_DURATION, 0),
+                 new RemoteTransition(runner.toRemoteTransition(), getIApplicationThread(),
+                         "StartHomeFromRecents"));
+-        startHomeIntentSafely(this, options.toBundle(), TAG, getDisplayId());
++        // Preserve the active Taku Home page (e.g. Desktop 2) when dismissing Recents,
++        // without mutating OverviewComponentObserver's shared primary home intent.
++        Intent baseHomeIntent = OverviewComponentObserver.INSTANCE.get(this)
++                .getHomeIntent(getDisplayId());
++        if (baseHomeIntent != null) {
++            Intent homeIntent = new Intent(baseHomeIntent);
++            homeIntent.putExtra(EXTRA_GESTURE_CONTRACT, new Bundle());
++            homeIntent.putExtra(EXTRA_RETURN_FROM_WORKSPACE, true);
++            startHomeIntentSafely(this, homeIntent, options.toBundle(), TAG);
++        } else {
++            startHomeIntentSafely(this, options.toBundle(), TAG, getDisplayId());
++        }
+     }
+ 
+     @Override
 diff --git a/quickstep/src/com/android/quickstep/TakuRecentsBackdrop.java b/quickstep/src/com/android/quickstep/TakuRecentsBackdrop.java
 new file mode 100644
 index 0000000..54b7662

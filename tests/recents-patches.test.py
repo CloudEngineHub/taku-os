@@ -176,12 +176,14 @@ class DepthCheck {
         simulator = (base / 'util/TaskViewSimulator.java').read_text()
         chip = (base / 'views/IconAppChipView.kt').read_text()
         recents = (base / 'views/RecentsView.java').read_text()
+        recents_activity = (base / 'RecentsActivity.java').read_text()
         recents_utils = (base / 'views/RecentsViewUtils.kt').read_text()
         dismiss_tc = (self.repo / 'quickstep/src/com/android/launcher3/uioverrides/touchcontrollers/TaskViewDismissTouchController.kt').read_text()
 
         # Issue #2: deferred velocity preservation, Home touch-slop pause threshold, immediate
-        # RecentsView attachment over Home, non-fling upward over Home -> RECENTS, and
-        # setWillFinishToHome(true) before finishing 3P Home transition.
+        # RecentsView attachment over Home, non-fling upward over Home -> RECENTS, preserving
+        # the active Home page when dismissing Recents, and setWillFinishToHome(true) before
+        # finishing 3P Home transition.
         self.assertIn('ViewConfiguration.get(base).getScaledTouchSlop()', consumer)
         self.assertIn('mMotionPauseDetector.setDisallowPause(true);\n                    mMotionPauseDetector.addPosition(ev);', consumer)
         self.assertIn('else if (isRunningOverHome()', swipe_handler)
@@ -189,6 +191,8 @@ class DepthCheck {
         self.assertIn('&& runningTaskIndex >= 0\n                    && !destinationPage.equals(runningTaskIndex);', swipe_handler)
         self.assertIn('if (isRunningOverHome() && velocity.y > thresholdSpeed * 0.5f) {', swipe_handler)
         self.assertIn('return velocity.y <= 0 && mCanSlowSwipeGoHome ? RECENTS : LAST_TASK;', swipe_handler)
+        self.assertIn('EXTRA_RETURN_FROM_WORKSPACE', recents_activity)
+        self.assertIn('Intent homeIntent = new Intent(baseHomeIntent);', recents_activity)
         self.assertIn('if (mController != null) {\n                                mController.setWillFinishToHome(true);', anim_mgr)
 
         # Issue #3: continuous deck visuals during dismiss reflow, parallel reflow without
