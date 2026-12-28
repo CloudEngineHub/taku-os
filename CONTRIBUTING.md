@@ -119,7 +119,7 @@ npm run check
 npm run verify
 ```
 
-`npm test` and `npm run check` need only Node.js. `npm run verify` also needs Python 3.11+ (3.12 recommended), JDK 17+, and Android SDK Platform 36 with Build-Tools 36.0.0 for the app usage reminder tests. It stops at the first failure.
+`npm test` and `npm run check` need only Node.js. `npm run verify` also needs Python 3.11+ (3.12 recommended), JDK 17+, the Kotlin 2.3.20 compiler (`kotlinc` on `PATH` or `TAKU_KOTLINC`), and Android SDK Platform 36 with Build-Tools 36.0.0. It runs every check side by side and reports every failure.
 
 ### Build components
 
@@ -218,11 +218,11 @@ Run the checks for what you changed, from the repository root unless noted. [Dev
 | App kit API | `npm --prefix tooling/app-kit/api ci --ignore-scripts --no-audit --no-fund`, then `npm --prefix tooling/app-kit/api test` |
 | Native Android components | `npm run build:android` or the module's own `build.sh`. For the input method, run `npm run build:inputmethod`. Check runtime behavior on an isolated emulator |
 | React Native UI | In `system/agent-app/`, run `npm ci`, `npm run typecheck`, `npm run lint` and `npm test` |
-| Image or OTA | `npm run check:images` and `npm run check:ota`, plus the full image steps in [getting started](docs/getting-started.md#build-the-full-image) when the output changes |
+| Image or OTA | `npm run check:images` and `npm run verify:image-tooling`, plus the full image steps in [getting started](docs/getting-started.md#build-the-full-image) when the output changes |
 | New setting or user-visible feature | The GUI and the agent share the same source of truth and validation. Add preinstalled command docs and verify reads and writes on an isolated emulator. See [Agent parity](#agent-parity) |
 | UI or device behavior | Attach real screenshots or recordings. State the version, Android, API and ABI, the device, UID or permissions, and the steps. Record emulator, physical-device and full-ROM results separately |
 
-CI runs seven jobs defined in [.github/workflows/ci.yml](.github/workflows/ci.yml) on every push and pull request: `core` (`npm run verify`, display patch tests, shell syntax checks and Frida lockfile audit), `app-api`, `agent-app`, `plugin-host` (Linux and macOS), `assistant-proactive-events`, `android-plugins` and `secret-scan`. Check other Android component builds and device behavior yourself.
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and every push to `main`: `checks` (`npm run verify`, split across four runners), `app-api`, `agent-app` and `secret-scan`. Other workflows run only when their files change, and on `main`: [image-tooling](.github/workflows/image-tooling.yml) (`npm run verify:image-tooling`: ROM build, signing, OTA and release tooling), [host-plugins](.github/workflows/plugins.yml) (plugin host on Linux and macOS, Android plugin build), [dependency-audit](.github/workflows/dependency-audit.yml) (Agent app and Frida dependency audits, also weekly) and [Go2](.github/workflows/go2.yml). Check other Android component builds and device behavior yourself.
 
 If your environment has no JDK, SDK or device, say which checks did not run and why. Documentation-only changes do not need flashing, installing or signing in.
 
