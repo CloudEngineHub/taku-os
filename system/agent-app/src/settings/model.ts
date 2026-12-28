@@ -293,6 +293,40 @@ export type RuntimeStatus = {label: string; tone: 'active' | 'idle' | 'error'; s
 
 const signingInPhases = ['starting', 'pending', 'verifying'];
 
+/** Only the selected runtime's account matters. A stopped process can still be signed in.
+ * Custom bridges own their authentication outside Settings, except for local OpenCode. */
+export function runtimeSetupReminder(list: RuntimeList | null) {
+  const runtime = activeRuntime(list);
+  const account = runtime?.account;
+  if (!runtime || !account || (runtime.builtIn === false && !account.openCode)) return null;
+  const phase = account.subscription?.phase;
+  if (phase === 'loading' || signingInPhases.includes(phase ?? '')) return {state: 'checking'} as const;
+  // The broker resolves the selected route (subscription, API key or Magpie), including
+  // any model required for that route. Unknown or incomplete reads aren't a sign-out.
+  if (account.configured !== false || phase === 'unknown') return null;
+  return {state: 'disconnected', id: runtime.id} as const;
+}
+
+type DictationOffer = {
+  fal?: {configured?: boolean} | null;
+  dictation?: Record<string, {isDefault?: boolean; backends?: {profileId: string; available: boolean}[]} | undefined> | null;
+};
+
+/**
+ * After a fal key is saved: the `configureDictation` command that switches desktop and chat
+ * dictation to fal Whisper, or null when there is nothing to offer. Only a scope with no saved
+ * choice is offered, and only once fal Whisper is usable; a saved choice (local or cloud) is
+ * never changed. Nothing is saved until the user confirms, so a key kept for translation or
+ * Grok Voice never sends dictation audio to fal on its own.
+ */
+export function whisperDictationOffer(snapshot: DictationOffer | null) {
+  const view = snapshot?.dictation?.['assistant-entry'];
+  if (snapshot?.fal?.configured !== true || view?.isDefault !== true) return null;
+  if (!view.backends?.some(backend => backend.profileId === 'fal-whisper' && backend.available)) return null;
+  return {action: 'configureDictation', scope: 'assistant-entry', primaryProfileId: 'fal-whisper',
+    fallbackProfileId: null, language: 'system'} as const;
+}
+
 /** The bundled adapter accepts automatic routing and a restricted model ID alphabet. */
 export function runtimeMagpieModels(account: RuntimeAccount, models: SystemAiModel[], t: SettingsText) {
   if (!account.openCode) return models;
@@ -493,6 +527,11 @@ const sectionPages: Record<string, PageRef> = {
 
 /** The pages a link opens: Home, then the section's page (Voice pages over Settings › Voice, so Back goes there first). */
 export function settingsStack(section: unknown, from: unknown): PageRef[] {
+  if (section === 'live-provider') return [{name: 'home'}, {name: 'voice', params: {picker: 'live'}}];
+  if (section === 'voice-keys') {
+    const key = typeof from === 'string' && ['moss', 'fal', 'gemini'].includes(from) ? from : '';
+    return [{name: 'home'}, {name: 'account', params: {from: 'voice', key}}];
+  }
   const page = typeof section === 'string' && Object.hasOwn(sectionPages, section) ? sectionPages[section] : undefined;
   if (!page) return [{name: 'home'}];
   if (page.name === 'account' && from === 'connectors') return [{name: 'account', params: {from: 'connectors'}}];

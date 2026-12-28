@@ -75,7 +75,10 @@ internal class WhisperDictationDriver(private val context: Context,private val r
                             active()
                             val text=try {
                                 transcriber.transcribe(key,request.language,samples,range.count,
-                                    deadline.get().takeIf{it!=0L},range.offset)
+                                    deadline.get().takeIf{it!=0L},range.offset,preview=!range.final)
+                            } catch(_: PreviewSuperseded) {
+                                attempted=range.offset+range.count
+                                continue
                             } catch(error: AudioFailure) {
                                 active()
                                 if(range.final || error.code !in setOf("NETWORK_FAILED","PROVIDER_TIMEOUT","PROVIDER_UNAVAILABLE"))throw error
@@ -90,7 +93,7 @@ internal class WhisperDictationDriver(private val context: Context,private val r
                                 break
                             }
                             processed=range.offset+range.count
-                            if(text.isNotBlank()) {
+                            if(deadline.get()==0L && text.isNotBlank()) {
                                 if(preview.isNotEmpty() && Character.UnicodeScript.of(preview.last().code)!=Character.UnicodeScript.HAN &&
                                     Character.UnicodeScript.of(text.first().code)!=Character.UnicodeScript.HAN)preview.append(' ')
                                 preview.append(text)
@@ -127,6 +130,7 @@ internal class WhisperDictationDriver(private val context: Context,private val r
                 recorder.release();audio=null
                 active()
                 meter.flush()
+                transcriber.finishPreviews()
                 ranges.seal()
             }catch(error: Exception) {
                 failed(sink,error)

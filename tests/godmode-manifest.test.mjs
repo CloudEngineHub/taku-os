@@ -20,6 +20,13 @@ test('v1 accepts the installable Hello World example', async () => {
   assert.equal(manifest.skills[0], 'skills/hello-world/SKILL.md');
 });
 
+test('v1 accepts the Uptime Reporter tool and check provider example', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../examples/godmode/uptime-reporter/manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(validateManifest(manifest), []);
+  assert.deepEqual(manifest.roles, ['tool-provider', 'check-provider']);
+  assert.equal(manifest.checks[0].id, 'uptime.get');
+});
+
 test('roles support check providers without legacy type', async () => {
   const manifest = JSON.parse(await readFile(new URL('../examples/godmode/tool-provider/manifest.json', import.meta.url), 'utf8'));
   delete manifest.type;

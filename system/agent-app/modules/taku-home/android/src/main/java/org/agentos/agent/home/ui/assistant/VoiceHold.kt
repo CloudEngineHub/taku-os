@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.Canvas
@@ -64,9 +66,16 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
+import org.agentos.agent.home.assistant.AssistantSession
+import org.agentos.agent.home.assistant.HoldNotice
+import org.agentos.agent.home.assistant.VoiceGesture
+import org.agentos.agent.home.assistant.VoicePhase
 import org.agentos.agent.home.assistant.VoiceState
+import org.agentos.agent.home.island.recognitionError
+import org.agentos.agent.home.island.recognizing
 import org.agentos.agent.home.design.TakuSpacing
 import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.home.design.voiceHintStyle
 import org.agentos.agent.home.design.voiceTranscriptStyle
 import kotlin.math.PI
 import kotlin.math.abs
@@ -129,12 +138,11 @@ fun BoxScope.VoiceHoldOverlay(
   voice: VoiceState,
   zone: HoldZone,
   continuous: Boolean,
-  session: org.agentos.agent.home.assistant.AssistantSession,
+  session: AssistantSession,
 ) {
   val appear by animateFloatAsState(if (visible) 1f else 0f, if (visible) tween(320) else tween(260), label = "voiceAppear")
   if (appear <= 0.001f && !visible) return
   val colors = TakuTheme.colors
-  val type = TakuTheme.type
   var pressedZone by remember { mutableStateOf(HoldZone.None) }
   var cancelledVoice by remember { mutableStateOf<VoiceState?>(null) }
   val shownVoice = cancelledVoice ?: voice
@@ -144,7 +152,7 @@ fun BoxScope.VoiceHoldOverlay(
     if (voice.receivingAudio && voice.target == org.agentos.agent.home.assistant.VoiceTarget.Hold)
       holdView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
   }
-  val shownZone = if (pressedZone != HoldZone.None) pressedZone else zone
+  val shownZone = if (continuous) HoldZone.KeepTalking else if (pressedZone != HoldZone.None) pressedZone else zone
   val scope = rememberCoroutineScope()
   LaunchedEffect(visible) { if (!visible) { cancelledVoice = null; pressedZone = HoldZone.None } }
   val cancel: () -> Unit = {
@@ -225,7 +233,7 @@ fun BoxScope.VoiceHoldOverlay(
   var cancelDust by remember { mutableStateOf<org.agentos.agent.home.ui.DustDissolve?>(null) }
   val dustProgress = remember { Animatable(0f) }
   val pixelDensity = LocalDensity.current.density
-  LaunchedEffect(shownZone) {
+  LaunchedEffect(shownZone, shownVoice.transcript.isNotBlank(), transcriptBounds != null) {
     cancelDust = null
     if (shownZone == HoldZone.Cancel && shownVoice.transcript.isNotBlank() && transcriptBounds != null) {
       runCatching {
@@ -250,19 +258,9 @@ fun BoxScope.VoiceHoldOverlay(
     if (!shownVoice.startingHold) {
       VoiceBars(if (shownVoice.ready) shownVoice.levels else emptyList(), flat = shownZone == HoldZone.Cancel)
     }
-    if (shownZone == HoldZone.None && !continuous && shownVoice.transcript.isBlank()) {
-      val prompt = when {
-        shownVoice.startingHold -> context.getString(org.agentos.agent.home.R.string.voice_hold_starting_mic)
-        shownVoice.receivingAudio -> context.getString(org.agentos.agent.home.R.string.voice_hold_speak_now)
-        else -> null
-      }
-      if (prompt != null) {
-        BasicText(prompt, style = voiceTranscriptStyle(prompt).copy(color = colors.textSecondary, textAlign = TextAlign.Center))
-      }
-    }
-    if (shownZone == HoldZone.KeepTalking || continuous) {
-      BasicText(org.agentos.agent.home.assistant.LiveTalk.DISCLOSURE,
-        style = voiceTranscriptStyle("").copy(color = colors.textSecondary, textAlign = TextAlign.Center))
+    if (shownVoice.startingHold && !continuous) {
+      val prompt = context.getString(org.agentos.agent.home.R.string.voice_hold_starting_mic)
+      BasicText(prompt, style = voiceHintStyle())
     }
     if (shownVoice.transcript.isNotBlank()) {
       BasicText(
@@ -276,6 +274,33 @@ fun BoxScope.VoiceHoldOverlay(
             if (cancelDust == null) drawLayer(transcriptLayer)
           },
       )
+    }
+    val finishing = !continuous && (shownVoice.phase == VoicePhase.Finalizing || shownVoice.final)
+    if (finishing) {
+      val zh = context.resources.configuration.locales[0].language == "zh"
+      val status = if (shownVoice.phase == VoicePhase.Finalizing) recognizing(zh)
+        else shownVoice.error?.let { recognitionError(AssistantSession.voiceError(it), zh) }
+      if (status != null) BasicText(status, style = voiceHintStyle())
+    }
+    val notice = HoldNotice.of(when (shownZone) {
+      HoldZone.None -> VoiceGesture.Zone.None
+      HoldZone.Cancel -> VoiceGesture.Zone.Cancel
+      HoldZone.KeepTalking -> VoiceGesture.Zone.KeepTalking
+    }, continuous, shownVoice.startingHold, finishing, shownVoice.transcript.isNotBlank())
+    notice.hint?.let { hint ->
+      BasicText(context.getString(when (hint) {
+        HoldNotice.Hint.SpeakNow -> org.agentos.agent.home.R.string.voice_hold_speak_now
+        HoldNotice.Hint.ReleaseToSend -> org.agentos.agent.home.R.string.voice_release_send
+        HoldNotice.Hint.ReleaseToCancel -> org.agentos.agent.home.R.string.voice_release_cancel
+        HoldNotice.Hint.ReleaseToLive -> org.agentos.agent.home.R.string.voice_release_live
+      }), style = voiceHintStyle())
+    }
+    if (notice.liveDisclosure) {
+      // What a Live Talk session shares, read before release; announced politely to TalkBack.
+      val small = TakuTheme.type.bodySm
+      BasicText(context.getString(org.agentos.agent.home.R.string.voice_live_disclosure),
+        style = voiceHintStyle().copy(fontSize = small.fontSize, lineHeight = small.lineHeight),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
   }
   val cover by animateFloatAsState(if (continuous) 1f else 0f,
