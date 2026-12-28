@@ -11,7 +11,10 @@ public abstract class Service extends Context {
         running = true;
     }
     public void stopForeground(int flags) { running = false; }
-    public void stopSelf() { running = false; }
+    public void stopSelf() {
+        running = false;
+        onDestroy();
+    }
     public void stopSelf(int id) { stopSelf(); }
     public void onDestroy() { running = false; }
 }
