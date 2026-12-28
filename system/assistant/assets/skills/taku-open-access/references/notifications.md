@@ -33,10 +33,11 @@ Only `call` performs operations; no URI grants are supported.
 
 `status` returns `{listenerGranted,listenerConnected,activeCount}`. `activeCount` is **null**
 when the source is unavailable, never a fabricated zero. A granted-but-disconnected listener
-requests a rebind; retry the read after connection. The image's `broker-setup` authorizes
-`org.agentos.assistant/.NotificationAccessService` for user 0 once during initial setup (guarded
-by `/data/local/agentos/private/.notification-listener-initialized`), so manual revocation in Settings
-persists across subsequent reboots.
+requests a rebind; retry the read after connection. After unlock the system-UID TaskBroker grants default access to
+`org.agentos.assistant/.NotificationAccessService` for user 0. It reads back Android’s grant before writing
+`/data/local/agentos/private/.notification-listener-initialized`, so manual revocation in Settings
+persists across subsequent reboots. A failed grant leaves the marker absent. Check the
+`TakuNotifications` log tag for initialization errors. Android user choices take priority.
 Reads and writes fail with `NOTIFICATION_ACCESS_DISABLED` if permission is off, or
 `NOTIFICATION_LISTENER_DISCONNECTED` if it has not bound. Neither error means no notifications.
 

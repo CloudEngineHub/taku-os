@@ -28,6 +28,12 @@ final class ClockStore {
     private static final String PACKAGE = "com.android.deskclock";
     private static final long VERIFY_MS = 3000;
     record NextAlarm(long triggerMs, String packageName) {}
+    record ActiveTimer(int id, String state, String label, long durationMs, long remainingMs, long anchor) {
+        JSONObject json() throws Exception {
+            return new JSONObject().put("timerId", id).put("state", state).put("label", label)
+                    .put("durationMs", durationMs).put("remainingMs", remainingMs).put("anchor", anchor);
+        }
+    }
 
     /** Narrow on-device boundary so asynchronous scheduling and verification are host-testable. */
     interface Source {
@@ -38,7 +44,8 @@ final class ClockStore {
         void requireAlarmHandler();
         void schedule(ClockLogic.Settings settings);
         void setTimer(ClockLogic.Timer timer);
-        void dismissTimer();
+        List<ActiveTimer> timers();
+        void dismissTimer(ActiveTimer timer);
         NextAlarm nextAlarm();
         ZoneId zone();
         default long elapsedMs() { return System.nanoTime() / 1_000_000; }
@@ -77,8 +84,16 @@ final class ClockStore {
                     yield new JSONObject().put("started", true).put("durationSeconds", timer.durationSeconds())
                             .put("label", timer.label()).put("action", "ACTION_SET_TIMER");
                 }
+                case "timer/list" -> {
+                    JSONArray items = new JSONArray();
+                    for (ActiveTimer timer : source.timers()) items.put(timer.json());
+                    yield new JSONObject().put("items", items).put("total", items.length());
+                }
+                case "timer/get" -> selectTimer(source, input).json();
                 case "timer/dismiss" -> {
-                    source.dismissTimer(); yield new JSONObject().put("requested", true).put("action", "ACTION_DISMISS_TIMER");
+                    ActiveTimer timer = selectTimer(source, input);
+                    source.dismissTimer(timer);
+                    yield new JSONObject().put("requested", true).put("dismissed", true).put("timerId", timer.id());
                 }
                 default -> throw new IllegalArgumentException("CLOCK_ACTION_UNSUPPORTED");
             };
@@ -86,6 +101,24 @@ final class ClockStore {
         catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); throw new IllegalStateException("CLOCK_OPERATION_INTERRUPTED");
         }
+    }
+
+    private static ActiveTimer selectTimer(Source source, JSONObject input) {
+        // A misspelled selector must never turn into an implicit single-timer cancellation.
+        for (var keys = input.keys(); keys.hasNext();)
+            if (!Set.of("timerId", "anchor").contains(keys.next())) throw new IllegalArgumentException("INVALID_ARGUMENT");
+        long id = input.has("timerId") ? NativeAppAccess.integer(input.opt("timerId"), "INVALID_TIMER_ID") : -1;
+        if (input.has("timerId") && (id < 0 || id > Integer.MAX_VALUE)) throw new IllegalArgumentException("INVALID_TIMER_ID");
+        ActiveTimer selected = null;
+        for (ActiveTimer timer : source.timers()) {
+            if (id != -1 && id != timer.id()) continue;
+            if (selected != null) throw new IllegalArgumentException("TIMER_AMBIGUOUS");
+            selected = timer;
+        }
+        if (selected == null) throw new IllegalArgumentException("TIMER_NOT_FOUND");
+        if (input.has("anchor") && NativeAppAccess.integer(input.opt("anchor"), "INVALID_ARGUMENT") != selected.anchor())
+            throw new IllegalStateException("TIMER_CHANGED");
+        return selected;
     }
 
     private static JSONObject list(Source source, JSONObject input) throws Exception {
@@ -290,7 +323,24 @@ final class ClockStore {
             launch(intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, timer.durationSeconds())
                     .putExtra(AlarmClock.EXTRA_MESSAGE, timer.label()).putExtra(AlarmClock.EXTRA_SKIP_UI, true));
         }
-        @Override public void dismissTimer() { launch(intent(AlarmClock.ACTION_DISMISS_TIMER)); }
+        @Override public List<ActiveTimer> timers() {
+            Bundle reply = resolver.call(ALARMS, "list_timers", null, null);
+            List<Bundle> rows = reply == null ? null : reply.getParcelableArrayList("items", Bundle.class);
+            if (rows == null) throw new IllegalStateException("CLOCK_SOURCE_UNAVAILABLE");
+            List<ActiveTimer> timers = new ArrayList<>();
+            for (Bundle row : rows) {
+                timers.add(new ActiveTimer(row.getInt("timerId"), row.getString("state"), row.getString("label", ""),
+                        row.getLong("durationMs"), row.getLong("remainingMs"), row.getLong("anchor")));
+            }
+            return timers;
+        }
+        @Override public void dismissTimer(ActiveTimer timer) {
+            Bundle extras = new Bundle();
+            extras.putLong("anchor", timer.anchor());
+            Bundle reply = resolver.call(ALARMS, "dismiss_timer", Integer.toString(timer.id()), extras);
+            if (reply == null || reply.getInt("timerId", -1) != timer.id())
+                throw new IllegalStateException("TIMER_DISMISS_NOT_VERIFIED");
+        }
         @Override public NextAlarm nextAlarm() {
             AlarmManager manager = context.getSystemService(AlarmManager.class);
             if (manager == null) throw new IllegalStateException("CLOCK_SERVICE_UNAVAILABLE");

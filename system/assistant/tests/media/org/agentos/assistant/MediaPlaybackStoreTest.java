@@ -100,6 +100,24 @@ public final class MediaPlaybackStoreTest {
     public static void main(String[] args) throws Exception {
         Resolver resolver=new Resolver();
         Context context=new Context(resolver,new File("."));
+        JSONObject pending = MediaPlaybackStore.dispatch(context,"play_track",new JSONObject().put("trackId",0),2000);
+        check(pending.getBoolean("pending"),"Player launch runs off the provider thread");
+        JSONObject ticket = new JSONObject().put("operationId",pending.getString("operationId"));
+        try {
+            MediaPlaybackStore.dispatch(context,"operation/status",ticket,1000);
+            throw new AssertionError("Cross-UID launch ticket");
+        } catch (IllegalArgumentException expected) {
+            check("OPERATION_NOT_FOUND".equals(expected.getMessage()),"Only the requesting UID can poll");
+        }
+        try {
+            for (int i=0;i<100;i++) {
+                MediaPlaybackStore.dispatch(context,"operation/status",ticket,2000);
+                Thread.sleep(10);
+            }
+            throw new AssertionError("Expected terminal launch failure");
+        } catch (IllegalArgumentException expected) {
+            check("INVALID_TRACK_ID".equals(expected.getMessage()),"Terminal launch error preserved");
+        }
         JSONObject tracks=tracks(context);
         check(tracks.getInt("total")==200_000 && tracks.getInt("nextOffset")==19 && tracks.getJSONArray("items").length()==2
                 && tracks.getJSONArray("items").getJSONObject(0).getLong("id")==199_983L,"Large library page");

@@ -13,40 +13,119 @@ index c2d1927..0a874bb 100644
          <receiver
              android:name=".AlarmInitReceiver"
 diff --git a/src/com/android/deskclock/provider/ClockProvider.java b/src/com/android/deskclock/provider/ClockProvider.java
-index a41f69a..37c1bcb 100644
+index a41f69a..6ce3e6f 100644
 --- a/src/com/android/deskclock/provider/ClockProvider.java
 +++ b/src/com/android/deskclock/provider/ClockProvider.java
-@@ -31,14 +31,19 @@ import android.database.Cursor;
+@@ -31,14 +31,29 @@ import android.database.Cursor;
  import android.database.sqlite.SQLiteDatabase;
  import android.database.sqlite.SQLiteQueryBuilder;
  import android.net.Uri;
 +import android.os.Binder;
 +import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
  import android.text.TextUtils;
  import android.util.ArrayMap;
 
  import androidx.annotation.NonNull;
 
  import com.android.deskclock.LogUtils;
++import com.android.deskclock.R;
++import com.android.deskclock.data.DataModel;
++import com.android.deskclock.data.Timer;
 +import com.android.deskclock.alarms.AlarmStateManager;
 +import com.android.deskclock.data.Weekdays;
 
++import java.util.ArrayList;
  import java.util.Map;
++import java.util.concurrent.ExecutionException;
++import java.util.concurrent.FutureTask;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
 +import java.util.Calendar;
 
  public class ClockProvider extends ContentProvider {
 
-@@ -139,6 +144,82 @@ public class ClockProvider extends ContentProvider {
+@@ -139,6 +154,151 @@ public class ClockProvider extends ContentProvider {
          return true;
      }
 
 +    /** Signature-only mutations use the same alarm lifecycle as the DeskClock GUI. */
 +    @Override
-+    public synchronized Bundle call(String method, String arg, Bundle extras) {
++    public Bundle call(String method, String arg, Bundle extras) {
 +        final Context context = getContext();
 +        // ContentProvider.call does not enforce manifest read/write permissions itself.
 +        context.enforceCallingOrSelfPermission("org.agentos.permission.ACCESS_DESKCLOCK",
 +                "CLOCK_PERMISSION_DENIED");
++        if ("list_timers".equals(method) || "dismiss_timer".equals(method)) {
++            final long identity = Binder.clearCallingIdentity();
++            try { return timerCall(method, arg, extras); }
++            finally { Binder.restoreCallingIdentity(identity); }
++        }
++        return alarmCall(context, method, arg, extras);
++    }
++
++    // DataModel is main-thread only. Never hold the provider lock while waiting for it.
++    private Bundle timerCall(String method, String arg, Bundle extras) {
++        if (Looper.myLooper() == Looper.getMainLooper()) return timers(method, arg, extras);
++        FutureTask<Bundle> task = new FutureTask<>(() -> timers(method, arg, extras));
++        new Handler(Looper.getMainLooper()).post(task);
++        try {
++            return task.get(3, TimeUnit.SECONDS);
++        } catch (ExecutionException e) {
++            if (e.getCause() instanceof RuntimeException) throw (RuntimeException) e.getCause();
++            throw new IllegalStateException("CLOCK_SOURCE_UNAVAILABLE");
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++            throw new IllegalStateException("CLOCK_OPERATION_INTERRUPTED");
++        } catch (TimeoutException e) {
++            throw new IllegalStateException("CLOCK_OPERATION_TIMEOUT");
++        } finally {
++            task.cancel(false);
++        }
++    }
++
++    private static long timerAnchor(Timer timer) {
++        // DeskClock can reuse ID 0 when the last timer is deleted.
++        return timer.isPaused() ? -timer.getRemainingTime() : timer.getExpirationTime();
++    }
++
++    private Bundle timers(String method, String arg, Bundle extras) {
++        DataModel model = DataModel.getDataModel();
++        Bundle result = new Bundle();
++        if ("list_timers".equals(method)) {
++            ArrayList<Bundle> items = new ArrayList<>();
++            for (Timer timer : model.getTimers()) {
++                if (timer.isReset()) continue;
++                Bundle item = new Bundle();
++                item.putInt("timerId", timer.getId());
++                item.putString("state", timer.getState().name().toLowerCase(java.util.Locale.ROOT));
++                item.putString("label", timer.getLabel());
++                item.putLong("durationMs", timer.getTotalLength());
++                item.putLong("remainingMs", timer.getRemainingTime());
++                item.putLong("anchor", timerAnchor(timer));
++                items.add(item);
++            }
++            result.putParcelableArrayList("items", items);
++            return result;
++        }
++        final int id;
++        try { id = Integer.parseInt(arg); }
++        catch (NumberFormatException invalid) { throw new IllegalArgumentException("INVALID_TIMER_ID"); }
++        Timer timer = model.getTimer(id);
++        if (timer == null || timer.isReset()) throw new IllegalArgumentException("TIMER_NOT_FOUND");
++        if (extras == null || !(extras.get("anchor") instanceof Long)
++                || timerAnchor(timer) != extras.getLong("anchor")) {
++            throw new IllegalStateException("TIMER_CHANGED");
++        }
++        model.resetOrDeleteTimer(timer, R.string.label_intent);
++        Timer after = model.getTimer(id);
++        if (after != null && !after.isReset()) throw new IllegalStateException("TIMER_DISMISS_NOT_VERIFIED");
++        result.putInt("timerId", id);
++        return result;
++    }
++
++    private synchronized Bundle alarmCall(Context context, String method, String arg, Bundle extras) {
 +        if (!"delete_alarm".equals(method) && !"set_enabled".equals(method)
 +                && !"update_alarm".equals(method)) {
 +            throw new IllegalArgumentException("CLOCK_ACTION_UNSUPPORTED");

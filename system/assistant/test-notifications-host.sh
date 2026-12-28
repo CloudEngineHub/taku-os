@@ -21,7 +21,10 @@ mkdir -p "$task_out/classes"
  system/assistant/tests/calls/org/agentos/assistant/NativeAppTestDoubles.java \
  system/assistant/tests/notifications/org/agentos/assistant/NotificationsLogicTest.java \
  system/assistant/broker/org/agentos/lab/NotificationsBridge.java \
+ system/assistant/broker/org/agentos/lab/NotificationListenerSetup.java \
+ system/assistant/tests/notifications/org/agentos/lab/NotificationListenerSetupTest.java \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/tests/notifications/org/agentos/lab/NotificationsBridgeTest.java
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.assistant.NotificationsLogicTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.lab.NotificationsBridgeTest
+"$JDK/bin/java" -cp "$task_out/classes:$ANDROID_JAR" org.agentos.lab.NotificationListenerSetupTest "$task_out"

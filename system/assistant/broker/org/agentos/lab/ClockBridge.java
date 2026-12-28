@@ -9,11 +9,11 @@ import org.json.JSONObject;
 
 /** Clock operations stay on device; deleting an alarm always needs native approval. */
 final class ClockBridge {
-    private static final Set<String> READS = Set.of("list_alarms", "get_alarm", "next_alarm");
+    private static final Set<String> READS = Set.of("list_alarms", "get_alarm", "next_alarm", "list_timers");
     private static final List<String> FIELDS = List.of("hour", "minutes", "label", "days", "vibrate", "enabled");
     private static final Map<String, String> METHODS = Map.of("list_alarms", "alarms/list", "get_alarm", "alarms/get",
             "next_alarm", "alarms/next", "create_alarm", "alarms/create", "update_alarm", "alarms/update",
-            "toggle_alarm", "alarms/toggle", "delete_alarm", "alarms/delete", "set_timer", "timer/set", "dismiss_timer", "timer/dismiss");
+            "toggle_alarm", "alarms/toggle", "delete_alarm", "alarms/delete", "list_timers", "timer/list", "set_timer", "timer/set", "dismiss_timer", "timer/dismiss");
 
     static boolean observation(JSONObject args) { return args != null && READS.contains(args.optString("action")); }
     static boolean requiresApproval(JSONObject args) { return args != null && args.optString("action").equals("delete_alarm"); }
@@ -25,9 +25,17 @@ final class ClockBridge {
             case "toggle_alarm" -> "Allow enabling or disabling this alarm?";
             case "delete_alarm" -> "Allow deleting this alarm?";
             case "set_timer" -> "Allow starting this timer?";
-            case "dismiss_timer" -> "Allow requesting dismissal of the current timer?";
+            case "dismiss_timer" -> "Allow cancelling this timer?";
             default -> "Allow this clock operation?";
         };
+    }
+
+    record Approval(JSONObject arguments, JSONArray details) {}
+
+    static Approval prepareApproval(JSONObject input) throws Exception {
+        JSONObject args = new JSONObject(input.toString());
+        JSONArray details = approvalDetails(args);
+        return new Approval(args, details);
     }
 
     static JSONArray approvalDetails(JSONObject args) throws Exception {
@@ -43,7 +51,15 @@ final class ClockBridge {
             append(details, "Current alarm: " + shown);
         }
         if (action.equals("delete_alarm")) append(details, "Delete this alarm and cancel its scheduled trigger.");
-        else if (action.equals("dismiss_timer")) append(details, "Ask DeskClock to dismiss the current timer. Stock DeskClock does not expose an active timer list; this request does not verify dismissal.");
+        else if (action.equals("dismiss_timer")) {
+            JSONObject query = new JSONObject();
+            if (args.has("timerId")) query.put("timerId", args.get("timerId"));
+            JSONObject timer = callProvider("timer/get", query);
+            // Bind the approved operation to this countdown, including when no ID was supplied.
+            args.put("timerId", timer.getInt("timerId")).put("anchor", timer.getLong("anchor"));
+            timer.remove("anchor");
+            append(details, "Cancel timer: " + timer);
+        }
         else {
             JSONObject proposed = new JSONObject();
             List<String> fields = action.equals("set_timer") ? List.of("durationSeconds", "label")
@@ -87,7 +103,8 @@ final class ClockBridge {
     static JSONObject definition() throws Exception {
         JSONObject fields = new JSONObject()
                 .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray(new String[]{"list_alarms", "get_alarm", "next_alarm",
-                        "create_alarm", "update_alarm", "toggle_alarm", "delete_alarm", "set_timer", "dismiss_timer"})))
+                        "create_alarm", "update_alarm", "toggle_alarm", "delete_alarm", "list_timers", "set_timer", "dismiss_timer"})))
+                .put("timerId", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", Integer.MAX_VALUE))
                 .put("alarmId", new JSONObject().put("type", "integer").put("minimum", 1))
                 .put("enabledOnly", new JSONObject().put("type", "boolean").put("default", false))
                 .put("query", PhoneNativeTools.string(256))
@@ -100,7 +117,7 @@ final class ClockBridge {
                 .put("enabled", new JSONObject().put("type", "boolean"))
                 .put("durationSeconds", new JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 86400));
         return new JSONObject().put("type", "function").put("name", "clock")
-                .put("description", "Read and manage real DeskClock alarms and start timers. ALWAYS use this tool or CLI for checking, creating, editing, toggling, deleting alarms and setting timers; NEVER open the Clock UI to scroll/tap. list_alarms optionally filters enabledOnly (default false) and case-insensitive query across label/HH:mm; sorts enabled first, time then alarmId. Returns items,total,enabledCount (within filtered results), nextAlarm and timezone. get_alarm needs alarmId; next_alarm reads AlarmManager's nextAlarm (null if none), with matching DeskClock metadata when available. create_alarm requires hour 0..23 and minutes 0..59; defaults label empty, days [], vibrate true, enabled true. days are case-insensitive mon/tue/wed/thu/fri/sat/sun, deduplicated. Labels are 0..200 characters without control/bidi characters. update_alarm needs alarmId and at least one of hour/minutes/label/days/vibrate/enabled; omitted fields are retained. toggle_alarm needs alarmId and boolean enabled. Enabled alarms are verified against both the GUI store and active trigger instances; updates and toggles preserve the alarm ID. delete_alarm needs alarmId and ALWAYS asks native approval with current time/days/label, even in full mode. Other writes ask in ask mode. Every write is blocked in read-only conversations; do not call confirm_action separately. set_timer requires durationSeconds 1..86400, optional label; starts via ACTION_SET_TIMER. dismiss_timer requests ACTION_DISMISS_TIMER; dismissal is not verified and DeskClock may display its selection UI. Stock DeskClock exposes no active timer list; never fabricate one. Scheduling timeouts may leave partial changes: re-read before retrying. Permission failures are errors, never empty results.")
+                .put("description", "Read and manage real DeskClock alarms and timers. ALWAYS use this tool or CLI for checking, creating, editing, toggling, deleting alarms and managing timers; NEVER open the Clock UI to scroll/tap. list_alarms optionally filters enabledOnly (default false) and case-insensitive query across label/HH:mm; sorts enabled first, time then alarmId. Returns items,total,enabledCount (within filtered results), nextAlarm and timezone. get_alarm needs alarmId; next_alarm reads AlarmManager's nextAlarm (null if none), with matching DeskClock metadata when available. create_alarm requires hour 0..23 and minutes 0..59; defaults label empty, days [], vibrate true, enabled true. days are case-insensitive mon/tue/wed/thu/fri/sat/sun, deduplicated. Labels are 0..200 characters without control/bidi characters. update_alarm needs alarmId and at least one of hour/minutes/label/days/vibrate/enabled; omitted fields are retained. toggle_alarm needs alarmId and boolean enabled. Enabled alarms are verified against both the GUI store and active trigger instances; updates and toggles preserve the alarm ID. delete_alarm needs alarmId and ALWAYS asks native approval with current time/days/label, even in full mode. Other writes ask in ask mode. Every write is blocked in read-only conversations; do not call confirm_action separately. set_timer requires durationSeconds 1..86400, optional label; starts via ACTION_SET_TIMER. list_timers reads active DeskClock timers. dismiss_timer verifies cancellation. Specify timerId from list_timers when multiple timers exist. Scheduling timeouts may leave partial changes: re-read before retrying. Permission failures are errors, never empty results.")
                 .put("inputSchema", new JSONObject().put("type", "object").put("properties", fields)
                         .put("required", new JSONArray().put("action")).put("additionalProperties", false));
     }
