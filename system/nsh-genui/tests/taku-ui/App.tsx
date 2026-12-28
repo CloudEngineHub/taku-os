@@ -1,7 +1,7 @@
 import { host, mount, signal, Text, token, View } from "nsh";
 import {
-  TAKU_UI_VERSION, TakuBadge, TakuButton, TakuCard, TakuChip, TakuDialog, TakuInput, TakuProgress, TakuSlider, TakuSurface,
-  TakuSwitch, TakuTabs, TakuTokens,
+  TAKU_UI_VERSION, TakuBadge, TakuButton, TakuCard, TakuChip, TakuDialog, TakuInput, TakuMatrixCell, TakuMetric, TakuMotion, TakuPill,
+  TakuProgress, TakuRingGauge, TakuRoute, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTokens,
 } from "taku-ui";
 
 /** One of each control, reporting what it was asked to do. */
@@ -13,6 +13,8 @@ function App() {
   const name = signal("");
   const asking = signal(false);
   const saving = signal(false);
+  const run = signal(false);
+  const share = signal(36);
   return (
     <TakuSurface>
       <TakuCard title="Outer" class="self-stretch">
@@ -32,6 +34,29 @@ function App() {
         <TakuProgress value={40} accessibilityLabel="Charge" />
         <TakuButton label="Delete plan" variant="destructive" onPress={() => asking.set(true)} />
         <TakuButton label="Save plan" onPress={() => saving.set(true)} />
+        <TakuMetric label="Left" value="¥8,000" unit="of ¥50,000" detail="4 days to go" />
+        <TakuRoute
+          from={{ code: "PVG", label: "Shanghai Pudong", time: "18:20", detail: "T2 · D85" }}
+          to={{ code: "NRT", label: "Tokyo Narita", time: "21:27" }}
+          duration="2h 7m"
+          status="12 min late"
+          progress={share()}
+        />
+        <TakuMatrixCell checked={run()} accessibilityLabel="Mon run" onPress={() => { run.set(!run()); did(`run ${run()}`); }} />
+        <TakuMatrixCell checked={false} disabled label="4" accessibilityLabel="Seat 4" onPress={() => did("seat")} />
+        <TakuSegmentedBar legend total={100} segments={[{ value: 36, label: "Food", detail: "¥18,000" }, { value: 13, label: "Rides", tone: "warning" }]} />
+        <TakuSegmentedBar variant="ticks" total={100} segments={[{ value: 43 }]} accessibilityLabel="Week" />
+        <TakuRingGauge value={share()} label="Move" />
+        <TakuRingGauge value={130} display="7.2" unit="h" size={token("space-screen")} label="Sleep" />
+        <TakuStatRow label="Shopping" value="¥18,000" detail="36%" progress={share()} tone="brand" />
+        <TakuPill title="Door locked" subtitle="8 min ago" onPress={() => { did("pill"); share.set(80); }} trailing={<TakuBadge label="Low" tone="warning" />} />
+        <TakuMotion enter="scaleIn" delay={40}><Text>arrived</Text></TakuMotion>
+        <Text>plain</Text>
+        <TakuCard tone="accent" title="Gate changed" class="self-stretch">
+          <Text>on accent</Text>
+          <TakuButton label="Navigate" variant="brand" />
+          <TakuButton label="Later" variant="ghost" />
+        </TakuCard>
         <View testID="ground" style={{ height: token("size-divider"), backgroundColor: token("card") }} />
       </TakuCard>
       <TakuDialog open={asking()} title="Delete this plan?" confirmLabel="Delete" destructive

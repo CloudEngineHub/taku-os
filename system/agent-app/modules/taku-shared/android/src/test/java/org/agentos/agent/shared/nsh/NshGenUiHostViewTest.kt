@@ -1,5 +1,6 @@
 package org.agentos.agent.shared.nsh
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ComponentName
 import android.content.ContentProvider
@@ -39,7 +40,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowSurfaceView
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -533,6 +537,57 @@ class NshGenUiHostViewTest {
     assertFalse(report.onMainThread)
   }
 
+  private val cardSurface get() = host.getChildAt(0)
+  /** Frames come at the pace of the clock; otherwise Robolectric runs an animation to its end at once. */
+  private fun keepFrameTime() {
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(FRAME_MS))
+    ShadowChoreographer.setPaused(true)
+  }
+  private fun drawFrames(count: Int) = repeat(count) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FRAME_MS)) }
+
+  @Test fun aCardFadesInFromItsFirstFrameAndTakesTouchesMeanwhile() {
+    keepFrameTime()
+    showNext()
+    embed()
+    assertEquals("not a frame before it has drawn", 0f, cardSurface.alpha)
+    assertEquals(0.985f, cardSurface.scaleX)
+
+    firstFrame()
+    drawFrames(4)
+    assertTrue("on its way: ${cardSurface.alpha}", cardSurface.alpha > 0f && cardSurface.alpha < 1f)
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertTrue(scriptActs().getBoolean("ok"))
+
+    drawFrames(12)
+    assertEquals(1f, cardSurface.alpha)
+    assertEquals(1f, cardSurface.scaleX)
+    assertEquals(1f, cardSurface.scaleY)
+
+    host.clear()
+    assertEquals("the next card in this view enters too", 0f, cardSurface.alpha)
+  }
+
+  @Test fun newDataOrAnotherColorBehindDoesNotFadeTheCardAgain() {
+    pass(1)
+    host.show(card.copy(paramsJson = """{"n":2}"""), NshSurface.FEED, CardGround(dark = false, argb = 0xFF00FF00.toInt()))
+    settle()
+    assertEquals(1f, cardSurface.alpha)
+  }
+
+  @Test fun withoutAnimationsACardIsThereAtOnce() {
+    keepFrameTime()
+    ReflectionHelpers.callStaticMethod<Unit>(ValueAnimator::class.java, "setDurationScale", ClassParameter.from(Float::class.javaPrimitiveType, 0f))
+    try {
+      showNext()
+      attach()
+      drawFrames(2)
+      assertEquals(1f, cardSurface.alpha)
+      assertEquals(1f, cardSurface.scaleX)
+    } finally {
+      ReflectionHelpers.callStaticMethod<Unit>(ValueAnimator::class.java, "setDurationScale", ClassParameter.from(Float::class.javaPrimitiveType, 1f))
+    }
+  }
+
   @Test fun aNewVersionThatNeverDrawsIsReplacedWithTheOneBeforeIt() {
     gateway.stable = stable
     showNext()
@@ -835,6 +890,7 @@ class NshGenUiHostViewTest {
   }
 
   private companion object {
+    const val FRAME_MS = 16L
     const val MOUNT = InlineRenderContract.MSG_MOUNT
     const val MOUNT_REPLY = InlineRenderContract.MSG_MOUNT_REPLY
     const val PUSH_DATA = InlineRenderContract.MSG_PUSH_DATA

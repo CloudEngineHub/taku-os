@@ -1,15 +1,13 @@
 import { describe, expect, open, test } from "nsh/test";
-import type { LayoutTreeNode } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
-  open("./App.tsx", { platform: "android", colorScheme, height: 1600, host: { params: { surface } } });
-const color = (name: "card" | "foreground" | "background" | "accent" | "fills-tag-background", mode: "light" | "dark" = "light") => {
+  open("./App.tsx", { platform: "android", colorScheme, height: 3200, host: { params: { surface } } });
+const color = (name: keyof typeof theme.cssVars.light, mode: "light" | "dark" = "light") => {
   const value = theme.cssVars[mode][name].toLowerCase();
   return value.length === 7 ? `${value}ff` : value;
 };
-const every = (nodes: LayoutTreeNode[]): LayoutTreeNode[] => nodes.flatMap((node) => [node, ...every(node.children)]);
 
 describe("taku-ui", () => {
   test("has the version its package names", async () => {
@@ -67,5 +65,73 @@ describe("taku-ui", () => {
     await app.press("label:Save plan");
     await app.press("label:Confirm");
     expect(app.texts()).toContain("did saved");
+  });
+
+  test("sets text in the design system's faces, numbers in the display one", async () => {
+    const app = await show("chat");
+    const { "font-sans": body, "font-display": display } = theme.cssVars.theme;
+    expect(app.spanStyle("text:plain").fontFamily).toBe(body);
+    for (const number of ["¥8,000", "PVG", "7.2"]) expect(app.spanStyle(`text:${number}`).fontFamily).toBe(display);
+  });
+
+  test("text without a color can be read on every ground", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await show("chat", mode);
+      expect(app.spanStyle("text:plain").color).toBe(color("foreground", mode));
+      for (const said of ["on accent", "Gate changed", "Later"]) expect(app.spanStyle(`text:${said}`).color).toBe(color("accent-foreground", mode));
+      expect(app.viewStyle("label:Navigate")?.backgroundColor).toBe(color("primary", mode));
+    }
+  });
+
+  test("a number and its unit stand on one line", async () => {
+    const app = await show("chat");
+    const [value, unit] = [app.layout("text:¥8,000")!, app.layout("text:of ¥50,000")!];
+    const baseline = (box: typeof value, size: "text-5xl" | "text-base") => box.y + box.height - (box.height - parseFloat(theme.cssVars.theme[size])) / 2;
+    expect(Math.abs(baseline(value, "text-5xl") - baseline(unit, "text-base"))).toBeLessThan(6);
+    expect(app.accessibility("label:Left, ¥8,000 of ¥50,000, 4 days to go")).toBeDefined();
+  });
+
+  test("a route mirrors its two ends", async () => {
+    const app = await show("chat");
+    const [from, to] = [app.layout("text:PVG")!, app.layout("text:NRT")!];
+    const card = app.layout("label:PVG Shanghai Pudong 18:20 T2 · D85 → NRT Tokyo Narita 21:27, 2h 7m, 12 min late")!;
+    expect(from.x).toBe(card.x);
+    expect(Math.round(to.x + to.width)).toBe(Math.round(card.x + card.width));
+    expect(from.y).toBe(to.y);
+  });
+
+  test("a cell is a checkbox that answers over the touch target, and not while disabled", async () => {
+    const app = await show("chat");
+    expect(app.accessibility("label:Mon run")?.checked).toBe("false");
+    await app.press("label:Mon run");
+    expect(app.accessibility("label:Mon run")?.checked).toBe("true");
+    await app.press("label:Mon run");
+    expect(app.enabled("label:Seat 4")).toBe(false);
+    expect(app.texts()).toContain("did run true, run false");
+  });
+
+  test("bars, rings and rows say their values", async () => {
+    const app = await show("chat");
+    for (const label of ["Food ¥18,000, Rides 13", "Week", "Move, 36 %", "Sleep, 7.2 h", "Shopping"]) expect(app.count(`label:${label}`)).toBe(1);
+    expect(app.texts()).toContain("¥18,000");
+    await app.press("label:Door locked, 8 min ago");
+    expect(app.count("label:Move, 80 %")).toBe(1);
+  });
+
+  test("a pill has the height the Feed gives a control", async () => {
+    const app = await show("feed");
+    expect(app.layout("label:Door locked, 8 min ago")?.height).toBe(parseFloat(theme.cssVars.theme["size-list-row-min-height"]));
+  });
+
+  test("content that arrives ends where it belongs", async () => {
+    const app = await show("chat");
+    await app.wait(400);
+    expect(app.shows("text:arrived")).toBe(true);
+  });
+
+  test("in the Feed only a card with a tone draws a frame", async () => {
+    const app = await show("feed");
+    expect(app.layout("text:Outer")!.x).toBe(0);
+    expect(app.layout("text:Gate changed")!.x).toBe(parseFloat(theme.cssVars.theme["space-regular"]));
   });
 });

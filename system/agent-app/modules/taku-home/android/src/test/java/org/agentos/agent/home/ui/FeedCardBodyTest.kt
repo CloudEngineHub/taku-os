@@ -150,6 +150,10 @@ class FeedCardBodyTest {
     assertEquals("a rounding step is not a new height", 212f, height)
     listener.onContentHeight("feed:note", 2_000)
     assertEquals(480f, height)
+    listener.onContentHeight("feed:note", 60)
+    assertEquals("a card of one row is as low as it is", 60f, height)
+    listener.onContentHeight("feed:note", 12)
+    assertEquals("and always high enough to touch", 56f, height)
   }
 
   @Test fun aFailedProjectFallsBackToTheSummaryUntilTheNextRevision() {

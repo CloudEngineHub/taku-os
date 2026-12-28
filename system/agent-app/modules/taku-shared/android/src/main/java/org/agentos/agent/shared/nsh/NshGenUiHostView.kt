@@ -22,6 +22,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.window.InputTransferToken
 import org.agentos.genui.CardGround
@@ -159,6 +160,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   init {
     addView(surfaceView)
+    conceal()
     surfaceView.setOnTouchListener { view, event ->
       val card = mount
       if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null || !handGestureTo(card)) return@setOnTouchListener false
@@ -326,7 +328,24 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       ledger.drawn(project, current.identity.key)
       receipts.send(NshReceipts.Event.DRAWN, project)
     }
+    reveal()
     listener?.onMounted(current.identity.presentationRef, current.identity.key)
+  }
+
+  /**
+   * The surface is seen only while its mount has drawn. It is animated itself, because a parent's opacity
+   * does not reach a surface; it takes touches throughout.
+   */
+  private fun conceal() {
+    surfaceView.animate().cancel()
+    surfaceView.alpha = 0f
+    surfaceView.scaleX = ENTRANCE_SCALE
+    surfaceView.scaleY = ENTRANCE_SCALE
+  }
+
+  /** Where the user turned animations off, the platform gives this no duration and the card is there at once. */
+  private fun reveal() {
+    surfaceView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ENTRANCE_MS).setInterpolator(ENTRANCE_CURVE)
   }
 
   /** Counted from when the mount was asked for, so a render host that never answers is noticed too. */
@@ -620,6 +639,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     mainHandler.removeCallbacks(firstFrameDeadline)
     shown?.let { ledger.released(it.project, current.identity.key) }
     mount = null
+    conceal()
   }
 
   private fun dropSurfacePackage() {
@@ -645,15 +665,19 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     return runCatching { messenger.send(message) }.onFailure { Log.w(TAG, "message $what was not sent: ${it.message}") }.isSuccess
   }
 
-  private companion object {
-    val worker = Executors.newCachedThreadPool()
-    const val TAG = "NshGenUiHostView"
-    const val HOST_PACKAGE = "org.agentos.nshgenui"
-    const val MAX_MOUNT_RETRIES = 15
-    const val FIRST_FRAME_MS = 8_000L
-    const val RECOMPILE_CHECK_MS = 2_000L
-    const val REMOUNT_MS = 200L
-    const val TURN_CHECK_MS = 500L
-    const val HOST_RECOVERY_CHECK_MS = 1_000L
+  companion object {
+    /** How long a card takes to appear once it has drawn; whatever stood in for it leaves in the same time. */
+    const val ENTRANCE_MS = 180L
+    private const val ENTRANCE_SCALE = 0.985f
+    private val ENTRANCE_CURVE = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val worker = Executors.newCachedThreadPool()
+    private const val TAG = "NshGenUiHostView"
+    private const val HOST_PACKAGE = "org.agentos.nshgenui"
+    private const val MAX_MOUNT_RETRIES = 15
+    private const val FIRST_FRAME_MS = 8_000L
+    private const val RECOMPILE_CHECK_MS = 2_000L
+    private const val REMOUNT_MS = 200L
+    private const val TURN_CHECK_MS = 500L
+    private const val HOST_RECOVERY_CHECK_MS = 1_000L
   }
 }

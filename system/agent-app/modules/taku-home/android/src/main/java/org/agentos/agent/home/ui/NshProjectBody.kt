@@ -1,5 +1,9 @@
 package org.agentos.agent.home.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,8 +28,9 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until it has drawn, so the space
- * is never blank, and [footer] below both. After a failure [standIn] takes the place of the frame and
- * sizes itself. Another build of the project, or a new publication of its card, gets a fresh attempt.
+ * is never blank: one fades out as the other fades in. [footer] is below both. After a failure [standIn]
+ * takes the place of the frame and sizes itself. Another build of the project, or a new publication of
+ * its card, gets a fresh attempt.
  * [behind] is what is drawn behind the body where its surface covers it, see [CardGround].
  *
  * The view is reusable: a lazy list hands it from one card to the next, and [NshGenUiHostView.clear]
@@ -62,11 +67,16 @@ internal fun NshProjectBody(
         onRelease = NshGenUiHostView::clear,
         modifier = Modifier.fillMaxSize(),
       )
-      if (state == NshBodyState.LOADING) standIn(NshBodyState.LOADING)
+      FadingStandIn(shown = state == NshBodyState.LOADING) { standIn(NshBodyState.LOADING) }
     }
     footer()
   }
 }
+
+/** There at once, and gone as the card enters, see [NshGenUiHostView]. */
+@Composable
+private fun FadingStandIn(shown: Boolean, content: @Composable () -> Unit) =
+  AnimatedVisibility(shown, enter = EnterTransition.None, exit = fadeOut(tween(NshGenUiHostView.ENTRANCE_MS.toInt()))) { content() }
 
 /** The height a surface gives its project: what the project measures, within the surface's limits. */
 internal class NshBodyHeight(val initialDp: Float, private val maxDp: Float) {
@@ -77,7 +87,8 @@ internal class NshBodyHeight(val initialDp: Float, private val maxDp: Float) {
   }
 
   companion object {
-    private const val MIN_DP = 80f
+    /** One row the user can touch, which is also all a control has room for. */
+    private const val MIN_DP = 56f
     /** Rounding between pixels and dp moves a measurement by less than this; it is not a new height. */
     private const val SETTLED_DP = 2f
     val FEED = NshBodyHeight(initialDp = 280f, maxDp = 480f)

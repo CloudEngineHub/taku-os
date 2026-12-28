@@ -177,7 +177,7 @@ class LibraryTest(unittest.TestCase):
 
     def test_no_color_or_length_is_written_in_the_library(self):
         self.assertNotRegex(self.source, r'#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(')
-        self.assertNotRegex(self.source, r'[\s"`:](?:-?[pm][trblxy]?|gap|[wh]|size|min-[wh]|max-[wh]|inset|top|left|right|bottom|rounded|border|text|leading|tracking)-(?:\d|\[)', 'a length of its own instead of a token')
+        self.assertNotRegex(self.source, r'[\s"`:](?:-?[pm][trblxy]?|gap|[wh]|size|min-[wh]|max-[wh]|inset|top|left|right|bottom|rounded|border|text(?!-\dxl\b)|leading|tracking)-(?:\d|\[)', 'a length of its own instead of a token')
         self.assertNotRegex(self.source, r'(?:padding|margin|gap|width|height|radius|fontSize|lineHeight)\w*: *\d')
 
     def test_every_token_the_library_names_is_in_the_theme(self):
@@ -188,8 +188,8 @@ class LibraryTest(unittest.TestCase):
             | set(re.findall(r'token\([^)]*: *"([\w-]+)"', self.source))
         self.assertGreater(len(named), 20)
         self.assertEqual(named - lengths - light, set())
-        utilities = {'text-xs', 'text-sm', 'text-base', 'text-center', 'text-right'}
-        colors = {full for full in re.findall(r'\b(?:bg|text|border|ring|caret)-[a-z][\w-]*', self.source)} - utilities
+        utilities = {'text-center', 'text-right'} | lengths
+        colors = {full for full in re.findall(r'\b(?:bg|text|border|ring|caret)-[a-z0-9][\w-]*', self.source)} - utilities
         self.assertEqual({full for full in colors if full.split('-', 1)[1] not in light}, set())
 
 
