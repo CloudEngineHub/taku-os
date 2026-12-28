@@ -153,6 +153,8 @@ class AssistantSession private constructor(private val context: Context, private
   val state: StateFlow<AssistantState> = flow.asStateFlow()
   private val usableScreen = MutableStateFlow(ScreenState.usable(context))
   internal val screenUsable = usableScreen.asStateFlow()
+  /** Reconciles the cached screen/keyguard state with the live system state when an unlock broadcast is missed or deferred. */
+  internal fun refreshScreenUsable(): Boolean = ScreenState.usable(context).also { usableScreen.value = it }
   private data class CandidateOverlay(val owner: Any, val identity: String)
   private val candidateOverlay = MutableStateFlow<CandidateOverlay?>(null)
   internal val candidateOverlayIdentity = candidateOverlay.map { it?.identity }.distinctUntilChanged()
@@ -274,7 +276,7 @@ class AssistantSession private constructor(private val context: Context, private
       addAction(Intent.ACTION_SCREEN_OFF)
       addAction(Intent.ACTION_SCREEN_ON)
       addAction(Intent.ACTION_USER_PRESENT)
-    }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     scope.launch {
       combine(state.map { it.candidatePresentationIdentity }, screenUsable) { identity, usable ->
         identity.takeIf { usable }
@@ -297,6 +299,7 @@ class AssistantSession private constructor(private val context: Context, private
       }
       override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
       override fun onActivityResumed(activity: android.app.Activity) {
+        refreshScreenUsable()
         if (activity.javaClass.name == CHAT_ACTIVITY) {
           startedChats.add(activity)
           onChatVoiceFocus(ChatVoiceSession.get(context).visibleThread)
@@ -314,6 +317,7 @@ class AssistantSession private constructor(private val context: Context, private
         delay(500)
         // Screen-off can precede Activity.onStop; also cover a missed broadcast or a
         // keyguard transition before attempting any automatic microphone restart.
+        refreshScreenUsable()
         live.refreshLock()
         refreshLiveIsland()
         if (voiceDeviceUnavailable()) {

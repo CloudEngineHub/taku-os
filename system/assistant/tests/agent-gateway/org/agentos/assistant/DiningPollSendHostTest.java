@@ -23,6 +23,8 @@ public final class DiningPollSendHostTest {
         pollSubmissionIsScopedAndCarriesNoScreenshot();
         pollOperationsRequireRootScope();
         operationLockQuiescesDuplicateInput();
+        emptyComposerAllowsObservedPlaceholdersOnly();
+        singleChoiceModeAcceptsObservedNonBreakingSpaces();
         System.out.println("PASS DiningPollSendHostTest");
     }
 
@@ -267,6 +269,42 @@ public final class DiningPollSendHostTest {
         } finally {
             Files.delete(path);
         }
+    }
+
+    private static void emptyComposerAllowsObservedPlaceholdersOnly() throws Exception {
+        DiningPollSendTarget.emptyComposer("", false, 0, 1, "android.widget.ImageButton", true);
+        DiningPollSendTarget.emptyComposer(
+                "Message", false, 0, 1, "android.widget.ImageButton", true);
+        DiningPollSendTarget.emptyComposer(
+                "发消息", false, 0, 1, "android.widget.ImageButton", true);
+        DiningPollSendTarget.emptyComposer(
+                "Any hint", true, 0, 1, "android.widget.ImageButton", true);
+        rejects(
+                "POLL_EXISTING_DRAFT_PRESERVED",
+                () ->
+                        DiningPollSendTarget.emptyComposer(
+                                "Message", false, 1, 0, "", false));
+        rejects(
+                "POLL_EXISTING_DRAFT_PRESERVED",
+                () ->
+                        DiningPollSendTarget.emptyComposer(
+                                "Draft", false, 0, 1, "android.widget.ImageButton", true));
+        rejects(
+                "POLL_COMPOSER_UNVERIFIED",
+                () ->
+                        DiningPollSendTarget.emptyComposer(
+                                "Message", false, 0, 0, "", false));
+    }
+
+    private static void singleChoiceModeAcceptsObservedNonBreakingSpaces() throws Exception {
+        DiningPollSendTarget.requireSingleChoiceMode("Select one");
+        DiningPollSendTarget.requireSingleChoiceMode("\u00a0\u00a0Select\u00a0one");
+        DiningPollSendTarget.requireSingleChoiceMode("选择一个");
+        DiningPollSendTarget.requireSingleChoiceMode("\u00a0单选");
+        rejects(
+                "POLL_MODE_UNVERIFIED",
+                () -> DiningPollSendTarget.requireSingleChoiceMode("\u00a0\u00a0Select\u00a0one\u00a0or\u00a0more"));
+        rejects("POLL_MODE_UNVERIFIED", () -> DiningPollSendTarget.requireSingleChoiceMode(""));
     }
 
     private static void check(boolean condition, String message) {
