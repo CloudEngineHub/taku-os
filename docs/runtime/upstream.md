@@ -1,13 +1,11 @@
 # Tracking upstream runtimes (TAKU-597)
 
-Deploy the [Linux daily monitor](monitor.md) to run checks independently of
-GitHub Actions and phone availability. The timer also catches missed runs,
-retries transient errors and audits signed artifacts when provisioned.
+The [Runtime upstream preflight workflow](../../.github/workflows/runtime-upstream.yml)
+runs daily at 00:17 UTC on the default branch of Taku-OS/taku-os. Once this
+change reaches main, use **Run workflow** on main to verify delivery.
+The [Linux monitor](monitor.md) is an alternative for release infrastructure
+that needs missed-run recovery, retries or audits of provisioned signed assets.
 
-Alternatively, the **Runtime upstream preflight** job runs at 00:17 UTC daily after
-`.github/workflows/runtime-upstream.yml` reaches `main`. The
-[review copy](runtime-upstream.yml.example) alone has no schedule. On the
-default branch, run the job manually from Actions to verify delivery.
 The job has read-only repository access. Only its inspection step receives
 the ephemeral Actions token. It sends that token exclusively to GitHub's
 OpenCode and Codex release APIs with redirects disabled. No signing
