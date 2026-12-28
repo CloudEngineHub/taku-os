@@ -46,6 +46,8 @@ internal class ShortcutSidekick(
         const val MAX_QUICK_ACTION_CODE_POINTS = 4000
         private const val MIN_SELECTION_CODE_POINTS = 2
         private const val MAX_RECENT_SELECTIONS = 4
+        // SystemUI can qualify MediaStore with the owner user. Never accept a different user.
+        private val SCREENSHOT_URI = Regex("content://(?:0@)?(media/(?:external|external_primary)/images/media/[1-9][0-9]{0,18})")
         private val LANGUAGE_TAG = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}")
         private val IGNORED_PACKAGES = setOf(
             "org.taku.actionrecorder",
@@ -155,7 +157,10 @@ internal class ShortcutSidekick(
     private var latestCaptureOrder = -1L
     private var pendingCaptureAt: Long? = null
     private var selectionCollapsed = false
-    private var suppressed = false
+    // Identity changes on every blocked event so a late focus check cannot clear a newer block.
+    private class Suppression(val packageName: String, val recheckFocus: Boolean)
+    private var suppression: Suppression? = null
+    private val suppressed get() = suppression != null
     @Volatile private var blocked = emptySet<String>()
     private var lastQuickAction: JSONObject? = null
     private val dismissedCooldowns = ConcurrentHashMap<String, Long>()
@@ -230,7 +235,7 @@ internal class ShortcutSidekick(
     }
 
     private fun clearContextLocked() {
-        suppressed = false
+        suppression = null
         pendingCaptureAt = null
         selectionCollapsed = false
         activePackage = ""
@@ -286,12 +291,14 @@ internal class ShortcutSidekick(
         ShortcutJson.requireOnlyKeys(input, setOf("uri", "packageName", "order", "capturedAt"))
         // A begin notification invalidates the old id while MediaStore is still exporting.
         // The final notification can also arrive first if SystemUI's workers are reordered.
-        val uri = if (input.has("uri")) ShortcutJson.requireString(input, "uri") else null
+        val uri = if (input.has("uri")) {
+            val match = SCREENSHOT_URI.matchEntire(ShortcutJson.requireString(input, "uri")) ?: SidekickActions.invalid()
+            "content://" + match.groupValues[1]
+        } else null
         val pkg = ShortcutJson.requireString(input, "packageName")
         val order = input.optLong("order", -1)
         val at = input.optLong("capturedAt", -1)
-        if ((uri != null && !Regex("content://media/(external|external_primary)/images/media/[1-9][0-9]{0,18}").matches(uri)) ||
-            order <= 0 || clockMs() - at !in -1000L..SELECTION_TTL_MS) SidekickActions.invalid()
+        if (order <= 0 || clockMs() - at !in -1000L..SELECTION_TTL_MS) SidekickActions.invalid()
         val label = resolveAppLabel(pkg)
         synchronized(lock) {
             if (!enabled || pausedForRecording || order < latestCaptureOrder ||
@@ -316,6 +323,16 @@ internal class ShortcutSidekick(
     fun show(input: JSONObject): JSONObject {
         ShortcutJson.requireOnlyKeys(input, emptySet())
         val foreground = resolveForegroundApp()?.optString("packageName").orEmpty()
+        // Browsers update the address bar as a page loads. Recheck only on explicit invocation,
+        // outside the state lock, without reading page text.
+        val probe = synchronized(lock) {
+            val reason = suppression
+            if (reason != null && reason.recheckFocus && !protected(reason.packageName) &&
+                (foreground.isBlank() || foreground == reason.packageName)) watcher?.let { reason to it } else null
+        }
+        val cleared = probe?.takeIf { (reason, live) ->
+            runCatching { live.safeSidekickFocus(reason.packageName, System.nanoTime() + 1_000_000_000L) }.getOrDefault(false)
+        }
         synchronized(lock) {
             if (!enabled || pausedForRecording) throw IOException("SIDEKICK_SELECTION_EXPIRED")
             val now = clockMs()
@@ -325,10 +342,11 @@ internal class ShortcutSidekick(
             } else if (existing == null || existing.scene !in setOf(SidekickActions.TEXT, SidekickActions.SHOT) ||
                 (existing.scene == SidekickActions.TEXT && foreground.isNotBlank() && foreground != existing.packageName)) {
                 val pkg = foreground.ifBlank { activePackage }
-                if (protected(pkg) || (suppressed && pkg == activePackage)) throw IOException("PERMISSION_DENIED")
+                if (protected(pkg) || (suppressed && pkg == activePackage &&
+                    (cleared == null || cleared.first !== suppression || cleared.second !== watcher))) throw IOException("PERMISSION_DENIED")
                 activePackage = pkg
                 activeAppLabel = resolveAppLabel(pkg)
-                suppressed = false
+                suppression = null
                 selectionCollapsed = false
                 recentSelections.clear()
                 recentSelections.addLast(SelectionSnapshot(UUID.randomUUID().toString(), "", pkg,
@@ -419,7 +437,7 @@ internal class ShortcutSidekick(
                 if (enabled) {
                     clearContextLocked()
                     activePackage = pkg
-                    suppressed = true
+                    suppression = Suppression(pkg, type == "text_deselected" && event.optBoolean("recheckFocus"))
                 }
             }
             return status()
@@ -457,7 +475,7 @@ internal class ShortcutSidekick(
         synchronized(lock) {
             if (!enabled || pausedForRecording) return@synchronized
             if (type == "text_selected" || type == "bookmark" || pkg != activePackage) {
-                suppressed = false
+                suppression = null
                 selectionCollapsed = false
             }
             expireSuggestionLocked(now)

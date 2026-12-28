@@ -137,6 +137,8 @@ object AndroidUiAccess {
         @Throws(Exception::class)
         fun inspect(expectedPackage: String, deadlineNanos: Long): SnapshotResult
 
+        fun safeSidekickFocus(expectedPackage: String, deadlineNanos: Long): Boolean = false
+
         fun close()
     }
 
@@ -363,6 +365,7 @@ object AndroidUiAccess {
         val ready = CompletableFuture<Boolean>()
         val inspectLock = Any()
         var pendingInspect: CompletableFuture<JSONObject>? = null
+        var inspectSequence = 0L
         val eventDispatch = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "taku-live-watch-events").apply { isDaemon = true }
         }
@@ -398,6 +401,8 @@ object AndroidUiAccess {
                             }
                             "inspect" -> {
                                 synchronized(inspectLock) {
+                                    // Ignore late replies from timed-out requests, including focus checks.
+                                    if (msg.optLong("sequence") != inspectSequence) return@synchronized
                                     val f = pendingInspect
                                     pendingInspect = null
                                     if (f != null) {
@@ -444,17 +449,27 @@ object AndroidUiAccess {
             private var closed = false
 
             override fun inspect(expectedPackage: String, deadlineNanos: Long): SnapshotResult {
+                val raw = request("inspect", expectedPackage, deadlineNanos)
+                return SnapshotResult(raw, ShortcutMatcher.Snapshot.fromInspectJson(raw))
+            }
+
+            override fun safeSidekickFocus(expectedPackage: String, deadlineNanos: Long): Boolean =
+                request("sidekickFocus", expectedPackage, deadlineNanos).optBoolean("safe", false)
+
+            private fun request(command: String, expectedPackage: String, deadlineNanos: Long): JSONObject {
                 if (closed || !helper.isAlive) throw IOException("UI_INSPECT_UNAVAILABLE")
                 val fut = CompletableFuture<JSONObject>()
-                synchronized(inspectLock) {
+                val sequence = synchronized(inspectLock) {
                     if (pendingInspect != null) throw IOException("UI_INSPECT_BUSY")
                     pendingInspect = fut
+                    ++inspectSequence
                 }
                 try {
                     synchronized(writeLock) {
                         writer.write(
                             JSONObject()
-                                .put("cmd", "inspect")
+                                .put("cmd", command)
+                                .put("sequence", sequence)
                                 .put("packageName", expectedPackage)
                                 .toString(),
                         )
@@ -462,8 +477,7 @@ object AndroidUiAccess {
                         writer.flush()
                     }
                     val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()).coerceAtLeast(500L)
-                    val raw = fut.get(remainingMs, TimeUnit.MILLISECONDS)
-                    return SnapshotResult(raw, ShortcutMatcher.Snapshot.fromInspectJson(raw))
+                    return fut.get(remainingMs, TimeUnit.MILLISECONDS)
                 } catch (e: Exception) {
                     synchronized(inspectLock) {
                         if (pendingInspect === fut) pendingInspect = null
@@ -1149,16 +1163,18 @@ object AndroidUiAccess {
                     }
                     when (cmdObj.optString("cmd")) {
                         "stop" -> break
-                        "inspect" -> {
+                        "inspect", "sidekickFocus" -> {
+                            val reply = JSONObject().put("kind", "inspect").put("sequence", cmdObj.optLong("sequence"))
                             val expectedPkg = cmdObj.optString("packageName")
                             try {
                                 val raw = synchronized(watchState.uiLock) {
-                                    inspectLiveDisplay(automation, clearCache, gate, displayBounds, expectedPkg)
+                                    inspectLiveDisplay(automation, clearCache, gate, displayBounds, expectedPkg,
+                                        focusOnly = cmdObj.optString("cmd") == "sidekickFocus")
                                 }
-                                emit(JSONObject().put("kind", "inspect").put("ok", true).put("result", raw))
+                                emit(reply.put("ok", true).put("result", raw))
                             } catch (e: Exception) {
                                 val code = classifyHelperFailure(e)
-                                emit(JSONObject().put("kind", "inspect").put("ok", false).put("code", code))
+                                emit(reply.put("ok", false).put("code", code))
                             }
                         }
                     }
@@ -1822,7 +1838,10 @@ object AndroidUiAccess {
                     generateSequence(src) { it.parent }.take(6).any(::unsafeSidekickField)) {
                     state.selectionReportedPkg = ""
                     emit(JSONObject().put("kind", "event").put("type", "text_deselected")
-                        .put("sensitive", true).put("packageName", pkg).put("ts", now))
+                        .put("sensitive", true).put("packageName", pkg).put("ts", now)
+                        .put("recheckFocus", !event.isPassword && src?.isPassword != true &&
+                            !event.isAccessibilityDataSensitive && src?.isAccessibilityDataSensitive != true &&
+                            (src == null || src.packageName?.toString() == pkg)))
                     return
                 }
                 val fullText = if (webBridge) event.text.firstOrNull()?.toString().orEmpty()
@@ -1992,6 +2011,7 @@ object AndroidUiAccess {
         gate: WindowProtection,
         displayBounds: Rect,
         expectedPackage: String,
+        focusOnly: Boolean,
     ): JSONObject {
         clearCache.invoke(automation)
         val window = topAppWindowOnDefaultDisplay(automation) ?: fail("UI_INSPECT_UNAVAILABLE")
@@ -1999,6 +2019,18 @@ object AndroidUiAccess {
         val pkg = root.packageName?.toString() ?: fail("UI_INSPECT_UNAVAILABLE")
         if (expectedPackage.isNotEmpty() && pkg != expectedPackage) fail("UI_INSPECT_UNAVAILABLE")
         gate.requireReadable(window.id)
+        if (focusOnly) {
+            val windows = automation.windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY)
+            val safe = window.isFocused && !SensitiveAppPolicy.isSensitivePackage(pkg) &&
+                windows?.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true &&
+                !unsafeSidekickField(root) &&
+                listOf(AccessibilityNodeInfo.FOCUS_INPUT, AccessibilityNodeInfo.FOCUS_ACCESSIBILITY).all { kind ->
+                    generateSequence(root.findFocus(kind)) { it.parent }.take(6).none {
+                        it.packageName?.toString() != pkg || unsafeSidekickField(it)
+                    }
+                }
+            return JSONObject().put("safe", safe)
+        }
         val screen = JSONObject()
             .put("threadId", "live-recording")
             .put("screenKey", "display-0")

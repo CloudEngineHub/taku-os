@@ -11,7 +11,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Exercises the same JSON dispatch, persistent store, delivery plan and file writer as the phone. */
-internal class SidekickTest(private val env: ShortcutEngine.Environment, private val now: AtomicLong) {
+internal class SidekickTest(private val env: ShortcutEngine.Environment, private val now: AtomicLong, private val focus: Focus) {
+    class Focus {
+        lateinit var emit: (JSONObject) -> Unit
+        var check: (String) -> Boolean = { false }
+    }
+
     private val dir = Files.createTempDirectory("sidekick-contract").toFile()
     private fun engine() = ShortcutEngine(ShortcutStore(dir) { now.get() }, env)
     private var engine = engine()
@@ -54,6 +59,7 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             configuration()
             actionsAndIsolation()
             social()
+            manualFocus()
             sensitive()
         } finally {
             engine.shutdown()
@@ -117,10 +123,10 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         var expectedImage = 2
         val dismissed = mutableListOf<String>()
         fun execute(result: JSONObject): JSONObject = SidekickDelivery.execute(result, image = { uri ->
-            check(uri.endsWith("/2"))
+            check(uri == "content://media/external/images/media/2")
             SidekickDelivery.attachment(imageRoot, "image/png", byteArrayOf(2, 3, 5).inputStream())
         }, notebook = { plan ->
-            check(plan.getString("imageUri").endsWith("/$expectedImage"))
+            check(plan.getString("imageUri") == "content://media/external/images/media/$expectedImage")
             val handler = plan.getString("handler")
             received.add(handler)
             when (handler) {
@@ -171,7 +177,16 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         check(call("status").getBoolean("capturePending"))
         check(call("status").isNull("selection"))
         rejects("SIDEKICK_SELECTION_EXPIRED") { run("save", first) }
-        capture(2)
+        // Real SystemUI exports use an owner-qualified authority. Only canonical URIs reach delivery.
+        for (raw in listOf("content://10@media/external/images/media/2", "content://00@media/external/images/media/2",
+            "content://0@media.example/external/images/media/2", "content://0@media/external/images/media/2?x=1",
+            "content://0@media/external/images/media/2/..", "content://0@media/internal/images/media/2",
+            "content://0@media/external/images/media/0", "content://0@media/external/images/media/2#frag")) {
+            rejects("INVALID_ARGUMENT") { call("capture", JSONObject(begin.toString()).put("uri", raw)) }
+            check(call("status").getBoolean("capturePending"))
+        }
+        call("capture", JSONObject(begin.toString()).put("uri", "content://0@media/external/images/media/2"))
+        check(!call("status").getBoolean("capturePending"))
         rejects("SIDEKICK_SELECTION_EXPIRED") { call("capture", begin) }
         rejects("SIDEKICK_SELECTION_EXPIRED") { capture(2) }
         check(id() != first && call("show").getString("scene") == "screenshot")
@@ -209,6 +224,9 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         check(dismiss(stale))
         now.addAndGet(60_001L)
         rejects("SIDEKICK_SELECTION_EXPIRED") { run("extract_text", stale) }
+        call("capture", JSONObject().put("packageName", "org.lineageos.jelly").put("order", 8)
+            .put("capturedAt", now.get()).put("uri", "content://0@media/external_primary/images/media/23"))
+        check(run("save").getJSONObject("delivery").getString("imageUri") == "content://media/external_primary/images/media/23")
         rejects("INVALID_ARGUMENT") {
             call("capture", JSONObject().put("packageName", "com.discord").put("order", 4)
                 .put("capturedAt", now.get()).put("uri", "file:///other"))
@@ -234,6 +252,30 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             check(run("save").has("note"))
             check(run("translate").has("translation"))
         }
+    }
+
+    private fun manualFocus() {
+        val jelly = "org.lineageos.jelly"
+        val update = JSONObject().put("type", "text_deselected").put("packageName", jelly)
+            .put("sensitive", true).put("recheckFocus", true)
+        rejects("INVALID_ARGUMENT") { call("context", update) }
+        focus.emit(update)
+        check(call("status").getBoolean("suppressed"))
+        rejects("PERMISSION_DENIED") { call("show") }
+        focus.check = { throw IOException("UI_INSPECT_TIMEOUT") }
+        rejects("PERMISSION_DENIED") { call("show") }
+        focus.check = { focus.emit(update); true }
+        rejects("PERMISSION_DENIED") { call("show") }
+        focus.check = { it == jelly }
+        val shown = call("show")
+        check(!shown.getBoolean("suppressed") && shown.getString("scene") == "manual")
+        check(call("show").isNull("selection"))
+        focus.emit(JSONObject(update.toString()).put("recheckFocus", false))
+        rejects("PERMISSION_DENIED") { call("show") }
+        select("private", jelly, "editable")
+        rejects("PERMISSION_DENIED") { call("show") }
+        select("private", jelly, "isPassword")
+        rejects("PERMISSION_DENIED") { call("show") }
     }
 
     private fun sensitive() {

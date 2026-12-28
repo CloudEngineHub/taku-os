@@ -53,9 +53,13 @@ object ShortcutEngineTest {
         runTest("Sidekick layouts, actions, delivery, screenshot isolation, post controls and sensitive contexts") {
             val env = FakeEnv()
             env.aiResponder = { "Translated" }
+            val focus = SidekickTest.Focus()
             val live = object : ShortcutEngine.Environment by env {
                 override val uiBackend = object : AndroidUiAccess.Backend by env.uiBackend {
                     override fun startLiveWatch(onEvent: (JSONObject) -> Unit) = object : AndroidUiAccess.LiveWatcher {
+                        init { focus.emit = onEvent }
+                        override fun safeSidekickFocus(expectedPackage: String, deadlineNanos: Long) = focus.check(expectedPackage)
+
                         override fun inspect(expectedPackage: String, deadlineNanos: Long): AndroidUiAccess.SnapshotResult {
                             val sample = walletSnapshot()
                             val safe = sample.nodes.first { !it.text.isNullOrBlank() && !it.editable }
@@ -70,7 +74,7 @@ object ShortcutEngineTest {
                     }
                 }
             }
-            SidekickTest(live, env.nowMs).verify()
+            SidekickTest(live, env.nowMs, focus).verify()
         }
         println("ALL $passed SHORTCUT ENGINE TESTS PASSED")
     }

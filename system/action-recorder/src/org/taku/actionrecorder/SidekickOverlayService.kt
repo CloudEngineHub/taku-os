@@ -15,6 +15,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -23,6 +24,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.FrameLayout
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -76,10 +78,11 @@ class SidekickOverlayService : Service() {
     private lateinit var style: RecorderStyle
 
     private var glow: SidekickGlowView? = null
+    private var glowEnabled = false
     private var hint: SidekickPressHint? = null
     private var rail: SidekickRail? = null
     private var island: SidekickIsland? = null
-    private var hintParams: WindowManager.LayoutParams? = null
+    private var decoration: FrameLayout? = null
     private var railParams: WindowManager.LayoutParams? = null
 
     private var railActions: List<RailAction> = emptyList()
@@ -99,7 +102,8 @@ class SidekickOverlayService : Service() {
     private var islandSuggestionId = ""
     private var dismissedId: String? = null
     private val manualTimeout = Runnable { dismissManual() }
-    private val hideIslandRunnable = Runnable { hideIsland() }
+    private var resultId: String? = null
+    private val hideIslandRunnable = Runnable { finishIsland() }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -199,7 +203,9 @@ class SidekickOverlayService : Service() {
             setFitInsetsTypes(0)
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             this.title = title
-            if (!touchable) markSystemOverlay(this)
+            // Keep decorations subject to the same overlay restrictions as the rail. A single
+            // non-touchable layer at the platform opacity limit lets touches reach the app.
+            if (!touchable) alpha = getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
         }
 
     /** Added bottom to top: glow, press hint (behind the rail), rail, island. */
@@ -207,9 +213,16 @@ class SidekickOverlayService : Service() {
         if (rail != null) return
         val glowView = SidekickGlowView(overlayContext).apply { visibility = View.GONE }
         val hintView = SidekickPressHint(overlayContext, style)
+        val backdrop = FrameLayout(overlayContext).apply {
+            visibility = View.GONE
+            addView(glowView)
+            addView(hintView, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or edge))
+        }
         val railView = SidekickRail(overlayContext, object : SidekickRail.Listener {
             override fun onPressedChanged(index: Int) {
                 hint?.show(index, railActions.getOrNull(index)?.label.orEmpty())
+                updateDecorationVisibility()
                 if (index >= 0) main.removeCallbacks(manualTimeout) else resetManualTimeout()
             }
 
@@ -231,36 +244,36 @@ class SidekickOverlayService : Service() {
 
         val top = Gravity.TOP or edge
         val glowLp = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, false, Gravity.TOP or Gravity.START, "Taku Sidekick Glow")
-        val hintLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, false, top, "Taku Sidekick Label")
         val railLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true, top, "Taku Sidekick Rail")
         val islandLp = overlayParams(islandWidth(), WindowManager.LayoutParams.WRAP_CONTENT, true, Gravity.TOP or Gravity.CENTER_HORIZONTAL, "Taku Sidekick Island").apply {
             y = dp(SidekickIsland.TOP)
         }
         runCatching {
-            wm.addView(glowView, glowLp)
-            wm.addView(hintView, hintLp)
+            wm.addView(backdrop, glowLp)
             wm.addView(railView, railLp)
             wm.addView(islandView, islandLp)
         }.onFailure {
             android.widget.Toast.makeText(this, R.string.sidekick_unavailable, android.widget.Toast.LENGTH_SHORT).show()
-            listOf(glowView, hintView, railView, islandView).forEach { v -> runCatching { wm.removeView(v) } }
+            listOf(backdrop, railView, islandView).forEach { v -> runCatching { wm.removeView(v) } }
             return
         }
         glow = glowView
         hint = hintView
         rail = railView
         island = islandView
-        hintParams = hintLp
+        decoration = backdrop
         railParams = railLp
     }
 
     private fun removeOverlay() {
-        listOf(island, rail, hint, glow).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+        listOf(island, rail, decoration).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         glow = null
+        glowEnabled = false
         hint = null
         rail = null
         island = null
-        hintParams = null
+        decoration = null
+        resultId = null
         railParams = null
         railActions = emptyList()
         islandKind = IslandKind.NONE
@@ -278,15 +291,18 @@ class SidekickOverlayService : Service() {
     /** Places the rail (and the label frame 24dp above it), keeping it between the system bars. */
     private fun placeRail(requestedTop: Int) {
         val railLp = railParams ?: return
-        val hintLp = hintParams ?: return
         val windowHeight = dp(RailGeometry.pressedHeight(railActions.size))
         val bars = systemBars()
         val top = requestedTop.coerceIn(bars.top, maxOf(bars.top, screenHeight() - bars.bottom - windowHeight))
         railTop = top
         railLp.y = top
-        hintLp.y = top - dp(SidekickPressHint.OUTSET)
         rail?.let { runCatching { wm.updateViewLayout(it, railLp) } }
-        hint?.let { runCatching { wm.updateViewLayout(it, hintLp) } }
+        hint?.let {
+            it.layoutParams = (it.layoutParams as FrameLayout.LayoutParams).apply {
+                gravity = Gravity.TOP or edge
+                topMargin = top - dp(SidekickPressHint.OUTSET)
+            }
+        }
     }
 
     private fun moveRail(dy: Int) = placeRail((railTop ?: 0) + dy)
@@ -372,7 +388,6 @@ class SidekickOverlayService : Service() {
             hint?.mirror(left)
             glow?.scaleX = if (left) -1f else 1f
             railParams?.gravity = Gravity.TOP or edge
-            hintParams?.gravity = Gravity.TOP or edge
             railTop = null
         }
         selection = nextSelection
@@ -414,7 +429,10 @@ class SidekickOverlayService : Service() {
 
     private fun dismissManual() {
         val current = selection?.takeIf { it.optString("scene") == "manual" } ?: return
-        val id = current.getString("selectionId")
+        dismissContext(current.getString("selectionId"))
+    }
+
+    private fun dismissContext(id: String) {
         hideContext(id)
         pollIo.execute {
             val result = client.dismissSidekick(id)
@@ -463,7 +481,10 @@ class SidekickOverlayService : Service() {
         }
         railView.visibility = if (visible) View.VISIBLE else View.GONE
         // The hint shows itself only while an action is pressed.
-        if (!visible) hint?.show(-1, "")
+        if (!visible) {
+            hint?.show(-1, "")
+            updateDecorationVisibility()
+        }
         if (visible && (shapeChanged || railTop == null)) {
             val windowHeight = dp(RailGeometry.pressedHeight(actions.size))
             val restingOffset = (windowHeight - dp(RailGeometry.restingHeight(actions.size))) / 2
@@ -473,18 +494,28 @@ class SidekickOverlayService : Service() {
         setGlow(glowing)
     }
 
+    private fun updateDecorationVisibility() {
+        val visible = glow?.visibility == View.VISIBLE || hint?.visibility == View.VISIBLE
+        decoration?.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
     private fun setGlow(on: Boolean) {
         val view = glow ?: return
-        val visible = view.visibility == View.VISIBLE
-        if (on == visible) return
+        // A replacement screenshot can arrive while the previous glow is still fading out.
+        if (on == glowEnabled) return
+        glowEnabled = on
         view.animate().cancel()
         if (on) {
             view.alpha = 0f
             view.visibility = View.VISIBLE
+            updateDecorationVisibility()
             view.animate().alpha(1f).setDuration(if (ValueAnimator.areAnimatorsEnabled()) 220L else 0L).start()
         } else {
             view.animate().alpha(0f).setDuration(if (ValueAnimator.areAnimatorsEnabled()) 220L else 0L)
-                .withEndAction { view.visibility = View.GONE }.start()
+                .withEndAction {
+                    view.visibility = View.GONE
+                    updateDecorationVisibility()
+                }.start()
         }
     }
 
@@ -506,7 +537,8 @@ class SidekickOverlayService : Service() {
             action.key.startsWith(KEY_QUICK) -> {
                 val current = selection ?: return
                 val id = action.key.removePrefix(KEY_QUICK)
-                if (id == "save" && selectionSaved) showSaved() else runQuickAction(id, current.getString("selectionId"))
+                val selectionId = current.getString("selectionId")
+                if (id == "save" && selectionSaved) showSaved(selectionId) else runQuickAction(id, selectionId)
             }
             action.key.startsWith(KEY_SHORTCUT) -> runShortcut(action.key.removePrefix(KEY_SHORTCUT), action.label)
         }
@@ -517,6 +549,7 @@ class SidekickOverlayService : Service() {
         executing = true
         setGlow(true)
         val generation = ++actionGeneration
+        if (resultId != null) hideIsland()
         main.removeCallbacks(manualTimeout)
         if (action == "send_to_agent") showTransient(getString(R.string.sidekick_sending), emptyList(), null)
         if (action == "extract_text") showTransient(getString(R.string.sidekick_extracting), emptyList(), null)
@@ -532,12 +565,12 @@ class SidekickOverlayService : Service() {
                         when {
                             res.data.has("note") -> {
                                 savedId = selectionId
-                                showSaved()
+                                showSaved(selectionId)
                             }
                             res.data.has("translation") ->
-                                showTextResult(res.data.getString("translation"), R.string.sidekick_action_translate)
+                                showTextResult(selectionId, res.data.getString("translation"), R.string.sidekick_action_translate)
                             res.data.has("extractedText") ->
-                                showTextResult(res.data.getString("extractedText"), R.string.sidekick_action_extract_text)
+                                showTextResult(selectionId, res.data.getString("extractedText"), R.string.sidekick_action_extract_text)
                             res.data.optBoolean("opened") -> hideContext(selectionId)
                             res.data.has("opened") && !res.data.getBoolean("opened") ->
                                 showTransient(getString(R.string.sidekick_sent_not_opened), emptyList(), FAILURE_MS)
@@ -556,29 +589,29 @@ class SidekickOverlayService : Service() {
         }
     }
 
-    private fun showSaved() {
+    private fun showSaved(selectionId: String) {
         showTransient(
             getString(R.string.sidekick_saved),
             listOf(SidekickIsland.Chip(getString(R.string.sidekick_go_to_notebook)) {
-                hideIsland()
+                finishIsland()
                 openNotebook()
             }),
-            SAVED_MS,
+            SAVED_MS, selectionId,
         )
     }
 
-    private fun showTextResult(text: String, clipboardLabel: Int) {
+    private fun showTextResult(selectionId: String, text: String, clipboardLabel: Int) {
         showTransient(
             text,
             listOf(
                 SidekickIsland.Chip(getString(R.string.sidekick_copy)) {
                     getSystemService(ClipboardManager::class.java)
                         ?.setPrimaryClip(ClipData.newPlainText(getString(clipboardLabel), text))
-                    hideIsland()
+                    finishIsland()
                 },
-                SidekickIsland.Chip(getString(R.string.sidekick_done)) { hideIsland() },
+                SidekickIsland.Chip(getString(R.string.sidekick_done)) { finishIsland() },
             ),
-            TRANSLATION_MS,
+            TRANSLATION_MS, selectionId,
         )
     }
 
@@ -705,13 +738,20 @@ class SidekickOverlayService : Service() {
         islandSuggestionId = suggestionId
     }
 
-    private fun showTransient(text: CharSequence, chips: List<SidekickIsland.Chip>, autoHideMs: Long?) =
-        showIsland(text, chips, IslandKind.TRANSIENT, autoHideMs)
+    private fun showTransient(text: CharSequence, chips: List<SidekickIsland.Chip>, autoHideMs: Long?, completedId: String? = null) =
+        showIsland(text, chips, IslandKind.TRANSIENT, autoHideMs, completedId)
 
-    private fun showIsland(text: CharSequence, chips: List<SidekickIsland.Chip>, kind: IslandKind, autoHideMs: Long?) {
+    private fun showIsland(
+        text: CharSequence,
+        chips: List<SidekickIsland.Chip>,
+        kind: IslandKind,
+        autoHideMs: Long?,
+        completedId: String? = null,
+    ) {
         val view = island ?: return
         main.removeCallbacks(manualTimeout)
         main.removeCallbacks(hideIslandRunnable)
+        resultId = completedId
         view.show(text, chips)
         val wasHidden = view.visibility != View.VISIBLE
         islandKind = kind
@@ -727,7 +767,14 @@ class SidekickOverlayService : Service() {
         if (autoHideMs != null) main.postDelayed(hideIslandRunnable, autoHideMs)
     }
 
+    /** Only a completed action closes its own rail. Errors and suggestions remain retryable. */
+    private fun finishIsland() {
+        val id = resultId
+        if (id != null && selection?.optString("selectionId") == id) dismissContext(id) else hideIsland()
+    }
+
     private fun hideIsland() {
+        resultId = null
         main.removeCallbacks(hideIslandRunnable)
         island?.visibility = View.GONE
         val wasTransient = islandKind == IslandKind.TRANSIENT

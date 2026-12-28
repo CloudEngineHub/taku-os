@@ -281,7 +281,7 @@ To hide the current rail in any scene, read `status.selection.selectionId` and p
 taku_call "$D" shortcuts/sidekick/dismiss '{"selectionId":"CURRENT_ID"}'
 ```
 
-`dismiss` returns `dismissed:true` only for the visible ID. A stale or already hidden ID returns `dismissed:false`. Hiding leaves a pinned action in flight until its original expiry. A new screenshot replaces the previous ID immediately. After `send_to_agent`, `share` or `edit` returns `opened:true`, the matching rail closes automatically. Failed navigation keeps it available.
+`dismiss` returns `dismissed:true` only for the visible ID. A stale or already hidden ID returns `dismissed:false`. Hiding leaves a pinned action in flight until its original expiry. A new screenshot replaces the previous ID immediately. After `send_to_agent`, `share` or `edit` returns `opened:true`, the matching rail closes automatically. Failed navigation keeps it available. For actions tapped on the rail, closing the save, translation or extracted-text result also closes that rail. The save confirmation disappears after five seconds. A delayed result never dismisses a newer selection or screenshot.
 
 `status.scene`, `position` and ordered `actions` (id, label, labelZh, icon and capability metadata) describe the effective layout. `selection.actions` contains the displayed IDs. Run an applicable action by ID even if hidden from the layout. Use the live `selection.selectionId`, never historical text. Context expires after 60 seconds. A subsequent screenshot replaces the earlier ID, even if exports finish out of order. Only SystemUI can deliver a capture. Never supply file paths or URIs to quickAction.
 
