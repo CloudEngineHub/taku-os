@@ -50,6 +50,7 @@ enum class IslandMode { Hidden, Expanded, Full, Collapsed }
 data class AssistantState(
   val entry: EntryMode = EntryMode.None,
   val voiceContinuous: Boolean = false,
+  val liveTransition: Boolean = false,
   val voicePaused: Boolean = false,
   val hintExpanded: Boolean = false,
   val voiceFailure: String? = null,
@@ -222,7 +223,7 @@ class AssistantSession private constructor(private val context: Context, private
   private val live = LiveTalk(context, scope, liveDelivery, { snapshot ->
     val paused = snapshot.open && snapshot.muted
     if (flow.value.voiceContinuous != snapshot.open || flow.value.voicePaused != paused)
-      flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused) }
+      flow.update { it.copy(voiceContinuous = snapshot.open, voicePaused = paused, liveTransition = snapshot.open && it.liveTransition) }
     val previous = liveFlow.value
     liveFlow.value = snapshot
     // Audio levels and captions publish many times a second; the island and the glow follow only these.
@@ -291,6 +292,7 @@ class AssistantSession private constructor(private val context: Context, private
       }
       override fun onActivityStopped(activity: android.app.Activity) {
         if (activity.javaClass.name != CHAT_ACTIVITY) return
+        if (flow.value.liveTransition) flow.update { it.copy(liveTransition = false) }
         startedChats.remove(activity)
         if (!activity.isChangingConfigurations && startedChats.isEmpty()) releaseLiveHost()
         refreshLiveIsland()
@@ -302,6 +304,7 @@ class AssistantSession private constructor(private val context: Context, private
           onChatVoiceFocus(ChatVoiceSession.get(context).visibleThread)
         }
         if (activity is AssistantOverlayActivity || activity.javaClass.name == "org.agentos.agent.home.HomeActivity") {
+          if (flow.value.liveTransition && handoffActivityLaunched) flow.update { it.copy(liveTransition = false) }
           if (flow.value.entry == EntryMode.Text) refreshDraft()
         }
       }
@@ -707,11 +710,13 @@ class AssistantSession private constructor(private val context: Context, private
     handoffActivityLaunched = false
     live.begin(flow.value.threadId, handoff = true, entry = "keep_talking")
     // Bind and handshake the engine while the dictation lease is handed over and the chat opens.
+    liveEndpoint.handoff(android.os.SystemClock.uptimeMillis())
     live.prewarm()
     publishGesture()
     handoffOperation = delivery.handoff()
     apply(delivery.settle(voice.state.value, flow.value.draft))
     if (handoffOperation == null && !voiceStartPending) live.finishHandoff(null)
+    flow.update { it.copy(island = IslandMode.Hidden, liveTransition = true) }
     liveLaunchJob = scope.launch {
       try {
         // The microphone lease handoff (handingOff) and the visible-chat HOST_REQUIRED contract gate
@@ -724,7 +729,8 @@ class AssistantSession private constructor(private val context: Context, private
         flow.update { it.copy(entry = EntryMode.None, island = IslandMode.Hidden) }
         handoffActivityLaunched = true
         context.startActivity(Intent().setClassName(context.packageName, CHAT_ACTIVITY)
-          .putExtra("threadId", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+          .putExtra("threadId", id)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         connectLiveTalk()
         delay(10_000)
         if (live.snapshot?.generation == 0L && !chatVisible(id)) {
@@ -2496,6 +2502,16 @@ class AssistantSession private constructor(private val context: Context, private
     const val OFFLINE_GRACE_MS = 30_000L
     private const val TAG = "TakuAssistant"
     @Volatile private var instance: AssistantSession? = null
+
+    /** First frame of an incoming Keep talking call. Only read immutable StateFlow values
+     * on the JS thread, never initialize the session or perform I/O during render. */
+    internal fun pendingHandoff(): String? {
+      val session = instance ?: return null
+      if (!session.flow.value.liveTransition) return null
+      return session.liveState.value?.takeIf { it.open && it.lifecycle == "connecting" && it.threadId != null }
+        ?.json()?.toString()
+    }
+
     fun get(context: Context): AssistantSession = instance ?: synchronized(this) {
       instance ?: AssistantSession(context.applicationContext, AgentGateway(context.applicationContext.contentResolver)).also { instance = it }
     }

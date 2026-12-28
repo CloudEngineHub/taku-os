@@ -70,6 +70,7 @@ export type LiveTalkState = {
 };
 type Snapshot = {liveTalk: LiveTalkState | null};
 type Bridge = {
+  pendingHandoff?(): string | null;
   liveState(): Promise<string>;
   liveAction(method: string, params: string): Promise<string>;
   addListener(event: 'onLiveTalk', listener: (event: {json: string}) => void): {remove(): void};
@@ -105,7 +106,13 @@ export function useLiveTalk(conversation: string, loading: boolean, selectThread
   const origin = useRef({conversation, key});
   useEffect(() => { origin.current = {conversation, key}; }, [conversation, key]);
   const threadId = threadOf(conversation);
-  const [state, setState] = useState<LiveTalkState | null>(null);
+  // The async state subscription arrives after the first paint. Seed that paint
+  // from the native handoff so loading the thread never flashes the task page.
+  const [handoff] = useState<LiveTalkState | null>(() => {
+    const json = native?.pendingHandoff?.();
+    return json ? JSON.parse(json) : null;
+  });
+  const [state, setState] = useState<LiveTalkState | null>(handoff);
   const [minimized, setMinimized] = useState(false);
   const latest = useRef<LiveTalkState | null>(null);
   const lastSessionId = useRef<string | null>(null);
@@ -166,8 +173,9 @@ export function useLiveTalk(conversation: string, loading: boolean, selectThread
   // An empty chat owns only a session that has no conversation yet or that it started itself, never a
   // detached session running for another conversation. Elsewhere the call shows as the floating card.
   const active = open && (threadId ? state?.threadId === threadId : hosting);
-  const fullscreen = active && !minimized;
-  const floating = open && (!active || minimized);
+  const entering = handoff && open && handoff.sessionId === sessionId && loading;
+  const fullscreen = (active || !!entering) && !minimized;
+  const floating = open && !fullscreen;
   const minimize = useCallback(() => { if (open) setMinimized(true); }, [open]);
   const expand = useCallback(() => {
     if (!open || !state) return;

@@ -29,7 +29,7 @@ fun main() {
 
 private fun defaults() {
     val view = DictationPolicy.inspect(StoredDictation.Absent, facts())
-    check(view.isDefault && view.primaryProfileId == "zipformer" && view.fallbackProfileId == null)
+    check(view.isDefault && view.primaryProfileId == "fal-whisper" && view.fallbackProfileId == null)
     check(view.language == "system" && view.resolvedLanguage == "zh-CN" && view.error == null)
     check(view.backends.size == 2)
     val local = view.backends[0]
@@ -66,7 +66,11 @@ private fun unsupportedSystemLanguage() {
 }
 
 private fun scopedSelection() {
-    val local = DictationPolicy.resolve(DictationSource.Scoped, StoredDictation.Absent, 11, facts())
+    val auto = DictationPolicy.resolve(DictationSource.Scoped, StoredDictation.Absent, 11, facts())
+    check(auto.request.profileId == "fal-whisper")
+    check(DictationPolicy.resolve(DictationSource.Scoped, saved(), 11, facts()).request.profileId == "zipformer")
+    check(DictationPolicy.inspect(StoredDictation.Absent, facts(fal = false)).primaryProfileId == "zipformer")
+    val local = DictationPolicy.resolve(DictationSource.Scoped, StoredDictation.Absent, 11, facts(fal = false))
     check(local.request.purpose == "DICTATION" && local.request.profileId == "zipformer" && local.request.language == "zh-CN")
     check(local.request.voiceId.isEmpty() && local.request.speed == 1f)
     check(local.metadata == DictationSessionMetadata(DICTATION_SCOPE, 11, "zipformer", "LOCAL", null, null, 5000))

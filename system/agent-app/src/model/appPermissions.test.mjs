@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   accessSummary, compareApps, createSnapshotGate, eventActor, filterApps, filterCount, modeChange, normalizePermissionError,
-  parseAppPermissionsSnapshot, PERMISSION_MODES, PERMISSION_SCOPES, recentRequests, relativeTime, rootExposure, scopeEditable, scopeNote,
+  parseAppPermissionsSnapshot, PERMISSION_MODES, PERMISSION_SCOPES, recentRequests, relativeTime, scopeEditable, scopeNote,
 } from './appPermissions.ts';
 import {permissionTextFor} from '../i18n/permissions.ts';
 
@@ -93,7 +93,7 @@ test('switch editability follows the global mode', () => {
   for (const scope of PERMISSION_SCOPES) assert.equal(scopeEditable({mode: 'deny', allowRootInYolo: false}, scope), false);
   assert.equal(scopeEditable({mode: 'manual', allowRootInYolo: false}, 'taku.root'), true);
   assert.equal(scopeEditable({mode: 'yolo', allowRootInYolo: false}, 'taku.root'), true);
-  assert.equal(scopeEditable({mode: 'yolo', allowRootInYolo: true}, 'taku.root'), false, 'global Root owns Root');
+  assert.equal(scopeEditable({mode: 'yolo', allowRootInYolo: true}, 'taku.root'), true, 'legacy flag must not disable per-app grants');
   assert.equal(scopeEditable({mode: 'yolo', allowRootInYolo: true}, 'memory.write'), true);
 });
 
@@ -130,7 +130,7 @@ test('scope notes explain every gap between the explicit choice and the enforced
   const open = app('com.c', {effectiveScopes: scopes({'memory.read': true, 'memory.write': true, 'taku.control': true})});
   assert.equal(scopeNote({mode: 'yolo', allowRootInYolo: false}, open, 'memory.write'), 'byOpenAccess');
   assert.equal(scopeNote({mode: 'yolo', allowRootInYolo: false}, open, 'taku.root'), null);
-  assert.equal(scopeNote({mode: 'yolo', allowRootInYolo: true}, open, 'taku.root'), 'rootForAll');
+  assert.equal(scopeNote({mode: 'yolo', allowRootInYolo: true}, open, 'taku.root'), null);
   const chosen = app('com.d', {grantSource: 'manual', scopes: scopes({'memory.read': true}), effectiveScopes: scopes({'memory.read': true})});
   assert.equal(scopeNote({mode: 'yolo', allowRootInYolo: false}, chosen, 'memory.read'), null, 'your own choice needs no note');
 });
@@ -141,9 +141,6 @@ test('summaries, root exposure, mode bodies and audit actors', () => {
   assert.equal(accessSummary(scopes({'memory.read': true, 'memory.write': true})).memory, 'readWrite');
   assert.equal(accessSummary(scopes({'memory.write': true})).memory, 'write');
   assert.equal(accessSummary(none).memory, 'none');
-  assert.equal(rootExposure(snapshot({mode: 'yolo', allowRootInYolo: true})), 'all');
-  assert.equal(rootExposure(snapshot({apps: [app('com.a', {effectiveScopes: scopes({'taku.root': true})})]})), 'some');
-  assert.equal(rootExposure(snapshot({apps: [app('com.a')]})), 'none');
   for (const mode of PERMISSION_MODES) assert.deepEqual(modeChange(mode), {mode, allowRootInYolo: false}, 'Root for all is never carried across a mode change');
   assert.equal(eventActor('mode:deny'), 'mode');
   assert.equal(eventActor('auto'), 'agent');

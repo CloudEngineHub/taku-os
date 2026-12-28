@@ -36,14 +36,7 @@ interface LiveCallScreenProps {
   onHangup: () => void;
 }
 
-/**
- * Fullscreen Live Talk screen (Spec B 2.2 & 2.6, Figma 297:447).
- *
- * - Dedicated opaque dark surface (no chat bubbles showing behind it).
- * - Top bar: left sidebar button, centered "Live Talk" + gray "Connecting…" or m:ss/h:mm:ss timer, right minimize.
- * - Body: pure voice transcript only (Agent left white, User right gray, chat body type, top fade, auto-scroll).
- * - Bottom: Figma 297:447 round glass buttons [ScreenShare, Mic, Red Hangup] + bottom voice-light-field only.
- */
+/** Immersive Live Talk (297:433). Keep the in-progress caption out of completed messages. */
 export function LiveCallScreen({
   voice,
   language,
@@ -99,6 +92,8 @@ export function LiveCallScreen({
   }, [voice.transcript, voice.output, voice.input, connectedAt]);
 
   const lastEntry = transcript[transcript.length - 1];
+  const partial = lastEntry && !lastEntry.final ? lastEntry : null;
+  const history = partial ? transcript.slice(0, -1) : transcript;
   const scrollSignal = `${transcript.length}:${lastEntry?.id ?? ''}:${lastEntry?.text.length ?? 0}`;
 
   useEffect(() => {
@@ -123,7 +118,7 @@ export function LiveCallScreen({
 
   const chinese = language === 'zh';
   return (
-    <View testID="live-call-screen" style={styles.root}>
+    <View accessibilityViewIsModal testID="live-call-screen" style={styles.root}>
       {/* Spec B 2.6: fullscreen Live ONLY mounts the bottom voice-light-field; never screen-edge-glow. */}
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <VoiceEffect kind="light" target="live" level={liveLevel} style={liveLightStyle(screenWidth)} />
@@ -173,7 +168,7 @@ export function LiveCallScreen({
         <FlatList
           ref={listRef}
           testID="live-call-transcript"
-          data={transcript}
+          data={history}
           keyExtractor={item => `${item.role}:${item.id}`}
           onScroll={handleScroll}
           scrollEventThrottle={32}
@@ -190,7 +185,12 @@ export function LiveCallScreen({
         />
       </EdgeBlur>
 
-      {/* Figma 297:443: 50 dp round glass buttons 16 dp apart, [Share screen, Mic] left and the red hang-up right. */}
+      <View style={styles.capture}>
+        <VoiceEffect kind="wave" target="live" level={liveLevel} flat={muted} style={styles.wave} />
+        {partial && <Text numberOfLines={3} style={[chatType.bodyMd(containsChinese(partial.text)), styles.caption]}>
+          “{partial.text}”
+        </Text>}
+      </View>
       <View style={[styles.controls, {paddingBottom: insetBottom + CONTROLS_BOTTOM}]}>
         <View style={styles.leftGroup}>
           <LiveCallButton
@@ -220,7 +220,7 @@ export function LiveCallScreen({
 }
 
 /** Live Talk is always dark: Main/Surface over the black canvas. */
-const BACKGROUND = '#0E0F12';
+const BACKGROUND = 'rgba(7,8,10,0.82)';
 const INK = '#FFFFFF';
 /** Figma 297:443: 50 dp buttons, 20 dp glyphs, the row 20 dp above the gesture area. */
 const BUTTON = 50;
@@ -269,7 +269,7 @@ const styles = StyleSheet.create({
   },
   transcriptContent: {
     flexGrow: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
     paddingHorizontal: chatMetrics.side,
     paddingTop: 48,
     paddingBottom: 24,
@@ -285,14 +285,18 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   agentLine: {
-    color: 'rgba(255,255,255,0.92)',
+    backgroundColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16,
+    color: INK,
     maxWidth: '88%',
   },
   userLine: {
-    color: 'rgba(255,255,255,0.56)',
-    textAlign: 'right',
+    color: SELECTED_INK, backgroundColor: 'rgba(255,255,255,0.84)',
+    paddingHorizontal: 12, paddingVertical: 10, borderRadius: 16,
     maxWidth: '88%',
   },
+  capture: {alignItems: 'center', paddingHorizontal: 24, gap: 20, paddingBottom: 16},
+  wave: {width: 66, height: 28},
+  caption: {textAlign: 'center', color: INK},
   controls: {
     flexDirection: 'row',
     alignItems: 'center',

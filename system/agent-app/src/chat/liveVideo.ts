@@ -43,7 +43,7 @@ export function formatCallDuration(totalSeconds: number, padMinutes = false): st
 export type LiveToastInfo = {
   key: ChatTextKey;
   /** Tap to fix: the fal key card, the microphone permission, Taku Audio, or the Taku AI page holding "Allow assistant screenshots". */
-  action: 'fal' | 'microphone' | 'audioSettings' | 'screenshotSettings' | null;
+  action: 'fal' | 'microphone' | 'audioSettings' | 'manageKey' | 'addKey' | 'screenshotSettings' | null;
 };
 
 /** Maps Live Talk error codes to short iOS-style pill toast copy + optional tap-to-fix target (Spec B 2.1/2.2). */
@@ -62,13 +62,15 @@ export function liveToastForError(
       return {key: 'liveErrForeground', action: null};
     case 'RESOURCE_BUSY':
       return {key: 'liveErrBusy', action: null};
+    case 'PROVIDER_QUOTA_EXHAUSTED':
+      return {key: 'liveErrQuota', action: 'audioSettings'};
     case 'PROVIDER_BILLING':
       return {key: 'liveErrBilling', action: 'audioSettings'};
     case 'PROVIDER_AUTH_FAILED':
-      return {key: 'liveErrAuth', action: 'audioSettings'};
+      return {key: 'liveErrAuth', action: 'manageKey'};
     case 'PROVIDER_NOT_CONFIGURED':
     case 'PROVIDER_REMOVED':
-      return {key: 'liveErrNotConfigured', action: 'audioSettings'};
+      return {key: 'liveErrNotConfigured', action: 'addKey'};
     case 'PROVIDER_REJECTED':
       return {key: 'liveErrRejected', action: 'audioSettings'};
     case 'PROVIDER_RATE_LIMITED':
@@ -102,4 +104,14 @@ export function liveVideoErrorToast(state: LiveTalkState | null | undefined): Li
     return {key: 'liveScreenShareDisabled', action: 'screenshotSettings'};
   }
   return {key: 'liveVideoFailed', action: null};
+}
+
+/** Resolve the failed session, not the provider selected after it ended. */
+export function liveProviderTarget(provider?: string | null) {
+  switch (provider) {
+    case 'moss-live': return {name: 'MOSS-Live', key: 'moss'};
+    case 'fal-grok': return {name: 'Grok Voice (fal)', key: 'fal'};
+    case 'gemini-live': return {name: 'Gemini Live', key: 'gemini'};
+    default: return null;
+  }
 }

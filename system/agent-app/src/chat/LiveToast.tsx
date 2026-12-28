@@ -50,7 +50,7 @@ export function LiveToast({
           action?.();
         }}
         style={({pressed}) => [styles.pill, pressed && styles.pressed]}>
-        <Text numberOfLines={2} style={styles.text}>
+        <Text numberOfLines={4} style={styles.text}>
           {toast.message}
         </Text>
         {!!toast.actionLabel && <Text style={styles.action}>{toast.actionLabel}</Text>}

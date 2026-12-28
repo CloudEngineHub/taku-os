@@ -1,10 +1,11 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {AppState, View} from 'react-native';
-import {AccountCard, ListGroup, ListRow, space, type StatusTone} from '../../design-system';
+import {AppState, Pressable, View} from 'react-native';
+import {AccountCard, Toast, ListGroup, ListRow, space, type StatusTone} from '../../design-system';
+import {canResumeSetup, resumeSetup} from '../../native/aiSetup';
 import {useChatAppearance} from '../../chat/chatTheme';
 import {saveChatAppearance} from '../../native/chatAppearance';
 import {createNativeAppPermissionsRepository} from '../../model/appPermissionsRepository';
-import {hasAnyGrant, rootExposure, type AppPermissionsSnapshot} from '../../model/appPermissions';
+import {hasAnyGrant, type AppPermissionsSnapshot} from '../../model/appPermissions';
 import {permissionTextFor} from '../../i18n/permissions';
 import type {SettingsText} from '../../i18n/settings';
 import {failureText, Note, Page, SelectSheet, useOperation, useSettings} from '../kit';
@@ -40,6 +41,7 @@ export function HomePage() {
   const {t, call, push, route, toast, system, refreshSystem, language} = useSettings();
   const {busy, run} = useOperation();
   const appearance = useChatAppearance();
+  const [deferred, setDeferred] = useState(false);
   const [themeSheet, setThemeSheet] = useState(false);
   const [now] = useState(Date.now);
   const runtimes = useGatewayRead<RuntimeList>('runtime/list');
@@ -50,6 +52,7 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     const read = () => {
+      void canResumeSetup().then(value => { if (active) setDeferred(value); });
       void permissionRepository.read().then(result => { if (active && result.ok) setPermissions(result.value); });
     };
     read();
@@ -82,9 +85,17 @@ export function HomePage() {
     permissions.apps.some(app => hasAnyGrant(app.effectiveScopes))
       ? permissionText('entryAllowed', {n: permissions.apps.filter(app => hasAnyGrant(app.effectiveScopes)).length}) : null,
   ].filter(Boolean).join(' · ') : undefined;
-  const rootForAll = permissions ? rootExposure(permissions) === 'all' : false;
-
   return <Page title={t('title')}>
+    {deferred ? <Pressable accessibilityRole="button" accessibilityLabel={t('finishSetup')} disabled={busy}
+      onPress={() => void run(async () => {
+        if (await resumeSetup()) setDeferred(false);
+        else {
+          setDeferred(await canResumeSetup());
+          toast(t('setupUnavailable'), 'error');
+        }
+      })}>
+      <Toast tone="error" message={t('finishSetup')} />
+    </Pressable> : null}
     <AccountCard initial={account.initial} name={account.name} status={account.status} onPress={() => push({name: 'account'})} />
     <ListGroup title={t('groupTaku')}>
       <ListRow type="toggle" label={t('enableTaku')} note={enabled ? t('enableTakuNote') : t('enableTakuOffNote')} selected={enabled}
@@ -98,8 +109,7 @@ export function HomePage() {
       <ListRow label={t('keyboard')} disabled={!enabled} onPress={() => push({name: 'keyboard'})} />
     </ListGroup>
     <ListGroup title={t('groupAccess')}>
-      <ListRow label={t('appAccess')} value={rootForAll ? undefined : permissionSummary}
-        status={rootForAll ? {tone: 'error', label: permissionText('entryRootForAll')} : undefined} onPress={() => push({name: 'appAccess'})} />
+      <ListRow label={t('appAccess')} value={permissionSummary} onPress={() => push({name: 'appAccess'})} />
       <ListRow type="toggle" label={t('screenshots')} note={t('screenshotsNote')} selected={system.assistScreenshotsEnabled}
         disabled={busy || !enabled} onValueChange={value => mutate('manageSystemAi', {operation: 'setAssistScreenshots', enabled: value})} />
       <ListRow label={t('proactivity')} disabled={!enabled} onPress={() => route('/proactive-events')} />

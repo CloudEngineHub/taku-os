@@ -127,7 +127,11 @@ to the next service or finishes the last step without saving a key. The AI intro
 ChatGPT sign-in and connected pages offer **Set up later** (`onboarding/dismiss`). It writes `dismissed` and immediately
 restores Home without requiring AI or showing a misleading connected/all-set screen. It does not
 clear the name, accounts or keys; an already submitted connection may still complete. Configure AI
-later from Settings (Taku Agent sidebar → gear), or explicitly reset onboarding to replay it. During `intro`, `name` and
+later from Settings → Finish Setting Up Taku. The reminder reads `onboarding/get.canResume`
+(dismissed and phone ready). Call `onboarding/resume` with no parameters to restore `connect_ai`
+without replaying name setup, then bring Home to the foreground. Other steps return `WRONG_STEP`,
+a locked or unprovisioned device returns `NOT_READY`. The reminder disappears on resume and
+returns only on another dismissal. During `intro`, `name` and
 `connect_ai` Home composes only the wallpaper, the empty-Home message and the card (no Feed, home
 pages, status bar or AI entry; assistant intents are ignored). During `all_set` Home shows the
 real Feed (its usual cards, or the Ask Taku invitation when empty) pinned to the Feed page, with

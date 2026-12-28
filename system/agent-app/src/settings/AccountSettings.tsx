@@ -333,7 +333,7 @@ type AudioKeysSnapshot = {fal: {configured: boolean; masked: string | null; erro
  * Taku Audio's provider keys (fal, the Gemini API key for Gemini Live, MOSS), saved straight from
  * the native field to Taku Audio's settings owner. Only masked summaries are read back.
  */
-export function AudioKeys() {
+export function AudioKeys({preferred}: {preferred?: string}) {
   const {t, device, toast} = useSettings();
   const overlay = useOverlay();
   const [snapshot, setSnapshot] = useState<AudioKeysSnapshot | null>(null);
@@ -362,7 +362,7 @@ export function AudioKeys() {
   const saved = (entry: (typeof keys)[number]) => entry.key.configured || !!entry.key.masked || !!entry.key.error;
   return <ListGroup title={t('voice')}>
     {!snapshot ? (unavailable ? <ListRow type="info" label={t('featureUnavailable')} /> : <SkeletonRow />) : null}
-    {keys.map(entry => <ListRow key={entry.id} label={entry.name} note={entry.key.error ? t('keyUnreadable') : entry.note}
+    {[...keys].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)).map(entry => <ListRow key={entry.id} label={entry.name} note={entry.key.error ? t('keyUnreadable') : entry.note}
       noteTone={entry.key.error ? 'destructive' : 'secondary'} value={saved(entry) ? HIDDEN_KEY : t('addKey')}
       onPress={() => (saved(entry) ? remove : add)(entry)} />)}
   </ListGroup>;

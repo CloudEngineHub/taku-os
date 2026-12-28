@@ -493,6 +493,11 @@ const sectionPages: Record<string, PageRef> = {
 
 /** The pages a link opens: Home, then the section's page (Voice pages over Settings › Voice, so Back goes there first). */
 export function settingsStack(section: unknown, from: unknown): PageRef[] {
+  if (section === 'live-provider') return [{name: 'home'}, {name: 'voice', params: {picker: 'live'}}];
+  if (section === 'voice-keys') {
+    const key = typeof from === 'string' && ['moss', 'fal', 'gemini'].includes(from) ? from : '';
+    return [{name: 'home'}, {name: 'account', params: {from: 'voice', key}}];
+  }
   const page = typeof section === 'string' && Object.hasOwn(sectionPages, section) ? sectionPages[section] : undefined;
   if (!page) return [{name: 'home'}];
   if (page.name === 'account' && from === 'connectors') return [{name: 'account', params: {from: 'connectors'}}];

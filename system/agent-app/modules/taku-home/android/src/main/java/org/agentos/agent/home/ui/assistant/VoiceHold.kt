@@ -144,7 +144,7 @@ fun BoxScope.VoiceHoldOverlay(
     if (voice.receivingAudio && voice.target == org.agentos.agent.home.assistant.VoiceTarget.Hold)
       holdView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
   }
-  val shownZone = if (pressedZone != HoldZone.None) pressedZone else zone
+  val shownZone = if (continuous) HoldZone.KeepTalking else if (pressedZone != HoldZone.None) pressedZone else zone
   val scope = rememberCoroutineScope()
   LaunchedEffect(visible) { if (!visible) { cancelledVoice = null; pressedZone = HoldZone.None } }
   val cancel: () -> Unit = {
@@ -225,7 +225,7 @@ fun BoxScope.VoiceHoldOverlay(
   var cancelDust by remember { mutableStateOf<org.agentos.agent.home.ui.DustDissolve?>(null) }
   val dustProgress = remember { Animatable(0f) }
   val pixelDensity = LocalDensity.current.density
-  LaunchedEffect(shownZone) {
+  LaunchedEffect(shownZone, shownVoice.transcript.isNotBlank(), transcriptBounds != null) {
     cancelDust = null
     if (shownZone == HoldZone.Cancel && shownVoice.transcript.isNotBlank() && transcriptBounds != null) {
       runCatching {
@@ -250,19 +250,9 @@ fun BoxScope.VoiceHoldOverlay(
     if (!shownVoice.startingHold) {
       VoiceBars(if (shownVoice.ready) shownVoice.levels else emptyList(), flat = shownZone == HoldZone.Cancel)
     }
-    if (shownZone == HoldZone.None && !continuous && shownVoice.transcript.isBlank()) {
-      val prompt = when {
-        shownVoice.startingHold -> context.getString(org.agentos.agent.home.R.string.voice_hold_starting_mic)
-        shownVoice.receivingAudio -> context.getString(org.agentos.agent.home.R.string.voice_hold_speak_now)
-        else -> null
-      }
-      if (prompt != null) {
-        BasicText(prompt, style = voiceTranscriptStyle(prompt).copy(color = colors.textSecondary, textAlign = TextAlign.Center))
-      }
-    }
-    if (shownZone == HoldZone.KeepTalking || continuous) {
-      BasicText(org.agentos.agent.home.assistant.LiveTalk.DISCLOSURE,
-        style = voiceTranscriptStyle("").copy(color = colors.textSecondary, textAlign = TextAlign.Center))
+    if (shownVoice.startingHold && !continuous) {
+      val prompt = context.getString(org.agentos.agent.home.R.string.voice_hold_starting_mic)
+      BasicText(prompt, style = voiceTranscriptStyle(prompt).copy(color = colors.textSecondary, textAlign = TextAlign.Center))
     }
     if (shownVoice.transcript.isNotBlank()) {
       BasicText(
@@ -276,6 +266,15 @@ fun BoxScope.VoiceHoldOverlay(
             if (cancelDust == null) drawLayer(transcriptLayer)
           },
       )
+    }
+    if (!continuous && !shownVoice.startingHold) {
+      val hint = when (shownZone) {
+        HoldZone.None -> if (shownVoice.transcript.isBlank()) org.agentos.agent.home.R.string.voice_hold_speak_now
+          else org.agentos.agent.home.R.string.voice_release_send
+        HoldZone.Cancel -> org.agentos.agent.home.R.string.voice_release_cancel
+        HoldZone.KeepTalking -> org.agentos.agent.home.R.string.voice_release_live
+      }
+      BasicText(context.getString(hint), style = type.bodyMd.copy(color = colors.textSecondary, textAlign = TextAlign.Center))
     }
   }
   val cover by animateFloatAsState(if (continuous) 1f else 0f,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatCallDuration,
-  liveToastForError,
+  liveProviderTarget, liveToastForError,
   liveVideoErrorToast,
   liveVideoLabel,
   liveVideoSupported,
@@ -47,7 +47,7 @@ test('toast mapping maps actionable permission/key errors and transient failures
   assert.deepEqual(liveToastForError('FOREGROUND_REQUIRED'), {key: 'liveErrForeground', action: null});
   assert.deepEqual(liveToastForError('RESOURCE_BUSY'), {key: 'liveErrBusy', action: null});
   assert.deepEqual(liveToastForError('PROVIDER_NOT_CONFIGURED', 'fal'), {key: 'liveFalKeyMissing', action: 'fal'});
-  assert.deepEqual(liveToastForError('PROVIDER_AUTH_FAILED'), {key: 'liveErrAuth', action: 'audioSettings'});
+  assert.deepEqual(liveToastForError('PROVIDER_AUTH_FAILED'), {key: 'liveErrAuth', action: 'manageKey'});
   assert.deepEqual(liveToastForError('NETWORK_FAILED'), {key: 'liveErrNetwork', action: null});
   assert.deepEqual(liveToastForError('SCREEN_SHARE_DISABLED'), {key: 'liveScreenShareDisabled', action: 'screenshotSettings'});
   assert.deepEqual(liveToastForError('SCREENSHOTS_OFF'), {key: 'liveScreenShareDisabled', action: 'screenshotSettings'});
@@ -77,4 +77,13 @@ test('the Live disclosures name the shared screen and where it goes', async () =
   assert.match(zh('liveDisclosure'), /屏幕/);
   assert.match(en('liveVideoShareScreen'), /MOSI/);
   assert.match(zh('liveVideoShareScreen'), /MOSI/);
+});
+
+test('live billing distinguishes quota, billing, key and transient failures', () => {
+  assert.deepEqual(liveToastForError('PROVIDER_QUOTA_EXHAUSTED'), {key: 'liveErrQuota', action: 'audioSettings'});
+  assert.deepEqual(liveToastForError('PROVIDER_BILLING'), {key: 'liveErrBilling', action: 'audioSettings'});
+  assert.equal(liveToastForError('PROVIDER_NOT_CONFIGURED').action, 'addKey');
+  for (const code of ['PROVIDER_RATE_LIMITED', 'CONNECT_TIMEOUT']) assert.equal(liveToastForError(code).action, null);
+  assert.deepEqual(['moss-live', 'gemini-live', 'fal-grok'].map(id => liveProviderTarget(id).key), ['moss','gemini','fal']);
+  assert.equal(liveProviderTarget(null), null);
 });
