@@ -41,8 +41,10 @@ public final class CameraBridgeTest {
         check(MemoryBridge.command[7].equals("status"), "Approval reads status without opening sensor");
         check(input.length() == 1 && approval.arguments().getString("lens").equals("back")
                 && approval.arguments().getString("flashMode").equals("auto") && approval.arguments().getString("saveTo").equals("camera"), "Defaults frozen without mutation");
-        for (String exact : new String[]{"Open the camera and capture a photo? The image will be saved to your photo library.", "Lens: back", "Flash mode: auto", "DCIM/Camera"})
-            check(approval.details().toString().contains(exact), "Exact privacy details " + exact);
+        check(CameraBridge.approvalReason(input).equals("Open the camera and capture a photo? The image will be saved to your photo library."),
+                "Capture prompt explains photo storage");
+        check(approval.details().toList().equals(Arrays.asList("Lens: back", "Flash mode: auto", "Target folder: DCIM/Camera")),
+                "Capture details show only the three parameters, without repeating the prompt");
         input.put("lens", "front").put("flashMode", "off").put("saveTo", "taku");
         JSONObject captureFrozen = approval.arguments();
         fails("CAMERA_CONFIRMATION_REQUIRED", () -> CameraBridge.control(captureFrozen));
@@ -65,7 +67,7 @@ public final class CameraBridgeTest {
             input = args("torch").put("enabled", enabled);
             approval = CameraBridge.prepareApproval(input);
             check(!input.has("cameraId") && approval.arguments().getString("cameraId").equals("0"), "Torch selects/fixes back flash camera");
-            check(approval.details().toString().contains("Flashlight: " + (enabled ? "on" : "off")) && approval.details().toString().contains("Camera ID: 0"), "Torch exact approval");
+            check(approval.details().toList().equals(Arrays.asList("Flashlight: " + (enabled ? "on" : "off"), "Camera ID: 0")), "Torch exact approval");
             input.put("enabled", !enabled).put("cameraId", "usb");
             CameraBridge.control(approval.arguments());
             JSONObject sent = new JSONObject(MemoryBridge.command[9]);

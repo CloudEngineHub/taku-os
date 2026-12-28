@@ -99,8 +99,8 @@ final class NotificationsBridge {
         }
         JSONArray details = new JSONArray().put("App: " + display(resolved.getString("appName"))
                 + " (" + display(resolved.getString("packageName")) + ")")
-                .put("Notification: " + (redacted ? "[OTP or secret content redacted]" : display(resolved.getString("title"))))
-                .put(action.equals("dismiss") ? "Dismiss this notification." : "Action button: " + display(resolved.getString("actionTitle")));
+                .put("Notification: " + (redacted ? "[OTP or secret content redacted]" : display(resolved.getString("title"))));
+        if (!action.equals("dismiss")) details.put("Action button: " + display(frozen.getString("actionTitle")));
         if (action.equals("reply")) details.put("Full reply text:\n" + frozen.getString("text"));
         for (int i = 0; i < details.length(); i++) if (details.getString(i).length() > OffDevicePolicy.DETAIL_CHARS)
             throw new IOException("TOO_LARGE_TO_CONFIRM");
