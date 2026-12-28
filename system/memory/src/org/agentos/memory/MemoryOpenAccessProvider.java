@@ -49,7 +49,11 @@ public final class MemoryOpenAccessProvider extends ContentProvider {
   int callerUid=Binder.getCallingUid();
   if(method==null||method.isEmpty())return denied("INVALID_ARGUMENT","Missing memory method");
   boolean trusted=isTrustedCaller(callerUid);
-  boolean invitation="invitationStatus".equals(method)||"invitationSource".equals(method)||"invitationCheck".equals(method)||"invitationChanges".equals(method);
+  boolean personal=method.startsWith("decisions/");
+  if(personal&&!trusted)return denied("PERMISSION_DENIED","Trusted decision controls only");
+  boolean library="librarySearch".equals(method)||"libraryWrite".equals(method);
+  if(library&&!trusted)return denied("PERMISSION_DENIED","Trusted personal library callers only");
+  boolean invitation="invitationHome".equals(method)||"invitationAction".equals(method)||"invitationStatus".equals(method)||"invitationSource".equals(method)||"invitationCheck".equals(method)||"invitationChanges".equals(method);
   if(invitation&&!trusted)return denied("PERMISSION_DENIED","Trusted Memory settings only");
   if(!trusted){
    if("explicitRevokeAll".equals(method))return denied("PERMISSION_DENIED","Only trusted callers can revoke all individual grants");
@@ -65,15 +69,32 @@ public final class MemoryOpenAccessProvider extends ContentProvider {
   long identity=Binder.clearCallingIdentity();
   try{
    JSONObject p=arg==null||arg.isEmpty()?new JSONObject():new JSONObject(arg);
+   if(personal){
+    JSONObject result=MemoryStore.get(getContext()).personal.call(method,p);
+    Bundle out=new Bundle();
+    out.putString("result",new JSONObject().put("ok",true).put("result",result).toString());
+    return out;
+   }
+   if(library){
+    PersonalLibrary catalog=new PersonalLibrary(MemoryStore.get(getContext()));
+    JSONObject result="librarySearch".equals(method)?catalog.search(p):catalog.write(p);
+    Bundle out=new Bundle();
+    out.putString("result",new JSONObject().put("ok",true).put("result",result).toString());
+    return out;
+   }
    if(invitation){
     MemoryStore store=MemoryStore.get(getContext());
     if("invitationSource".equals(method))store.invitations.select(p.getString("packageName"));
     JSONObject result;
-    synchronized(store){
+    if("invitationHome".equals(method))result=store.conflictCards.snapshot();
+    else if("invitationAction".equals(method))result=store.conflictCards.action(p);
+    else synchronized(store){
      JSONObject snapshot=store.invitationStatus();
      result=switch(method){
       case "invitationCheck" -> InvitationConflicts.resolve(snapshot,p);
       case "invitationChanges" -> store.decisions.changes(p.optLong("after",0));
+      case "invitationStatus" -> snapshot.put("home",store.conflictCards.setup(
+              snapshot.getString("source"),snapshot.getBoolean("notificationAccess")).json());
       default -> snapshot;
      };
     }

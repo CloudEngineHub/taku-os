@@ -23,7 +23,7 @@ endif
 # Optional LIVE preview is development-only and retains the hardened release default.
 ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
 ifeq ($(TAKU_PREINSTALL_LIVE_TRYON),true)
-PRODUCT_PACKAGES_DEBUG += TakuProactivity TakuShoppingObserver
+PRODUCT_PACKAGES_DEBUG += TakuShoppingObserver
 ifneq ($(TAKU_PREINSTALL_TRYON),true)
 $(call soong_config_set,taku_tryon,preinstall,true)
 PRODUCT_PACKAGES_DEBUG += TakuTryOn
@@ -32,6 +32,8 @@ endif
 endif
 
 # Include in the existing product node to preserve Android inheritance ordering.
+# Offline QA defaults to preinstalled. The Nightly publisher stages pinned downloads.
+TAKU_PREINSTALL_ACP ?= true
 include vendor/taku/image/core/taku-core.mk
 _taku_device_debug_packages :=
 _taku_device_system_ext_properties :=

@@ -24,7 +24,6 @@ internal class AgentGatewayProtocol private constructor() {
         const val AUTHORITY = "org.agentos.assistant.agent-gateway"
         const val PERMISSION = "org.agentos.permission.AGENT_CLIENT"
         const val CLIENT_PACKAGE = "org.agentos.agent"
-        const val TAKU_AI_PACKAGE = "org.taku.ai"
         const val MAX_REQUEST = 48_000
         // 400 entries of 12k UTF-16 units, even if every unit needs a six-byte JSON escape.
         const val MAX_CALL_REQUEST = 30_000_000
@@ -81,6 +80,7 @@ internal class AgentGatewayProtocol private constructor() {
             LIVE_TASK_READ, LIVE_TASK_REPLACE, LIVE_TASK_CANCEL, LIVE_SEND_MESSAGE, LIVE_SAVE_CALL, LIVE_CALLS,
             "connectChatGpt", "cancelChatGpt", "readJev", "connectJev", "enableJev",
             "runtime/list", "runtime/read", "runtime/select", "runtime/configure", "runtime/test", "runtime/remove",
+            "runtime/install", "runtime/install/cancel", "runtime/uninstall",
             "runtime/account/read", "runtime/account/save", "runtime/account/clear",
             "runtime/account/login", "runtime/account/cancel", "runtime/account/auth")
         /**
@@ -112,22 +112,6 @@ internal class AgentGatewayProtocol private constructor() {
             else -> GatewayAdmission.Lane.BROKER
         }
 
-        /** Actions the standalone platform-signed Taku AI app (`org.taku.ai`) may invoke. */
-        @JvmField val TAKU_AI_ACTIONS: Set<String> = java.util.Set.of(
-            "readSystemAi", "setSystemAi", "bindSystemAi", "bindSystemAiModel", "reorderSystemAi",
-            "restoreSystemAi", "deleteSystemAiGroup", "manageSystemAi", "openMagpieManagement",
-            "openAssistantConnection",
-            "accounts/read", "accounts/refresh", "accounts/login", "accounts/cancel",
-            "accounts/openMagpie", "accounts/keys", "accounts/removeKey", "accounts/saveKey",
-            "accounts/agyRead", "accounts/agyRefresh", "accounts/agySignIn", "accounts/agyCancel",
-            "accounts/agyCode", "accounts/agyUse",
-            "takuAccountRead", "takuAccountLogin", "takuAccountSendCode", "takuAccountCodeLogin", "takuAccountGoogle",
-            "takuAccountCancel", "takuAccountRefresh", "takuAccountLogout", "takuAccountClearExpired",
-            "readAppPermissions", "setAppPermissionMode", "setAppPermissionScope", "resetAppPermission",
-            "readAccount", "connectChatGpt", "cancelChatGpt", "readJev", "connectJev", "enableJev",
-            "runtime/list", "runtime/read", "runtime/select", "runtime/configure", "runtime/test", "runtime/remove",
-            "runtime/account/read", "runtime/account/save", "runtime/account/clear",
-            "runtime/account/login", "runtime/account/cancel", "runtime/account/auth")
         /**
          * What the Proactivity page and the chat's proposal cards do on the event bus's user surface
          * (`proactiveEvents`, the open-access `events/<operation>` calls). Producing events and purging
@@ -197,7 +181,8 @@ internal class AgentGatewayProtocol private constructor() {
             }
             if (action == COMPOSER_MOVE) {
                 val target = input.opt("targetThreadId") as? String ?: throw IOException("INVALID_ARGUMENT")
-                if (thread.isNotEmpty() || !UUID_PATTERN.matcher(target).matches()) throw IOException("INVALID_ARGUMENT")
+                if (!ComposerPreferences.isUnsent(thread) || ComposerPreferences.isUnsent(target) || !UUID_PATTERN.matcher(target).matches())
+                    throw IOException("INVALID_ARGUMENT")
             }
             return input
         }
@@ -390,7 +375,7 @@ internal class AgentGatewayProtocol private constructor() {
                 "unsubscribeMatter" -> java.util.Set.of("subscriptionId")
                 "dispatchMatter" -> java.util.Set.of("matterId", "requestId", "actionRef", "expectedRevision", "values")
                 "analyzeCameraFrame" -> java.util.Set.of("image", "language", "instruction")
-                "audioCapabilities" -> java.util.Set.of()
+                "audioCapabilities" -> java.util.Set.of("purpose", "language")
                 "audioCommand" -> java.util.Set.of("matterId", "requestId", "operation", "sessionId", "purpose", "language", "profileId", "targetLanguage", "targetPackage", "recordAudio")
                 "getWorkspaces" -> if (input.has("scope")) java.util.Set.of("scope") else java.util.Set.of("threadId")
                 // `selectOnly:true` selects without returning the session, which the chat reads on its own.
@@ -410,11 +395,12 @@ internal class AgentGatewayProtocol private constructor() {
                 "accounts/read", "accounts/refresh", "accounts/login", "accounts/cancel", "accounts/openMagpie", "accounts/keys", "accounts/removeKey", "accounts/saveKey",
                 "accounts/agyRead", "accounts/agyRefresh", "accounts/agySignIn", "accounts/agyCancel", "accounts/agyCode", "accounts/agyUse",
                 "runtime/list", "runtime/read", "runtime/select", "runtime/configure", "runtime/test", "runtime/remove",
+                "runtime/install", "runtime/install/cancel", "runtime/uninstall",
                 "runtime/account/read", "runtime/account/save", "runtime/account/clear",
                 "runtime/account/login", "runtime/account/cancel", "runtime/account/auth" -> return input
                 "manageAssistant", "requests/list", "requests/read", "requests/respond", "requests/submit", "requests/cancel" -> return input
                 "pluginManager" -> java.util.Set.of("operation", "argument", "name", "arguments")
-                "connectors" -> java.util.Set.of("operation", "id", "risk", "policy")
+                "connectors" -> java.util.Set.of("operation", "id", "risk", "policy", "trigger", "enabled", "cardId", "actionId", "confirmation", "revision", "sent", "text", "cc")
                 "decide" -> java.util.Set.of("state", "questions")
                 "generateUi" -> java.util.Set.of("requestId", "instructions", "prompt", "catalogVersion")
                 "panels", "cardView", "events" -> java.util.Set.of("operation", "args")
@@ -442,7 +428,8 @@ internal class AgentGatewayProtocol private constructor() {
             while (keys.hasNext()) if (!fields.contains(keys.next())) throw IOException("UNSUPPORTED_PARAMETER")
             if (fields.contains("threadId")) requireId(input, "threadId")
             if (action == "getWorkspaces" && input.has("scope") && input.get("scope") != "home") throw IOException("INVALID_WORKSPACE_SCOPE")
-            if (fields.contains("text")) text(input, "text", 16000)
+            // Connector text belongs only to reply. ConnectorsRequest validates each operation.
+            if (fields.contains("text") && action != "connectors") text(input, "text", 16000)
             if (fields.contains("requestId")) requireId(input, "requestId")
             if (fields.contains("subscriptionId")) requireId(input, "subscriptionId")
             if (fields.contains("taskId") && !Pattern.matches("[0-9]{1,20}", text(input, "taskId", 20))) throw IOException("INVALID_TASK_ID")

@@ -50,7 +50,20 @@ public final class ProactiveEventBusTest {
         for (JSONObject wake : wakes) { bus.materialized(wake.getString("taskId")); if (wake.getString("kind").equals("wake")) bus.taskFinished(wake.getString("taskId"), "completed"); }
     }
 
+    static void invitationSetup() throws Exception {
+        Memory memory = new Memory();
+        ProactiveEventBus bus = bus(memory);
+        userBinding(bus,A,"notification","com.example.chat",null);
+        userBinding(bus,B,"notification","*",null);
+        userBinding(bus,A,"notification","com.example.mail",new JSONObject().put("enabled",false));
+        String before = memory.saved.toString();
+        if(bus.invitationSubscriptions("com.example.chat")!=2 || bus.invitationSubscriptions("com.example.mail")!=1
+                || !before.equals(memory.saved.toString()))throw new AssertionError("Setup altered subscription routing");
+        System.out.println("Personal reminder setup counts enabled exact and wildcard subscriptions without mutation");
+    }
+
     public static void main(String[] args) throws Exception {
+        invitationSetup();
         dedupeAndRouting();
         immediateAndDebounce();
         batchAndDoNotDisturb();

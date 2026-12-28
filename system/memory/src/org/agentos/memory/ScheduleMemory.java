@@ -27,12 +27,12 @@ final class ScheduleMemory {
             if (end <= start) throw new IllegalArgumentException("INVALID_SCHEDULE_INTERVAL");
         }
 
-        static Slot parse(JSONObject input) throws Exception {
+        static Slot parse(JSONObject input) throws org.json.JSONException {
             ZoneId zone = ZoneId.of(input.getString("zone"));
             return new Slot(instant(input.getString("start"),zone), instant(input.getString("end"),zone), zone);
         }
 
-        private static long instant(String value, ZoneId zone) {
+        static long instant(String value, ZoneId zone) {
             LocalDateTime time = LocalDateTime.parse(value);
             List<ZoneOffset> offsets = zone.getRules().getValidOffsets(time);
             if (offsets.size()!=1 || time.getSecond()!=0 || time.getNano()!=0)
@@ -55,6 +55,12 @@ final class ScheduleMemory {
     // Left join for management, including private entries. No additional query per search result.
     static final String WITH_TIME = "explicit_memory LEFT JOIN memory_schedule ON id=memory_id";
     static final String TIME_COLUMNS = ",start_at,end_at,zone";
+    static final String CURRENT = " AND (end_at IS NULL OR end_at>?)";
+
+    static boolean ended(JSONObject entry) {
+        JSONObject schedule=entry.optJSONObject("schedule");
+        return schedule!=null && "ended".equals(schedule.optString("state"));
+    }
 
     static Slot slot(Cursor c,int column) {
         return c.isNull(column)?null:new Slot(c.getLong(column),c.getLong(column+1),ZoneId.of(c.getString(column+2)));
@@ -87,10 +93,27 @@ final class ScheduleMemory {
     }
 
     static List<Plan> active(MemoryStore store,long now) {
+        return candidates(store,now,"",activeArgs(store,now));
+    }
+
+    // Purpose-limited event retrieval. Only confirmed, shared, unexpired intervals.
+    // Use absolute endpoints. Adjacent intervals and unselected text are never evidence.
+    static List<Plan> forEvent(MemoryStore store,InvitationConflicts.Invitation event,long now) {
+        if(!event.timed() || event.expiresAt()<=now)return List.of();
+        String[] args=java.util.Arrays.copyOf(activeArgs(store,now),4);
+        if(event.startOnly()!=null){
+            args[2]=args[3]=Long.toString(event.startOnly().toInstant().toEpochMilli());
+            return candidates(store,now," AND start_at<=? AND end_at>?",args);
+        }
+        args[2]=Long.toString(event.time().end());
+        args[3]=Long.toString(event.time().start());
+        return candidates(store,now," AND start_at<? AND end_at>?",args);
+    }
+
+    private static List<Plan> candidates(MemoryStore store,long now,String where,String[] args) {
         List<Plan> plans=new ArrayList<>();
         try (Cursor c=store.getReadableDatabase().rawQuery(
-                "SELECT id,revision,start_at,end_at,zone,created"+ACTIVE+" ORDER BY start_at,id",
-                activeArgs(store,now))) {
+                "SELECT id,revision,start_at,end_at,zone,created"+ACTIVE+where+" ORDER BY start_at,id",args)) {
             long retention=store.retentionMillis();
             while(c.moveToNext())plans.add(new Plan(c.getString(0),c.getInt(1),slot(c,2),
                     retention==0?Long.MAX_VALUE:c.getLong(5)+retention));

@@ -132,16 +132,10 @@ class AgentGatewayProvider : ContentProvider() {
         return name.takeIf { manager.checkSignatures(context!!.packageName, it) == PackageManager.SIGNATURE_MATCH }
     }
 
-    private fun enforceCaller(method: String? = null, openFilePath: List<String>? = null) {
+    private fun enforceCaller() {
         context!!.enforceCallingPermission(AgentGatewayProtocol.PERMISSION, "Signed Agent UI required")
         when (signedClient(context!!.packageManager, Binder.getCallingUid()) ?: throw SecurityException("Agent client identity mismatch")) {
             AgentGatewayProtocol.CLIENT_PACKAGE -> return
-            AgentGatewayProtocol.TAKU_AI_PACKAGE -> {
-                if (method != null && method in AgentGatewayProtocol.TAKU_AI_ACTIONS) return
-                if (openFilePath != null && openFilePath.size == 2 &&
-                    (openFilePath[0] == "result" || openFilePath[0] == "app-icon")) return
-                throw SecurityException("Taku AI gateway action not allowed")
-            }
             else -> throw SecurityException("Agent client identity mismatch")
         }
     }
@@ -166,7 +160,7 @@ class AgentGatewayProvider : ContentProvider() {
             val uid = Binder.getCallingUid()
             if (uid != 0 && uid != android.os.Process.SYSTEM_UID && uid != android.os.Process.SHELL_UID)
                 throw SecurityException("Native runtime only")
-        } else enforceCaller(method = method)
+        } else enforceCaller()
         val output = Bundle()
         val pass = admission.enter(AgentGatewayProtocol.lane(method)) ?: return error(output, "BUSY")
         val callerPid = Binder.getCallingPid()
@@ -269,7 +263,7 @@ class AgentGatewayProvider : ContentProvider() {
             "workspaces/pause", "workspaces/takeControl", "workspaces/input", "workspaces/returnAndResume", "workspaces/addRequirement", "workspaces/executionStatus" ->
                 return WorkspaceCommands.call(context!!, action, input, callerUid)
             "analyzeCameraFrame" -> return CameraGuide.analyze(input)
-            "audioCapabilities" -> return AudioSessionBridge.get(context!!).capabilities()
+            "audioCapabilities" -> return AudioSessionBridge.get(context!!).capabilities(input)
             "audioCommand" -> return audioCommand(input)
             "nativeSpotifyLaunch" -> {
                 val mode = input.getString("mode")
@@ -423,6 +417,8 @@ class AgentGatewayProvider : ContentProvider() {
                 val params = pending.getJSONObject("params")
                 val decision = when {
                     pending.optString("method") == "phone/confirmAction" && response.optString("decision") == "confirm" -> "confirm"
+                    pending.optString("method") == "phone/action/requestApproval" && response.optString("decision") == "accept" ->
+                        UiConfirmationVouchers.phoneApprovalDecision(params)
                     pending.optString("method") == "phone/askUser" && params.optBoolean("memoryChoice") ->
                         "memory:" + response.getInt("optionIndex")
                     else -> null
@@ -483,8 +479,9 @@ class AgentGatewayProvider : ContentProvider() {
             "connectors" -> {
                 val operation = input.getString("operation")
                 val params = JSONObject()
-                for (key in arrayOf("id", "risk", "policy")) if (input.has(key)) params.put(key, input.get(key))
-                return ConnectorsBridge.execute(context!!, operation, params)
+                for (key in arrayOf("id", "risk", "policy", "trigger", "enabled", "cardId", "actionId", "confirmation", "revision", "sent", "text", "cc"))
+                    if (input.has(key)) params.put(key, input.get(key))
+                return ConnectorsBridge.execute(context!!, operation, params, page = true)
             }
             "decide" -> {
                 // The same `jev` scene binding the Jev settings page writes (the old `jevModel` pref is migrated away).
@@ -792,7 +789,7 @@ class AgentGatewayProvider : ContentProvider() {
 
     @Throws(FileNotFoundException::class)
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        enforceCaller(openFilePath = uri.pathSegments)
+        enforceCaller()
         if ("r" != mode || AgentGatewayProtocol.AUTHORITY != uri.authority) throw FileNotFoundException("Read only")
         val pass = admission.enter(AgentGatewayProtocol.lane(uri.pathSegments)) ?: throw FileNotFoundException("BUSY")
         val callerUid = Binder.getCallingUid()

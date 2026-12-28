@@ -23,14 +23,17 @@ $(call soong_config_set,taku_tryon,preinstall,true)
 PRODUCT_PACKAGES_DEBUG += TakuTryOn
 endif
 
+_taku_acp_package := taku-acp-runtimes
+ifeq ($(TAKU_PREINSTALL_ACP),false)
+_taku_acp_package := taku-acp-on-demand
+endif
 _taku_core_packages := \
+    TakuSetupWizard \
     TakuSurfaces \
     TakuArrival \
     TakuNotebook \
     TakuSurf \
-    TakuSurfBrowserOverlay \
     TakuVault \
-    TakuAi \
     TakuActionRecorder \
     TakuMemory \
     TakuInputMethod \
@@ -61,7 +64,7 @@ _taku_core_packages := \
     taku-codex-launcher \
     taku-codex-runtime \
     taku-code-mode-host \
-    taku-acp-runtimes \
+    $(_taku_acp_package) \
     taku-plugin \
     taku-magpie-launcher \
     taku-magpie-gate \
@@ -83,9 +86,7 @@ _taku_debug_packages += \
     taku-rea-provision \
     taku-rea-mcp \
     taku-rea-pack-config \
-    TakuGodMode \
-    taku-codex-runtime-archive \
-    taku-code-mode-runtime-archive
+    TakuGodMode
 PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*,vendor/taku/system/plugins/rea-provider,$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/rea-provider)
 endif
 
@@ -101,9 +102,7 @@ TAKU_ARM64_ONLY_PACKAGES := \
     taku-magpie-runtime \
     taku-codex-runtime \
     taku-code-mode-host \
-    taku-acp-runtimes \
-    taku-codex-runtime-archive \
-    taku-code-mode-runtime-archive
+    $(_taku_acp_package)
 ifeq ($(TAKU_NATIVE_ABI),arm64)
 PRODUCT_PACKAGES += $(_taku_core_packages)
 PRODUCT_PACKAGES_DEBUG += $(_taku_debug_packages)
@@ -124,6 +123,10 @@ PRODUCT_COPY_FILES += $(foreach file,$(shell cat vendor/taku/image/app-kit-files
     vendor/taku/tooling/app-kit/$(file):$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/taku/app-kit/$(file))
 
 # Keep the upstream recents provider until Taku implements the Quickstep contract.
+
+# Keep Quickstep aware of the temporary HOME during device setup.
+PRODUCT_PACKAGE_OVERLAYS += vendor/taku/image/launcher/overlay
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += vendor/taku/image/launcher/overlay
 
 # Gesture navigation (Figma 1-6): one horizontal handle instead of back/home/recents.
 # OverlayManager enables this default overlay at boot only while no navigation-bar overlay

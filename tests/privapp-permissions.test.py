@@ -93,6 +93,64 @@ class PrivilegedPermissions(unittest.TestCase):
         with self.archive() as z, self.assertRaisesRegex(ValueError, 'not fully allowed: org.agentos.assistant'):
             G['audit'](z, G['permission_definitions'](self.tree), self.badge(z))
 
+    def test_camera_runtime_and_foreground_permissions_need_no_privileged_allowlist(self):
+        names = ('android.permission.CAMERA', 'android.permission.FOREGROUND_SERVICE_CAMERA')
+        attr = '{http://schemas.android.com/apk/res/android}name'
+        manifest = ET.parse(ROOT / 'system/assistant/AndroidManifest.xml').getroot()
+        requested = {element.get(attr) for element in manifest.findall('uses-permission')}
+        defaults = ET.parse(ROOT / 'system/assistant/default-permissions.xml').getroot()
+        grants = defaults.find("exception[@package='org.agentos.assistant']")
+        self.assertTrue(set(names) <= requested)
+        self.assertEqual(grants.find("permission[@name='android.permission.CAMERA']").get('fixed'), 'false')
+        policy = ET.parse(ROOT / 'system/assistant/privapp-permissions.xml').getroot()
+        self.assertTrue(set(names).isdisjoint({element.get('name') for element in policy.iter('permission')}))
+        # CAMERA is dangerous (0x1); FOREGROUND_SERVICE_CAMERA is normal/instant (0x1000).
+        tree = self.tree
+        for index, (name, level) in enumerate(zip(names, ('00000001', '00001000')), 3):
+            tree += f'E: permission (line={index})\n A: android:name(0x01010003)="{name}"\n A: android:protectionLevel(0x01010009)=0x{level}\n'
+            self.badging[b'assistant-apk'] += f"uses-permission: name='{name}'\n"
+        with self.archive() as z:
+            report = G['audit'](z, G['permission_definitions'](tree), self.badge(z))
+            self.assertEqual(report['applications']['org.agentos.assistant']['requiredPrivilegedPermissions'], [])
+
+    def test_setup_wizard_privileged_requests_need_the_system_ext_policy(self):
+        wizard = ROOT / 'system/setup-wizard'
+        manifest = ET.parse(wizard / 'AndroidManifest.xml').getroot()
+        package = manifest.attrib['package']
+        name = '{http://schemas.android.com/apk/res/android}name'
+        requests = [node.attrib[name] for node in manifest.findall('uses-permission')]
+        required = ['android.permission.' + key for key in (
+            'CHANGE_COMPONENT_ENABLED_STATE', 'CHANGE_CONFIGURATION', 'CHANGE_OVERLAY_PACKAGES',
+            'MODIFY_DAY_NIGHT_MODE', 'SET_TIME', 'SET_TIME_ZONE', 'STATUS_BAR', 'WRITE_SECURE_SETTINGS')]
+        other = ['com.stevesoltys.seedvault.RESTORE_BACKUP', 'lineageos.permission.WRITE_SECURE_SETTINGS']
+        ordinary = ['android.permission.' + key for key in (
+            'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'BIND_EUICC_SERVICE', 'CHANGE_WIFI_STATE',
+            'NETWORK_SETTINGS', 'READ_BASIC_PHONE_STATE', 'USE_BIOMETRIC', 'USE_FINGERPRINT', 'WRITE_SETTINGS')]
+        self.assertCountEqual(requests, required + ordinary + other + ['lineageos.permission.WRITE_SETTINGS'])
+        self.contents['SYSTEM_EXT/priv-app/TakuSetupWizard/TakuSetupWizard.apk'] = b'wizard-apk'
+        self.badging[b'wizard-apk'] = (f"package: name='{package}'\n" +
+                                      ''.join(f"uses-permission: name='{p}'\n" for p in requests))
+        tree = self.tree + ''.join(
+            f'E: permission (line={i})\n A: android:name(0x01010003)="{permission}"\n'
+            ' A: android:protectionLevel(0x01010009)=0x00000012\n'
+            for i, permission in enumerate(required, 3))
+        tree += ''.join(
+            f'E: permission (line={i})\n A: android:name(0x01010003)="{permission}"\n'
+            ' A: android:protectionLevel(0x01010009)=0x00000002\n'
+            for i, permission in enumerate(ordinary, 20))
+        definitions = G['permission_definitions'](tree)
+        policy = 'SYSTEM_EXT/etc/permissions/TakuSetupWizard.xml'
+        self.contents[policy] = (wizard / 'privapp-permissions.xml').read_bytes()
+        grants = ET.fromstring(self.contents[policy]).findall('privapp-permissions/permission')
+        self.assertCountEqual([grant.attrib['name'] for grant in grants], required + other)
+        with self.archive() as z:
+            report = G['audit'](z, definitions, self.badge(z))
+            self.assertEqual(report['applications'][package]['requiredPrivilegedPermissions'], required)
+            G['validate_audit'](z, report)
+        self.contents[policy.replace('SYSTEM_EXT/', 'SYSTEM/')] = self.contents.pop(policy)
+        with self.archive() as z, self.assertRaisesRegex(ValueError, 'not fully allowed: ' + package):
+            G['audit'](z, definitions, self.badge(z))
+
     def test_framework_privileged_permissions_with_non_android_prefix_are_audited(self):
         tree=self.tree+'E: permission (line=3)\n A: android:name(0x01010003)="com.android.permission.INSTALL_EXISTING_PACKAGES"\n A: android:protectionLevel(0x01010009)=0x04000012\n'
         self.badging[b'assistant-apk'] += "uses-permission: name='com.android.permission.INSTALL_EXISTING_PACKAGES'\n"

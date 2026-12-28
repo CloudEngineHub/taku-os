@@ -26,3 +26,81 @@ TAKU_SERIAL=emulator-5680 bash adapters/multi-runtime/install.sh
 - `/data/local/agentos/runtimes/claude/` — Prebuilt Claude Code `linux-arm64-musl` binary + `@agentclientprotocol/claude-agent-acp`
 - `/data/local/agentos/runtimes/dsh/` — `@deepseek-ai/dsh` + `@deepseek-ai/dsh-acp-app`
 - `/data/local/agentos/bin/{bun,claude,claude-acp,dsh,dsh-acp}` — Android shell launchers automatically discovered by `RuntimeRegistry`
+
+## Pixel Nightly downloads (TAKU-589)
+
+Nightly records `acpPreinstall: false` in the Pixel run input. The builder
+exports `TAKU_PREINSTALL_ACP=false` for that image. Emulator and offline QA
+builds keep their original preinstalled ARM64 runtimes. Codex stays installed.
+The standalone development installer above does not manage on-demand profiles.
+
+The sealed input includes the original executables and archive so the publisher
+can upload the exact Node, adapter archive and OpenCode bytes referenced by the ROM.
+The OpenCode archive pin must match the development lock. The Nightly publisher
+serves its raw executable. The ROM includes the launcher and notices under
+`/system_ext`. Review [upstream notices](../opencode-runtime/THIRD_PARTY_NOTICES.md)
+and distribution requirements before publishing. The only
+download authority is `/system_ext/etc/taku-acp/downloads.txt`, produced by
+`prepare-rom.py`. Keep content-addressed R2 objects under `runtimes/sha256/`
+for the lifetime of every image using them. Exclude that prefix from any
+Nightly build expiration rules. The Claude executable uses the locked vendor
+URL. Do not mirror it without permission. An unavailable vendor asset fails
+closed. To release another image with on-demand profiles, publish its sealed
+inputs with the same gate before distributing it.
+
+Taku AI → Agent runtimes shows remaining bytes and asks before downloading.
+The Assistant open-access provider exposes the same controls. See
+[Agent runtime commands](../../system/assistant/assets/skills/taku-open-access/references/assistant.md).
+Claude and DSH share Node and the adapter archive. OpenCode uses neither. Download removal keeps
+account configuration and private runtime working directories. Previously
+installed CLI login sessions under the system user's home are not copied into
+the app sandbox. A fresh CLI login may be needed after the migration.
+
+The broker opens the owner user's ROM-only TakuAcpHost provider and holds
+a reference during transfers and ACP sessions. The APK uses a separate UID
+and the stock priv_app domain with only INTERNET requested. Never sign it
+with the platform key. The host checks UID 1000, accepts only fixed launch
+modes and uses Binder for stdio. Its runtimes call phone tools through the
+broker's MCP bridge at `127.0.0.1:3429`. When the user selects Magpie, the broker
+issues a per-process credential for port 3431. OpenCode can only post to
+`/v1/responses`. Claude Code and DSH can only post to `/v1/messages` and
+`/v1/messages/count_tokens`. The relay replaces the top-level Messages model
+with the selected Magpie ID (default `group/route-assistant`) and authenticates
+to the gateway. Credentials expire on disconnect or close. Direct API keys
+and subscription logins bypass this relay.
+`taku-netguard` admits only UID 0, UID 1000 and the APK's UID to these two
+ports. The gateway and Codex worker relay remain inaccessible to the host.
+The ports deny the APK until its UID is known. `taku-netguard`
+retries a failed Package Manager lookup, and init reruns it if those retries
+run out. The host has no access to the broker's private cache. It checks file
+lengths and SHA-256 at installation. The launcher
+checks the extracted tree against the ROM's `modules.tree` digest at startup
+and hashes each executable before passing its open descriptor to the loader.
+OpenCode skips module extraction. Its internal `serve --stdio --port 0` child
+re-enters the same verifier because Linux reports the loader as the executable.
+If the tree differs, launch stops. Retry rechecks the cached archive and
+extracts a clean tree. Check `runtime/read` for the specific download error
+if `runtime/test` reports `RUNTIME_UNAVAILABLE`.
+Native addons, the musl loader and the Android compatibility library stay in
+the ROM. The library reports io_uring as unavailable to Linux clients so
+libuv uses epoll under Android's existing syscall policy.
+
+AOSP forbids `priv_app` to hard-link files, so the kernel denies the `link()`
+DSH uses to publish a new or migrated session log. When `link()` fails with
+`EACCES` or `EPERM`, the same library publishes that log with
+`renameat2(RENAME_NOREPLACE)`. An existing log still returns `EEXIST` and is
+never replaced. The fallback matches only DSH's staged session file names next
+to their target log. Every other denied hard link keeps its original error.
+Recheck the names in `android-compat.c` when updating the DSH pin.
+
+For acceptance, use an isolated device with the downloaded profile, install
+DSH, pause and resume, wait for installed, then test, select and switch back
+to Codex before uninstalling. Verify shared storage, restart behavior,
+a digest failure and a failed network request. The host test uses a fake
+HTTP connection and dummy assets, with no runtime accounts required.
+
+### DSH on Android 17
+
+| Paused download | Integrity check failed | Repaired and ready |
+| --- | --- | --- |
+| <img src="../../docs/assets/runtime-downloads/paused.png" width="240" alt="Resume a paused DSH download"> | <img src="../../docs/assets/runtime-downloads/invalid.png" width="240" alt="An unexpected module blocked launch"> | <img src="../../docs/assets/runtime-downloads/repaired.png" width="240" alt="DSH is ready to use after retry"> |

@@ -32,8 +32,12 @@ public final class AppPermissionPolicyTest {
                 try { return store.check(app, scope).getBoolean("allowed"); }
                 catch (Exception failure) { throw new AssertionError(failure); }
             })), "control-only caller must receive PERMISSION_DENIED: " + method);
-            check(AgentOpenAccessPolicy.denial(method, scope -> true) == null,
-                    "explicit root/local-agent access remains available: " + method);
+            // A taku.root grant opens the method, except a credential method, which stays with trusted callers.
+            boolean credential = AgentOpenAccessPolicy.CREDENTIAL_METHODS.contains(method);
+            check((AgentOpenAccessPolicy.denial(method, scope -> true) == null) != credential,
+                    "explicit root access remains available, credentials excepted: " + method);
+            check(AgentOpenAccessPolicy.denial(method, true, scope -> true) == null,
+                    "the local agent keeps access: " + method);
         }
         for (String method : new String[]{"readSystemAi", "requests/list", "requests/read", "accounts/read",
                 "accounts/keys", "accounts/agyRead", "taku_account/status", "taku_account_status",
@@ -64,6 +68,7 @@ public final class AppPermissionPolicyTest {
                 "composer/move", "composer/createThread", "composer/preserveDraft", "composer/handoff",
                 "composer/settle", "composer/release", "composer/import", "composer/futureMutation",
                 "requests/respond", "requests/submit", "requests/cancel",
+                "decisions/status", "decisions/policy", "decisions/list", "decisions/explain", "decisions/action",
                 "requests/futureMutation", "events/list", "events/proposals", "events/confirm", "events/decline",
                 "events/snooze", "events/authorize", "events/set", "events/delete", "events/purge", "events/buffer",
                 "events/clearBuffer", "events/log", "events/status", "events/publish", "events/future", "nativeContentWellbeing"}) {

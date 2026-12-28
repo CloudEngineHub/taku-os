@@ -79,7 +79,8 @@ android_app {
         "system/assistant/src/org/agentos/assistant/ClawJobs.java",
         "system/assistant/src/org/agentos/assistant/ClawIdentity.java",
     ],
-    static_libs: ["taku-surfaces-client", "agentos-task-broker", "taku-audio-client"],
+    // taku-design-system: the song recognition card's buttons, shapes and theme (org.agentos.design).
+    static_libs: ["taku-surfaces-client", "agentos-task-broker", "taku-audio-client", "taku-design-system"],
     static_kotlin_stdlib: true,
     resource_dirs: ["system/assistant/res"],
     asset_dirs: [
@@ -105,6 +106,11 @@ prebuilt_etc {
 }
 
 filegroup {
+    name: "taku-native-provider-jobs-source",
+    srcs: ["system/assistant/src/org/agentos/assistant/NativeProviderJobs.java"],
+}
+
+filegroup {
     name: "taku-ai-client-sources",
     srcs: ["system/ai/client/org/agentos/ai/AiClient.java"],
 }
@@ -115,6 +121,13 @@ filegroup {
         "system/ai/client/org/agentos/ai/AiClient.java",
         "system/ai/client/org/agentos/ai/NotebookSocialSource.java",
     ],
+}
+
+// For Java modules that link Kotlin code: the texts land in assets/licenses.
+filegroup {
+    name: "taku-kotlin-licenses",
+    srcs: ["system/assistant/assets/licenses/Kotlin-*.txt"],
+    path: "system/assistant/assets",
 }
 
 java_library {
@@ -365,22 +378,6 @@ cc_prebuilt_binary {
     compile_multilib: "64",
     check_elf_files: false,
     strip: { none: true },
-    system_ext_specific: true,
-}
-
-prebuilt_etc {
-    name: "taku-codex-runtime-archive",
-    src: "adapters/codex-runtime/downloads/codex.tar.gz",
-    filename: "codex.tar.gz",
-    sub_dir: "codex",
-    system_ext_specific: true,
-}
-
-prebuilt_etc {
-    name: "taku-code-mode-runtime-archive",
-    src: "adapters/codex-runtime/downloads/code-mode-host.tar.gz",
-    filename: "code-mode-host.tar.gz",
-    sub_dir: "codex",
     system_ext_specific: true,
 }
 

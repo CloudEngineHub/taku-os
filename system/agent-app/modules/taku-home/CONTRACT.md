@@ -79,6 +79,7 @@ pins/removals and preserves published cards and their management state.
 | `open-app` | `package`, optional `uri` | Launches the app (or VIEW `uri` inside it). |
 | `open-url` | `url` (https) | Opens the URL. |
 | `share-text` | `package` (`com.whatsapp`), `text` | Opens WhatsApp's text share picker. The user chooses a recipient and sends from WhatsApp. |
+| `reply-email` | `app` (`gmail`), `threadId`, `to`, `subject`, `text` | Only on automatic reminders cards (`source.id` `agent`, ID `rec.connector.…`). Opens Taku's reply sheet: `to` and `subject` shown, Cc and `text` (the suggested reply) editable. Nothing is sent until the user taps Send; the system assistant then replies in the thread with the recipient the card was published with (`connectors` `reply`) and takes the card down. From an Agent's `feed/action` too, it only opens the sheet. |
 | `confirm-dining-share` | none | Home adds this action to OpenTable dining reservation cards. After sending to the original group, the user can confirm from the card or in a prompt opened by `feed/action`. |
 | `dismiss` | – | Removes the card (same path as long-press → Remove, including the dust animation). |
 | `none` | – | Accepted and recorded; used by sample cards whose real integration does not exist yet. |
@@ -238,9 +239,14 @@ that already failed or disconnected is replaced. `TIMEOUT` means the call never 
 
 On success (`{"sessionId", "lockScreenMode"}`) the Agent opened a normal Live Talk session
 (`audio.session.open`, purpose `LIVE_TALK`, no `profileId`, so Taku Audio uses the user's Live
-provider) with `wake: <wakeId>` on its first open only. Its conversation is new and is created at the user's
-first final words in the call, so a false wake or a call that never opens leaves none behind;
-`assistant/live-get` shows it as `threadId` once it exists. The chat does not open. Unlocked, the Live card opens expanded at
+provider) with `wake: <wakeId>` on its first open only. The first final user transcript or an explicit
+tap on the unlocked card creates the conversation. A greeting alone leaves no chat behind.
+`assistant/live-get` shows the resulting `threadId`. An explicit `assistant/live-open` with
+the active `sessionId` uses the same operation as the tap. Both wait for any creation in flight.
+The creation binds the `threadId` to its call even if the tap is left before it finishes; only
+the navigation is dropped. If creation fails, the call continues and Retry reuses its session.
+A tap on a newer call's card while an earlier Retry prompt is visible replaces that prompt and
+opens the newer session. Unlocked, the Live card opens expanded at
 the top of the screen over the current app, with the edge glow and the bottom voice light field;
 tapping the card's blank area or Open chat opens the chat in Live Talk, and the glow fades when
 the card folds or the call ends. Locked, it is a locked Live call with the locked card and nothing
@@ -454,6 +460,12 @@ adb exits 0. The caller never saves cursors, acknowledges processing, or reconne
 SIGINT closes adb and exits 130. SIGTERM closes adb and exits 143. A closed stdout
 pipe closes adb and exits 0. Device, host, and Android examples are in
 [Read and follow card actions](README.md#read-and-follow-card-actions).
+
+## Live Memory invitations
+
+The `memory.invite.` prefix is reserved for the [Memory invitation source](../../../../docs/schedule-decisions.md#home-reminders). Ordinary `feed/publish` calls cannot claim those IDs. Home requests the current presentation asynchronously from Memory through a signature-protected receiver. It exposes the transient cards through the existing list, pin, remove, restore and action interfaces. The source owns their expiry and withdrawal. The feed database retains only opaque placement and removal choices for these cards. Earlier persisted conflict rows owned by Memory are retired before restoration. Other sources keep their existing persistence and event semantics.
+
+The GUI and `feed/list` share the initial loading state. Provider operations targeting invitation IDs wait up to five seconds for the live snapshot, including after a cold start. A timeout or failed read returns `FEED_UNAVAILABLE`. A live read failure sets `error` to `MEMORY_UNAVAILABLE` and hides invitation content. The event cursor tracks feed mutations. Check the snapshot's loading and error fields for live source readiness. Reset starts a new read and discards older responses. A pending refresh preserves removal choices and pins until the next authoritative snapshot. Ask Taku rechecks all decision versions before creating a conversation and handing off a draft.
 
 ## Persistence and migration
 

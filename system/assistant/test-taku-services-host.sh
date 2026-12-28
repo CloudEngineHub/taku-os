@@ -44,6 +44,8 @@ compile_jvm "$OUTPUT/classes" "$ANDROID_JAR:$JSON_JAR" \
   system/assistant/src/org/agentos/assistant/ClawJobs.java \
   system/assistant/src/org/agentos/assistant/ClawIdentity.java \
   system/assistant/src/org/agentos/assistant/AgentOpenAccessPolicy.java \
+  system/assistant/broker/org/agentos/lab/SmsConfirmation.java \
+  system/assistant/broker/org/agentos/lab/SensitiveActionConfirmation.java \
   system/assistant/src/org/agentos/assistant/UiConfirmationVouchers.java \
   system/assistant/src/org/agentos/assistant/TakuServiceRequest.kt \
   system/surfaces/contract/org/agentos/surfaces/SurfaceSpec.java \
@@ -81,6 +83,7 @@ cp="$out:$JSON_JAR:$OUTPUT/classes:$ANDROID_JAR"
     system/island/tests/host-shims/android/util/*.java \
     system/assistant/src/org/agentos/assistant/{ClawDocument,ClawHandoff}.java \
     system/assistant/src/org/agentos/assistant/ClawIsland.java \
+    system/assistant/tests/song-mic/org/agentos/assistant/R.java \
     system/assistant/tests/org/agentos/assistant/ClawIslandTest.java \
     system/assistant/tests/org/agentos/lab/ClawCountersTest.java
 "$JDK/bin/java" -ea -cp "$cp" org.agentos.assistant.ClawIslandTest

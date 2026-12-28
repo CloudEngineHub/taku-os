@@ -6,10 +6,10 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.agentos.lab.RuntimeRegistry.Companion.isLocalOpenCode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,19 +22,65 @@ import org.json.JSONObject
  */
 internal object RuntimeManager {
     private val registry = RuntimeRegistry()
-    private val acpInstances = ConcurrentHashMap<String, AcpAgentRuntime>()
+    private val openCodeAccount = OpenCodeAccount(registry)
+    private val acpInstances = AcpConnections(registry, ::newAcp) { runtime ->
+        runtime.verifyDecisionIsolation(decisionDirectory(runtime.runtimeId, runtime.usesHost).absolutePath)
+    }
     private val mcpBridge = TakuMcpBridge()
     @Volatile private var activeAcpTurn: ActiveAcpTurn? = null
     @Volatile private var claudeLoginProcess: Process? = null
     @Volatile private var claudeLoginCancelled = false
     private val claudeLoginLock = Any()
 
-    private data class ActiveAcpTurn(
+    // The broker owns the task, not the ACP peer. A restored session can serve many
+    // tasks, but a task directory can publish only one thread/turn association.
+    internal class ActiveAcpTurn(
+        directory: File,
         val runtimeId: String,
         val threadId: String,
         val remoteSessionId: String,
         val turnId: String,
-    )
+    ) {
+        private val taskId = directory.name
+        private val info = File(directory, "runtime-info.json")
+        private val cancel = File(directory, "cancel")
+        private var cancellationSent = false
+
+        fun bind(request: JSONObject, version: String) {
+            requireUnbound(info.parentFile, request, threadId)
+            TaskBroker.write(info, JSONObject()
+                .put("taskId", taskId)
+                .put("threadId", threadId)
+                .put("turnId", turnId)
+                .put("runtime", "$runtimeId-$version")
+                .put("runtimeId", runtimeId)
+                .put("turnStarted", true)
+                .toString())
+        }
+
+        companion object {
+            /** The task request still names this directory, its thread, and no turn is bound yet. */
+            fun requireUnbound(directory: File, request: JSONObject, threadId: String? = null) {
+                val conversation = request.optString("conversationId")
+                if (request.opt("id") != directory.name || File(directory, "runtime-info.json").exists() ||
+                    (threadId != null && conversation.isNotEmpty() && conversation != threadId))
+                    throw IOException("SOURCE_CHANGED")
+            }
+        }
+
+        // cancelQueued can observe an idle thread just before turn/started and
+        // publish its marker after the last preflight check. Poll on the queue
+        // owner and interrupt only this turn, once, through the usual stop path.
+        fun pollCancellation(interrupt: (String, String) -> Unit) {
+            if (cancellationSent || !cancel.isFile) return
+            cancellationSent = true
+            try {
+                interrupt(threadId, turnId)
+            } catch (error: IOException) {
+                if (error.message != "TURN_CHANGED") throw error
+            }
+        }
+    }
 
     @JvmStatic
     fun activeRuntimeId(): String = registry.activeRuntimeId()
@@ -53,7 +99,7 @@ internal object RuntimeManager {
 
     @JvmStatic
     fun isAnyRuntimeReady(): Boolean =
-        CodexAppServer.shared != null || acpInstances.values.any { it.isReady }
+        CodexAppServer.shared != null || acpInstances.anyReady()
 
     @JvmStatic
     fun isBusy(): Boolean = reservedRuntime != null
@@ -65,7 +111,7 @@ internal object RuntimeManager {
     // Never hold the monitor across the prompt or the queue's control callbacks.
     internal fun <T> usingRuntime(id: String, work: () -> T): T {
         synchronized(this) {
-            if (reservedRuntime != null) throw IOException("TASKS_RUNNING")
+            if (reservedRuntime != null || openCodeAccount.busy(id)) throw IOException("TASKS_RUNNING")
             reservedRuntime = id
         }
         try {
@@ -73,7 +119,9 @@ internal object RuntimeManager {
         } finally {
             synchronized(this) {
                 reservedRuntime = null
-                if (refreshAfterTurn) {
+                // Early exits (bad attachment, pre-cancel, failed restore) may have
+                // started OpenCode without ever receiving a tool binding to release.
+                if (refreshAfterTurn || acpInstances[id]?.closeAfterTurn == true) {
                     refreshAfterTurn = false
                     closeInstance(id)
                 }
@@ -83,15 +131,53 @@ internal object RuntimeManager {
 
     @JvmStatic
     @Throws(Exception::class)
-    @Synchronized
     fun control(input: JSONObject): JSONObject {
         val action = input.optString("action", "list")
+        if (action == "accountAuth") {
+            val id = input.getString("id")
+            if (id != RuntimeRegistry.CLAUDE_ID || input.optString("code").isBlank()) {
+                // Authentication can join a cold probe. Reserve the profile without
+                // holding the manager monitor while waiting for the transport.
+                return usingRuntime(id) {
+                    if (registry.profile(id)?.isLocalOpenCode == true) throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
+                    val methodId = input.getString("methodId")
+                    val res = acquireAcp(id).authenticate(methodId)
+                    if (res.optBoolean("authenticated", false)) {
+                        registry.updateSubscriptionState(id, "connected", res.optString("plan"))
+                    }
+                    res
+                }
+            }
+        }
+        return controlLocked(action, input)
+    }
+
+    @Synchronized
+    private fun controlLocked(action: String, input: JSONObject): JSONObject {
         if ((action == "configure" || action == "remove" || action.startsWith("account") && action != "accountRead")
                 && reservedRuntime == input.optString("id").trim()) throw IOException("TASKS_RUNNING")
+        val targetId = input.optString("id").trim()
+        if (action in setOf("configure", "remove", "accountSave", "accountClear", "test") &&
+            openCodeAccount.busy(targetId)) throw IOException("TASKS_RUNNING")
         return when (action) {
             "list" -> listRuntimes()
             "read" -> readRuntime(input.getString("id"))
             "select" -> selectRuntime(input.getString("id"))
+            "install", "uninstall", "cancelInstall" -> {
+                val id = input.getString("id")
+                val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
+                val downloads = RuntimeHostClient
+                if (!downloads.manages(profile)) throw IOException("RUNTIME_DOWNLOAD_UNAVAILABLE")
+                if (action == "uninstall") {
+                    if (activeRuntimeId() == id) throw IOException("RUNTIME_ACTIVE")
+                    if (reservedRuntime == id || openCodeAccount.busy(id) || activeAcpTurn?.runtimeId == id ||
+                        (id == RuntimeRegistry.CLAUDE_ID && claudeLoginProcess != null)
+                    ) throw IOException("TASKS_RUNNING")
+                    closeInstance(id)
+                }
+                downloads.change(id, action)
+                describeProfile(profile)
+            }
             "configure" -> {
                 val token = if (input.has("token")) input.optString("token") else null
                 val configured = registry.configure(input, token)
@@ -125,20 +211,8 @@ internal object RuntimeManager {
                     ModelConnection.control(JSONObject().put("action", "select").put("mode", targetMode).put("model", model))
                     resolveAccountStatus(registry.profile(id)!!)
                 } else {
-                    val baseUrl = input.optString("baseUrl")
-                    val apiKey = if (input.has("apiKey")) input.optString("apiKey") else null
-                    val saved = if (input.has("connectionMode")) {
-                        registry.saveAccount(
-                            id = id,
-                            connectionMode = input.getString("connectionMode"),
-                            authKind = input.optString("authKind"),
-                            magpieModel = input.optString("magpieModel"),
-                            baseUrl = baseUrl,
-                            apiKey = apiKey,
-                        )
-                    } else {
-                        registry.saveAccount(id, input.getString("authMode"), baseUrl, apiKey)
-                    }
+                    val saved = registry.saveAccount(id, input)
+                    openCodeAccount.cancel(id)
                     closeInstance(id)
                     saved
                 }
@@ -156,9 +230,12 @@ internal object RuntimeManager {
                         stopClaudeLoginProcess()
                         runCatching {
                             val bin = resolveClaudeCli()
-                            if (bin != null) TaskBroker.command(bin.path, "auth", "logout")
+                            if (bin != null) claudeAuth(bin, "logout")
                         }
                     }
+                    // Starts the CLI sign-out in the background (it needs the account state first),
+                    // then the stored account is cleared whatever the CLI does.
+                    registry.profile(id)?.takeIf { it.isLocalOpenCode }?.let { openCodeAccount.logout(it) }
                     val cleared = registry.clearAccount(id)
                     closeInstance(id)
                     cleared
@@ -173,21 +250,7 @@ internal object RuntimeManager {
                 val id = input.getString("id")
                 cancelSubscriptionLogin(id)
             }
-            "accountAuth" -> {
-                val id = input.getString("id")
-                val code = input.optString("code").trim()
-                if (id == RuntimeRegistry.CLAUDE_ID && code.isNotEmpty()) {
-                    submitClaudeAuthCode(code)
-                } else {
-                    val methodId = input.getString("methodId")
-                    val runtime = acquireAcp(id)
-                    val res = runtime.authenticate(methodId)
-                    if (res.optBoolean("authenticated", false)) {
-                        registry.updateSubscriptionState(id, "connected", res.optString("plan"))
-                    }
-                    res
-                }
-            }
+            "accountAuth" -> submitClaudeAuthCode(input.getString("code").trim())
             else -> throw IOException("UNSUPPORTED_RUNTIME_ACTION")
         }
     }
@@ -276,10 +339,21 @@ internal object RuntimeManager {
 
     @JvmStatic
     @Throws(Exception::class)
-    @Synchronized
     fun createAcpThread(): JSONObject {
         val runtimeId = registry.activeRuntimeId()
-        acquireAcp(runtimeId)
+        val profile = registry.profile(runtimeId) ?: throw IOException("RUNTIME_NOT_FOUND")
+        // An empty chat has no turn to release the OpenCode child. Validate now and
+        // let runReserved start the transport with the first message.
+        val runtime = if (profile.isLocalOpenCode) null else acquireAcp(runtimeId)
+        return saveAcpThread(profile, runtime)
+    }
+
+    @Synchronized
+    private fun saveAcpThread(profile: RuntimeProfile, runtime: AcpAgentRuntime?): JSONObject {
+        val runtimeId = profile.id
+        if (registry.activeRuntimeId() != runtimeId || registry.profile(runtimeId) != profile ||
+            (runtime != null && runtime !== acpInstances[runtimeId])) throw IOException("RUNTIME_CHANGED")
+        if (profile.isLocalOpenCode) registry.requireSelectable(profile)
         val threadId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis() / 1000L
         // Allocate the remote session with the first real turn's tool descriptor.
@@ -323,6 +397,8 @@ internal object RuntimeManager {
     @JvmStatic
     @Throws(Exception::class)
     fun runAcpTask(directory: File, request: JSONObject) {
+        // Fail fast before any session work; bind() repeats the same check when it writes.
+        ActiveAcpTurn.requireUnbound(directory, request)
         val requestedThread = request.optString("conversationId")
         val runtimeId = if (requestedThread.isNotEmpty()) registry.threadRuntimeId(requestedThread) else registry.activeRuntimeId()
         usingRuntime(runtimeId) {
@@ -331,8 +407,14 @@ internal object RuntimeManager {
         }
     }
 
-    private fun runReserved(directory: File, request: JSONObject, requestedThread: String, runtimeId: String) {
-        val runtime = acquireAcp(runtimeId)
+    internal fun runReserved(directory: File, request: JSONObject, requestedThread: String, runtimeId: String) {
+        val runtime = try {
+            acquireAcp(runtimeId)
+        } catch (error: IOException) {
+            val failure = RuntimeStartFailure.fromCode(error.message) ?: throw error
+            finish(directory, request, "failed", failure.message)
+            return
+        }
         val threadId: String
         var remoteSessionId: String
         if (requestedThread.isNotEmpty()) {
@@ -372,21 +454,16 @@ internal object RuntimeManager {
             return
         }
         remoteSessionId = attachment.session
+        if (request.optString("modelPreference") == "economy" && !request.has("model") && runtime.capabilities.modelSelection) {
+            // Automatic reminders run on the runtime's cheaper model when its catalog has one.
+            runCatching { FeedTurns.economyModel(runtime.listModels())?.let { runtime.setModel(remoteSessionId, it) } }
+        }
         try {
             if (CodexAppServer.cancelledBeforeTurn(directory, request)) return
-            activeAcpTurn = ActiveAcpTurn(runtimeId, threadId, remoteSessionId, turnId)
+            val active = ActiveAcpTurn(directory, runtimeId, threadId, remoteSessionId, turnId)
+            active.bind(request, runtime.runtimeVersion)
+            activeAcpTurn = active
             NativeBridge.imagesSubmitted(threadId, turnId, prompt.pictures)
-            TaskBroker.write(
-                File(directory, "runtime-info.json"),
-                JSONObject()
-                    .put("taskId", request.getString("id"))
-                    .put("threadId", threadId)
-                    .put("turnId", turnId)
-                    .put("runtime", "$runtimeId-${runtime.runtimeVersion}")
-                    .put("runtimeId", runtimeId)
-                    .put("turnStarted", true)
-                    .toString(),
-            )
             TaskBroker.state(directory, request, "running", "Taku is working. You can continue using your phone.")
             val reply = try {
                 runtime.runPrompt(threadId, remoteSessionId, turnId, prompt, mode)
@@ -399,7 +476,7 @@ internal object RuntimeManager {
             finish(directory, request, reply.outcome.task, reply.outcome.message)
         } finally {
             activeAcpTurn = null
-            mcpBridge.revokeToken(attachment.binding)
+            releaseAttachment(runtime, mcpBridge, attachment.binding)
             PhoneGestures.endTurn(threadId, turnId)
         }
     }
@@ -439,7 +516,8 @@ internal object RuntimeManager {
         val binding = bridge.mintToken(thread, turn, runtime.runtimeId)
         try {
             val descriptor = bridge.serverDescriptor(binding)
-            val cwd = "/data/local/agentos/work"
+            val cwd = if (runtime.usesHost) "/data/user/0/org.taku.acphost/no_backup/${runtime.runtimeId}/work"
+                else "/data/local/agentos/work"
             val session = if (saved.isEmpty()) {
                 runtime.createSession(thread, cwd, descriptor).also(persist)
             } else {
@@ -448,34 +526,101 @@ internal object RuntimeManager {
             }
             return AcpAgentRuntime.Attachment(session, binding).also { runtime.attached[thread] = it }
         } catch (error: Exception) {
-            bridge.revokeToken(binding)
+            releaseAttachment(runtime, bridge, binding)
             throw error
         }
     }
 
-    @Synchronized
+    internal fun releaseAttachment(runtime: AcpAgentRuntime, bridge: TakuMcpBridge, binding: String) {
+        bridge.revokeToken(binding)
+        // Bundled OpenCode shares one named MCP server across sessions. Its ACP updates carry
+        // a session ID but no turn ID. A new connection per turn keeps late events
+        // and prior tool grants out of the next prompt, even in the same chat.
+        // acquireAcp replaces the closed instance and attach restores the saved session.
+        if (runtime.closeAfterTurn) runtime.close()
+    }
+
+    /** Query the live, selected destination. No catalog request or notification data is sent. */
+    @JvmStatic
+    fun decisionRoute(probe: Boolean): JSONObject = decisionRoute(probe, wait = false)
+
+    @JvmStatic
+    fun awaitDecisionRoute(): JSONObject = decisionRoute(probe = true, wait = true)
+
+    private fun decisionRoute(probe: Boolean, wait: Boolean): JSONObject {
+        val id = registry.activeRuntimeId()
+        val route = JSONObject().put("runtime", id)
+        val ai = SystemAi.config()
+        try { AiPolicy.allowed(ai, "memory") }
+        catch (_: SecurityException) { return route.put("state", "ai_paused") }
+        val revision = registry.decisionRevision()
+        val version = "$id/$revision"
+        // The projection changes when the provider behind an unchanged Magpie group
+        // is edited. Only its local revision is included in the consent record.
+        fun magpieVersion() = "$version/" + ai.getLong("revision") + "/" + MagpieSettings.FILE.lastModified()
+        if (id == RuntimeRegistry.CODEX_ID) {
+            val settings = ModelConnection.settings()
+            val mode = settings.getString("mode")
+            val account = JSONObject(AgentAccount.snapshot())
+            if (!account.optBoolean("connected") || (mode == "magpie") != (account.optString("kind") == "magpie"))
+                return route.put("state", "model_unavailable")
+            route.put("provider", mode).put("model", settings.optString("model"))
+                .put("routeVersion", listOf(if (mode == "magpie") magpieVersion() else version,
+                    mode, settings.optString("decisionRevision"),
+                    settings.optString("model"), account.optString("kind")).joinToString("/"))
+        } else {
+            val profile = registry.profile(id) ?: return route.put("state", "model_unavailable")
+            if (!registry.isInstalled(profile)) return route.put("state", "model_unavailable")
+            val state = acpInstances.decisionState(profile, revision, probe, wait)
+            if (state != "ready") return route.put("state", state)
+            val magpie = profile.useMagpie || registry.accountStatus(id).optString("connectionMode") == "magpie"
+            route.put("provider", profile.name).put("routeVersion", if (magpie) magpieVersion() else version)
+        }
+        if (id != registry.activeRuntimeId() || revision != registry.decisionRevision())
+            return route.put("state", "runtime_changed")
+        return route.put("state", "ready")
+    }
+
+    internal fun decisionDirectory(id: String, hosted: Boolean): File {
+        // Only the Host UID can provision its private workspace.
+        if (hosted) return File("/data/user/0/org.taku.acphost/no_backup/$id/work/personal-decisions")
+        val directory = File(TaskBroker.ROOT, "personal-decisions")
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("WORK_DIRECTORY_UNAVAILABLE")
+        return directory
+    }
+
+    /** A personal decision has no chat identity, persisted thread, active turn or MCP binding. */
+    @JvmStatic
+    fun invitation(id: String, input: java.util.concurrent.Callable<String>): JSONObject {
+        if (id != registry.activeRuntimeId() || id == RuntimeRegistry.CODEX_ID) throw InvitationDecision.RuntimeChanged()
+        val runtime = acquireAcp(id)
+        return runtime.invitation(decisionDirectory(id, runtime.usesHost).absolutePath, input)
+    }
+
     private fun acquireAcp(runtimeId: String): AcpAgentRuntime {
         val profile = registry.profile(runtimeId) ?: throw IOException("RUNTIME_NOT_FOUND")
-        if (!registry.isInstalled(profile)) throw IOException("RUNTIME_NOT_INSTALLED")
-        val existing = acpInstances[runtimeId]
-        if (existing != null && existing.isReady) return existing
-        val created = AcpAgentRuntime(
-            profile = profile,
-            serviceControls = { TaskBroker.controls() },
-            token = registry.readToken(runtimeId),
-            events = RuntimeEvents { event ->
-                try { AgentViews.event(event) }
-                finally { NativeBridge.event(event) }
-            },
-            permissionHandler = { thread, turn, params, _ ->
-                NativeBridge.acpPermission(thread, turn, params)
-            },
-            accountEnv = buildAccountEnv(profile),
-        )
-        created.initialize()
-        acpInstances.put(runtimeId, created)?.close()
-        return created
+        if (!registry.isInstalled(profile)) throw IOException(missingRuntimeCode(profile))
+        return acpInstances.acquire(profile)
     }
+
+    private fun newAcp(profile: RuntimeProfile) = AcpAgentRuntime(
+        profile = profile,
+        serviceControls = {
+            activeAcpTurn?.pollCancellation { thread, turn ->
+                controlAcpTurn("turn/interrupt", JSONObject().put("threadId", thread).put("turnId", turn))
+            }
+            TaskBroker.controls()
+        },
+        token = registry.readToken(profile.id),
+        events = RuntimeEvents { event ->
+            try { AgentViews.event(event) }
+            finally { NativeBridge.event(event) }
+        },
+        permissionHandler = { thread, turn, params, _ ->
+            NativeBridge.acpPermission(thread, turn, params)
+        },
+        accountEnv = buildAccountEnv(profile),
+    )
 
     @Synchronized
     private fun closeInstance(id: String) {
@@ -483,11 +628,16 @@ internal object RuntimeManager {
             refreshAfterTurn = true
             return
         }
-        acpInstances.remove(id)?.close()
+        acpInstances.remove(id)
     }
 
     private fun startSubscriptionLogin(id: String, methodId: String): JSONObject {
         val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
+        if (profile.isLocalOpenCode) {
+            if (!registry.isInstalled(profile)) throw IOException("RUNTIME_NOT_INSTALLED")
+            closeInstance(id)
+            return openCodeAccount.login(profile)
+        }
         if (!RuntimeRegistry.supportsSubscription(id)) throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
         if (id == RuntimeRegistry.CODEX_ID) {
             if (ModelConnection.local()) {
@@ -525,7 +675,25 @@ internal object RuntimeManager {
         )
     }
 
+    /**
+     * Why the selected runtime cannot start: its download is not installed (Install, or Repair after
+     * an update changed its pins) or the runtime host did not answer (retry). Either way the task
+     * fails here and the selection is kept; switching to Codex is the user's choice.
+     */
+    private fun missingRuntimeCode(profile: RuntimeProfile): String {
+        if (!RuntimeHostClient.manages(profile)) return "RUNTIME_NOT_INSTALLED"
+        return when (RuntimeHostClient.status(profile.id).optString("state")) {
+            "unavailable" -> "RUNTIME_UNAVAILABLE"
+            else -> "RUNTIME_NOT_INSTALLED"
+        }
+    }
+
     private fun resolveClaudeCli(): File? {
+        if (RuntimeHostClient.enabled) {
+            return File("/system_ext/bin/claude").takeIf {
+                RuntimeHostClient.installed(RuntimeRegistry.CLAUDE_ID) && it.canExecute()
+            }
+        }
         val candidates = listOf(
             File("/data/local/agentos/bin/claude"),
             File("/system_ext/bin/claude"),
@@ -543,10 +711,21 @@ internal object RuntimeManager {
         }
     }
 
+    private fun claudeAuth(cli: File, action: String): String {
+        if (!RuntimeHostClient.enabled) return TaskBroker.command(cli.path, "auth", action)
+        val process = RuntimeHostClient.start("claude", action)
+        try {
+            if (!process.waitFor(15, TimeUnit.SECONDS)) throw IOException("RUNTIME_UNAVAILABLE")
+            return process.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            process.destroy()
+        }
+    }
+
     private fun probeClaudeAuthStatus(): JSONObject? {
         val cli = resolveClaudeCli() ?: return null
         return runCatching {
-            val raw = TaskBroker.command(cli.path, "auth", "status").trim()
+            val raw = claudeAuth(cli, "status").trim()
             if (raw.startsWith("{")) JSONObject(raw) else null
         }.getOrNull()
     }
@@ -564,7 +743,7 @@ internal object RuntimeManager {
         pb.redirectErrorStream(true)
         pb.environment()["BROWSER"] = "true"
         pb.environment()["CI"] = ""
-        val proc = pb.start()
+        val proc = if (RuntimeHostClient.enabled) RuntimeHostClient.start("claude", "login") else pb.start()
         synchronized(claudeLoginLock) {
             claudeLoginCancelled = false
             claudeLoginProcess = proc
@@ -662,6 +841,10 @@ internal object RuntimeManager {
 
     private fun cancelSubscriptionLogin(id: String): JSONObject {
         val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
+        if (profile.isLocalOpenCode) {
+            openCodeAccount.cancel(id)
+            return registry.accountStatus(id)
+        }
         if (!RuntimeRegistry.supportsSubscription(id)) throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
         if (id == RuntimeRegistry.CODEX_ID) {
             val loginId = AgentAccount.loginId()
@@ -678,6 +861,7 @@ internal object RuntimeManager {
     }
 
     private fun resolveAccountStatus(profile: RuntimeProfile): JSONObject {
+        if (profile.isLocalOpenCode) return openCodeAccount.status(profile.id)
         if (profile.id != RuntimeRegistry.CODEX_ID) {
             return registry.accountStatus(profile.id)
         }
@@ -717,13 +901,32 @@ internal object RuntimeManager {
             .put("updatedAt", 0L)
     }
 
-    private fun buildAccountEnv(profile: RuntimeProfile): Map<String, String> {
-        val status = runCatching { registry.accountStatus(profile.id) }.getOrNull() ?: return emptyMap()
+    internal fun buildAccountEnv(profile: RuntimeProfile, registry: RuntimeRegistry = this.registry): Map<String, String> {
+        val hosted = registry.managed(profile)
+        val status = if (profile.isLocalOpenCode || hosted) registry.accountStatus(profile.id)
+            else runCatching { registry.accountStatus(profile.id) }.getOrNull() ?: return emptyMap()
+        if (profile.isLocalOpenCode && !status.optBoolean("configured")) throw IOException("INVALID_CREDENTIAL")
         val connMode = status.optString("connectionMode", "direct")
         val authKind = status.optString("authKind", "none")
         val magpieModel = status.optString("magpieModel")
+        if (profile.isLocalOpenCode) {
+            if (connMode == "direct") {
+                if (authKind == "subscription") return mapOf("TAKU_OC_ROUTE" to "subscription", "OPENAI_MODEL" to status.getString("goModel"))
+                val key = registry.readApiKey(profile.id)
+                if (authKind != "api_key" || key.isBlank()) throw IOException("INVALID_CREDENTIAL")
+                return mapOf("TAKU_OC_ROUTE" to "api_key", "OPENAI_API_KEY" to key,
+                    "OPENAI_BASE_URL" to status.optString("baseUrl"), "OPENAI_MODEL" to status.getString("directModel"))
+            }
+            // The host gets only the revocable Responses token on this route.
+            if (profile.builtIn) return mapOf("TAKU_OC_ROUTE" to "magpie", "OPENAI_MODEL" to magpieModel)
+        }
         val baseUrl = status.optString("baseUrl")
         val env = LinkedHashMap<String, String>()
+        if (connMode == "magpie" && hosted) {
+            // Do not read or export the gateway key for a downloaded runtime.
+            return mapOf(AcpAgentRuntime.MESSAGES_MODEL to magpieModel.ifBlank { "group/route-assistant" })
+        }
+        if (profile.isLocalOpenCode) env["TAKU_OC_ROUTE"] = "magpie"
         when {
             connMode == "magpie" -> {
                 val gwKeyFile = File(ModelConnection.ROOT, "gateway.key")
@@ -773,7 +976,9 @@ internal object RuntimeManager {
     }
 
     private fun describeProfile(profile: RuntimeProfile): JSONObject {
-        val installed = registry.isInstalled(profile)
+        val download = if (RuntimeHostClient.manages(profile)) RuntimeHostClient.status(profile.id) else null
+        val installed = if (download == null) registry.isInstalled(profile)
+            else download.optString("state") == "installed" && File(profile.command).canExecute()
         val running: Boolean
         val ready: Boolean
         val version: String
@@ -790,11 +995,12 @@ internal object RuntimeManager {
             running = inst != null && inst.isReady
             ready = running
             version = inst?.runtimeVersion.orEmpty()
-            caps = inst?.capabilities ?: RuntimeCapabilities(supportsSubscription = RuntimeRegistry.supportsSubscription(profile.id))
+            caps = inst?.capabilities ?: RuntimeCapabilities(supportsSubscription = profile.isLocalOpenCode || RuntimeRegistry.supportsSubscription(profile.id))
             authMethods = inst?.authMethods() ?: JSONArray()
         }
         return profile.toJson()
             .put("installed", installed)
+            .put("download", download)
             .put("running", running)
             .put("ready", ready)
             .put("version", version)
