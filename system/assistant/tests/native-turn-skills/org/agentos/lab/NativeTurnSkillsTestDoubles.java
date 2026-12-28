@@ -36,6 +36,7 @@ final class ModelConnection {
                 "--runtime", TaskBroker.ROOT.getPath());
     }
     static boolean local() { return false; }
+    static boolean running() { return false; }
     static JSONObject settings() { return new JSONObject().put("model", "fixture"); }
     static JSONObject read() { throw new AssertionError("Model settings are outside this test"); }
 }
@@ -49,6 +50,7 @@ final class TurnProcesses {
     void close() {}
 }
 final class WorkspaceAdmissions {
+    boolean active() { return false; }
     static final class Ticket {}
     Ticket queue(String method, String thread) { return new Ticket(); }
     void requireCurrent(Ticket ticket) {}
@@ -69,6 +71,8 @@ final class NativeBridge {
         Guard workspaceGuard;
         boolean nativeSent, cleanup, userWords;
         Call(String method, JSONObject params) { this.method = method; this.params = params; }
+        JSONObject dispatchParams() { return params; }
+        void claimDispatch() {}
     }
     static final WorkspaceAdmissions admissions = new WorkspaceAdmissions();
     static final Map<Integer, Call> calls = new HashMap<>();
@@ -179,7 +183,7 @@ final class AgentAccount {
     static void starting() {}
     static void started(JSONObject response) {}
     static void cancelled() {}
-    static void failed() {}
+    static void failed(String detail) {}
 }
 final class PhoneGestures { static void endTurn(String thread, String turn) {} }
 final class UiCardRequest { static final String ROLES = ""; }

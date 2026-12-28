@@ -29,13 +29,24 @@ private fun localAppReady(kind: LocalAppKind, zh: Boolean) = when (kind) {
   LocalAppKind.Figurine -> if (zh) "3D 手办 已就绪" else "3D Figurine is ready"
 }
 
+/** A voice failure the user fixes with one tap: the card's title and its button, which the card's own tap runs too.
+ * SystemUI rejects the whole card unless [actionId] is lower case with underscores (IslandPayload.validKey). */
+internal enum class VoiceSetupPrompt(val error: String, val title: String, val actionId: String, val actionLabel: String) {
+  FalKey(AssistantSession.VOICE_FAL_KEY_MISSING, "fal API key missing", "fal_key", "Add fal key"),
+  Microphone(AssistantSession.VOICE_PERMISSION_REQUIRED, "Microphone access is off", "microphone", "Allow microphone");
+
+  companion object {
+    fun of(error: String?): VoiceSetupPrompt? = entries.firstOrNull { it.error == error }
+  }
+}
+
 private fun errorText(code: String) = when (code) {
   "THREAD_BUSY", "THREAD_QUEUED", "BUSY" -> "Taku is still finishing the last request. Try again in a moment."
   "TASK_FAILED", "TURN_FAILED" -> "Taku couldn’t finish that."
   "GATEWAY_UNAVAILABLE" -> "Taku isn’t available right now."
   "NETWORK_UNAVAILABLE" -> "No network connection, so Taku stopped. Your request is kept."
   "VOICE_DISABLED" -> "Voice input is turned off in Taku AI settings."
-  "VOICE_PERMISSION_REQUIRED" -> "Allow microphone access in Taku Audio to use voice input."
+  AssistantSession.VOICE_PERMISSION_REQUIRED -> "Voice input needs the microphone. Tap here to allow it."
   "VOICE_BUSY" -> "The microphone is in use. Try again in a moment."
   "VOICE_NETWORK_FAILED" -> "Voice recognition lost its connection. Please try again."
   "VOICE_TIMEOUT" -> "Voice recognition took too long. Please try again."

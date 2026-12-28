@@ -2,7 +2,12 @@
 
 This adapter runs OpenCode 2.6.6 on the phone over ACP stdio. Magpie is the default. OpenCode Go and independent API keys work without a Magpie route.
 
-## Pixel Nightly with on-demand runtimes
+## Pixel Nightly and ARM64 emulator images
+
+ARM64 emulator images include the OpenCode download host alongside preinstalled
+Claude Code and DSH. Older images need a system image update. Installing only
+the Agent APK cannot add the host or its launcher. The x86_64 emulator does not
+ship the ARM64 runtime.
 
 In Taku Agent open **Settings → Account → Agent runtimes → OpenCode**.
 Confirm the displayed download size. Pause or resume on the same page. OpenCode

@@ -42,8 +42,8 @@ export function formatCallDuration(totalSeconds: number, padMinutes = false): st
 
 export type LiveToastInfo = {
   key: ChatTextKey;
-  /** Tap to fix: the fal key card, Taku Audio, or the Taku AI page holding "Allow assistant screenshots". */
-  action: 'fal' | 'audioSettings' | 'screenshotSettings' | null;
+  /** Tap to fix: the fal key card, the microphone permission, Taku Audio, or the Taku AI page holding "Allow assistant screenshots". */
+  action: 'fal' | 'microphone' | 'audioSettings' | 'screenshotSettings' | null;
 };
 
 /** Maps Live Talk error codes to short iOS-style pill toast copy + optional tap-to-fix target (Spec B 2.1/2.2). */
@@ -56,7 +56,7 @@ export function liveToastForError(
   switch (error) {
     case 'PERMISSION_DENIED':
     case 'MIC_PERMISSION_DENIED':
-      return {key: 'liveErrPermission', action: 'audioSettings'};
+      return {key: 'liveErrPermission', action: 'microphone'};
     // Neither is a missing permission (TAKU-587): sending the user to grant it led them astray.
     case 'FOREGROUND_REQUIRED':
       return {key: 'liveErrForeground', action: null};

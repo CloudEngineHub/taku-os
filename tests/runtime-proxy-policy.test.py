@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / 'image/runtime/start').read_text()
 BLOCK = SOURCE[SOURCE.index('        proxy=/data/local/agentos/network-proxy'):SOURCE.index('        # Retry the same product bindings')]
 DEFAULT = 'http://127.0.0.1:7890'
+LAUNCHER = (ROOT / 'adapters/codex-runtime/codex').read_text()
+ROUTE = LAUNCHER[LAUNCHER.index('taku_proxy='):LAUNCHER.index('mkdir -p "$CODEX_HOME"')]
 
 class ProxyPolicyTest(unittest.TestCase):
     def check_policy(self, installed, current, marked, expected, expected_marker):
@@ -42,6 +44,24 @@ class ProxyPolicyTest(unittest.TestCase):
         for installed in (False, True):
             with self.subTest(installed=installed):
                 self.check_policy(installed, 'http://127.0.0.1:8888', True, 'http://127.0.0.1:8888', False)
+
+class CodexRouteTest(unittest.TestCase):
+    def route(self, setting, resolved=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            if setting is not None:
+                (Path(tmp) / 'network-proxy').write_text(setting + '\n')
+            script = ROUTE.replace('/data/local/agentos', tmp) + 'printf "%s|%s" "${HTTPS_PROXY-}" "${NO_PROXY-}"'
+            env = {'PATH': os.environ['PATH'], **({} if resolved is None else {'TAKU_NETWORK_PROXY': resolved})}
+            result = subprocess.run(['sh', '-c', script], env=env, capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            return result.stdout
+
+    def test_the_route_the_broker_resolved_wins_over_the_file(self):
+        self.assertEqual(self.route(DEFAULT, ''), '|')
+        self.assertEqual(self.route(None, DEFAULT), DEFAULT + '|127.0.0.1,localhost')
+    def test_a_shell_run_reads_the_setting(self):
+        self.assertEqual(self.route(DEFAULT), DEFAULT + '|127.0.0.1,localhost')
+        self.assertEqual(self.route(None), '|')
 
 if __name__ == '__main__':
     unittest.main()

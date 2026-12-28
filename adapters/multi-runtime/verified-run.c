@@ -17,6 +17,8 @@
 
 static int verified_fd(const char *component) {
     FILE *pins = fopen(LIB "/downloads.txt", "re");
+    if (!pins && errno == ENOENT && !strcmp(component, "opencode"))
+        pins = fopen(LIB "/opencode.txt", "re");
     if (!pins) return -1;
     char line[2048], name[32], digest[65];
     size_t size;

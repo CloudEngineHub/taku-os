@@ -1,6 +1,7 @@
 package org.agentos.agent.home
 
 import org.agentos.agent.home.onboarding.AiAccess
+import org.agentos.agent.home.onboarding.Connection
 import org.agentos.agent.home.onboarding.DeviceCodeSignIn
 import org.agentos.agent.home.onboarding.OnboardingAction
 import org.agentos.agent.home.onboarding.OnboardingDecision
@@ -9,6 +10,7 @@ import org.agentos.agent.home.onboarding.OnboardingFacts
 import org.agentos.agent.home.onboarding.OnboardingRules
 import org.agentos.agent.home.onboarding.OnboardingService
 import org.agentos.agent.home.onboarding.OnboardingStep
+import org.agentos.agent.home.onboarding.SignInFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -103,6 +105,52 @@ class OnboardingRulesTest {
     } catch (e: OnboardingException) {
       assertEquals("WRONG_STEP", e.code)
     }
+  }
+
+  @Test fun aFailedSignInKeepsItsReasonAndOnlyAShownCodeCanExpire() {
+    fun after(connection: Connection, reason: String, current: SignInFailure? = null, attempted: Boolean = true, shownCode: Boolean = false) =
+      OnboardingRules.signInFailure(connection, reason, current, attempted, shownCode)
+    val lost = Connection.NOT_CONNECTED
+    assertEquals(SignInFailure.EXPIRED, after(lost, "expired", shownCode = true))
+    assertEquals(SignInFailure.UNAVAILABLE, after(lost, "expired"))
+    // A code on screen does not turn an unreachable service into an expired code.
+    for (shownCode in listOf(true, false)) assertEquals(SignInFailure.NETWORK, after(lost, "network", shownCode = shownCode))
+    // An attempt that just ends, with no reason given, still says that it did.
+    assertEquals(SignInFailure.UNAVAILABLE, after(lost, ""))
+    for (failure in SignInFailure.entries) {
+      assertEquals("later polls keep it", failure, after(lost, "network", failure, attempted = false))
+      assertEquals("an unreadable account keeps it", failure, after(Connection.UNKNOWN, "", failure))
+      for (connection in listOf(Connection.CONNECTING, Connection.CONNECTED)) assertNull(after(connection, "", failure))
+    }
+  }
+
+  @Test fun aFailureLeftByAnotherSignInIsNotThisCards() {
+    for (reason in listOf("network", "expired", "unavailable", ""))
+      assertNull(OnboardingRules.signInFailure(Connection.NOT_CONNECTED, reason, null, attempted = false, shownCode = false))
+  }
+
+  @Test fun aCodeShownForAnotherSignInKeepsItsFailure() {
+    val generation = 3L
+    val code = DeviceCodeSignIn("https://auth.openai.com/codex/device", "ABCD-EFGH")
+    /** The card's failure after a sign-in it never asked for shows [shown], then ends with [reason]. */
+    fun after(shown: DeviceCodeSignIn?, reason: String): SignInFailure? {
+      val attempt = OnboardingRules.attempt(-1L, generation, shown)
+      return OnboardingRules.signInFailure(Connection.NOT_CONNECTED, reason, null, attempted = attempt == generation, shownCode = shown != null)
+    }
+    assertEquals(SignInFailure.EXPIRED, after(code, "expired"))
+    assertEquals(SignInFailure.NETWORK, after(code, "network"))
+    assertEquals(SignInFailure.UNAVAILABLE, after(code, "unavailable"))
+    // A browser sign-in elsewhere has no code here, so its failure is not this card's.
+    assertNull(after(null, "expired"))
+    // Confirming the code hides it, but the attempt stays this card's until it is cancelled.
+    assertEquals(generation, OnboardingRules.attempt(generation, generation, null))
+  }
+
+  @Test fun aRefusedStartSaysWhatToDoNext() {
+    assertEquals(SignInFailure.NETWORK, OnboardingRules.startFailure("LOGIN_UNREACHABLE"))
+    assertEquals(SignInFailure.TASK_RUNNING, OnboardingRules.startFailure("TASK_RUNNING"))
+    for (code in listOf("LOGIN_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "GATEWAY_UNAVAILABLE", null))
+      assertEquals(SignInFailure.UNAVAILABLE, OnboardingRules.startFailure(code))
   }
 
   @Test fun keysFollowTheKeyStoreRules() {
