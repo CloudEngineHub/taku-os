@@ -100,9 +100,12 @@ class PanelContentViewTest {
     host()!!.listener!!.onContentHeight(REF, 200)
     settle()
     assertEquals(200f, height(), 1f)
+    host()!!.listener!!.onContentHeight(REF, 800)
+    settle()
+    assertEquals(800f, height(), 1f)
     host()!!.listener!!.onContentHeight(REF, 5_000)
     settle()
-    assertEquals(640f, height(), 1f)
+    assertEquals(840f, height(), 1f)
   }
 
   @Test fun aFailedProjectLeavesItsWordsAndCanBeTriedAgain() {

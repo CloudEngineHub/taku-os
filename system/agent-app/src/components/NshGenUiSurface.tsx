@@ -47,7 +47,7 @@ export function NshGenUiSurface({
   const paramsJson = useMemo(() => JSON.stringify(project?.params ?? {}), [project?.params]);
 
   const projectKey = `${project?.presentationRef ?? ''}|${project?.artifactKey ?? ''}|${project?.buildId ?? project?.projectRevision ?? 0}`;
-  const maxHeight = surface === 'panels' ? 640 : surface === 'chat' ? 560 : 480;
+  const maxHeight = surface === 'panels' ? 840 : surface === 'chat' ? 560 : 640;
   // Another card or revision in this view gets its own attempt.
   const mountStatus = mount?.key === projectKey ? mount.status : 'mounting';
   const resolvedHeight = measured?.key === projectKey ? measured.height : height;

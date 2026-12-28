@@ -140,6 +140,18 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
   }
 
+  /**
+   * Hides the hole [surfaceView] cuts in the window until the card has drawn into it. Only this view is
+   * animated: the opacity of a surface view below its window changes the hole and not the card in it.
+   */
+  private val veil = View(context).apply {
+    isClickable = false
+    isFocusable = false
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    visibility = GONE
+    layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+  }
+
   private val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
     override fun handleMessage(msg: Message) = onReply(msg.what, msg.data)
   })
@@ -160,7 +172,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   init {
     addView(surfaceView)
-    conceal()
+    addView(veil)
     surfaceView.setOnTouchListener { view, event ->
       val card = mount
       if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null || !handGestureTo(card)) return@setOnTouchListener false
@@ -206,11 +218,15 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       refused = false
       shown = next
       placeSurface(onTop = next.surface == NshSurface.PANELS)
+      conceal()
       maybeMount(force = false)
       return
     }
     shown = next
-    if (previous.ground != next.ground) sendToSession(MSG_GROUND, next.ground::writeTo)
+    if (previous.ground != next.ground) {
+      if (mount?.drawn == true) veil.setBackgroundColor(next.ground.argb) else conceal()
+      sendToSession(MSG_GROUND, next.ground::writeTo)
+    }
     if (previous.project.paramsJson != next.project.paramsJson) sendData(next.project.paramsJson)
   }
 
@@ -332,20 +348,19 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     listener?.onMounted(current.identity.presentationRef, current.identity.key)
   }
 
-  /**
-   * The surface is seen only while its mount has drawn. It is animated itself, because a parent's opacity
-   * does not reach a surface; it takes touches throughout.
-   */
+  /** A surface on top cuts no hole, and what is behind a transparent ground is to be seen. */
   private fun conceal() {
-    surfaceView.animate().cancel()
-    surfaceView.alpha = 0f
-    surfaceView.scaleX = ENTRANCE_SCALE
-    surfaceView.scaleY = ENTRANCE_SCALE
+    val ground = shown?.ground?.argb ?: return
+    veil.animate().cancel()
+    veil.setBackgroundColor(ground)
+    veil.alpha = 1f
+    veil.visibility = if (surfaceOnTop || Color.alpha(ground) == 0) GONE else VISIBLE
   }
 
   /** Where the user turned animations off, the platform gives this no duration and the card is there at once. */
   private fun reveal() {
-    surfaceView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ENTRANCE_MS).setInterpolator(ENTRANCE_CURVE)
+    if (veil.visibility != VISIBLE) return
+    veil.animate().alpha(0f).setDuration(ENTRANCE_MS).setInterpolator(ENTRANCE_CURVE).withEndAction { veil.visibility = GONE }
   }
 
   /** Counted from when the mount was asked for, so a render host that never answers is noticed too. */
@@ -501,7 +516,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     removeView(surfaceView)
     surfaceView.setZOrderOnTop(onTop)
     surfaceView.holder.setFormat(PixelFormat.TRANSLUCENT)
-    addView(surfaceView)
+    addView(surfaceView, 0)
   }
 
   private fun ensureBound() {
@@ -668,7 +683,6 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   companion object {
     /** How long a card takes to appear once it has drawn; whatever stood in for it leaves in the same time. */
     const val ENTRANCE_MS = 180L
-    private const val ENTRANCE_SCALE = 0.985f
     private val ENTRANCE_CURVE = PathInterpolator(0.22f, 1f, 0.36f, 1f)
     private val worker = Executors.newCachedThreadPool()
     private const val TAG = "NshGenUiHostView"

@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.SurfaceControlViewHost.SurfacePackage
 import android.view.SurfaceView
+import android.view.View
 import android.widget.FrameLayout
 import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract
@@ -538,6 +539,21 @@ class NshGenUiHostViewTest {
   }
 
   private val cardSurface get() = host.getChildAt(0)
+  private val veil get() = host.getChildAt(1)
+  private fun assertVeiled(why: String, color: Int = ground.argb) {
+    assertEquals(why, View.VISIBLE, veil.visibility)
+    assertEquals(why, 1f, veil.alpha)
+    assertEquals(why, color, (veil.background as ColorDrawable).color)
+    assertSurfaceUntouched()
+  }
+  private fun assertUnveiled(why: String) {
+    assertEquals(why, View.GONE, veil.visibility)
+    assertSurfaceUntouched()
+  }
+  private fun assertSurfaceUntouched() {
+    assertTrue(cardSurface is SurfaceView)
+    assertEquals(listOf(1f, 1f, 1f), listOf(cardSurface.alpha, cardSurface.scaleX, cardSurface.scaleY))
+  }
   /** Frames come at the pace of the clock; otherwise Robolectric runs an animation to its end at once. */
   private fun keepFrameTime() {
     ShadowChoreographer.setFrameDelay(Duration.ofMillis(FRAME_MS))
@@ -545,33 +561,90 @@ class NshGenUiHostViewTest {
   }
   private fun drawFrames(count: Int) = repeat(count) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FRAME_MS)) }
 
-  @Test fun aCardFadesInFromItsFirstFrameAndTakesTouchesMeanwhile() {
+  @Test fun aCardIsUnveiledFromItsFirstFrameAndTakesTouchesMeanwhile() {
     keepFrameTime()
     showNext()
     embed()
-    assertEquals("not a frame before it has drawn", 0f, cardSurface.alpha)
-    assertEquals(0.985f, cardSurface.scaleX)
+    assertVeiled("not a frame before it has drawn")
 
     firstFrame()
     drawFrames(4)
-    assertTrue("on its way: ${cardSurface.alpha}", cardSurface.alpha > 0f && cardSurface.alpha < 1f)
+    assertTrue("on its way: ${veil.alpha}", veil.alpha > 0f && veil.alpha < 1f)
+    assertSurfaceUntouched()
     touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     assertTrue(scriptActs().getBoolean("ok"))
 
     drawFrames(12)
-    assertEquals(1f, cardSurface.alpha)
-    assertEquals(1f, cardSurface.scaleX)
-    assertEquals(1f, cardSurface.scaleY)
+    assertUnveiled("it has entered")
 
     host.clear()
-    assertEquals("the next card in this view enters too", 0f, cardSurface.alpha)
+    assertVeiled("the next card in this view enters too")
   }
 
-  @Test fun newDataOrAnotherColorBehindDoesNotFadeTheCardAgain() {
+  @Test fun theVeilLeavesTouchesToTheSurface() {
+    showNext()
+    val reached = mutableListOf<Int>()
+    cardSurface.setOnTouchListener { _, event -> reached += event.actionMasked; true }
+    assertVeiled("before the first frame")
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), reached)
+  }
+
+  @Test fun aCardWhoseSurfaceOrWindowIsLostIsVeiledUntilItDrawsAgain() {
+    pass(1)
+    assertUnveiled("drawn")
+    val surface = cardSurface as SurfaceView
+    val callbacks = shadowOf(surface).fakeSurfaceHolder.callbacks
+    callbacks.forEach { it.surfaceDestroyed(surface.holder) }
+    assertVeiled("its surface is gone")
+    callbacks.forEach { it.surfaceCreated(surface.holder) }
+    settle()
+    embed()
+    pass(1)
+    assertVeiled("mounted is not drawn")
+    firstFrame()
+    pass(1)
+    assertUnveiled("drawn again")
+
+    val parent = host.parent as FrameLayout
+    parent.removeView(host)
+    assertVeiled("out of the window")
+    parent.addView(host)
+    assertVeiled("and back in it")
+  }
+
+  @Test fun aCardThatIsLostWhileItEntersStaysVeiled() {
+    keepFrameTime()
+    showNext()
+    attach()
+    host.show(card, NshSurface.FEED, ground)
+    drawFrames(20)
+    assertVeiled("the fade of the card before it is over")
+  }
+
+  @Test fun onlyAHoleInTheWindowIsVeiled() {
+    host.show(card, NshSurface.PANELS, CardGround(dark = false, argb = Color.TRANSPARENT))
+    assertUnveiled("a panel's surface is on top")
+    host.show(card, NshSurface.PANELS, ground)
+    assertUnveiled("whatever its ground")
+    host.show(card, NshSurface.FEED, ground)
+    assertVeiled("the surface is placed again, below the veil")
+    host.show(card, NshSurface.FEED, CardGround(dark = false, argb = Color.TRANSPARENT))
+    assertUnveiled("what is behind is to be seen")
+  }
+
+  @Test fun newDataOrAnotherColorBehindDoesNotVeilTheCardAgain() {
     pass(1)
     host.show(card.copy(paramsJson = """{"n":2}"""), NshSurface.FEED, CardGround(dark = false, argb = 0xFF00FF00.toInt()))
     settle()
-    assertEquals(1f, cardSurface.alpha)
+    assertUnveiled("it stays mounted")
+  }
+
+  @Test fun theVeilTakesAnotherColorBehind() {
+    val green = CardGround(dark = false, argb = 0xFF00FF00.toInt())
+    showNext()
+    host.show(next, NshSurface.FEED, green)
+    assertVeiled("before the first frame", green.argb)
   }
 
   @Test fun withoutAnimationsACardIsThereAtOnce() {
@@ -581,8 +654,7 @@ class NshGenUiHostViewTest {
       showNext()
       attach()
       drawFrames(2)
-      assertEquals(1f, cardSurface.alpha)
-      assertEquals(1f, cardSurface.scaleX)
+      assertUnveiled("no fade")
     } finally {
       ReflectionHelpers.callStaticMethod<Unit>(ValueAnimator::class.java, "setDurationScale", ClassParameter.from(Float::class.javaPrimitiveType, 1f))
     }

@@ -91,7 +91,7 @@ internal class NshBodyHeight(val initialDp: Float, private val maxDp: Float) {
     private const val MIN_DP = 56f
     /** Rounding between pixels and dp moves a measurement by less than this; it is not a new height. */
     private const val SETTLED_DP = 2f
-    val FEED = NshBodyHeight(initialDp = 280f, maxDp = 480f)
-    val PANEL = NshBodyHeight(initialDp = 460f, maxDp = 640f)
+    val FEED = NshBodyHeight(initialDp = 280f, maxDp = 640f)
+    val PANEL = NshBodyHeight(initialDp = 460f, maxDp = 840f)
   }
 }
