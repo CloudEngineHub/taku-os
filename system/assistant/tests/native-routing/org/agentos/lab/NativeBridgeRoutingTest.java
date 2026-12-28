@@ -1132,11 +1132,14 @@ public final class NativeBridgeRoutingTest {
                 check(NativeBridge.hasPhoneQuestion(thread)&&!server.replies.containsKey(request),"Recorder approval in "+mode+": "+action);
                 JSONObject pending=NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
                 String details=pending.getJSONArray("approvalDetails").toString();
-                if (action.equals("start")) check(details.contains("Exact voice memo")&&details.contains("60")&&details.contains("microphone")&&details.contains("Recordings/"),"Exact microphone approval");
+                if (action.equals("start")) check(pending.getString("reason").equals(RecorderBridge.approvalReason(args))
+                        && pending.getJSONArray("approvalDetails").length() == 3 && details.contains("Exact voice memo")
+                        && details.contains("60") && details.contains("Recordings/"), "Exact microphone approval");
                 else if (action.equals("stop")) check(details.contains("Active memo")&&details.contains("session-1"),"Stop approval resolves active session");
                 else check(details.contains("Voice memo.m4a")&&details.contains("Recordings/Sound records/")&&details.contains("1234")&&details.contains("5678"),"Authoritative item approval");
-                NativeBridge.respond(key(thread),new JSONObject().put("decision","cancel"));
-                check(!server.replies.get(request).getBoolean("success")&&MemoryBridge.recorderWrites==writes,"Cancel never writes");
+                NativeBridge.respond(key(thread),new JSONObject().put("decision",mode.equals("ask") ? "decline" : "cancel"));
+                check(!NativeBridge.hasPhoneQuestion(thread) && !server.replies.get(request).getBoolean("success")
+                        && MemoryBridge.recorderWrites == writes, "Declining closes the recorder card without writing");
                 request=id++;moduleRequest(server,call(request,thread,turn,"taku_phone/recorder",args));
                 args.put("title","changed").put("recordingId",99).put("sessionId","changed").put("maxDurationSeconds",3600);
                 String card=key(thread);
@@ -1210,11 +1213,14 @@ public final class NativeBridgeRoutingTest {
                 check(NativeBridge.hasPhoneQuestion(thread)&&!server.replies.containsKey(request),"Camera approval in "+mode+": "+action);
                 JSONObject pending=NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
                 String details=pending.getJSONArray("approvalDetails").toString();
-                if (action.equals("capture_photo")) check(details.contains("front")&&details.contains("off")&&details.contains("Pictures/Taku")&&details.contains("Open the camera")&&details.contains("photo library"),"Exact capture approval");
+                check(pending.getString("reason").equals(CameraBridge.approvalReason(args)), "Camera prompt is the card title");
+                if (action.equals("capture_photo")) check(pending.getJSONArray("approvalDetails").toList().equals(
+                        List.of("Lens: front", "Flash mode: off", "Target folder: Pictures/Taku")), "Exact capture approval");
                 else check(details.contains("on")&&details.contains("Camera ID: 0"),"Exact flashlight approval");
                 check(MemoryBridge.cameraWrites==writes,"Preparing approval never opens camera or writes");
-                NativeBridge.respond(key(thread),new JSONObject().put("decision","cancel"));
-                check(!server.replies.get(request).getBoolean("success")&&MemoryBridge.cameraWrites==writes,"Cancel never writes");
+                NativeBridge.respond(key(thread),new JSONObject().put("decision",mode.equals("ask") ? "decline" : "cancel"));
+                check(!NativeBridge.hasPhoneQuestion(thread) && !server.replies.get(request).getBoolean("success")
+                        && MemoryBridge.cameraWrites == writes, "Declining closes the camera card without writing");
                 request=id++;moduleRequest(server,call(request,thread,turn,"taku_phone/camera",args));
                 args.put("lens","back").put("flashMode","on").put("saveTo","camera").put("enabled",false).put("cameraId","999");
                 String card=key(thread);
@@ -1449,10 +1455,14 @@ public final class NativeBridgeRoutingTest {
                 JSONObject pending=NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
                 String details=pending.getJSONArray("approvalDetails").toString();
                 check(details.contains("Chat")&&details.contains("Lunch plan"),"Approval shows authoritative app/title");
-                if (!action.equals("dismiss")) check(details.contains(action.equals("reply")?"Send reply":"Mark read"),"Approval shows exact button");
+                if (action.equals("dismiss")) check(pending.getString("reason").equals("Dismiss this notification?")
+                        && pending.getJSONArray("approvalDetails").toList().equals(List.of("App: Chat (org.chat)", "Notification: Lunch plan")),
+                        "Dismiss approval asks once and shows only the target");
+                else check(details.contains(action.equals("reply")?"Send reply":"Mark read"),"Approval shows exact button");
                 if (action.equals("reply")) check(pending.getJSONArray("approvalDetails").getString(3).equals("Full reply text:\n"+args.getString("text")),"Approval shows full reply");
-                NativeBridge.respond(key(thread),new JSONObject().put("decision","cancel"));
-                check(!server.replies.get(request).getBoolean("success")&&MemoryBridge.notificationWrites==writes,"Cancellation never executes");
+                NativeBridge.respond(key(thread),new JSONObject().put("decision",mode.equals("ask") ? "decline" : "cancel"));
+                check(!NativeBridge.hasPhoneQuestion(thread) && !server.replies.get(request).getBoolean("success")
+                        && MemoryBridge.notificationWrites == writes, "Declining closes the notification card without writing");
                 request=id++;
                 moduleRequest(server,call(request,thread,turn,"taku_phone/notifications",args));
                 args.put("action","reply").put("key","changed").put("actionIndex",99).put("text","changed after approval shown");
