@@ -687,7 +687,8 @@ class AssistantSession private constructor(private val context: Context, private
     val card = flow.value.characterTryOn ?: return
     if (card.requestId != requestId || card.mode != TryOnMode.Choose || mode == TryOnMode.Choose ||
       voiceDeviceUnavailable()) return
-    if (mode == TryOnMode.Meeting || activeCharacterInvocation?.turn?.submitted != true ||
+    if (mode == TryOnMode.Meeting) return
+    if (activeCharacterInvocation?.turn?.submitted != true ||
       characterTryOn.reference(outfit = true) == null) {
       openMode(TryOnTool(mode))
     } else scope.launch {

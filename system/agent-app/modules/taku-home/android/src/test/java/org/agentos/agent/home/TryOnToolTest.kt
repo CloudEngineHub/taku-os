@@ -11,8 +11,9 @@ class TryOnToolTest {
     assertEquals(TryOnMode.Choose, parse("""{"mode":"choose"}""")?.mode)
     assertEquals(true, parse("""{"mode":"character"}""")?.screen)
     assertEquals(OutfitTarget.Suit, parse("""{"mode":"outfit","target":"suit"}""")?.target)
-    assertEquals(false, parse("""{"mode":"meeting","brief":"interview"}""")?.screen)
-    assertEquals(true, parse("""{"mode":"meeting","screen":true,"target":"jacket"}""")?.screen)
+    assertNull(parse("""{"mode":"meeting"}"""))
+    assertNull(parse("""{"mode":"meeting","brief":"interview"}"""))
+    assertNull(parse("""{"mode":"meeting","screen":true,"target":"jacket"}"""))
     for (bad in listOf("{}", """{"mode":"outfit","screen":false}""", """{"mode":"character","target":"shirt"}""",
       """{"mode":"meeting","target":"suit"}""", """{"mode":"meeting","apply":true}""",
       """{"mode":"outfit","invocationId":"old"}""", """{"mode":"choose","screen":true}""",

@@ -80,8 +80,7 @@ internal fun OutfitConfirmation(
   if (state.mode == TryOnMode.Choose) {
     OutfitPanel(outside = cancel) {
       BasicText(state.title, style = TakuTheme.type.bodyXl.copy(color = TakuTheme.colors.islandTextStrong))
-      for ((mode, text) in listOf(TryOnMode.Outfit to "An outfit", TryOnMode.Character to "A character’s costume",
-        TryOnMode.Meeting to "A look for a meeting or call")) {
+      for ((mode, text) in listOf(TryOnMode.Outfit to "An outfit", TryOnMode.Character to "A character’s costume")) {
         OutfitActions(text, { session.chooseTryOn(state.requestId, mode) })
       }
       OutfitActions("Cancel", cancel)

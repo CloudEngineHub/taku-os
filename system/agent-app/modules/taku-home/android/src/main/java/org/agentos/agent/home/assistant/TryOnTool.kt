@@ -11,17 +11,16 @@ internal data class TryOnTool(
 ) {
   companion object {
     fun parse(args: JSONObject): TryOnTool? {
-      if (args.keys().asSequence().any { it !in setOf("mode", "target", "screen", "brief") }) return null
+      if (args.keys().asSequence().any { it !in setOf("mode", "target", "screen") }) return null
       val mode = TryOnMode.entries.firstOrNull { it.name.lowercase() == args.opt("mode") } ?: return null
+      if (mode == TryOnMode.Meeting) return null
       val target = if (!args.has("target")) OutfitTarget.Top else
         OutfitTarget.entries.firstOrNull { it.name.lowercase() == args.opt("target") } ?: return null
       val screen = if (args.has("screen")) args.opt("screen") as? Boolean ?: return null
         else mode == TryOnMode.Outfit || mode == TryOnMode.Character
-      if (mode != TryOnMode.Meeting && (args.has("brief") || screen != (mode != TryOnMode.Choose))) return null
+      if (screen != (mode != TryOnMode.Choose)) return null
       if (args.has("target") && (!screen || mode == TryOnMode.Character)) return null
-      val brief = if (args.has("brief")) (args.opt("brief") as? String)?.trim()
-        ?.takeIf { it.length in 1..360 && it.none(Char::isISOControl) } ?: return null else null
-      return TryOnTool(mode, target, screen, brief)
+      return TryOnTool(mode, target, screen)
     }
   }
 }

@@ -12,9 +12,8 @@ controller validates app UI actions and calls to the
 | `taku.cosplay.voice.v1` | [Character contract](../system/tryon/contract/org/taku/cosplay/api/CosplayContract.java). Validated installed Home package and signer, current invocation, bounded reference JPEG, and short-lived one-use ticket. |
 | `redeem at content://org.agentos.shopping.api` | [LIVE contract](../system/tryon/contract/org/taku/tryon/contract/LiveTryOnContract.java). A source-issued, one-use admission bound to the target's identity and expiring source reference. Native redeems the admission only after the caller's explicit start. |
 
-The built-in `taku_phone.try_on` receives a semantic mode (outfit, character, meeting or choose).
-For screen clothing, target is optional. For meeting, screen=true selects a garment from this
-invocation. Otherwise the user can provide a brief. No external registration is needed.
+The built-in `taku_phone.try_on` receives a semantic mode (outfit, character or choose).
+For screen clothing, target is optional. No external registration is needed.
 The trusted broker supplies threadId and turnId to `assistant/try-on` separately from request.
 Home checks both against its active turn. INVALID_ARGUMENT rejects unsupported parameters.
 NO_FRESH_REFERENCE means that a new system invocation on a permitted image is required.
