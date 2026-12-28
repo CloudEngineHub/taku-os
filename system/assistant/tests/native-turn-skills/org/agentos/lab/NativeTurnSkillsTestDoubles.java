@@ -139,10 +139,12 @@ final class HarnessEnvironment {
 }
 final class MemoryBridge {
     static JSONObject context;
-    static String prompt;
-    static JSONObject provider(String method, JSONObject params) {
+    static JSONObject query;
+    static JSONObject provider(String method, JSONObject params) throws Exception {
         if (!method.equals("context")) throw new AssertionError(method);
-        prompt = params.optString("text");
+        query = params;
+        if (params.optBoolean("skipMemory"))
+            return new JSONObject().put("state","disabled").put("items",new JSONArray());
         return context;
     }
 }
