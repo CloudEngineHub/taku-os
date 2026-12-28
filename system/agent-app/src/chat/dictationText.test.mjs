@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {settingsTextFor} from '../i18n/settings.ts';
 import {chatText} from './chatText.ts';
-import {dictationFadingEdge, dictationFailureText, insertDictation, dictationResult, failureOf} from './dictationText.ts';
+import {dictationFadingEdge, dictationFailureText, dictationSetupText, insertDictation, dictationResult, failureOf} from './dictationText.ts';
 
 test('dictation replaces only the captured selection and places the caret after the insert', () => {
   assert.deepEqual(insertDictation('say OLD now', {start: 4, end: 7}, ' new words '), {text: 'say new words now', caret: 13});
@@ -21,13 +21,15 @@ test('a missing fal key is its own failure, from the engine or from Home', () =>
 
 test('a denied microphone asks for the permission, not for the voice input switch', () => {
   const hint = (code, language) => chatText(language)(dictationFailureText[failureOf(code)]);
-  assert.equal(hint('PERMISSION_DENIED', 'zh'), '设置 › 语音 › 允许使用麦克风');
-  assert.equal(hint('PERMISSION_DENIED', 'en'), 'Settings › Voice › Allow microphone');
+  // One tap asks for the permission (ONB-005), under the name Settings › Voice gives the same action.
+  assert.equal(failureOf('PERMISSION_DENIED'), 'micPermission');
+  const {title, message, action} = dictationSetupText.micPermission;
+  assert.equal(chatText('zh')(title), '麦克风权限未开启');
+  assert.equal(chatText('en')(title), 'Microphone access is off');
   for (const language of ['zh', 'en']) {
-    // The toast cannot open the page and Android cuts it to two lines, so it leads with the path Settings shows.
-    const label = settingsTextFor(language);
-    assert.ok(hint('PERMISSION_DENIED', language).startsWith(['title', 'voice', 'microphoneAllow'].map(key => label(key)).join(' › ')));
-    assert.doesNotMatch(hint('PERMISSION_DENIED', language), /Taku Audio/, 'Taku Audio has no launcher entry');
+    const text = chatText(language);
+    assert.equal(text(action), settingsTextFor(language)('microphoneAllow'));
+    for (const key of [title, message, 'liveErrPermission']) assert.doesNotMatch(text(key), /Taku Audio/, 'Taku Audio has no launcher entry');
   }
   for (const code of ['POLICY_DISABLED', 'POLICY_REVOKED', 'CONSUMER_NOT_AUTHORIZED']) {
     assert.equal(hint(code, 'zh'), '语音输入已在 Taku AI 设置中关闭');
