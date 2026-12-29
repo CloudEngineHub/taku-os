@@ -48,6 +48,7 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
     fun verify() {
         try {
             call("setEnabled", JSONObject().put("enabled", true))
+            android.view.testSidekickCapture()
             check(SidekickFeedback.from("AI_TIMEOUT", null) == SidekickFeedback.TIMEOUT)
             check(SidekickFeedback.from("AI_UNAVAILABLE", "timeout") == SidekickFeedback.TIMEOUT)
             check(SidekickFeedback.from("AI_DISABLED", null) == SidekickFeedback.AI_OFF)
@@ -198,6 +199,12 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         check(execute(run("save")).getJSONObject("note").getString("id") == "second")
         check(execute(run("translate")).getString("translation") == "文本")
         check(execute(run("extract_text")).getString("extractedText") == "words")
+        check(run("translate").getJSONObject("delivery").getString("targetLanguage").isNotBlank())
+        val targeted = call("quickAction", JSONObject().put("action", "translate").put("selectionId", second)
+            .put("targetLanguage", "zh-CN")).getJSONObject("delivery")
+        check(targeted.getString("targetLanguage") == "zh-CN" &&
+            targeted.getString("imageUri") == "content://media/external/images/media/2")
+        checkAttachmentLifetime(imageRoot)
         check(id() == second)
         check(execute(run("send_to_agent")).getString("threadId") == opened && sent.size == 4)
         check(call("status").isNull("selection") && dismissed.last() == second)
@@ -231,6 +238,30 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             call("capture", JSONObject().put("packageName", "com.discord").put("order", 4)
                 .put("capturedAt", now.get()).put("uri", "file:///other"))
         }
+    }
+
+    private fun checkAttachmentLifetime(root: File) {
+        val folder = File(root, "composer-attachments")
+        val before = folder.listFiles().orEmpty().toSet()
+        fun send(failure: String) = SidekickDelivery.execute(run("send_to_agent"), image = {
+            check(it == "content://media/external/images/media/2")
+            SidekickDelivery.attachment(root, "image/png", byteArrayOf(1, 2).inputStream())
+        }, notebook = { error("unexpected Notebook action") }, create = {
+            if (failure == "create") JSONObject() else JSONObject().put("threadId", UUID.randomUUID().toString())
+        }, submit = { _, _, _, options ->
+            val copy = File(options.getJSONArray("attachments").getJSONObject(0).getString("path"))
+            check(copy.isFile && copy !in before)
+            if (failure == "submit") throw IOException("QUEUE_UNAVAILABLE")
+            "queued-id"
+        }, open = { throw IOException("OPEN_FAILED") }, dismiss = { error("no navigation occurred") })
+
+        rejects("THREAD_UNAVAILABLE") { send("create") }
+        check(folder.listFiles().orEmpty().toSet() == before)
+        rejects("QUEUE_UNAVAILABLE") { send("submit") }
+        check(folder.listFiles().orEmpty().toSet() == before)
+        val queued = send("open")
+        check(!queued.getBoolean("opened") && queued.getString("taskId") == "queued-id")
+        check((folder.listFiles().orEmpty().toSet() - before).single().readBytes().contentEquals(byteArrayOf(1, 2)))
     }
 
     private fun social() {

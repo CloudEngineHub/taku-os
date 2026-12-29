@@ -258,6 +258,8 @@ Use `shortcuts/sidekick/setEnabled` to switch Sidekick on or off. Read `status` 
 | `selection`, `bookmark`, `manual` | `save`, `translate` | `send_to_agent` |
 | `screenshot` | `save`, `send_to_agent` | `extract_text`, `translate`, plus `share` and `edit` for Discord or a supported Notebook social source |
 
+On Taku OS, the Sidekick rail, glow, press hint and result card are excluded from screenshots, screen recordings and mirroring. Use `status` to check the active selection and controls. Screenshot OCR and translation use the Notebook image setting in Taku AI.
+
 For “把侧边栏改成 3 个键，放在屏幕左侧，从上到下分别是翻译、收藏和发送给 Taku Agent”, read the current overrides, then update the global layout. Check for explicit scene overrides and preserve them unless the user asked to change them too.
 
 ```sh
@@ -295,7 +297,7 @@ taku_call "$D" shortcuts/sidekick/quickAction '{"action":"edit","selectionId":"S
 ```
 
 - `save` returns `note` in Notebook (Memory → Saved). `translate` returns `translation` and accepts an optional BCP 47 `targetLanguage` (defaults to device language). For text, both retain the original `status` result including `lastQuickAction`, and accept explicit `text` (1–4000 characters) instead of an ID. Omitting both targets the visible context.
-- `send_to_agent` (Ask Taku / 发给 Taku) submits to a **new** conversation and opens it. It includes source app and available URL, post author/body when exposed, or a read-only copy of the current image. Check `threadId`, `taskId` and `opened`. A queued message with `opened:false` was submitted. Open that thread with `shortcuts/openThread` and do not resend.
+- `send_to_agent` (Ask Taku / 发给 Taku) submits to a **new** conversation and opens it. It includes source app and available URL, post author/body when exposed, or a read-only copy of the current image. Check `threadId`, `taskId` and `opened`. A queued message with `opened:false` was submitted. Open that thread with `shortcuts/openThread` and do not resend. A failed submission discards the unsent copy. Sent images follow the composer’s retention policy. The original screenshot stays in MediaStore.
 - `extract_text` returns `extractedText`. The rail presents the text and a Copy button. `share` launches the Android chooser and `edit` opens an image editor. Both report `opened`.
 - On `SIDEKICK_SELECTION_EXPIRED` re-read status and confirm the intended source. Respect `PERMISSION_DENIED` and `USER_LOCKED`. Report `AI_DISABLED`, `AI_TIMEOUT`, `NO_TEXT`, `NOTEBOOK_UNAVAILABLE` or the user-facing `AI_UNAVAILABLE` reason/message. Never retry a submission whose outcome is uncertain.
 

@@ -82,13 +82,21 @@ internal object SidekickDelivery {
             append(plan.optString("text"))
         }
         val options = JSONObject().put("includeScreenshot", false).put("responseStyle", "concise")
-        if (plan.getString("scene") == "screenshot") {
-            options.put("attachments", JSONArray().put(image(plan.getString("imageUri"))))
+        val copy = if (plan.getString("scene") == "screenshot") image(plan.getString("imageUri")) else null
+        val threadId: String
+        val task: String
+        try {
+            if (copy != null) options.put("attachments", JSONArray().put(copy))
+            val created = create()
+            threadId = created.optJSONObject("thread")?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: created.optString("threadId").takeIf { it.isNotBlank() } ?: throw IOException("THREAD_UNAVAILABLE")
+            task = submit(prompt, label, threadId, options)
+        } catch (failure: Exception) {
+            // TaskRequests publishes by writing ready as its last step. Until then this fresh
+            // copy has no owner and should not be retained for the sent-image period.
+            if (copy != null) File(copy.getString("path")).delete()
+            throw failure
         }
-        val created = create()
-        val threadId = created.optJSONObject("thread")?.optString("id")?.takeIf { it.isNotBlank() }
-            ?: created.optString("threadId").takeIf { it.isNotBlank() } ?: throw IOException("THREAD_UNAVAILABLE")
-        val task = submit(prompt, label, threadId, options)
         // Once published, navigation failure must not cause a second submission.
         result.put("threadId", threadId).put("taskId", task).put("state", "queued")
             .put("opened", runCatching { open(threadId) }.getOrDefault(false))
