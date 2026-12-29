@@ -2,16 +2,19 @@
  * My projects' colors. Its card and page stand on Home and its session has a window of its own, and all of
  * them follow the system's light or dark, as Home does; the chat's appearance is a setting of its own.
  */
-import {createElement, type ComponentType} from 'react';
+import {createContext, createElement, useContext, type ComponentType} from 'react';
 import {Appearance, useColorScheme} from 'react-native';
 import {live} from '../chat/chatTheme';
 
 type Scheme = 'light' | 'dark';
 const scheme = (): Scheme => Appearance.getColorScheme() === 'dark' ? 'dark' : 'light';
 
+type Pairs<K extends string> = Record<K, readonly [light: string, dark: string]>;
+const paint = <K extends string>(pairs: Pairs<K>, look: Scheme): Record<K, string> =>
+  Object.fromEntries(Object.entries<readonly [string, string]>(pairs).map(([role, [light, dark]]) => [role, look === 'dark' ? dark : light])) as Record<K, string>;
+
 /** Each color's value in the system's appearance, from its pair for light and dark. */
-export const pick = <K extends string>(pairs: Record<K, readonly [light: string, dark: string]>): Record<K, string> =>
-  Object.fromEntries(Object.entries<readonly [string, string]>(pairs).map(([role, [light, dark]]) => [role, scheme() === 'dark' ? dark : light])) as Record<K, string>;
+export const pick = <K extends string>(pairs: Pairs<K>): Record<K, string> => paint(pairs, scheme());
 
 /** What [build] makes of the colors, a style sheet or a palette: once per appearance, read through like the plain object. */
 export function stewardStyles<T extends object>(build: () => T): T {
@@ -19,14 +22,17 @@ export function stewardStyles<T extends object>(build: () => T): T {
   return live(() => built[scheme()] ??= build());
 }
 
-/** [Root] in the system's appearance. A change builds it anew, since what is on screen was made with the colors before. */
+const SchemeContext = createContext<Scheme>('light');
+
+/** [Root] in the system's appearance. A change draws the same tree again, so what is typed, picked or open in it stays. */
 export function followingSystem<P extends object>(Root: ComponentType<P>): ComponentType<P> {
   return function StewardRoot(props: P) {
-    return createElement(Root, {...props, key: useColorScheme() ?? 'light'});
+    const look = useColorScheme() === 'dark' ? 'dark' : 'light';
+    return createElement(SchemeContext.Provider, {value: look}, createElement(Root, props));
   };
 }
 
-export const ink = stewardStyles(() => pick({
+const inkPairs = {
   // Text, from the loudest to the quietest.
   primary: ['#1B1B1B', '#EDEDED'], secondary: ['rgba(0,0,0,0.64)', 'rgba(255,255,255,0.72)'],
   tertiary: ['rgba(0,0,0,0.48)', 'rgba(255,255,255,0.58)'], note: ['rgba(0,0,0,0.5)', 'rgba(255,255,255,0.62)'],
@@ -64,4 +70,15 @@ export const ink = stewardStyles(() => pick({
   // A filled button, a chosen chip and a toast, with what stands on them.
   inverse: ['#1B1B1B', '#EDEDED'], segmentOn: ['#252525', '#EDEDED'], onInverse: ['#FFFFFF', '#1B1B1B'],
   onInverseSoft: ['rgba(255,255,255,0.7)', 'rgba(27,27,27,0.7)'], onInverseFaint: ['rgba(255,255,255,0.45)', 'rgba(27,27,27,0.5)'],
-}));
+} satisfies Pairs<string>;
+const inks = {light: paint(inkPairs, 'light'), dark: paint(inkPairs, 'dark')};
+export type StewardPalette = typeof inks.light;
+
+/** The colors of the system's appearance, read through like a plain object. */
+export const ink: StewardPalette = live(() => inks[scheme()]);
+
+/**
+ * The colors of the system's appearance as an object of their own for each. A component that skips renders (`memo`) or
+ * hands colors to one that caches by identity takes them from here: it draws again when the appearance changes.
+ */
+export const useStewardPalette = (): StewardPalette => inks[useContext(SchemeContext)];

@@ -21,6 +21,8 @@ test('Approve once in the Needs you card sends the shown approval id and never a
 });
 
 test('text can be read on its ground in light and in dark', () => {
+  // A line's number stands on the tile, on an added and on a removed line.
+  assert.match(code('SessionSheets.tsx'), /ink\.muted, 1\.6\), diff\.number/);
   const pairs = Object.fromEntries([...read('palette.ts').matchAll(/(\w+): \['([^']+)', '([^']+)'\]/g)].map(([, role, ...pair]) => [role, pair]));
   const rgba = color => color.startsWith('#') ? [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16)).concat(1) : color.match(/[\d.]+/g).map(Number);
   const over = (color, ground) => { const [r, g, b, a] = rgba(color); return [r, g, b].map((part, i) => part * a + ground[i] * (1 - a)); };
@@ -28,7 +30,7 @@ test('text can be read on its ground in light and in dark', () => {
     .reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
   const contrast = (ink, ground) => { const [a, b] = [luminance(over(ink, ground)), luminance(ground)].sort((x, y) => y - x); return (a + 0.05) / (b + 0.05); };
   const read4 = {tile: ['primary', 'secondary', 'muted', 'orangeInk', 'okInk', 'del', 'codeText'], sheet: ['primary', 'secondary', 'muted'], canvas: ['primary', 'secondary', 'sectionInk', 'sectionCount'],
-    code: ['codeText', 'excerpt'], askFill: ['askText', 'orangeInk'], errorFill: ['errorText'], inverse: ['onInverse'], addFill: ['addText'], glass: ['primary', 'secondary', 'muted'], glassHigh: ['primary']};
+    code: ['codeText', 'excerpt'], askFill: ['askText', 'orangeInk'], errorFill: ['errorText', 'muted'], inverse: ['onInverse'], addFill: ['addText', 'muted'], glass: ['primary', 'secondary', 'muted'], glassHigh: ['primary']};
   for (const scheme of [0, 1]) {
     const canvas = rgba(pairs.canvas[scheme]).slice(0, 3);
     for (const [ground, inks] of Object.entries(read4)) for (const ink of inks) {

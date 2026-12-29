@@ -42,6 +42,16 @@ function Moving() {
   );
 }
 
+/** One change and nothing else that moves. */
+function Changing() {
+  return (
+    <TakuSurface>
+      <TakuButton label="Next" />
+      <TakuChange from={{ label: "Was", value: "B11" }} to={{ label: "Now", value: "B27" }} />
+    </TakuSurface>
+  );
+}
+
 /** One of each control, reporting what it was asked to do. */
 function App() {
   const log = signal<string[]>([]);
@@ -134,4 +144,4 @@ function App() {
   );
 }
 
-mount(host.params.moving ? Moving : App);
+mount(host.params.moving ? Moving : host.params.changing ? Changing : App);

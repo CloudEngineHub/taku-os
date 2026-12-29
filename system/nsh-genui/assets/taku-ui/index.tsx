@@ -1250,7 +1250,7 @@ function SideColumn(props: Side): JSX.Element {
   const emphasis = createMotion();
   let brought = untracked(() => (isNew() ? props.before : props.value));
   effect(() => {
-    if (props.before === undefined || props.value === brought) return;
+    if (props.before === undefined || props.value === brought || !onScreen()) return;
     const delay = brought === props.before ? 200 + UNVEILED_MS : 200;
     brought = props.value;
     void emphasis.play({ keyframes: { scale: [1, 1.06, 1] }, duration: 320, delay });

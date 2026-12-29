@@ -318,6 +318,20 @@ describe("taku-ui", () => {
     expect(gates()).toEqual([1, 1]);
   });
 
+  test("a change on the next page is brought out when it is turned to, and only then", async () => {
+    const app = await open("./App.tsx", { platform: "android", host: { params: { surface: "feed", changing: true, onScreen: false } } });
+    await app.wait(1200);
+    /** A step ends when all is still. The code has turned after 490 ms, what brings it out ends at 700. */
+    const moves = async () => {
+      const from = Date.now();
+      await app.host.send("taku.onScreen");
+      return Date.now() - from;
+    };
+    expect(await moves()).toBeGreaterThan(650);
+    expect(app.texts()).toContain("B27");
+    expect(await moves()).toBeLessThan(400);
+  });
+
   test("a segment is as wide as its word, and the layer over the labels is not read out again", async () => {
     const app = await moving({ entered: true });
     expect(app.layout("label:Size")!.width).toBeLessThan(200);

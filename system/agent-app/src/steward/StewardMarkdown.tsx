@@ -2,17 +2,17 @@
  * Agent replies on the session page, through the same native `react-native-enriched-markdown`
  * renderer the chat uses (GitHub flavour, highlighted code), with Direction A's type.
  */
-import React, {memo} from 'react';
+import React, {memo, useMemo} from 'react';
 import {Linking, StyleSheet} from 'react-native';
 import {EnrichedMarkdownText, type MarkdownStyle} from 'react-native-enriched-markdown';
 import {isWebUrl} from '../native/MarkdownLinks';
-import {ink, pick, stewardStyles} from './palette.ts';
+import {pick, stewardStyles, useStewardPalette, type StewardPalette} from './palette.ts';
 
 const syntax = stewardStyles(() => pick({
   keyword: ['#CF222E', '#FF8A84'], string: ['#0A3069', '#A5D6FF'], value: ['#0550AE', '#79C0FF'], comment: ['#6E7781', '#9BA4AE'],
   function: ['#8250DF', '#D2A8FF'], type: ['#953800', '#FFB077'], tag: ['#116329', '#7EE787'], oddRow: ['#F6F7F9', '#2E3035'],
 }));
-const markdownStyle = stewardStyles((): MarkdownStyle => {
+function markdownStyle(ink: StewardPalette): MarkdownStyle {
   const body = {fontFamily: 'TakuBody', fontSize: 15.5, lineHeight: 23, color: ink.primary, marginTop: 0, marginBottom: 10};
   const heading = {...body, fontFamily: 'TakuBodyMedium', fontWeight: 'normal' as const};
   return {
@@ -35,12 +35,14 @@ const markdownStyle = stewardStyles((): MarkdownStyle => {
       cellPaddingHorizontal: 10, cellPaddingVertical: 6},
     thematicBreak: {color: ink.edge, height: 1, marginTop: 10, marginBottom: 10},
   };
-});
+}
 const flags = {latexMath: false};
 const openLink = ({url}: {url: string}) => { if (isWebUrl(url)) void Linking.openURL(url.trim()).catch(() => {}); };
 
 export const StewardMarkdown = memo(function StewardMarkdown({text}: {text: string}) {
-  return <EnrichedMarkdownText markdown={text} markdownStyle={markdownStyle} flavor="github" selectable allowFontScaling allowTrailingMargin={false}
+  const ink = useStewardPalette();
+  const style = useMemo(() => markdownStyle(ink), [ink]);
+  return <EnrichedMarkdownText markdown={text} markdownStyle={style} flavor="github" selectable allowFontScaling allowTrailingMargin={false}
     textBreakStrategy="simple" md4cFlags={flags} enableTaskListItemToggle={false} onLinkPress={openLink} containerStyle={styles.width}/>;
 });
 

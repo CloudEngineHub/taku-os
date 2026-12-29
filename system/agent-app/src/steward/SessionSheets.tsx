@@ -171,7 +171,7 @@ function FileDiff({file, open, onToggle, width}: {file: DiffFile; open: boolean;
           return <View key={index} style={diff.hunk}>
             {hunk.header ? <Text style={[type(11.5, 'mono', ink.hunkText, 1.6), diff.hunkHead]}>{hunk.header}</Text> : null}
             {hunk.lines.map((line, row) => <View key={row} style={[diff.line, {width: widths.row}, line.kind === 'add' && diff.add, line.kind === 'del' && diff.del]}>
-              <Text style={[type(11.5, 'mono', ink.faint, 1.6), diff.number, {width: widths.number}]}>{line.newLine ?? line.oldLine ?? ''}</Text>
+              <Text style={[type(11.5, 'mono', ink.muted, 1.6), diff.number, {width: widths.number}]}>{line.newLine ?? line.oldLine ?? ''}</Text>
               <Text style={[type(11.5, 'mono', line.kind === 'add' ? ink.addText : line.kind === 'del' ? ink.errorText : ink.primary, 1.6), diff.sign]}>
                 {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' '}
               </Text>
