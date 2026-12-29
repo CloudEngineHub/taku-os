@@ -1,0 +1,79 @@
+package org.agentos.nshgenui;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/** A project that gives a {@code taku-ui} component what it does not take is told so before it is compiled. */
+public final class TakuUiPropValidatorTest {
+    private static final Path MODULE = Path.of("system/nsh-genui");
+    private static final String IMPORTS = "import { TakuRoute, TakuButton, TakuPlane, TakuSlider, TakuSurface } from \"taku-ui\";\n";
+    private static TakuUiPropValidator validator;
+
+    private static String problems(String source) { return validator.problems("App.tsx", source); }
+
+    private static void passes(String source) {
+        String problems = problems(source);
+        if (problems != null) throw new AssertionError(source + "\n  is refused: " + problems);
+    }
+
+    private static void isRefused(String source, String... said) {
+        String problems = problems(source);
+        if (problems == null) throw new AssertionError("passes: " + source);
+        for (String part : said) if (!problems.contains(part)) throw new AssertionError("\"" + part + "\" is not in: " + problems);
+    }
+
+    /** As a model wrote it on 2026-12-28: `mode` was dropped and the card came out without what it was to say. */
+    private static void aFlightWithAnInventedProp() {
+        String flight = """
+            import {mount} from 'nsh';
+            import {TakuSurface,TakuRoute,TakuMotion} from 'taku-ui';
+            function App(){return <TakuSurface class="p-0"><TakuMotion><TakuRoute variant="card" mode="flight" carrier="航线示意" number="12月30日 周三" from={{code:'HND',city:'东京羽田',name:'东京羽田',time:''}} to={{code:'KIX',city:'大阪关西',name:'大阪关西',time:''}} fact={{value:'约 430 km',label:'直线距离'}} /></TakuMotion></TakuSurface>}
+            mount(App);""";
+        isRefused(flight, "App.tsx:3: <TakuRoute> has no \"mode\"", "variant", "carrier", "times");
+        passes(flight.replace(" mode=\"flight\"", ""));
+    }
+
+    private static void namesTheRightProp() {
+        isRefused(IMPORTS + "<TakuButton lable=\"Pay\" />", "has no \"lable\" (did you mean \"label\"?) and needs \"label\"");
+        isRefused(IMPORTS + "<TakuButton label=\"Pay\" onpress={pay} />", "did you mean \"onPress\"?");
+        isRefused(IMPORTS + "<TakuRoute from={a} />", "needs \"to\"");
+        isRefused(IMPORTS + "<TakuPlane size={3} />", "It takes no props.");
+        isRefused("import { TakuButton as Pay } from 'taku-ui';\n<Pay />", "<Pay> needs \"label\"");
+        isRefused("import * as ui from 'taku-ui';\n<ui.TakuButton />", "<ui.TakuButton> needs \"label\"");
+    }
+
+    private static void whatIsNotTheLibrarysPasses() {
+        passes(IMPORTS + "<TakuButton {...pay} />");
+        passes(IMPORTS + "<TakuButton key={id} data-id=\"3\" label=\"Pay\" />");
+        passes(IMPORTS + "<TakuSlider value={3} min={0} max={9} step={0.5} disabled accessibilityLabel=\"Days\" />");
+        passes(IMPORTS + "const text = \"<TakuButton lable='x' />\"; // <TakuButton lable='x' />");
+        passes("function TakuButton(props) { return <View {...props} />; }\n<TakuButton anything={1} />");
+        passes("import { View, Canvas } from 'nsh';\n<View spin={1}><Canvas draw={record} /></View>");
+        if (validator.problems("rates.ts", IMPORTS + "<TakuButton />") != null) throw new AssertionError("a file without elements is read");
+    }
+
+    /** Every card the repository holds compiles with the declarations it is shipped with. */
+    private static void theCardsOfTheRepositoryPass() throws Exception {
+        List<Path> sources;
+        try (Stream<Path> files = Stream.concat(Files.walk(MODULE), Files.walk(Path.of("system/assistant/assets")))) {
+            sources = files.filter(file -> file.toString().endsWith(".tsx") && !file.endsWith("taku-ui/index.tsx")).collect(Collectors.toList());
+        }
+        if (sources.size() < 3) throw new AssertionError("the cards are elsewhere: " + sources);
+        for (Path source : sources) {
+            String problems = validator.problems(source.toString(), Files.readString(source));
+            if (problems != null) throw new AssertionError(problems);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        validator = new TakuUiPropValidator(Files.readString(MODULE.resolve("assets/taku-ui/index.d.ts")));
+        aFlightWithAnInventedProp();
+        namesTheRightProp();
+        whatIsNotTheLibrarysPasses();
+        theCardsOfTheRepositoryPass();
+        System.out.println("TakuUiPropValidatorTest passed");
+    }
+}

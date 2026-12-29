@@ -136,6 +136,7 @@ public final class OutdatedProjectsTest {
             JSONObject old = phone.host.requests.stream().filter(request -> request.getString("projectId").equals("old")).findFirst().orElseThrow();
             check(old.getString("artifactKey").equals("art-old") && old.getJSONObject("files").getString("App.tsx").endsWith("old")
                     && old.getJSONObject("grantedCapabilities").getBoolean("haptics"), "the stored source, under the key its card names: " + old);
+            check(old.getBoolean("published"), "nobody is there to correct it, so its props are not held against the new declarations");
             check(phone.host.asked().equals(Set.of("bare", "old")), "the current project is left alone, and a damaged record stops nothing");
             check(phone.current("old") && phone.current("bare") && phone.project("old").getBoolean("mountVerified"), "recorded");
             check(phone.background.due.isEmpty(), "nothing is left to retry");

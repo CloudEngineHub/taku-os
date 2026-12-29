@@ -609,7 +609,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         for ((key, project) in outdated) {
             val outcome = try {
                 synchronized(lock) { leases.take(project) }
-                compile(compileRequest(project))
+                compile(compileRequest(project).put("published", true))
             } catch (damaged: JSONException) {
                 Compilation.Failed("INVALID_PROJECT", "The stored project is incomplete: ${damaged.message}")
             } finally {

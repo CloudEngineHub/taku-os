@@ -251,6 +251,9 @@ class CompilerProvider : ContentProvider() {
                 target.writeBytes(content)
             }
 
+            val propValidator = TakuUiPropValidator(readAssetText(ctx, "taku-ui/index.d.ts").orEmpty())
+            val propProblems = ArrayList<String>()
+
             // Write validated source files.
             val keys = filesObj.keys()
             while (keys.hasNext()) {
@@ -272,7 +275,13 @@ class CompilerProvider : ContentProvider() {
                 CompilerQuotas.validateSourceFile(rel, content)
                 val target = File(workRoot, rel)
                 target.parentFile?.mkdirs()
-                target.writeText(JsxSourceNormalizer.normalize(rel, content), StandardCharsets.UTF_8)
+                val normalized = JsxSourceNormalizer.normalize(rel, content)
+                propValidator.problems(rel, normalized)?.let(propProblems::add)
+                target.writeText(normalized, StandardCharsets.UTF_8)
+            }
+            // A card that is shown already is compiled again without its author, who alone could correct it.
+            if (propProblems.isNotEmpty() && !payload.optBoolean("published", false)) {
+                throw CompilerQuotaException("INVALID_PROPS", propProblems.joinToString("\n"))
             }
 
             // Write validated binary assets (base64 encoded or pre-staged file paths inside app private dir).
