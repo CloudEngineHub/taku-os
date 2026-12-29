@@ -1,6 +1,7 @@
 package org.agentos.lab;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,6 +15,10 @@ import org.json.JSONObject;
  */
 final class PhoneGenUi {
     private static final String OPEN_ACCESS_URI = "content://org.agentos.assistant.open-access";
+    /** What Home draws on a pill. The coordinator's {@code GenUiPin} takes the same ones; CardPinTest compares them. */
+    static final List<String> PIN_GLYPHS = List.of(
+        "bag", "bolt", "book", "bowl", "calendar", "car", "chat", "check", "cloud", "cup", "dumbbell", "heart", "home",
+        "list", "lock", "moon", "music", "photo", "pin", "plane", "spark", "sun", "timer", "train", "trophy", "wallet");
     private static final Map<String, String> ACTIVE_TURN_BUILDS = new ConcurrentHashMap<>();
 
     private PhoneGenUi() {}
@@ -39,6 +44,10 @@ final class PhoneGenUi {
             .put("layout", new JSONObject().put("type", "object").put("properties", new JSONObject()
                 .put("span", new JSONObject().put("type", "string").put("enum", new JSONArray().put("full").put("half")))
                 .put("surface", new JSONObject().put("type", "string").put("enum", new JSONArray().put("card").put("control").put("media")))))
+            .put("pin", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                .put("label", new JSONObject().put("type", "string").put("maxLength", 24))
+                .put("value", new JSONObject().put("type", "string").put("maxLength", 12))
+                .put("glyph", new JSONObject().put("type", "string").put("enum", new JSONArray(PIN_GLYPHS)))))
             .put("query", new JSONObject().put("type", "string").put("maxLength", 200))
             .put("cursor", new JSONObject().put("type", "string").put("maxLength", 64))
             .put("projectId", new JSONObject().put("type", "string").put("maxLength", 128))
@@ -65,6 +74,7 @@ final class PhoneGenUi {
                 + "Use 'chat:<threadId>' only when the user explicitly asks to have it inside the conversation. "
                 + "A Feed card also takes layout {span, surface}: full/card is the ordinary card; half/card a square tile for one number; "
                 + "control a capsule 64 high for one TakuPill; media has no frame or inset, for a flight, a trip or the sky on a scene, an accent card, or a picture to the edge. "
+                + "Say in pin {label, value, glyph} what is left of the card once the user pins it as a pill: a name of a few words ('HND → KIX', '东京预算'), the one value worth it ('18:20'), and the glyph of its subject. "
                 + "Do NOT call open_build for these; Taku shows them by itself. "
                 + "Before authoring a new NSH TSX project, call find_projects to reuse a matching owner project revision. "
                 + "Submit complete snapshots (entry, files, optional assets, purpose, inputContract, operationContract, reusable) or reuse {projectId, projectRevision}.\n"
@@ -122,6 +132,7 @@ final class PhoneGenUi {
                 if (args.has("params")) payload.put("params", args.getJSONObject("params"));
                 if (args.has("fallbackText")) payload.put("fallbackText", args.optString("fallbackText", ""));
                 if (args.has("layout")) payload.put("layout", args.opt("layout"));
+                if (args.has("pin")) payload.put("pin", args.opt("pin"));
                 break;
             case "list_builds":
                 method = "genui/builds/list";

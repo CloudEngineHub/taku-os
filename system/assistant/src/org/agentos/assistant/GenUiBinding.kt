@@ -21,7 +21,7 @@ internal object GenUiBinding {
 
     /** What a version is: the project, the build it came from, what it was designed for, and what it is shown with and in. */
     private val VERSION = arrayOf(
-        "projectId", "projectRevision", "artifactKey", "buildId", "reused", "derivedFrom", "params", "fallbackText", "layout", "design", "publication",
+        "projectId", "projectRevision", "artifactKey", "buildId", "reused", "derivedFrom", "params", "fallbackText", "layout", "pin", "design", "publication",
     )
     private val PROJECT = arrayOf("projectId", "projectRevision", "artifactKey")
     private val REFERENCE = arrayOf(*PROJECT, "buildId")

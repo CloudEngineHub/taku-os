@@ -318,7 +318,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                     if (stillWanted && outcome is Compilation.Done && !presentationRef.startsWith(REMINDER_CARDS)) {
                         // From the same moment on, so that no receipt of an earlier card is settled in between.
                         if (publishesCard(input, presentationRef)) publishing[buildId] = presentationRef
-                        bind(ownerKey, presentationRef, build, params, fallbackText, cardLayout(input))
+                        bind(ownerKey, presentationRef, build, params, fallbackText, cardLayout(input), GenUiPin.asked(input))
                     }
                     saveJson(buildsFile, builds)
                     JSONObject(build.toString())
@@ -440,12 +440,13 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         saveJson(projectsFile, projects)
     }
 
-    private fun bind(ownerKey: String, ref: String, build: JSONObject, params: JSONObject?, fallbackText: String, layout: JSONObject?) {
+    private fun bind(ownerKey: String, ref: String, build: JSONObject, params: JSONObject?, fallbackText: String, layout: JSONObject?, pin: JSONObject?) {
         val previous = bindings.optJSONObject(ref)
         val candidate = JSONObject(build.toString())
             .put("params", params ?: previous?.optJSONObject("params") ?: JSONObject())
             .put("fallbackText", fallbackText.ifEmpty { previous?.optString("fallbackText", "").orEmpty() })
         (layout ?: previous?.optJSONObject("layout"))?.let { candidate.put("layout", it) }
+        (pin ?: previous?.optJSONObject("pin"))?.let { candidate.put("pin", it) }
         putBinding(ownerKey, ref, GenUiBinding.next(previous, candidate), previous)
     }
 
@@ -686,8 +687,10 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /** Publishes [build] as a card of its own and binds it to the publication Home answers with. */
     private fun publishFeedCard(cardId: String, title: String, summary: String, presentationRef: String, build: JSONObject, params: JSONObject) {
         val now = clock()
-        val layout = synchronized(lock) { bindings.optJSONObject(presentationRef)?.optJSONObject("layout")?.let { JSONObject(it.toString()) } }
-        val pinLabel = title.trim().take(24).ifBlank { "GenUI" }
+        val (layout, pin) = synchronized(lock) {
+            val bound = bindings.optJSONObject(presentationRef)
+            listOf("layout", "pin").map { part -> bound?.optJSONObject(part)?.let { JSONObject(it.toString()) } }
+        }
         val card = JSONObject()
             .put("schema", "taku.feed-card/1")
             .put("id", cardId)
@@ -696,13 +699,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             .put("rank", 1.5 + now * 1e-14)
             .put("createdAt", now)
             .put("pinned", false)
-            .put("summary", summary.trim().take(200).ifBlank { pinLabel })
-            .put(
-                "pin",
-                JSONObject()
-                    .put("label", pinLabel)
-                    .put("icon", JSONObject().put("kind", "pixel").put("glyph", "sun")),
-            )
+            .put("summary", summary.trim().take(200).ifBlank { cardId })
+            .put("pin", GenUiPin.of(pin, title, summary))
             .put(
                 "ui",
                 JSONObject()
