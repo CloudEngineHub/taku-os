@@ -1,0 +1,386 @@
+package org.agentos.memory;
+
+import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Personal sources share no event payload with the chat or inference pipeline.
+ * Calendar grants name one instance, never a recurring series. A task must also
+ * have an exact local handoff. Only the original surface may interrupt the user.
+ */
+final class SourceDecisions {
+    static final long LEAD = 15 * 60_000L, DAY = 86_400_000L;
+    private static final int LIMIT = 32;
+    private static final String REV = "sourceRevision", WATCHES = "calendarWatches",
+            CLAIMS = "calendarClaims", RECEIPTS = "sourceReceipts";
+    private static final Set<String> SWITCHES = Set.of("task", "arrival", "plugin");
+    private final MemoryStore store;
+    private final SharedPreferences prefs;
+    private final Port port;
+
+    interface Port {
+        JSONObject read(String method, JSONObject params) throws Exception;
+        void alarm(long at);
+        String remind(String key, long remaining);
+        void cancel(String key);
+        void changed();
+        boolean pluginAvailable();
+    }
+
+    SourceDecisions(MemoryStore store, Port port) {
+        this.store=store;
+        this.prefs=store.prefs;
+        this.port=port;
+    }
+
+    private long revision(){return prefs.getLong(REV,0);}
+    static boolean hasWatches(android.content.Context context){
+        return !"{}".equals(context.getSharedPreferences("memory",0).getString(WATCHES,"{}"));
+    }
+    boolean active(){
+        return !"{}".equals(prefs.getString(WATCHES,"{}")) || !"{}".equals(prefs.getString(RECEIPTS,"{}"))
+                || !"{}".equals(prefs.getString(CLAIMS,"{}"));
+    }
+    private long since(String kind){return prefs.getLong("sourceSince."+kind,0);}
+    private JSONObject entries(String key)throws Exception{return new JSONObject(prefs.getString(key,"{}"));}
+    private static List<String> keys(JSONObject items){
+        List<String> keys=new ArrayList<>();
+        items.keys().forEachRemaining(keys::add);
+        return keys;
+    }
+    private void requireRevision(long expected){
+        if(expected!=revision())throw new IllegalStateException("STALE_SOURCE_POLICY");
+    }
+    private static void save(SharedPreferences.Editor changes){
+        if(!changes.commit())throw new IllegalStateException("SOURCE_WRITE_FAILED");
+    }
+
+    private static String key(JSONObject event)throws Exception{
+        return "cal:"+event.getLong("eventId")+":"+event.getLong("begin");
+    }
+
+    private static JSONObject identity(JSONObject event)throws Exception{
+        return new JSONObject().put("eventId",event.getLong("eventId")).put("calendarId",event.getLong("calendarId"))
+                .put("begin",event.getLong("begin")).put("end",event.getLong("end"));
+    }
+
+    private static boolean same(JSONObject a,JSONObject b)throws Exception{
+        return b!=null && key(a).equals(key(b)) && a.getLong("calendarId")==b.getLong("calendarId")
+                && a.getLong("end")==b.getLong("end");
+    }
+
+    private JSONObject read(String method,JSONObject params)throws Exception{
+        try{return port.read(method,params);}
+        catch(Exception unavailable){return new JSONObject().put("state","unavailable");}
+    }
+
+    JSONObject calendar(JSONObject request)throws Exception{
+        int offset=Math.max(0,request.optInt("offset"));
+        return read("personalCalendar",new JSONObject().put("offset",offset)).put("revision",revision());
+    }
+
+    private JSONObject selected(JSONObject watches)throws Exception{
+        if(watches.length()==0)return new JSONObject().put("state","empty");
+        JSONArray ids=new JSONArray();
+        JSONObject starts=new JSONObject();
+        for(String id:keys(watches)){
+            var item=watches.getJSONObject(id);
+            ids.put(item.getLong("eventId"));
+            starts.put(item.getLong("eventId")+":"+item.getLong("begin"),true);
+        }
+        return read("personalCalendar",new JSONObject().put("ids",ids).put("starts",starts));
+    }
+
+    private static Map<String,JSONObject> instances(JSONObject response)throws Exception{
+        Map<String,JSONObject> result=new HashMap<>();
+        if("ready".equals(response.optString("state"))){
+            JSONArray rows=response.getJSONArray("items");
+            for(int i=0;i<rows.length();i++){
+                var row=rows.getJSONObject(i);
+                result.put(key(row),row);
+            }
+        }
+        return result;
+    }
+
+    // Explicit association is separate from overlap. Two simultaneous meetings
+    // without a user-confirmed link remain two independent occurrences.
+    JSONObject references(JSONObject input)throws Exception{
+        JSONArray plans=new JSONArray(),notes=new JSONArray();
+        synchronized(store){
+            store.prune();
+            for(var plan:ScheduleMemory.active(store,store.now())){
+                if(plan.slot().start()!=input.optLong("begin") || plan.slot().end()!=input.optLong("end"))continue;
+                plans.put(reference(store.explicit.get(plan.id(),false,true)));
+                if(plans.length()==LIMIT)break;
+            }
+            try(var c=store.getReadableDatabase().rawQuery("SELECT m.id FROM explicit_memory m JOIN note_evidence n"
+                    +" ON n.explicit_id=m.id WHERE m.allowed=1 AND m.body IS NOT NULL"+store.explicit.verified("m.id")
+                    +" ORDER BY m.modified DESC LIMIT 32",null)){
+                while(c.moveToNext())notes.put(reference(store.explicit.get(c.getString(0),false,true)));
+            }
+        }
+        return new JSONObject().put("plans",plans).put("notes",notes);
+    }
+
+    private static JSONObject reference(JSONObject item)throws Exception{
+        return new JSONObject().put("id",item.getString("id")).put("revision",item.getInt("revision"))
+                .put("text",item.getString("body")).put("noteId",item.opt("noteId"))
+                .put("noteRevision",item.opt("noteRevision"));
+    }
+
+    private JSONObject current(JSONObject watch,String name)throws Exception{
+        if(!watch.has(name))return null;
+        JSONObject ref=watch.getJSONObject(name);
+        JSONObject item;
+        try{item=store.explicit.get(ref.getString("id"),false,true);}
+        catch(IllegalArgumentException withdrawn){return null;}
+        if(item.getInt("revision")!=ref.getInt("revision"))return null;
+        if(name.equals("note"))return item.has("noteId")?reference(item):null;
+        if(!item.has("schedule"))return null;
+        var slot=ScheduleMemory.Slot.parse(item.getJSONObject("schedule"));
+        return slot.start()==watch.getLong("begin") && slot.end()==watch.getLong("end")?reference(item):null;
+    }
+
+    JSONObject update(JSONObject input)throws Exception{
+        long expected=input.getLong("revision");
+        requireRevision(expected);
+        String action=input.getString("action");
+        JSONObject watch=null;
+        if(action.equals("select")){
+            watch=identity(input);
+            var answer=selected(new JSONObject().put(key(watch),watch));
+            if(!"ready".equals(answer.optString("state")))throw new IllegalStateException("CALENDAR_UNAVAILABLE");
+            if(!same(watch,instances(answer).get(key(watch))))throw new IllegalStateException("STALE_INSTANCE");
+            watch.put("notify",input.getBoolean("notify"));
+            for(String name:List.of("plan","note"))if(input.has(name)){
+                var ref=input.getJSONObject(name);
+                watch.put(name,new JSONObject().put("id",ref.getString("id")).put("revision",ref.getInt("revision")));
+            }
+        }
+        synchronized(this){
+            requireRevision(expected);
+            var edit=prefs.edit();
+            var watches=entries(WATCHES);
+            String cancel=null;
+            switch(action){
+                case "toggle" -> {
+                    String kind=input.getString("source");
+                    if(!SWITCHES.contains(kind))throw new IllegalArgumentException("INVALID_SOURCE");
+                    boolean enabled=input.getBoolean("enabled");
+                    if(enabled!=(since(kind)>0)){
+                        edit.putLong("sourceSince."+kind,enabled?store.now():0);
+                        var receipts=entries(RECEIPTS);
+                        for(String id:keys(receipts))if(kind.equals(receipts.getJSONObject(id).getString("kind")))receipts.remove(id);
+                        edit.putString(RECEIPTS,receipts.toString());
+                    }
+                }
+                case "select" -> {
+                    String id=key(watch);
+                    if(watches.length()>=LIMIT && !watches.has(id))throw new IllegalStateException("SOURCE_LIMIT");
+                    synchronized(store){
+                        store.prune();
+                        if(watch.getLong("begin")<=store.now())throw new IllegalStateException("STALE_INSTANCE");
+                        for(String name:List.of("plan","note"))if(watch.has(name) && current(watch,name)==null)
+                            throw new IllegalStateException("STALE_REFERENCE");
+                    }
+                    watches.put(id,watch.put("version",expected+1));
+                    edit.putString(WATCHES,watches.toString());
+                    if(!watch.getBoolean("notify"))cancel=id;
+                }
+                case "remove" -> {
+                    cancel=input.getString("occurrenceId");
+                    if(watches.remove(cancel)==null)throw new IllegalStateException("STALE_INSTANCE");
+                    edit.putString(WATCHES,watches.toString());
+                }
+                default -> throw new IllegalArgumentException("INVALID_SOURCE_ACTION");
+            }
+            save(edit.putLong(REV,expected+1));
+            if(cancel!=null)port.cancel(cancel);
+        }
+        if(!action.equals("toggle"))refresh();
+        port.changed();
+        return new JSONObject().put("revision",revision());
+    }
+
+
+    private record Handoff(String field,String origin) {}
+
+    private Map<String,Handoff> handoffs(){
+        Map<String,Handoff> result=new HashMap<>();
+        synchronized(store){
+            store.prune();
+            try(var rows=store.getReadableDatabase().rawQuery(
+                    "SELECT task_id,'memoryId',id FROM memories WHERE task_id<>''"
+                    +" UNION ALL SELECT task,'memoryNudge',id FROM nudges WHERE task<>''"
+                    +" ORDER BY 1 DESC LIMIT 32",null)){
+                while(rows.moveToNext())result.put(rows.getString(0),new Handoff(rows.getString(1),rows.getString(2)));
+            }
+        }
+        return result;
+    }
+
+    private JSONObject task(JSONObject input,Map<String,Handoff> local,long now)throws Exception{
+        String id=input.optString("taskId");
+        var link=local.get(id);
+        long at=input.optLong("at");
+        if(since("task")==0 || link==null || !link.origin.equals(input.optString(link.field))
+                || at<since("task") || at>now || at<=now-7*DAY
+                || !Set.of("completed","failed","cancelled").contains(input.optString("state")))return null;
+        return new JSONObject().put("kind","task").put("occurrenceId","task:"+id).put("taskId",id)
+                .put(link.field,link.origin).put("state",input.getString("state")).put("at",at)
+                .put("expiresAt",at+7*DAY).put("owner","task_notification");
+    }
+
+    // A live completion invalidates the UI. Listing re-reads the durable task and
+    // original reference, so process restarts or a removed thread cannot resurrect it.
+    synchronized boolean signal(JSONObject input)throws Exception{
+        String kind=input.getString("kind");
+        if(!SWITCHES.contains(kind) || since(kind)==0)return false;
+        long at=input.getLong("at"),now=store.now();
+        if(at<since(kind) || at>now || at<=now-DAY)return false;
+        if(kind.equals("task")){
+            if(task(input,handoffs(),now)==null)return false;
+            port.changed();
+            return true;
+        }
+        boolean plugin=kind.equals("plugin");
+        String token=input.getString(plugin?"candidateId":"eventId");
+        if(token.isBlank() || token.length()>128)return false;
+        String id=(plugin?"hint:":"arrival:")+token;
+        var receipts=entries(RECEIPTS);
+        var prior=receipts.optJSONObject(id);
+        String status=plugin?input.getString("state"):"arrived";
+        JSONObject row=new JSONObject().put("kind",kind).put("occurrenceId",id).put("at",at)
+                .put("owner",plugin?"proactivity":"arrival").put("expiresAt",at+DAY).put("state",status);
+        if(plugin){
+            String observer=input.getString("observerId");
+            long version=input.getLong("policyRevision");
+            if(!Set.of("presented","accepted").contains(status) || version<1 || observer.isBlank() || observer.length()>128)
+                return false;
+            row.put("observerId",observer).put("policyRevision",version);
+            if(prior!=null && (!"presented".equals(prior.optString("state")) || !status.equals("accepted")
+                    || !observer.equals(prior.optString("observerId")) || version!=prior.optLong("policyRevision")
+                    || at<prior.optLong("at")))return false;
+        }else if(prior!=null)return false;
+        receipts.put(id,row);
+        trimReceipts(receipts,now);
+        save(prefs.edit().putString(RECEIPTS,receipts.toString()));
+        port.changed();
+        return true;
+    }
+
+    private void trimReceipts(JSONObject receipts,long now)throws Exception{
+        String oldest=null;
+        for(String id:keys(receipts)){
+            var item=receipts.getJSONObject(id);
+            if(item.getLong("expiresAt")<=now || since(item.getString("kind"))==0)receipts.remove(id);
+            else if(oldest==null || item.getLong("at")<receipts.getJSONObject(oldest).getLong("at"))oldest=id;
+        }
+        if(receipts.length()>LIMIT)receipts.remove(oldest);
+    }
+
+    JSONObject snapshot()throws Exception{return collect(false);}
+    void refresh()throws Exception{collect(true);}
+
+    private JSONObject collect(boolean deliver)throws Exception{
+        JSONObject watches;
+        long generation;
+        boolean tasks;
+        synchronized(this){
+            generation=revision();
+            watches=entries(WATCHES);
+            tasks=!deliver && since("task")>0;
+        }
+        // No locks during calls to the Assistant. A simultaneous grant change
+        // invalidates the entire read, including pending notification delivery.
+        var remote=selected(watches);
+        var current=instances(remote);
+        JSONObject terminal=new JSONObject().put("items",new JSONArray());
+        if(tasks){
+            var links=handoffs();
+            if(!links.isEmpty())terminal=read("personalTasks",new JSONObject().put("ids",new JSONArray(links.keySet())));
+        }
+        synchronized(this){
+            requireRevision(generation);
+            long now=store.now();
+            var items=new JSONArray();
+            String state=remote.getString("state");
+            var claims=entries(CLAIMS);
+            for(String id:keys(claims))if(claims.getJSONObject(id).getLong("begin")<=now)claims.remove(id);
+            long next=Long.MAX_VALUE;
+            boolean removed=false;
+            for(String id:keys(watches)){
+                var watch=watches.getJSONObject(id);
+                long begin=watch.getLong("begin");
+                JSONObject event=current.get(id);
+                if(begin<=now || state.equals("permission") || (state.equals("ready") && !same(watch,event))){
+                    port.cancel(id);
+                    watches.remove(id);
+                    removed=true;
+                    continue;
+                }
+                var item=identity(watch).put("kind","calendar").put("occurrenceId",id)
+                        .put("version",watch.getLong("version")).put("expiresAt",begin).put("notify",watch.getBoolean("notify"));
+                if(event==null){
+                    port.cancel(id);
+                    next=Math.min(next,Math.min(begin,now+300_000));
+                    items.put(item.put("state","unavailable").put("owner","none"));
+                    continue;
+                }
+                boolean due=begin-now<=LEAD;
+                boolean external=event.getBoolean("hasAlarm");
+                boolean alerts=watch.getBoolean("notify") && !external;
+                String owner=external?"calendar":alerts?"memory":"review";
+                String status=due?"approaching":"scheduled";
+                next=Math.min(next,due?begin:begin-LEAD);
+                if(!alerts || !due)port.cancel(id);
+                if(due && alerts){
+                    if(claims.has(id))status=claims.getJSONObject(id).getString("state");
+                    else if(deliver){
+                        // Record the attempt before IPC. Never resend a dismissed or
+                        // uncertain notification, even after a restart or re-selection.
+                        var claim=new JSONObject().put("begin",begin).put("state","claimed");
+                        claims.put(id,claim);
+                        save(prefs.edit().putString(CLAIMS,claims.toString()));
+                        status=port.remind(id,begin-now);
+                        claim.put("state",status);
+                    }
+                }
+                item.put("title",event.optString("title")).put("owner",owner).put("state",status).put("hasAlarm",external);
+                synchronized(store){
+                    store.prune();
+                    item.put("plan",current(watch,"plan")).put("note",current(watch,"note"));
+                }
+                items.put(item);
+            }
+            if(removed)save(prefs.edit().putString(WATCHES,watches.toString()).putLong(REV,generation+1));
+            if(deliver || removed)port.alarm(next==Long.MAX_VALUE?0:next);
+            var receipts=entries(RECEIPTS);
+            trimReceipts(receipts,now);
+            var changes=prefs.edit();
+            if(!claims.toString().equals(prefs.getString(CLAIMS,"{}")))changes.putString(CLAIMS,claims.toString());
+            if(!receipts.toString().equals(prefs.getString(RECEIPTS,"{}")))changes.putString(RECEIPTS,receipts.toString());
+            changes.apply();
+            for(String id:keys(receipts))items.put(receipts.getJSONObject(id));
+            if(tasks && terminal.has("items")){
+                var links=handoffs();
+                var rows=terminal.getJSONArray("items");
+                for(int i=0;i<rows.length();i++){
+                    var item=task(rows.getJSONObject(i),links,now);
+                    if(item!=null)items.put(item);
+                }
+            }
+            var result=new JSONObject().put("items",items).put("revision",revision()).put("calendarState",state)
+                    .put("pluginAvailable",port.pluginAvailable()).put("taskState",!tasks?"off":terminal.has("items")?"ready":"unavailable");
+            for(String kind:SWITCHES)result.put(kind,since(kind)>0);
+            return result;
+        }
+    }
+}

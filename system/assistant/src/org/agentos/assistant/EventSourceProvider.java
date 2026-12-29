@@ -35,7 +35,15 @@ public final class EventSourceProvider extends ContentProvider {
 
     private JSONObject answer(String method, String arg) {
         try {
-            if (!"publish".equals(method) || arg == null || arg.isEmpty() || arg.length() > MAX_REQUEST) return error("INVALID_ARGUMENT");
+            if (arg == null || arg.isEmpty() || arg.length() > MAX_REQUEST) return error("INVALID_ARGUMENT");
+            if ("personalOffer".equals(method)) {
+                Context context=getContext();
+                String producer=producer(context,Binder.getCallingUid());
+                if(!"org.agentos.proactivity".equals(producer))return error("PERMISSION_DENIED");
+                PersonalSourceBridge.signal(context,PersonalSourceBridge.optional(producer,"offer",new JSONObject(arg)));
+                return new JSONObject().put("ok",true);
+            }
+            if (!"publish".equals(method)) return error("INVALID_ARGUMENT");
             JSONObject input = new JSONObject(arg);
             for (Iterator<String> it = input.keys(); it.hasNext(); ) {
                 String key = it.next();
@@ -49,6 +57,14 @@ public final class EventSourceProvider extends ContentProvider {
             try {
                 JSONObject result = NativeClient.exchange(new JSONObject().put("op", "proactiveEventSource").put("producer", producer)
                         .put("source", input.optString("source")).put("fields", input.optJSONObject("fields")), 10_000);
+                if (!result.has("skipped")) {
+                    try {
+                        JSONObject data=PersonalSourceBridge.optional(producer,input.optString("source"),input.optJSONObject("fields"));
+                        if(data!=null)PersonalSourceBridge.signal(context,data);
+                    } catch (org.json.JSONException missing) {
+                        android.util.Log.w("TakuEvents","No personal source reference");
+                    }
+                }
                 return new JSONObject().put("ok", true).put("result", result);
             } finally {
                 Binder.restoreCallingIdentity(identity);

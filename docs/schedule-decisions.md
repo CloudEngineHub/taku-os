@@ -88,6 +88,26 @@ The two read-only destinations require the same signature permission as the Feed
 
 See the [trusted operations](../system/assistant/assets/skills/taku-open-access/references/assistant.md#confirmed-plans-and-invitation-checks) for inspection and control and the [device checks](reviews/memory-schedule-conflicts/README.md) for reproduction. Deploy matching Home and Memory versions. Do not run a second publisher for these decisions.
 
+## Calendar and delegated activity
+
+The event-source controls are separate from invitation inference. Both open-access providers route `decisions/sources`, `decisions/calendar`, `decisions/references` and `decisions/sourcePolicy` to one [Memory controller](../system/memory/src/org/agentos/memory/SourceDecisions.java). For examples and permission errors see the [agent guide](../system/assistant/assets/skills/taku-open-access/references/assistant.md#personal-event-sources).
+
+| Source | Occurrence and owner | Validity |
+| --- | --- | --- |
+| Calendar | Same `cal:<eventId>:<begin>` identity as the event bus. Calendar ID and end time must also match. An existing alarm owns delivery. Otherwise an individually selected alert belongs to Memory. | The Assistant queries visible, timed, non-declined, non-cancelled instances. Recheck at selection, wake, calendar change, read and detail. Drop a moved instance. A transient outage hides its content. |
+| Handoff | `task:<taskId>` joins one original memory suggestion or nudge to a terminal task. The task service keeps its notification. | The Broker checks request, state, durable completion and thread retirement. Memory checks the corresponding local record. A missing source or an unavailable Broker yields no task details. |
+| Arrival | `arrival:<eventId>` comes from the signed arrival producer through the existing event-source path. | Receipt only. No coordinates, new watches or notification. The producer retains its own pending and acknowledgement lifecycle. |
+| Notebook | A user-selected shared excerpt is a reference on a calendar occurrence. | Check the excerpt revision, live note link and individual grant on each read. An independent plan or event survives loss of the note. Original images are outside this path. |
+| Optional host | The signed Proactivity host can submit a published candidate with `personalOffer`. Its existing acceptance receipt updates `hint:<candidateId>` only for the same observer and revision. | Historical status only. Presentation, action approval, cooldown and withdrawal stay with the host. The integration does not invoke a second hint or reprocess a Memory nudge. |
+
+Selecting a plan requires matching absolute endpoints and explicit user choice. An event title or a temporal overlap never merges two occurrences. Storage contains selection metadata, bounded recent receipts and reference IDs. Titles, note contents, task prompts and results are not copied into the source ledger. The source path never creates a conversation binding or consumes an invitation call.
+
+The picker covers the next seven days. Up to 32 calendar selections can be active. Memory arms one inexact wake for the next transition. A calendar change broadcast can trigger a fresh read but cannot supply evidence. The local notification has generic content, expires at the start and opens the source page. A pre-publication claim prevents a replay after dismissal or uncertain delivery. A reboot or component upgrade re-evaluates current selections. Android may delay inexact alarms. A missed window does not produce a late reminder.
+
+The task view reads the latest 32 handoff IDs, retaining terminal outcomes for at most seven days after completion and only while their originals remain available. Calendar, task and source settings use independent authorization. Optional arrivals and community receipts share a 32-entry, 24-hour window. Disabling either removes only its receipts. The switches default to off. The optional host can be absent.
+
+Run `bash system/assistant/test-proactive-events-host.sh` for the durable completion checks. The `sources` suite of `org.agentos.memory.StoreTests` uses real Memory storage with controlled calendar, task and notification adapters. On a disposable offline AVD with calendar read permission, no active selections and a synthetic upcoming event, run `python3 system/memory/tests/personal-decisions/calendar_access.py "$ANDROID_SERIAL" "$EVENT_ID"` to test both providers across a revoke and regrant. The check temporarily revokes Assistant calendar access. Exercise delivery and withdrawal separately with a real notification slot.
+
 ## Personal invitation policy
 
 Open **Memory → Settings → Personal reminders** or use the trusted [personal reminder controls](../system/assistant/assets/skills/taku-open-access/references/assistant.md#personal-reminders). The page asks for a source, presentation preference, runtime, model consent and daily allowance. Existing installations keep their previous comparison settings until an explicit policy change. A fixed example uses only synthetic intervals. The subscription count is read-only and includes possible wildcard matches. It does not make, change or cancel an event binding.
