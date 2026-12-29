@@ -20,7 +20,7 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | `TakuDotGlyph` | A sign made of dots: `sun`, `partly-cloudy`, `cloud`, `rain`, `wind`, `moon`, `bolt` (with `level`), `leaf`. Leads a pill, or stands beside a large number. |
 | `TakuIcon`, `TakuPlane` | A 16 high line glyph for a title row; the airliner that leads a pill about a flight. |
 | `TakuStatRow` | A list of amounts: names on the left edge, values on the right, with an optional thin `progress`. |
-| `TakuPill` | One line of state, 64 high, with a `leading` sign and a `trailing` value ("23°") or control. It fills a Feed card published as a control. |
+| `TakuPill` | One line of state, 64 high, with a `leading` sign and a `trailing` value ("23°") or control. A Feed card published as a control closes around it. |
 | `TakuMotion` | Brings its content in once. Give groups a `delay` of 0, 40, 80 to arrive in order. |
 | `TakuButton` | An action. The default `primary`, black in light and white in dark, for the one the card is for, `secondary` or `ghost` for the rest, `destructive` for a loss, `brand` only for what cannot wait. `loading` while it runs; `compact` in a dense row. |
 | `TakuPressable` | Any shape of your own that answers a press as the buttons do; `size` is `card`, `tile` or `control`. |

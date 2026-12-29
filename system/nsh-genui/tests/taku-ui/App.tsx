@@ -28,6 +28,7 @@ function Moving() {
       <TakuPressable size="card" accessibilityLabel="Cover" onPress={() => next.set(!next())} class="self-stretch"><Text>cover</Text></TakuPressable>
       <View testID="price" class="flex-row"><TakuRollingNumber value={then("$1,580.00", "$1,640.00")} /></View>
       <View testID="heat" class="flex-row"><TakuRollingNumber mode="continuous" value={then("8°", "23°")} /></View>
+      <View testID="stored" class="flex-row"><TakuRollingNumber mode="continuous" value={then("80", "137")} /></View>
       <View class="flex-row"><TakuRollingNumber mode="continuous" value={then("1,200 m", "1,350 m")} /></View>
       <View testID="gate" class="flex-row"><TakuTextRoll text={then("C52", "C48")} /></View>
       <View testID="word" class="flex-row"><TakuTextRoll text={then("On time", "Delayed")} /></View>

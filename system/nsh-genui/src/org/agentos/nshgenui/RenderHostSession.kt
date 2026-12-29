@@ -10,6 +10,7 @@ import android.view.ViewTreeObserver
 import com.longbridge.nsh.NshHostReply
 import com.longbridge.nsh.NshView
 import kotlin.math.abs
+import org.agentos.genui.CardGround
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -41,15 +42,12 @@ internal class RenderHostSession(
     val mountId: String = "mnt-${System.nanoTime()}",
     private val onActionRequest: ((JSONObject, NshHostReply) -> Unit)? = null,
 ) {
-    val view: NshView = NshView(context)
+    val view: NshView = ProjectView(context)
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
     @Volatile private var firstFrameRendered = false
     var ground: Int = ground
-        set(value) {
-            field = value
-            view.setBackgroundColor(value)
-        }
+        private set
     @Volatile var firstFrameMs: Long = -1L
         private set
     @Volatile var mountOutcome: String = "mounting"
@@ -63,13 +61,15 @@ internal class RenderHostSession(
     private val operations = AtomicReference<JSONArray>(JSONArray())
     private val pendingDispatches = ConcurrentHashMap<String, CompletableFuture<JSONObject>>()
     private val loadStartElapsedMs = SystemClock.elapsedRealtime()
-    @Volatile var onContentHeightPx: ((Int) -> Unit)? = null
+    /** The width and height the content takes, in pixels. */
+    @Volatile var onContentSizePx: ((Int, Int) -> Unit)? = null
     @Volatile var onRuntimeError: ((String) -> Unit)? = null
     @Volatile var onFirstFrame: (() -> Unit)? = null
     private var lastReportedHeightPx = 0
+    private var lastReportedWidthPx = 0
     private val firstFrame = FirstFrameWatch(view, main, { this.ground }, ::onDrawn)
     private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
-    private val measureRunnable = Runnable { reportContentHeightIfChanged() }
+    private val measureRunnable = Runnable { reportContentSizeIfChanged() }
 
     init {
         view.setBackgroundColor(ground)
@@ -201,7 +201,7 @@ internal class RenderHostSession(
         firstFrame.start()
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             if (!destroyed.get() && firstFrameRendered) {
-                scheduleContentHeightReport()
+                scheduleContentSizeReport()
             }
         }
         layoutListener = listener
@@ -227,8 +227,18 @@ internal class RenderHostSession(
         firstFrameMs = SystemClock.elapsedRealtime() - loadStartElapsedMs
         mountOutcome = "mounted"
         rememberShown()
+        // Before the word that it has drawn, so its frame is on the way to that size when the card comes out.
+        reportContentSizeIfChanged()
         onFirstFrame?.invoke()
-        scheduleContentHeightReport()
+        scheduleContentSizeReport()
+    }
+
+    /** What the card is shown on now. It stays as it is, in the colors of that appearance. */
+    fun standOn(next: CardGround) {
+        if (destroyed.get()) return
+        if (context is AppearanceContext && context.appear(next.dark)) view.dispatchConfigurationChanged(context.resources.configuration)
+        ground = next.argb
+        view.setBackgroundColor(next.argb)
     }
 
     /** The user has turned to the page this card was prepared on: what is new about it is played now. */
@@ -306,30 +316,24 @@ internal class RenderHostSession(
         .put("operations", operations.get())
         .put("error", lastError ?: JSONObject.NULL)
 
-    private fun scheduleContentHeightReport() {
+    private fun scheduleContentSizeReport() {
         main.removeCallbacks(measureRunnable)
         main.postDelayed(measureRunnable, 48L)
     }
 
-    private fun reportContentHeightIfChanged() {
+    private fun reportContentSizeIfChanged() {
         if (destroyed.get()) return
-        val cb = onContentHeightPx ?: return
-        val measured = computeContentHeightPx()
-        if (measured <= 0) return
-        val hostH = view.height
-        if (abs(measured - hostH) < 4) {
-            lastReportedHeightPx = hostH
-            return
-        }
-        if (abs(measured - lastReportedHeightPx) >= 4) {
-            lastReportedHeightPx = measured
-            cb(measured)
-        }
-    }
-
-    private fun computeContentHeightPx(): Int {
-        val screens = (0 until view.childCount).map(view::getChildAt).filter { it.visibility != View.GONE }.map(ContentHeight::frame)
-        return ContentHeight.of(screens, view.height, context.resources.displayMetrics.density)
+        val cb = onContentSizePx ?: return
+        val screens = (0 until view.childCount).map(view::getChildAt).filter { it.visibility != View.GONE }
+        val height = ContentHeight.of(screens.map(ContentHeight::frame), view.height, context.resources.displayMetrics.density)
+        val width = ContentWidth.of(screens.map(ContentWidth::frame), view.width)
+        if (height <= 0 || width <= 0) return
+        val fits = abs(height - view.height) < 4
+        val heightChanged = !fits && abs(height - lastReportedHeightPx) >= 4
+        val widthChanged = width != lastReportedWidthPx
+        lastReportedHeightPx = if (fits) view.height else if (heightChanged) height else lastReportedHeightPx
+        lastReportedWidthPx = width
+        if (heightChanged || widthChanged) cb(width, height)
     }
 
     fun destroy() {
@@ -342,7 +346,7 @@ internal class RenderHostSession(
             }
         }
         layoutListener = null
-        onContentHeightPx = null
+        onContentSizePx = null
         onRuntimeError = null
         onFirstFrame = null
         mountOutcome = "closed"
@@ -379,7 +383,7 @@ internal object RenderSessionRegistry {
 
     /**
      * Which project each presentation has shown the user since this process started. A card is mounted again whenever it
-     * scrolls in, moves to another surface or changes its appearance; it plays its entrance the first time only.
+     * scrolls in or moves to another surface; it plays its entrance the first time only.
      */
     private val shown = object : LinkedHashMap<String, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, String>) = size > MAX_SHOWN

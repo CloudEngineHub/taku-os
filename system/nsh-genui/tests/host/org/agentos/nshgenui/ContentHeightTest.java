@@ -12,10 +12,26 @@ public final class ContentHeightTest {
         if (expected != actual) throw new AssertionError(message + ": " + actual + ", not " + expected);
     }
 
-    private static Frame box(int top, int bottom, Frame... children) { return new Frame(top, bottom, List.of(children), children.length == 0); }
+    private static Frame box(int top, int bottom, Frame... children) { return new Frame(top, bottom, List.of(children), children.length == 0, false); }
 
     /** Text, a scroll view or anything else that is as high as its frame. */
-    private static Frame leaf(int top, int bottom) { return new Frame(top, bottom, List.of(), false); }
+    private static Frame leaf(int top, int bottom) { return new Frame(top, bottom, List.of(), false, false); }
+
+    /** A box that cuts off what reaches out of it. */
+    private static Frame window(int top, int bottom, Frame... children) { return new Frame(top, bottom, List.of(children), false, true); }
+
+    /** A number of [places] on its way from one value to another: in each place all ten digits and the first again, below each other. */
+    private static Frame counting(int top, int line, int places) {
+        Frame[] wheels = new Frame[places];
+        java.util.Arrays.setAll(wheels, place -> box(0, line, leaf(0, line), box(0, 11 * line, digits(line))));
+        return window(top, top + line, wheels);
+    }
+
+    private static Frame[] digits(int line) {
+        Frame[] digits = new Frame[11];
+        java.util.Arrays.setAll(digits, digit -> leaf(digit * line, (digit + 1) * line));
+        return digits;
+    }
 
     private static int measure(int host, Frame... roots) { return ContentHeight.INSTANCE.of(List.of(box(0, host, roots)), host, DENSITY); }
 
@@ -71,6 +87,29 @@ public final class ContentHeightTest {
         check(1000, settle(host -> box(0, host, box(0, 1000, leaf(0, 1000), box(900, 1100)))), "also out of a card that is high itself");
     }
 
+    /** The storage card from 80 to 137, which became 640 dp high while it counted. */
+    private static void aNumberThatCountsKeepsTheCardAsHighAsItIs() {
+        int line = 105;
+        java.util.function.IntFunction<Frame> card = places -> box(0, 620, leaf(0, 40), places == 0 ? leaf(60, 60 + line) : counting(60, line, places), leaf(560, 620));
+        for (int host : new int[] {HOST, 620}) {
+            int rest = surface(host, card.apply(0));
+            check(620, rest, "at rest");
+            for (int places = 1; places <= 4; places++) check(rest, surface(host, card.apply(places)), "counting in " + places + " places");
+        }
+        // The number is all there is, or stands last.
+        check(line, surface(line, counting(0, line, 3)), "a card that is only the number");
+        check(300, surface(300, box(0, 300, leaf(0, 40), counting(300 - line, line, 3))), "a number on the bottom edge");
+        check(300 + 6, measure(HOST, box(0, 300, counting(300 - line, line, 3))), "in a root of its own height");
+    }
+
+    /** What is cut off only because the surface is low is content: the surface grows for it. */
+    private static void aBoxThatFillsItsSurfaceAndCutsOffStillGrows() {
+        check(1200, settle(host -> box(0, host, window(0, host, leaf(0, 1200)))), "a scene as high as the surface");
+        check(16 + 1200 + 16, settle(host -> box(0, host, window(16, host - 16, leaf(0, 1200)))), "with padding around it");
+        check(1200, settle(host -> box(0, host, leaf(0, 100), window(100, host, leaf(0, 1100)))), "below a title");
+        check(1000 + 6, settle(host -> box(0, host, window(0, 1000, leaf(0, 1000), leaf(940, 1300)))), "one of its own height keeps that");
+    }
+
     private static void nothingToMeasureIsNoHeight() {
         check(0, ContentHeight.INSTANCE.of(List.of(), HOST, DENSITY), "no root yet");
         check(0, surface(0), "no surface yet");
@@ -84,6 +123,8 @@ public final class ContentHeightTest {
         thePaddingBelowIsTheOneAbove();
         aScrollViewIsAsHighAsItsFrame();
         everyCardSettles();
+        aNumberThatCountsKeepsTheCardAsHighAsItIs();
+        aBoxThatFillsItsSurfaceAndCutsOffStillGrows();
         nothingToMeasureIsNoHeight();
         System.out.println("ContentHeightTest passed");
     }

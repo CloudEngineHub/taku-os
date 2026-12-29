@@ -14,11 +14,12 @@ object InlineRenderContract {
   const val MSG_RELAYOUT = 3
   const val MSG_PUSH_DATA = 4
   const val MSG_RELEASE = 5
+  /** What the content of the mounted project takes in its surface, as `widthPx` and `heightPx`. */
   const val MSG_CONTENT_SIZE = 6
   const val MSG_HOST_ACTION = 7
   const val MSG_HOST_ACTION_REPLY = 8
   const val MSG_MOUNT_ERROR = 9
-  /** The mounted card stands on another [CardGround.argb]; another [CardGround.dark] needs a new mount. */
+  /** The mounted card stands on another [CardGround] and stays as it is, in the colors of that one. */
   const val MSG_GROUND = 10
   /** The mounted project has drawn content of its own, by the measure [CAPABILITY_VERSION] stands for. */
   const val MSG_FIRST_FRAME = 11
@@ -34,8 +35,10 @@ object InlineRenderContract {
    *
    * 2: a first frame has visible content nodes and pixels that differ from the ground. Before that it
    * was any frame, also an empty one, and must not count as a project that works.
+   *
+   * 3: a mounted card follows [CardGround.dark]. Before that it kept the appearance it was mounted in.
    */
-  const val CAPABILITY_VERSION = 2
+  const val CAPABILITY_VERSION = 3
   const val KEY_CAPABILITY_VERSION = "capabilityVersion"
 
   /** Why a mount failed: the card was compiled by an earlier version and is being compiled again. */
@@ -79,7 +82,8 @@ data class MountIdentity(val presentationRef: String, val instanceId: String, va
 /**
  * What a card is shown on. Only the view that shows it knows: Chat has an appearance setting of its
  * own and Home is always light, whatever the system's is. A card's surface below the app's window shows
- * through a hole in it, so [argb] is what the window would have drawn there; above it, transparent.
+ * through a hole in it, so [argb] is what the window would have drawn there; transparent where the view paints that
+ * itself, below the card.
  */
 data class CardGround(val dark: Boolean, val argb: Int) {
   fun writeTo(data: Bundle) {

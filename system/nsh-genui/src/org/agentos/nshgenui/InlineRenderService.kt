@@ -2,7 +2,6 @@ package org.agentos.nshgenui
 
 import android.app.Service
 import android.content.Intent
-import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -135,8 +134,7 @@ class InlineRenderService : Service() {
 
         // NshView takes light or dark from its context, which would otherwise follow the system setting.
         val ground = CardGround.from(data)
-        val night = if (ground.dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-        val displayContext = createDisplayContext(display).createConfigurationContext(Configuration().apply { uiMode = night })
+        val displayContext = AppearanceContext(createDisplayContext(display), ground.dark)
         val scvh = if (Build.VERSION.SDK_INT >= 35 && hostInputTransferToken != null) {
             SurfaceControlViewHost(displayContext, display, hostInputTransferToken)
         } else {
@@ -180,13 +178,14 @@ class InlineRenderService : Service() {
                 }
             },
         )
-        session.onContentHeightPx = { heightPx ->
+        session.onContentSizePx = { widthPx, heightPx ->
             sendReply(
                 replyTo,
                 MSG_CONTENT_SIZE,
                 mount,
                 Bundle().apply {
                     putBoolean("ok", true)
+                    putInt("widthPx", widthPx)
                     putInt("heightPx", heightPx)
                 },
             )
@@ -238,7 +237,7 @@ class InlineRenderService : Service() {
 
     private fun handleGround(mount: MountIdentity, data: Bundle, replyTo: Messenger?) {
         val entry = mountedOrReply(MSG_GROUND, mount, replyTo) ?: return
-        entry.session.ground = CardGround.from(data).argb
+        entry.session.standOn(CardGround.from(data))
         sendReply(replyTo, MSG_GROUND, mount, Bundle().apply { putBoolean("ok", true) })
     }
 

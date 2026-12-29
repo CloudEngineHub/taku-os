@@ -31,6 +31,16 @@ describe("taku-ui", () => {
     expect(app.viewStyle("id:ground")?.backgroundColor).toBe(color("card", "dark"));
   });
 
+  test("looks after a change of appearance as if it had been opened in it", async () => {
+    for (const [from, to] of [["light", "dark"], ["dark", "light"]] as const) {
+      const [changed, opened] = [await show("feed", from), await show("feed", to)];
+      await changed.setColorScheme(to);
+      expect(changed.texts()).toEqual(opened.texts());
+      for (const what of ["id:ground", "label:Go", "label:Off", "id:flight", "id:tile"]) expect(changed.viewStyle(what)).toEqual(opened.viewStyle(what));
+      expect(changed.spanStyle("text:plain")).toEqual(opened.spanStyle("text:plain"));
+    }
+  });
+
   test("a control does what it says, and nothing while disabled or loading", async () => {
     const app = await show("chat");
     expect(app.enabled("label:Sending…")).toBe(false);
@@ -257,6 +267,21 @@ describe("taku-ui", () => {
     expect(most <= 3 * 3 + 4).toBe(true);
   });
 
+  test("a measurement counted through more than fifty values stays in a window one line high", async () => {
+    const app = await moving();
+    await app.wait(900);
+    const line = app.layout("text:80")!.height;
+    await underway(app, "label:Soon");
+    for (let frame = 0; frame < 20; frame++) {
+      expect(app.texts()).not.toContain("137");
+      expect(app.layout("label:137")!.height).toBe(line);
+      expect(app.layout("id:stored")!.height).toBe(line);
+      await app.wait(16);
+    }
+    await app.wait(900);
+    expect(app.layout("text:137")!.height).toBe(line);
+  });
+
   test("a measurement that falls below zero while it is counted is shown as it is", async () => {
     const app = await moving();
     await app.wait(900);
@@ -266,6 +291,15 @@ describe("taku-ui", () => {
     expect(app.texts()).toContain("-1°");
     await app.press("label:Above zero");
     await app.waitUntil(() => app.texts().includes("1°"));
+  });
+
+  test("a pill in the Feed is as wide as what it says", async () => {
+    const app = await moving();
+    await app.wait(900);
+    const [title, value, cover] = [app.layout("text:Tokyo")!, app.layout("text:31%")!, app.layout("label:Cover")!];
+    const right = value.x + value.width + parseFloat(theme.cssVars.theme["space-standard"]);
+    expect(value.x - (title.x + title.width)).toBe(parseFloat(theme.cssVars.theme["space-small"]));
+    expect(right < cover.x + cover.width / 2).toBe(true);
   });
 
   test("the value of a pill turns to the next one", async () => {

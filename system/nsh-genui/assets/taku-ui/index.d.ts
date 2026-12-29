@@ -49,7 +49,7 @@ export type TakuPressSize = "card" | "tile" | "control";
 export type TakuTone = "primary" | "brand" | "positive" | "warning" | "destructive";
 export interface TakuSurfaceProps {
     children?: JSX.Element;
-    /** Around the content. By default none in the Feed, whose card already has it. */
+    /** Around the content. By default none in the Feed, whose card already has it, and in a Panel, whose cards stand on its page. */
     padding?: number;
     gap?: number;
     class?: string;
@@ -444,7 +444,7 @@ export interface TakuPillProps {
     tone?: "default" | "brand";
     onPress?: () => void;
 }
-/** One line of state that fills a Feed card published with `layout.surface: "control"`, 64 high; elsewhere a capsule. */
+/** One line of state, as wide as what it says: a Feed card published with `layout.surface: "control"`, 64 high; elsewhere a capsule. */
 export declare function TakuPill(props: TakuPillProps): JSX.Element;
 export interface TakuStatRowProps {
     label: string;

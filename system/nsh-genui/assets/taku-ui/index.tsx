@@ -74,7 +74,7 @@ const pressed = (size: TakuPressSize) => (reduceMotion() ? {} : { transform: [{ 
 
 /**
  * Whether what shows how the card came to be is played now. The host says when this card has been seen before:
- * it is mounted again whenever it scrolls in or the appearance changes, and none of that is news.
+ * it is mounted again whenever it scrolls in, and that is no news.
  */
 const isNew = () => untracked(() => host.params?.entered !== true && !reduceMotion());
 /** Whether the user has the card before them. The host prepares the cards of the next page too, and says when it is turned to. */
@@ -146,7 +146,7 @@ const InsideCard = context(false);
 
 export interface TakuSurfaceProps {
   children?: JSX.Element;
-  /** Around the content. By default none in the Feed, whose card already has it. */
+  /** Around the content. By default none in the Feed, whose card already has it, and in a Panel, whose cards stand on its page. */
   padding?: number;
   gap?: number;
   class?: string;
@@ -161,7 +161,7 @@ export function TakuSurface(props: TakuSurfaceProps): JSX.Element {
     <View
       class={`flex-1 text-foreground ${shownIn("chat", "panels", "feed", "inline") ? "" : "bg-background"} ${props.class ?? ""}`}
       style={{
-        padding: props.padding ?? token(shownIn("feed") ? "space-none" : "space-standard"),
+        padding: props.padding ?? token(shownIn("feed", "panels") ? "space-none" : "space-standard"),
         gap: props.gap ?? token("space-regular"),
       }}
     >
@@ -989,7 +989,7 @@ function Reels(props: ReelsProps): JSX.Element {
       }
     >
       {(now) => (
-        <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ maskImage: REEL_WINDOW }}>
+        <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ height: height() || undefined, maskImage: REEL_WINDOW }}>
           {now().reels.map((reel) => <ReelWindow {...reel} height={height()} falls={now().falls} class={props.class} />)}
         </View>
       )}
@@ -999,7 +999,7 @@ function Reels(props: ReelsProps): JSX.Element {
 
 /** Characters that fit beside another side of a card in the largest text they are set in. */
 const FITS = 6;
-/** Characters come and go through a soft edge, above and below where any character reaches. */
+/** Characters come and go through a soft edge, above and below where any character reaches. The window is one line high. */
 const REEL_WINDOW = "linear-gradient(transparent, black 12%, black 88%, transparent)";
 
 /** A space at the edge of a text has no width, and here each character is a text. */
@@ -1075,7 +1075,7 @@ function Counter(props: CounterProps): JSX.Element {
     <If when={!direct()} else={<Reels text={props.text} places={digitPlaces} duration={320} easing={LAND} class={props.class} />}>
       <If when={turning()} else={<Text onLayout={({ bounds }) => height.set(bounds.size.height)} class={`shrink ${props.class}`}>{props.text}</Text>}>
         {(now) => (
-          <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ maskImage: REEL_WINDOW }}>
+          <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ height: height() || undefined, maskImage: REEL_WINDOW }}>
             <If when={now().to.before}>
               <Text class={props.class}>{unbroken(now().to.before)}</Text>
             </If>
@@ -1989,7 +1989,7 @@ export interface TakuPillProps {
   onPress?: () => void;
 }
 
-/** One line of state that fills a Feed card published with `layout.surface: "control"`, 64 high; elsewhere a capsule. */
+/** One line of state, as wide as what it says: a Feed card published with `layout.surface: "control"`, 64 high; elsewhere a capsule. */
 export function TakuPill(props: TakuPillProps): JSX.Element {
   const inside = InsideCard();
   const groundOnAccent = OnAccent();
@@ -1997,7 +1997,8 @@ export function TakuPill(props: TakuPillProps): JSX.Element {
   // The Feed's own control has 4 around it.
   const height = shownIn("feed") ? "min-h-(--size-list-row-min-height)" : "min-h-(--space-screen)";
   const ground = () => (brand() ? "bg-accent" : inside ? "bg-secondary" : shownIn("feed") ? "" : "border border-separators-card-edge bg-card");
-  const look = () => `${height} flex-row items-center gap-(--space-small) rounded-full ${ground()}`;
+  const width = shownIn("feed") && !inside ? "max-w-full self-start" : "";
+  const look = () => `${height} ${width} flex-row items-center gap-(--space-small) rounded-full ${ground()}`;
   const near = shownIn("feed") ? "space-small" : "space-regular";
   const inset = () => ({
     paddingLeft: token(props.leading ? near : "space-standard"),
