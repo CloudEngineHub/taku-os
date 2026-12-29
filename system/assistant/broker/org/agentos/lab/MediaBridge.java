@@ -71,7 +71,9 @@ final class MediaBridge {
                     .put("Album: " + display(track.getString("album"))).put("Duration: " + track.getLong("durationMs") + " ms")
                     .put("Target Player: " + display(track.getString("playerPackage")));
         } else {
-            JSONObject current = callProvider("now_playing", proposed).optJSONObject("activeSession");
+            JSONObject playback = callProvider("now_playing", proposed);
+            if (playback.has("unverifiedPlayer")) throw new IOException("MEDIA_CONTROL_UNAVAILABLE");
+            JSONObject current = playback.optJSONObject("activeSession");
             if (current == null) throw new IOException("MEDIA_NO_ACTIVE_SESSION");
             pinPlayer(proposed, current.getString("packageName"));
             details.put("Target Player: " + display(current.getString("appName")) + " (" + display(current.getString("packageName")) + ")")
@@ -96,12 +98,8 @@ final class MediaBridge {
         return callProvider(input.getString("action"), args);
     }
     private static JSONObject callProvider(String method, JSONObject args) throws Exception {
-        String output = MemoryBridge.command("/system/bin/content", "call", "--user", Integer.toString(PhoneAppCatalog.currentUser()),
-                "--uri", "content://org.agentos.assistant.media", "--method", method, "--arg", args.toString());
-        JSONObject envelope = MemoryBridge.contentResult(output);
-        if (envelope == null) throw new IOException("MEDIA_PROVIDER_UNAVAILABLE");
-        if (!envelope.optBoolean("ok")) throw new IOException(envelope.optString("code", "MEDIA_PROVIDER_ERROR"));
-        return envelope.getJSONObject("result");
+        return NativeProviderCall.call("content://org.agentos.assistant.media", method, args,
+                "MEDIA_PROVIDER_UNAVAILABLE", "MEDIA_PROVIDER_ERROR");
     }
     static JSONObject definition() throws Exception {
         JSONObject fields = new JSONObject().put("action", choice("tracks", "albums", "artists", "now_playing", "play", "pause", "next", "previous", "stop", "play_track"))
@@ -111,7 +109,7 @@ final class MediaBridge {
                 .put("trackId", integer(1, Long.MAX_VALUE)).put("albumId", integer(0, Long.MAX_VALUE)).put("artistId", integer(0, Long.MAX_VALUE));
         for (String field : new String[]{"query", "artist", "album", "packageName"}) fields.put(field, PhoneNativeTools.string(256));
         return new JSONObject().put("type", "function").put("name", "media")
-                .put("description", "Search local audio and control Android MediaSessions through the native provider; never open or screenshot Music/Twelve to browse. Complements Spotify-specific media_playback, which remains unchanged. tracks searches title/artist/album/displayName, supports artist/album substrings, albumId/artistId, sort recent (dateModifiedMs then id descending), title or artist; musicOnly=true excludes ringtones/notifications, false includes all indexed audio. albums accepts query/artist/musicOnly; artists accepts query/musicOnly; both aggregate filtered tracks alphabetically. Library reads use limit=20 (1..50), offset=0 and return items/total/nextOffset. now_playing returns sessions, activeSession and musicActive; optional packageName selects an exact player, otherwise prefers playing then paused/buffering. play/pause/next/previous/stop use the same selection. play_track requires positive trackId, prefers Twelve or an installed audio handler, and optionally targets packageName. Only local content URIs are accepted. All four reads work read-only; playback writes are blocked read-only, ask in ask mode with exact track/player metadata, and run without approval in full mode. Never call confirm_action separately. Session state is last reported, commands may be ignored by the player, and launched=true is not proof of playback. No session returns null on reads or MEDIA_NO_ACTIVE_SESSION on controls; access denial is MEDIA_SESSION_ACCESS_DENIED, never an empty library/session list.")
+                .put("description", "Search local audio and control Android MediaSessions through the native provider; never open or screenshot Music/Twelve to browse. Complements Spotify-specific media_playback, which remains unchanged. tracks searches title/artist/album/displayName, supports artist/album substrings, albumId/artistId, sort recent (dateModifiedMs then id descending), title or artist; musicOnly=true excludes ringtones/notifications, false includes all indexed audio. albums accepts query/artist/musicOnly; artists accepts query/musicOnly; both aggregate filtered tracks alphabetically. Library reads use limit=20 (1..50), offset=0 and return items/total/nextOffset. now_playing returns sessions, activeSession and musicActive; optional packageName selects an exact player, otherwise prefers playing then paused/buffering. play/pause/next/previous/stop use the same selection. play_track requires positive trackId, prefers Twelve or an installed audio handler, and optionally targets packageName. Only local content URIs are accepted. All four reads work read-only; playback writes are blocked read-only, ask in ask mode with exact track/player metadata, and run without approval in full mode. Never call confirm_action separately. play_track verifies the selected track and playing session. MEDIA_CONTROL_UNAVAILABLE means the player may have opened without verified playback. MEDIA_STATE_NOT_VERIFIED means the requested play, pause or stop state was not observed. Never claim success or fall back to controlling another app in either case. No session returns null on reads or MEDIA_NO_ACTIVE_SESSION on controls; access denial is MEDIA_SESSION_ACCESS_DENIED, never an empty library/session list.")
                 .put("inputSchema", new JSONObject().put("type", "object").put("properties", fields)
                         .put("required", new JSONArray().put("action")).put("additionalProperties", false));
     }

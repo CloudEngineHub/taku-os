@@ -148,7 +148,7 @@ final class MemoryStore extends SQLiteOpenHelper {
  private JSONObject agentResult(String method, JSONObject p) throws Exception {
     if (method.equals("context")) {
         prune();
-        return immediate.context(bounded(p.optString("text").strip(), 500));
+        return immediate.context(RecallRequest.read(p));
     }
     pruneSoon();
     if (method.equals("get") && p.optString("id").startsWith("m-")) {

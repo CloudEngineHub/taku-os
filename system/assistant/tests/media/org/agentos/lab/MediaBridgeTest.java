@@ -51,6 +51,12 @@ public final class MediaBridgeTest {
         request.put("trackId",99);
         MediaBridge.control(approval.arguments());
         check(MemoryBridge.command[7].equals("play_track") && new JSONObject(MemoryBridge.command[9]).getLong("trackId")==42,"Executes approved track");
+        MemoryBridge.pending = true;
+        response(new JSONObject().put("launched",true));
+        check(MediaBridge.control(approval.arguments()).getBoolean("launched")
+                && MemoryBridge.command[7].equals("operation/status")
+                && new JSONObject(MemoryBridge.command[9]).getString("operationId").equals("launch-id"),
+                "Poll cold launch by ticket without repeating playback");
         for(String action:new String[]{"play","pause","next","previous","stop"}) {
             response(current());
             var prepared=MediaBridge.prepareApproval(args(action));
@@ -62,6 +68,8 @@ public final class MediaBridgeTest {
         }
         response(current().put("activeSession",JSONObject.NULL));
         fails("MEDIA_NO_ACTIVE_SESSION",()->MediaBridge.approvalDetails(args("pause")));
+        response(current().put("unverifiedPlayer","org.uncontrolled"));
+        fails("MEDIA_CONTROL_UNAVAILABLE",()->MediaBridge.approvalDetails(args("pause")));
         response(track().put("id",43));
         fails("MEDIA_PROVIDER_ERROR",()->MediaBridge.prepareApproval(args("play_track").put("trackId",42)));
         response(track());
@@ -97,9 +105,15 @@ public final class MediaBridgeTest {
     }
 }
 final class MemoryBridge {
+    static boolean pending;
     static String[] command; static JSONObject result;
     static String command(String... args) { command=args;return "reply"; }
-    static JSONObject contentResult(String output) { return result; }
+    static JSONObject contentResult(String output) {
+        if (!pending) return result;
+        pending = false;
+        return new JSONObject().put("ok", true).put("result",
+                new JSONObject().put("pending",true).put("operationId","launch-id"));
+    }
 }
 final class PhoneAppCatalog { static int currentUser() { return 10; } }
 final class PhoneNativeTools { static JSONObject string(int max) { return new JSONObject().put("type","string").put("maxLength",max); } }

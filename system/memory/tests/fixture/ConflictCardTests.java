@@ -245,11 +245,35 @@ final class ConflictCardTests {
                 .putString("personalPreset","home").putString("personalRoute","current").putInt("personalLimit",80).commit();
         try{
             for(String ordinary:List.of("收到，谢谢","快递已于12:30送达","Your order shipped at 7pm",
-                    "Are you available tomorrow?","No changes today","优惠券将在明天八点过期")){
+                    "Are you available tomorrow?","No changes today","优惠券将在明天八点过期",
+                    "外卖预计18:35送达，方便签收吗？","Forwarded: Meet at 8 pm tonight?",
+                    "明晚19:30到20:30一起排练的计划取消了","Our 7pm dinner is cancelled.",
+                    "今晚七点一起吃饭的计划，临时取消了。","今晚七点一起吃饭吧，算了取消吧。",
+                    "Please attend the 7pm workshop, now cancelled.",
+                    "The 6pm to 7pm dinner has been cancelled.",
+                    "Dinner at 7pm, cancelled because of rain.",
+                    "今晚七点聚餐不办了，别来了。",
+                    "取消通知：明天09:00到10:00培训取消，无需参加。",
+                    "Free shipping today from 9am to 10am","Can you email the report by 8pm?")){
                 test.check(!PersonalDecisions.candidate(ordinary),"skip routine or untimed: "+ordinary);
             }
             for(String invite:List.of("明晚七点半一起打球吗？","明天七点来吗","周五19:30请到会议室","下周三上午１０：３０有空吗","Join at noon tomorrow",
-                    "Tomorrow from 7pm to 8pm","Dinner at seven tomorrow?","周五19:00–20:00")){
+                    "Tomorrow from 7pm to 8pm","Dinner at seven tomorrow?","周五19:00–20:00",
+                    "今晚七点零五门口等你，一块走吧。","明天十二点十分楼下碰个头吧","明天中午12:25，一块儿去试菜吧。",
+                    "Saturday at half past three in the afternoon, want to go skating with me?",
+                    "Meet at quarter to nine tonight","周五上午十點半碰個面吧","今晚七点咱俩搭个伴去看球",
+                    "原定的会取消了，改到明天10点碰头吧","Dinner cancelled. Meet at 7pm for coffee?",
+                    "明晚七点见面聊发票吧","Can we meet at noon to discuss the deadline?",
+                    "下午的会议取消了，晚上七点方便吗？","明天七点一起吃饭，别取消了",
+                    "今晚七点一起吃饭吧，之前那场会议取消了。",
+                    "今晚七点一起吃饭吧，我的乐队排练取消了。",
+                    "Can we meet at 7pm now that my 6pm call was cancelled?",
+                    "Please attend the workshop at 7pm","Please attend at half past three",
+                    "今晚七点一起吃饭吧，因为之前的安排取消了。","今晚七点方便吗，原来的会议取消了。",
+                    "Please attend at 8pm, the 6pm session was cancelled.",
+                    "My 6pm call was cancelled, can we meet at 7pm?",
+                    "Tonight's 8pm dinner is not cancelled. Are you coming?",
+                    "Forwarded: they cancelled. Want to meet tomorrow at 8pm?")){
                 test.check(PersonalDecisions.candidate(invite),"keep possible invitation: "+invite);
             }
             var routine=input.posted(KEY,pkg,++at,true,true,true);
@@ -325,6 +349,20 @@ final class ConflictCardTests {
             test.check(pending.outcome.getNow(null)==Route.MESSAGE && pending.mayRemind(),
                     "a pending independently authorized capture survives comparison withdrawal");
             input.remove(KEY,at);
+            var live=input.posted(KEY,pkg,++at,true,true,false);
+            input.accepted(live,test.busReceipt("casual",false),"明天晚上七点半一块看球吧");
+            String job=jobs.remove();
+            input.input(job,input.prepare(job).getString("model"),"current");
+            input.complete(job,new JSONObject().put("selection",slot("19:30","").put("end","").put("intent","invite_start")));
+            var original=current();
+            int calls=prefs.getInt("personalCalls."+policy.today(),0);
+            var cancelled=input.posted(KEY,pkg,++at,true,true,false);
+            input.accepted(cancelled,test.busReceipt("cancelled",false),"明天晚上七点半一起看球的安排取消了");
+            test.check(jobs.isEmpty() && visible().length()==0
+                    && prefs.getInt("personalCalls."+policy.today(),0)==calls
+                    && cards.action(request(original,"detail")).getString("state").equals("unavailable"),
+                    "a skipped cancellation clears old evidence without a second claim");
+            input.remove(KEY,at);
             for(String hhmm:List.of("19:00","19:30","20:00","18:59")){
                 var selection=slot(hhmm,"").put("end","").put("intent","invite_start");
                 var point=InvitationConflicts.Invitation.fromStart("i",1,at,selection);
@@ -355,7 +393,7 @@ final class ConflictCardTests {
             test.fails(()->InvitationConflicts.Invitation.fromStart("i",1,at,new JSONObject()
                     .put("start","2027-11-07T01:30").put("end","").put("zone","America/Los_Angeles")),"ambiguous point");
             String today=policy.today(),next=java.time.LocalDate.parse(today).plusDays(1).toString();
-            prefs.edit().putInt("personalLimit",37).commit();
+            prefs.edit().putInt("personalLimit",prefs.getInt("personalCalls."+today,0)+1).commit();
             test.check(policy.reserve(today).isEmpty() && policy.reserve(next).isEmpty()
                     && policy.reserve(today).equals("quota"),"day A, B, A cannot replenish A");
             policy.usage(today,new JSONObject().put("tokens",17));

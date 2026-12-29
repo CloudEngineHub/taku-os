@@ -13,6 +13,8 @@ final class MediaPlaybackLogic {
     static final Set<String> ERRORS = Set.of("MEDIA_PERMISSION_DENIED", "MEDIA_LIBRARY_BUSY", "MEDIA_LIBRARY_TIMEOUT", "MEDIA_PROVIDER_ERROR",
             "MEDIA_ACTION_UNSUPPORTED", "MEDIA_SOURCE_UNAVAILABLE", "MEDIA_SESSION_ACCESS_DENIED",
             "MEDIA_NO_ACTIVE_SESSION", "MEDIA_TRACK_NOT_FOUND", "MEDIA_PLAYER_UNAVAILABLE",
+            "MEDIA_CONTROL_UNAVAILABLE", "MEDIA_STATE_NOT_VERIFIED",
+            "OPERATION_BUSY", "OPERATION_NOT_FOUND", "OPERATION_NOT_CANCELLABLE",
             "INVALID_ARGUMENT", "INVALID_TRACK_ID", "INVALID_LIMIT", "INVALID_OFFSET", "INVALID_SORT",
             "INVALID_JSON", "REQUEST_TOO_LARGE", "RESULT_TOO_LARGE_NARROW_QUERY");
 
@@ -96,6 +98,14 @@ final class MediaPlaybackLogic {
         for (Session session : matches) if (session.state() == 3) return session; // PlaybackState.STATE_PLAYING
         for (Session session : matches) if (session.state() == 2 || session.state() == 6) return session;
         return matches.isEmpty() ? null : matches.get(0);
+    }
+    static boolean playingTrack(Track track, Session session, String uri, String mediaId) {
+        if (session == null || session.state() != 3) return false;
+        if (!clean(mediaId).isEmpty()) return mediaId.equals(uri);
+        // Legacy players sometimes omit the media ID. Never accept an empty or stale session.
+        return !track.title().isBlank() && track.title().equals(session.title())
+                && track.durationMs() > 0 && session.durationMs() > 0
+                && Math.abs(track.durationMs() - session.durationMs()) <= 1000;
     }
     static String stateName(int state) {
         return switch (state) {
