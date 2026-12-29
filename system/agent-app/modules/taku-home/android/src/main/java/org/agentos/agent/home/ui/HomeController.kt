@@ -20,9 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.agentos.agent.home.R
 import org.agentos.agent.home.feed.FeedActions
 import org.agentos.agent.home.feed.FeedCard
@@ -402,6 +404,9 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
 
   private val layers = HashMap<String, GraphicsLayer>()
   private val bounds = HashMap<String, Rect>()
+  private val pinBounds = HashMap<String, Rect>()
+  /** The pin that is open as a card: its pill has become the card and is not in the row meanwhile. */
+  var expandedPin by mutableStateOf<String?>(null)
   val dusts = mutableStateListOf<DustRun>()
 
   init {
@@ -443,6 +448,9 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   fun place(cardId: String, rect: Rect) { bounds[cardId] = rect }
   fun layer(cardId: String): GraphicsLayer? = layers[cardId]
   fun bounds(cardId: String): Rect? = bounds[cardId]
+  fun placePin(cardId: String, rect: Rect) { pinBounds[cardId] = rect }
+  /** Where the pill of a pinned card is on the screen. */
+  fun pinBounds(cardId: String): Rect? = pinBounds[cardId]
 
   fun openMenu(cardId: String, fromPin: Boolean = false) {
     editingPins = false
@@ -617,7 +625,22 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   /** The widget block on page 0 (root coordinates): its long-press is not the layout menu (issue #32 H4). */
 
 
+  private val leavingTogether = ArrayList<String>()
+
+  /** Cards that leave at once go one after the other, in the order they are read. */
   private fun dissolve(cardId: String) {
+    leavingTogether += cardId
+    if (leavingTogether.size > 1) return
+    scope.launch {
+      yield()
+      val inOrder = leavingTogether.sortedWith(compareBy({ bounds[it]?.top }, { bounds[it]?.left }))
+      leavingTogether.clear()
+      inOrder.forEachIndexed { turn, id -> dissolve(id, turn * DUST_STAGGER_MS) }
+    }
+  }
+
+  /** The list closes at once; the card's copy stays whole over it for [wait]. */
+  private fun dissolve(cardId: String, wait: Long) {
     val layer = layers[cardId]
     val rect = bounds[cardId]
     if (layer == null || rect == null) { repo.commitLeave(cardId); return }
@@ -627,6 +650,7 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
         val run = DustRun(DustDissolve(bitmap, rect, context.resources.displayMetrics.density))
         dusts += run
         repo.commitLeave(cardId)
+        delay(wait)
         run.progress.animateTo(1f, tween(DUST_MS, easing = LinearEasing))
         dusts -= run
       } catch (e: Exception) {
@@ -645,7 +669,8 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
     /** Main-thread wait for an Agent removal; on timeout the card is removed without dust. */
     const val ANIMATOR_TIMEOUT_MS = 500L
     const val TAG = "TakuHome"
-    const val DUST_MS = 1100
+    const val DUST_MS = 760
+    const val DUST_STAGGER_MS = 100L
     /** My projects (see steward/MyProjectsHome). */
     const val BUILTIN_PAGES = 1
   }

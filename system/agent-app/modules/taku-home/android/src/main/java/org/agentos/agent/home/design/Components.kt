@@ -91,15 +91,17 @@ fun GlassSurface(
 @Composable
 fun Modifier.cardRim(shape: Shape): Modifier = border(1.dp, TakuTheme.colors.cardRim, shape)
 
-/** Full-screen dimming layer that dismisses on tap; [strength] 0..1 animates it in. */
+/** Full-screen dimming layer that dismisses on tap; [strength] 0..1 animates it in. Null [onDismiss]: it is on its way out and lets touches through. */
 @Composable
-fun Scrim(strength: Float, onDismiss: () -> Unit, modifier: Modifier = Modifier, color: Color = TakuTheme.colors.scrim, content: @Composable BoxScope.() -> Unit = {}) {
+fun Scrim(strength: Float, onDismiss: (() -> Unit)?, modifier: Modifier = Modifier, color: Color = TakuTheme.colors.scrim, content: @Composable BoxScope.() -> Unit = {}) {
   Box(
     modifier
       .fillMaxSize()
       .drawBehind { drawRect(color, alpha = strength.coerceIn(0f, 1f)) }
-      .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-      .semantics { contentDescription = "Close" },
+      .then(
+        if (onDismiss == null) Modifier
+        else Modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss).semantics { contentDescription = "Close" },
+      ),
     content = content,
   )
 }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -180,9 +179,10 @@ private fun PanelProject(project: NshProject, fallbackText: String, backdrop: Ba
       // A panel's project changes through its conversation; it has no actions of its own on Home.
       actions = null,
       onContentHeight = { measured -> NshBodyHeight.PANEL.next(height, measured)?.let { height = it } },
-      modifier = Modifier.fillMaxWidth().height(height.dp)
+      modifier = Modifier.fillMaxWidth()
         .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()) }
         .clip(RoundedCornerShape(TakuRadius.card)),
+      height = height.dp,
     ) { state ->
       val failed = state == NshBodyState.FAILED
       if (fallbackText.isNotBlank()) PanelText(fallbackText) else if (failed) PanelText(stringResource(R.string.panel_unavailable))

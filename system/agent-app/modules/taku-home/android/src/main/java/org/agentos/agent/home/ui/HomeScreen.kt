@@ -270,9 +270,7 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
         LauncherRemoval(controller, backdrop)
         LauncherWorkspaceFailure(controller, backdrop)
         LauncherWorkspaceTakeover(controller, backdrop)
-        controller.menu?.let { target ->
-          CardMenu(target, controller, backdrop, scrim, controller.screenHeight, with(density) { topInset.toPx() })
-        }
+        CardMenu(controller, backdrop, scrim, with(density) { topInset.toPx() })
         // A power-key overlay above Home presents the same session; one composer at a time (BUG-0047).
         val overlayHosts by controller.assistant.overlayHosts.collectAsStateWithLifecycle()
         if (overlayHosts == 0) AssistantLayer(scene, controller)

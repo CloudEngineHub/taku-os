@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.shared.nsh.NshCardActions
@@ -32,6 +33,7 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
  * is never blank: one fades out as the other fades in. [footer] is below both. After a failure [standIn]
  * takes the place of the frame and sizes itself. Another build of the project, or a new publication of
  * its card, gets a fresh attempt.
+ * [height] is that of all of it, which it goes to as a [shell] does; without one the [modifier] says how high it is.
  * [behind] is what is drawn behind the body where its surface covers it, see [CardGround].
  *
  * The view belongs to its card: without an `onReset` a lazy list makes a new one for the next card, because
@@ -41,7 +43,7 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 @Composable
 internal fun NshProjectBody(
   project: NshProject, surface: NshSurface, behind: Color, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
-  modifier: Modifier = Modifier, footer: @Composable () -> Unit = {}, standIn: @Composable (NshBodyState) -> Unit,
+  modifier: Modifier = Modifier, height: Dp? = null, footer: @Composable () -> Unit = {}, standIn: @Composable (NshBodyState) -> Unit,
 ) {
   val attempt = project.copy(paramsJson = "")
   var state by remember(attempt) { mutableStateOf(NshBodyState.LOADING) }
@@ -56,7 +58,7 @@ internal fun NshProjectBody(
   }
   if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
   val ground = CardGround(TakuTheme.colors.isDark, behind.toArgb())
-  Column(modifier) {
+  Column(if (height == null) modifier else modifier.shell(height)) {
     Box(Modifier.weight(1f)) {
       key(project.presentationRef, surface) {
         AndroidView(

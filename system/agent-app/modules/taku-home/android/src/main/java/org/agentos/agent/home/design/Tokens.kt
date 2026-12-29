@@ -1,5 +1,6 @@
 package org.agentos.agent.home.design
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -253,6 +254,10 @@ object TakuMotion {
   fun <T> settle(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.82f, stiffness = 380f)
   fun <T> scrim(): FiniteAnimationSpec<T> = tween(220)
   const val STAGGER = 0.12f
+  /** Sets off fast and lands softly: how cards arrive, make room and change their height. */
+  val land = CubicBezierEasing(0.22f, 0.82f, 0.23f, 1f)
+  fun <T> arrive(): FiniteAnimationSpec<T> = tween(230, easing = land)
+  fun <T> resize(): FiniteAnimationSpec<T> = tween(300, easing = land)
   /** Island and input morphs. */
   fun <T> morph(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.78f, stiffness = 300f)
 }

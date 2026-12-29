@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -28,6 +29,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
 /** The menu of a tapped pin over the real Feed repository. */
@@ -60,7 +62,7 @@ class CardMenuTest {
   @Before fun openPin() {
     publish(1, "Rain today.")
     controller.openMenu("note", fromPin = true)
-    activity.get().setContent { TakuTheme { controller.menu?.let { CardMenu(it, controller, null, 1f, 800f, 0f) } } }
+    activity.get().setContent { TakuTheme { CardMenu(controller, null, 1f, 0f) } }
     settle()
   }
 
@@ -84,6 +86,39 @@ class CardMenuTest {
     settle()
     assertEquals(200f, host()!!.height / density, 1f)
     assertNotNull(controller.menu)
+  }
+
+  /** Frames in the time they take; otherwise an animation is over within one turn of the looper. */
+  private fun frames(count: Int) = repeat(count) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+
+  @Test fun theCardComesOutOfItsPillAndGoesBackIntoIt() {
+    ShadowChoreographer.setPaused(true)
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+    controller.closeMenu()
+    frames(5)
+    assertNotNull("on its way back", host())
+    frames(60)
+    assertNull("in its pill again", host())
+    assertNull(controller.expandedPin)
+
+    controller.placePin("note", Rect(100f, 40f, 220f, 104f))
+    controller.openMenu("note", fromPin = true)
+    frames(3)
+    assertEquals("the pill has become the card", "note", controller.expandedPin)
+    val laidOut = host()!!.height
+    frames(60)
+    assertEquals("the live card is laid out once", laidOut, host()!!.height)
+
+    controller.closeMenu()
+    frames(5)
+    controller.openMenu("note", fromPin = true)
+    frames(60)
+    assertNotNull("called out again on its way", host())
+    assertEquals("note", controller.expandedPin)
+    // Compose's dispatcher outlives the test and must not be left waiting for a frame.
+    controller.closeMenu()
+    frames(60)
+    ShadowChoreographer.setPaused(false)
   }
 
   @Test fun thePreviewClosesWhenItsCardIsWithdrawn() {

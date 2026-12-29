@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,10 +47,14 @@ import org.agentos.agent.shared.nsh.NshSurface
  * and cannot act; the card's own stand below it whatever becomes of it. The height in dp of all of it goes
  * to [onHeight], which sizes the frame around it. [height] is what it last reported, also before it
  * scrolled away or was published again, so the card keeps its place in the list. [ground] is what the
- * frame draws behind the body, opaque for a project: see [projectGround].
+ * frame draws behind the body, opaque for a project: see [projectGround]. In a frame of a [fixed] size the body
+ * fills it; otherwise the frame is as high as the body, which goes to a new height as a [shell] does.
  */
 @Composable
-internal fun CardBody(card: FeedCard, height: Float?, ground: Color, onHeight: (Float) -> Unit, modifier: Modifier = Modifier) {
+internal fun CardBody(
+  card: FeedCard, height: Float?, ground: Color, onHeight: (Float) -> Unit, modifier: Modifier = Modifier,
+  fixed: Boolean = card.surface == CardSurface.CONTROL || card.span == CardSpan.HALF,
+) {
   val project = remember(card) { card.project }
   if (project == null) return CardSummary(card, settled = true, onHeight, modifier)
   val context = LocalContext.current
@@ -62,7 +67,8 @@ internal fun CardBody(card: FeedCard, height: Float?, ground: Color, onHeight: (
     behind = ground,
     actions = remember(context, card.id, card.publication, designed) { if (designed) null else FeedCardActions(context, card.id, card.publication) },
     onContentHeight = { measured -> NshBodyHeight.FEED.next(body, measured)?.let { onHeight(it + buttons) } },
-    modifier = modifier.fillMaxSize(),
+    modifier = if (fixed) modifier.fillMaxSize() else modifier.fillMaxWidth(),
+    height = if (fixed) null else (height ?: card.initialBodyHeight()).dp,
     footer = {
       if (designed) {
         val density = LocalDensity.current

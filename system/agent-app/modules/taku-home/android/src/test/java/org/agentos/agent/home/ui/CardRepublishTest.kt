@@ -178,14 +178,14 @@ class CardRepublishTest {
     val expected = 0xFFF3F5F8.toInt()
     show {
       repo.state.collectAsState().value.pins.firstOrNull()?.let { card ->
-        CardFrame(card, 280f, {}, backdrop, cardSizing(card, 280f, squareHalf = true))
+        CardFrame(card, 280f, {}, backdrop, cardSizing(card))
       }
     }
     assertEquals(expected, sentGrounds().last())
 
     sent.clear()
     controller.openMenu("note", fromPin = true)
-    show { controller.menu?.let { CardMenu(it, controller, backdrop, 1f, 800f, 0f) } }
+    show { CardMenu(controller, backdrop, 1f, 0f) }
     assertEquals(expected, sentGrounds().last())
   }
 
@@ -195,7 +195,7 @@ class CardRepublishTest {
 
   @Test fun thePinnedPreviewMountsTheNewPublication() {
     controller.openMenu("note", fromPin = true)
-    show { controller.menu?.let { CardMenu(it, controller, null, 1f, 800f, 0f) } }
+    show { CardMenu(controller, null, 1f, 0f) }
     publishAgain()
     assertTrue(host().actions!!.run("call", "{}").ok)
   }

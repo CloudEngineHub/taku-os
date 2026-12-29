@@ -1,8 +1,6 @@
 package org.agentos.agent.home.ui
 
 import org.agentos.agent.home.design.*
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -54,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
@@ -74,13 +73,16 @@ import java.util.Date
 import java.util.Locale
 
 /** A feed row: one full card, or up to two half cards side by side. */
-private data class FeedRow(val key: String, val cards: List<FeedCard>)
+internal data class FeedRow(val key: String, val cards: List<FeedCard>)
 
-private fun rows(cards: List<FeedCard>): List<FeedRow> {
+/** Only two squares stand side by side: a control is a strip, which would be cut off beside one and leave a gap below. */
+private val FeedCard.isTile get() = span == CardSpan.HALF && surface != CardSurface.CONTROL
+
+internal fun rows(cards: List<FeedCard>): List<FeedRow> {
   val out = ArrayList<FeedRow>()
   var pending: FeedCard? = null
   for (card in cards) {
-    if (card.span == CardSpan.HALF) {
+    if (card.isTile) {
       val first = pending
       if (first == null) pending = card else { out += FeedRow("${first.id}|${card.id}", listOf(first, card)); pending = null }
     } else {
@@ -100,7 +102,10 @@ fun feedIndex(cards: List<FeedCard>, cardId: String): Int? = rows(cards).indexOf
 fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, listState: LazyListState, topInset: Dp, bottomInset: Dp) {
   val context = LocalContext.current.applicationContext
   val paired by remember(context) { StewardComputers.paired(context) }.collectAsState(initial = false)
-  val feedRows = remember(state.cards) { rows(state.cards) }
+  val arrivals = remember { FeedArrivals() }
+  val feedRows = remember(state.cards) { rows(state.cards).also(arrivals::update) }
+  val overshoot = with(LocalDensity.current) { 2.dp.toPx() }
+  val makeRoom = remember(overshoot) { MakeRoom(overshoot) }
   var pinnedBounds by remember { mutableStateOf(Rect.Zero) }
   LaunchedEffect(listState, feedRows.size, state.loading, state.endReached, state.error) {
     // A page may contain only pinned cards, leaving the visible row count unchanged.
@@ -142,10 +147,11 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
           modifier = Modifier
             .padding(horizontal = TakuSpacing.gutter)
             .fillMaxWidth()
-            .animateItem(fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow), placementSpec = spring(dampingRatio = 0.82f, stiffness = 380f)),
+            .animateItem(fadeInSpec = null, placementSpec = makeRoom)
+            .dropIn(row.key, arrivals),
         ) {
           for (card in row.cards) FeedCardItem(card, controller, backdrop, leaving = card.id in state.leaving, reported = state.heights[card.id], modifier = Modifier.weight(1f))
-          if (row.cards.size == 1 && row.cards[0].span == CardSpan.HALF) Spacer(Modifier.weight(1f))
+          if (row.cards.size == 1 && row.cards[0].isTile) Spacer(Modifier.weight(1f))
         }
       }
       if (state.emptyState != null) item(key = "welcome", contentType = "welcome") {
@@ -192,20 +198,17 @@ fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?
     controller.register(card.id, layer)
     onDispose { controller.unregister(card.id, layer) }
   }
-  CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card, reported, squareHalf = true), modifier, layer, leaving,
+  CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card), modifier, layer, leaving,
     onPlaced = { controller.place(card.id, it) },
     onTap = controller::feedCardTapped,
     onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.openMenu(card.id) })
 }
 
-/** The card's frame height: control 64, half square (feed) or the reported body plus padding. */
-fun cardSizing(card: FeedCard, reported: Float?, squareHalf: Boolean): Modifier {
-  val padding = cardPadding(card.surface)
-  return when {
-    card.surface == CardSurface.CONTROL -> Modifier.fillMaxWidth().height(64.dp)
-    card.span == CardSpan.HALF && squareHalf -> Modifier.fillMaxWidth().aspectRatio(1f)
-    else -> Modifier.fillMaxWidth().height(((reported ?: card.initialBodyHeight()) + 2 * padding.value).dp)
-  }
+/** The card's frame: a control 64 high, a half one square, any other as high as its body, see [CardBody]. */
+fun cardSizing(card: FeedCard): Modifier = when {
+  card.surface == CardSurface.CONTROL -> Modifier.fillMaxWidth().height(TakuSize.pill)
+  card.span == CardSpan.HALF -> Modifier.fillMaxWidth().aspectRatio(1f)
+  else -> Modifier.fillMaxWidth()
 }
 
 fun cardPadding(surface: CardSurface): Dp = when (surface) {

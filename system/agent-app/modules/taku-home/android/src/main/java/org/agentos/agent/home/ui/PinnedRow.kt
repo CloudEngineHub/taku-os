@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -46,6 +45,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -66,6 +66,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import org.agentos.agent.home.feed.FeedCard
 import org.agentos.agent.home.feed.PinIcon
 import org.agentos.agent.home.ui.effects.Shaders
@@ -108,7 +109,10 @@ fun PinnedRow(pins: List<FeedCard>, controller: HomeController, backdrop: Backdr
         onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.editingPins = true },
         onRemove = { controller.unpin(card.id) },
         onTrailing = { action -> controller.pinAction(card, action) },
-        modifier = Modifier.animateItem(fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow), placementSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        modifier = Modifier
+          .animateItem(fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow), placementSpec = spring(stiffness = Spring.StiffnessMediumLow))
+          .onGloballyPositioned { controller.placePin(card.id, Rect(it.positionInRoot(), it.size.toSize())) }
+          .graphicsLayer { alpha = if (controller.expandedPin == card.id) 0f else 1f },
       )
     }
   }
@@ -125,31 +129,10 @@ fun Pill(
   onTrailing: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val type = TakuTheme.type
   val pin = card.pin
   Box(modifier.semantics { contentDescription = "${card.app}: ${pin.label} ${pin.value ?: ""}".trim() }) {
     GlassSurface(backdrop, Modifier.height(TakuSize.pill).longPressOver(onTap = onTap, onLongPress = onLongPress).cardRim(CircleShape), shape = CircleShape) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TakuSpacing.md),
-        modifier = Modifier.fillMaxHeight().padding(horizontal = TakuSpacing.md),
-      ) {
-        PinIconView(pin.icon, hasVinyl = pin.trailing?.icon == "play")
-        if (pin.label.isNotBlank() || pin.detail != null) {
-          if (pin.detail != null) {
-            Column {
-              BasicText(pin.label, style = type.bodyLgMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              BasicText(pin.detail, style = type.bodySm.copy(color = TakuTheme.colors.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          } else {
-            BasicText(pin.label, style = type.bodyXl.copy(color = TakuTheme.colors.textSecondary), maxLines = 1)
-          }
-        }
-        pin.value?.let { BasicText(displayValue(it, type), style = type.headingXl, maxLines = 1) }
-        pin.trailing?.let { trailing ->
-          TakuIconButton(TakuIcons.PlaySmall, trailing.icon, { onTrailing(trailing.actionId) }, style = IconButtonStyle.Inverse, iconSize = TakuSize.iconSm)
-        }
-      }
+      PillFace(card, onTrailing)
     }
     AnimatedVisibility(
       visible = editing,
@@ -157,6 +140,34 @@ fun Pill(
       exit = fadeOut() + scaleOut(targetScale = 0.6f),
       modifier = Modifier.offset((-4).dp, (-4).dp),
     ) { TakuIconButton(TakuIcons.Minus, "Unpin", onRemove, style = IconButtonStyle.Badge) }
+  }
+}
+
+/** What a pill says, without its glass: also what a card shows while it comes out of its pill or goes back. */
+@Composable
+internal fun PillFace(card: FeedCard, onTrailing: (String) -> Unit, modifier: Modifier = Modifier) {
+  val type = TakuTheme.type
+  val pin = card.pin
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(TakuSpacing.md),
+    modifier = modifier.height(TakuSize.pill).padding(horizontal = TakuSpacing.md),
+  ) {
+    PinIconView(pin.icon, hasVinyl = pin.trailing?.icon == "play")
+    if (pin.label.isNotBlank() || pin.detail != null) {
+      if (pin.detail != null) {
+        Column {
+          BasicText(pin.label, style = type.bodyLgMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          BasicText(pin.detail, style = type.bodySm.copy(color = TakuTheme.colors.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      } else {
+        BasicText(pin.label, style = type.bodyXl.copy(color = TakuTheme.colors.textSecondary), maxLines = 1)
+      }
+    }
+    pin.value?.let { BasicText(displayValue(it, type), style = type.headingXl, maxLines = 1) }
+    pin.trailing?.let { trailing ->
+      TakuIconButton(TakuIcons.PlaySmall, trailing.icon, { onTrailing(trailing.actionId) }, style = IconButtonStyle.Inverse, iconSize = TakuSize.iconSm)
+    }
   }
 }
 
