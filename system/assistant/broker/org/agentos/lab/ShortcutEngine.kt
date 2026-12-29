@@ -408,6 +408,7 @@ internal class ShortcutEngine(
         resolveAppContext = { pkg, eventType, eventTsMs, minNoteTsMs ->
             env.resolveSidekickContext(pkg, eventType, eventTsMs, minNoteTsMs)
         },
+        awaitExecution = ::awaitSidekickExecution,
         executeShortcut = { record, revision, inputs, confirmedByUser ->
             executeForSidekick(record, revision, inputs, confirmedByUser)
         },
@@ -868,10 +869,8 @@ internal class ShortcutEngine(
         val saveDirectly = ShortcutJson.optionalBoolean(input, "save", false)
         val modelAllowed = if (input.has("modelAllowed")) ShortcutJson.requireBoolean(input, "modelAllowed") else false
         if (saveDirectly) {
-            val hasAutoRunAppInput = definition.effect == ShortcutDefinition.Effect.APP_INPUT &&
-                definition.sidekick?.enabled == true &&
-                definition.sidekick.triggers.any { it.autoRun }
-            if (hasAutoRunAppInput) {
+            if (definition.sidekick?.enabled == true && definition.sidekick.triggers.any { it.autoRun } &&
+                !definition.canAutoRunInSidekick) {
                 throw IOException("APP_INPUT_CONFIRMATION_REQUIRED")
             }
             for ((pkg, normComp) in definition.referencedAppIds()) {
@@ -1157,7 +1156,7 @@ internal class ShortcutEngine(
         confirmedByUser: Boolean,
     ): JSONObject {
         val reqId = UUID.randomUUID().toString()
-        val started = shortcutsRun(
+        return shortcutsRun(
             JSONObject()
                 .put("shortcutId", record.shortcutId)
                 .put("revision", expectedRevision)
@@ -1165,6 +1164,9 @@ internal class ShortcutEngine(
                 .put("inputs", inputs)
                 .put("confirmAppInput", confirmedByUser),
         )
+    }
+
+    private fun awaitSidekickExecution(started: JSONObject): JSONObject {
         val runId = started.getString("runId")
         val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
         var latest = started

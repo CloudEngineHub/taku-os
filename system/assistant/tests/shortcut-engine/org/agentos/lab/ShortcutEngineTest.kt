@@ -48,6 +48,7 @@ object ShortcutEngineTest {
         testVaultPlaceholdersOnlyFromTemplate()
         testVaultScrubberAndDisplayParsing()
         testHttpDestinationAddresses()
+        testSidekickAutoRun()
         testAiSidekickMoonReaderToNotebook()
         testAiSidekickSelectionQuickActions()
         runTest("Sidekick layouts, actions, delivery, screenshot isolation, post controls and sensitive contexts") {
@@ -2905,6 +2906,65 @@ object ShortcutEngineTest {
             }
         }
 
+    private fun testSidekickAutoRun() = runTest("Sidekick autoRun permits only local reads at import and dispatch") {
+        val dir = Files.createTempDirectory("sidekick-auto").toFile()
+        val env = FakeEnv()
+        val engine = ShortcutEngine(ShortcutStore(dir) { env.nowMs.get() }, env)
+        val requests = mutableListOf<Pair<String, String?>>()
+        env.clipboardText = "clip-value"
+        env.httpResponder = { _, url, headers, _ ->
+            requests.add(url to headers["X-Clip"])
+            JSONObject().put("status", 200)
+        }
+        var aiCalls = 0
+        env.aiResponder = { aiCalls++; "YES" }
+        fun definition(step: String) = JSONObject("""
+            {"schema":"taku.shortcut/1","title":"Auto test",
+             "inputs":{"passage":{"type":"string","label":"Passage"},"clip":{"type":"string","label":"Clip"}},
+             "sidekick":{"enabled":true,"packages":["org.taku.surf"],
+               "contextInputs":{"passage":"selection","clip":"clipboard"},
+               "triggers":[{"event":"text_selected","prompt":"Run?","autoRun":true}]},
+             "steps":[$step]}
+        """)
+        fun select() = engine.dispatch("shortcuts/sidekick/context",
+            JSONObject("""{"type":"text_selected","packageName":"org.taku.surf","text":"selection-value"}"""))
+        val get = """{"id":"fetch","op":"httpFetch","method":"GET","url":"https://api.example.com/?q={{passage}}","headers":{"X-Clip":"{{clip}}"},"output":"resp"}"""
+        val ai = """{"id":"ai","op":"aiTransform","mode":"classify","choices":["YES","NO"],"prompt":"{{passage}}","output":"answer"}"""
+        val child = """{"id":"child","op":"callShortcut","shortcutId":"${UUID.randomUUID()}"}"""
+        val local = """{"id":"env","op":"deviceEnv","output":"device"}"""
+        val nested = """{"id":"branch","op":"if","condition":{"op":"eq","left":"a","right":"a"},"then":[$get]}"""
+        try {
+            engine.dispatch("shortcuts/sidekick/setEnabled", JSONObject().put("enabled", true))
+            for (step in listOf(get, nested, ai, child)) {
+                val def = definition(step)
+                expectCode("APP_INPUT_CONFIRMATION_REQUIRED") {
+                    engine.dispatch("shortcuts/import", JSONObject().put("definition", def).put("save", true))
+                }
+                val saved = engine.dispatch("shortcuts/save", JSONObject().put("definition", def))
+                val count = requests.size
+                val status = select()
+                val suggestion = status.getJSONObject("pendingSuggestion")
+                check(requests.size == count && aiCalls == 0, "Dispatched before confirmation")
+                val confirmed = engine.dispatch("shortcuts/sidekick/respond", JSONObject()
+                    .put("suggestionId", suggestion.getString("suggestionId")).put("action", if (step == child) "dismiss" else "confirm"))
+                if (step != child) check(confirmed.getJSONObject("execution").getString("status") == "succeeded", confirmed.toString())
+                if (step == get || step == nested) {
+                    check(requests.size == count + 1 && requests.last() == ("https://api.example.com/?q=selection-value" to "clip-value"),
+                        "Expected one confirmed GET with both context inputs: $requests")
+                }
+                if (step == ai) { check(aiCalls == 1, "Expected one confirmed AI call"); aiCalls = 0 }
+                engine.dispatch("shortcuts/delete", JSONObject().put("shortcutId", saved.getString("shortcutId")).put("ifRevision", 1))
+            }
+            val imported = engine.dispatch("shortcuts/import", JSONObject().put("definition", definition(local)).put("save", true))
+            val result = select()
+            check(result.isNull("pendingSuggestion") && result.getJSONObject("lastExecution").getString("shortcutId") ==
+                imported.getJSONObject("shortcut").getString("shortcutId"), "Local read should run")
+        } finally {
+            engine.shutdown()
+            dir.deleteRecursively()
+        }
+    }
+
     // ---- Suite: AI Sidekick Mode (Moon+ Reader -> Taku Notebook) ----
 
     private fun testAiSidekickMoonReaderToNotebook() = runTest("AI Sidekick: JSON import, Moon+ Reader highlight dedup, security gates, expiry, revision pinning, and context wipe") {
@@ -3138,9 +3198,11 @@ object ShortcutEngineTest {
             )
             val surfSug = afterSurfSelect.optJSONObject("pendingSuggestion")
             check(surfSug != null && surfSug.getString("snippet") == surfSelection, "Selecting web text in Taku Surf must raise confirmation card")
+            check(surfSug!!.getString("selectionId") == afterSurfSelect.getJSONObject("selection").getString("selectionId"),
+                "Show the Surf suggestion alongside its selection")
             val surfConfirm = engine.dispatch(
                 "shortcuts/sidekick/respond",
-                JSONObject().put("suggestionId", surfSug!!.getString("suggestionId")).put("action", "confirm"),
+                JSONObject().put("suggestionId", surfSug.getString("suggestionId")).put("action", "confirm"),
             )
             check(surfConfirm.getJSONObject("execution").getString("status") == "succeeded", "Confirming Taku Surf selection must succeed")
             val savedWeb = env.savedNotes.last()
@@ -3148,6 +3210,22 @@ object ShortcutEngineTest {
             check(savedWeb.getString("body") == surfSelection, "Saved note body must match selected web text")
             check(savedWeb.getString("sourceUrl") == "https://example.com/", "Saved note must preserve clickable webpage sourceUrl")
             check(savedWeb.getString("sourcePackage") == "org.taku.surf", "Saved note sourcePackage must be org.taku.surf")
+            fun surf(text: String) = engine.dispatch("shortcuts/sidekick/context", JSONObject()
+                .put("type", "text_selected").put("packageName", "org.taku.surf").put("text", text))
+                .getJSONObject("pendingSuggestion").getString("suggestionId")
+            val beforeDismiss = env.savedNotes.size
+            val dismissed = engine.dispatch("shortcuts/sidekick/respond", JSONObject()
+                .put("suggestionId", surf("Not this passage")).put("action", "dismiss")).getJSONObject("status")
+            check(dismissed.isNull("pendingSuggestion") && !dismissed.isNull("selection") && env.savedNotes.size == beforeDismiss,
+                "Dismiss should leave the selection active without saving")
+            val old = surf("Old selection")
+            val active = surf("Replacement selection")
+            fun confirm(id: String) = engine.dispatch("shortcuts/sidekick/respond", JSONObject()
+                .put("suggestionId", id).put("action", "confirm"))
+            expectCode("SIDEKICK_SUGGESTION_EXPIRED") { confirm(old) }
+            env.nowMs.addAndGet(60_001)
+            expectCode("SIDEKICK_SUGGESTION_EXPIRED") { confirm(active) }
+            check(env.savedNotes.size == beforeDismiss, "Expired or replaced selection must not save")
         } finally {
             engine.shutdown()
             dir.deleteRecursively()

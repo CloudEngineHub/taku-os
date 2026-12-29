@@ -4,6 +4,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.agentos.assistant.SidekickDelivery
 import org.taku.actionrecorder.SidekickFeedback
@@ -57,6 +60,8 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             check(SidekickFeedback.from("PERMISSION_DENIED", null) == SidekickFeedback.DENIED)
             check(SidekickFeedback.from("NO_TEXT", null) == SidekickFeedback.NO_TEXT)
             check(SidekickFeedback.from("SOURCE_UNAVAILABLE", null) == SidekickFeedback.UNAVAILABLE)
+            delayedSelection()
+            cooldowns()
             configuration()
             actionsAndIsolation()
             social()
@@ -66,6 +71,68 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             engine.shutdown()
             dir.deleteRecursively()
         }
+    }
+
+    private fun delayedSelection() {
+        val pkg = "org.example.reader"
+        for (change in listOf("capture", "pause", "block", "switch", "owner", "replace")) {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val auto = change in setOf("capture", "switch", "block")
+            val def = ShortcutDefinition.fromJson(JSONObject("""
+                {"schema":"taku.shortcut/1","title":"Lookup",
+                 "inputs":{"passage":{"type":"string","label":"Text"}},
+                 "steps":[{"op":"deviceEnv","id":"read","output":"device"}],
+                 "sidekick":{"enabled":true,"packages":["$pkg"],"contextInputs":{"passage":"selection"},
+                   "triggers":[{"event":"click","prompt":"Start?","autoRun":$auto}]}}
+            """))
+            val record = ShortcutStore.ShortcutRecord(UUID.randomUUID().toString(), 1, false, def, 0, 0)
+            var dispatched = false
+            val sidekick = ShortcutSidekick(File(dir, "race"), { listOf(record) }, { error("No watcher") },
+                { "" }, { it }, { _, _, _, _ -> dispatched = true; JSONObject() },
+                clockMs = { now.get() }, resolveAppContext = { _, _, _, _ ->
+                    entered.countDown()
+                    check(release.await(3, TimeUnit.SECONDS))
+                    JSONObject().put("selection", "obsolete text")
+                })
+            sidekick.setEnabled(true)
+            val event = FutureTask { sidekick.onEvent(JSONObject().put("type", "click").put("packageName", pkg)) }
+            Thread(event).start()
+            try {
+                check(entered.await(3, TimeUnit.SECONDS))
+                when (change) {
+                    "capture" -> sidekick.capture(JSONObject().put("packageName", pkg).put("order", 1)
+                        .put("capturedAt", now.get()).put("uri", "content://media/external/images/media/42"))
+                    "pause" -> { sidekick.pauseForLiveRecording(); sidekick.resumeAfterLiveRecording() }
+                    "block" -> { sidekick.onPackagesBlocked(setOf(pkg)); sidekick.onPackagesBlocked(emptySet()) }
+                    "switch" -> sidekick.onEvent(JSONObject().put("type", "window").put("packageName", "other.app"))
+                    "owner" -> sidekick.onOwnerUnavailable()
+                    "replace" -> sidekick.onEvent(JSONObject().put("type", "text_selected").put("packageName", pkg).put("text", "new"))
+                }
+            } finally {
+                release.countDown()
+            }
+            val status = event.get(3, TimeUnit.SECONDS)
+            check(!dispatched && status.isNull("pendingSuggestion") && !status.toString().contains("obsolete text"))
+            if (change == "capture") check(status.getString("scene") == "screenshot")
+            if (change == "replace") check(status.getJSONObject("selection").getString("text") == "new")
+            sidekick.shutdown()
+        }
+    }
+
+    private fun cooldowns() {
+        val cache = ShortcutSidekick.Cooldowns()
+        val key = cache.key("private highlight", "private element")
+        check("private" !in key && key == cache.key("private highlight", "private element"))
+        repeat(3) {
+            cache.add(key, now.get())
+            check(cache.contains(key, now.addAndGet(19_999)))
+            check(!cache.contains(key, now.incrementAndGet()) && cache.size == 0)
+        }
+        repeat(300) { cache.add(cache.key("selection $it"), now.get()) }
+        check(cache.size == 128 && !cache.contains(cache.key("selection 0"), now.get()))
+        cache.expire(now.addAndGet(20_001))
+        check(cache.size == 0)
     }
 
     private fun configuration() {
