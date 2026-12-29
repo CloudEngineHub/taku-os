@@ -5,10 +5,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import org.agentos.lab.PhoneNetwork;
 import org.json.JSONObject;
 
 /**
@@ -375,12 +375,7 @@ interface TakuAccountClient {
                 boolean sendApiKey) throws TransientAuthException {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(urlString);
-                String host = url.getHost();
-                boolean loopback = "127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host);
-                conn = (HttpURLConnection) (loopback
-                        ? url.openConnection(Proxy.NO_PROXY)
-                        : url.openConnection());
+                conn = PhoneNetwork.openConnection(new URL(urlString));
                 conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 conn.setReadTimeout(READ_TIMEOUT_MS);
                 conn.setInstanceFollowRedirects(false);
