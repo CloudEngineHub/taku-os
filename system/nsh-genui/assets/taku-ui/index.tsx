@@ -3,11 +3,12 @@
  *
  * Every color, length, typeface and text size is a token of tokens.json, which the render host sets as
  * the theme, so a card follows the appearance of the surface around it. Behavior, focus and screen
- * reader semantics come from `nsh/base`. Everything that moves runs on the UI thread, changes only what
- * the compositor draws, never blocks a touch, and holds still for a user who asks for less motion.
+ * reader semantics come from `nsh/base`. What moves runs on the UI thread and changes only what the compositor
+ * draws, but for a number that turns, which is laid out anew with every frame so that what is beside it goes along.
+ * Nothing that moves blocks a touch, and all of it holds still for a user who asks for less motion.
  */
 import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, signal, Text, token, untracked, View } from "nsh";
-import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, ImageAsset, JSX, MotionOptions, Tokens } from "nsh";
+import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, ImageAsset, JSX, MotionOptions, Signal, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import brands from "./brands.json";
@@ -16,8 +17,8 @@ import lines from "./lines.json";
 import sky from "./media/flight-sky.jpg";
 import plane from "./media/plane.svg";
 import manifest from "./package.json";
-import { edges, KNOTS, MEASURED, numeral, turnTo } from "./rolling";
-import type { Course, Place, Turn, Widths } from "./rolling";
+import { alike, along, eased, extents, numeral, turnTo } from "./rolling";
+import type { Place } from "./rolling";
 
 export const TAKU_UI_VERSION: string = manifest.version;
 
@@ -68,7 +69,7 @@ const FOCUS_RING = "focus-visible:ring-(length:--space-extra-tight) focus-visibl
 /** Settles without overshoot. */
 const SETTLE: Easing = [0.22, 1, 0.36, 1];
 /** Sets off fast and lands slowly, so a number can be read before it rests. */
-const LAND: Easing = [0.4, 0.28, 0.23, 1];
+const LAND: [number, number, number, number] = [0.4, 0.28, 0.23, 1];
 const TRANSITION = "transition-all duration-[190ms] ease-out motion-reduce:transition-none";
 /** What gives under the finger, by how much of the card it is: the smaller, the further, for the eye to see it. */
 export type TakuPressSize = "card" | "tile" | "control";
@@ -1168,19 +1169,15 @@ const dragging = signal(false);
 /** When a finger last let go of one. The change it leaves behind is the last of nothing that follows it, however soon it comes. */
 let letGoAt = -Infinity;
 
-/** The characters of a number in each class one has been set in: how high the line is, and what each takes of it. */
-const measures = signal<Record<string, { height: number; widths: Widths }>>({});
-
-/** Lays the characters out once, unseen, for the first number that is set in [class]. */
-function Measure(props: { class: string }): JSX.Element {
-  const widths: Record<string, number> = {};
-  const note = (character: string, { width, height }: { width: number; height: number }) => {
-    widths[character] = width;
-    if (Object.keys(widths).length === MEASURED.length) measures.update((all) => ({ ...all, [props.class]: { height, widths } }));
-  };
+/**
+ * Lays [texts] out once, unseen, each as it would stand in a line of [class], and tells how large each is. It has no
+ * size itself, so the host does not take it for content. And it is scaled to nothing rather than transparent: the
+ * runtime only guesses how wide a text is that a list has not come to yet, but not one below a scale.
+ */
+function Measure(props: { class: string; texts: string[]; onMeasured: (text: string, size: { width: number; height: number }) => void }): JSX.Element {
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" class="absolute flex-row opacity-0" style={{ pointerEvents: "none" }}>
-      {MEASURED.map((character) => <Text class={props.class} onLayout={({ bounds }) => note(character, bounds.size)}>{character}</Text>)}
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" class="absolute top-(--space-none) left-(--space-none) size-(--space-none) items-start" style={{ pointerEvents: "none", transform: [{ scale: 0 }] }}>
+      {props.texts.map((text) => <Text class={`shrink-0 whitespace-nowrap ${props.class}`} onLayout={({ bounds }) => props.onMeasured(text, bounds.size)}>{unbroken(text)}</Text>)}
     </View>
   );
 }
@@ -1199,120 +1196,107 @@ interface RollingProps {
 }
 
 /**
- * A number that turns to its next value, see `rolling.ts`. At rest it is plain text. One value moves all of it, the
- * unit too, and only sideways: what stands in the line never changes its height.
+ * A number that turns to its next value, see `rolling.ts`. At rest it is plain text. What it takes in its line is laid
+ * out with every frame, so the unit, and whatever a card has beside the number, moves with it, and only sideways: what
+ * stands in the line never changes its height.
  */
 function Rolling(props: RollingProps): JSX.Element {
-  const turning = signal<{ turn: Turn; at: AnimatedValue } | undefined>(undefined);
+  const turning = signal<{ places: Place[]; progress: Signal<number> } | undefined>(undefined);
   const resting = signal(untracked(() => props.text));
-  const measure = () => measures()[props.class];
+  /** The number that is turned to as soon as its characters have been laid out, and what is known of them. */
+  const awaited = signal<string | undefined>(undefined);
+  let widths: Record<string, number> = {};
+  let line = 0;
   let shown = untracked(resting);
   let asked = shown;
   let changed = -FOLLOWS_MS;
   let latest = 0;
-  /** The turn has been stopped to be sent on, and where it stands is not known yet. */
-  let stopping = false;
+  const needed = (next: string) => [...new Set([...(untracked(turning) ? [] : extents(shown)), ...extents(next)])];
+  const measured = (text: string, { width, height }: { width: number; height: number }) => {
+    [widths[text], line] = [width, height];
+    const next = untracked(awaited);
+    if (next !== undefined && needed(next).every((each) => each in widths)) awaited.set(undefined);
+  };
   const rest = (text: string) => {
     latest++;
-    stopping = false;
     shown = text;
+    widths = {};
+    awaited.set(undefined);
     resting.set(text);
     turning.set(undefined);
   };
-  const go = (next: string, running?: { turn: Turn; progress: number }) => {
-    const [old, now] = [numeral(shown)?.value, numeral(next)?.value];
-    const turn = turnTo(shown, next, untracked(measure)!.widths, props.mode === "continuous", running);
-    if (!turn) return rest(next);
-    const [at, started] = [createAnimatedValue(0), ++latest];
-    shown = next;
-    turning.set({ turn, at });
+  const go = (next: string) => {
+    const running = turning();
+    const [old, now] = [numeral(shown)!.value, numeral(next)!.value];
+    const places = turnTo(shown, next, widths, props.mode === "continuous", running && { places: running.places, progress: running.progress() });
+    if (!places) return rest(next);
+    const [progress, mine, began] = [signal(0), ++latest, performance.now()];
     const duration = props.duration ?? (props.mode === "continuous" && old !== undefined && now !== undefined ? countingTime(now - old) : TURN_MS);
-    void at.timing(1, { duration, easing: LAND }).then(() => {
-      if (started === latest) rest(next);
-    });
+    shown = next;
+    widths = {};
+    turning.set({ places, progress });
+    const frame = () => {
+      if (mine !== latest) return;
+      const part = (performance.now() - began) / duration;
+      if (part >= 1) return rest(next);
+      progress.set(eased(LAND, part));
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   };
   effect(() => {
-    const [next, ready] = [props.text, measure() !== undefined && (props.duration !== undefined || onScreen())];
+    const [next, seen] = [props.text, props.duration !== undefined || onScreen(), awaited()];
     untracked(() => {
       const time = performance.now();
       const follows = props.live ?? (dragging() || (next !== asked && changed > letGoAt && time - changed < FOLLOWS_MS));
       if (next !== asked) [asked, changed] = [next, time];
-      if (next === shown && !stopping) return;
-      if (follows || reduceMotion()) return rest(next);
-      // Whatever comes while the turn is being stopped is read once it has.
-      if (!ready || stopping) return;
-      const running = turning();
-      if (!running) return go(next);
-      stopping = true;
-      const stopped = ++latest;
-      void running.at.stop().then(({ value }) => {
-        if (stopped !== latest) return;
-        stopping = false;
-        go(untracked(() => props.text), { turn: running.turn, progress: value });
-      });
+      if (next === shown) return awaited.set(undefined);
+      if (follows || reduceMotion() || !alike(shown, next)) return rest(next);
+      if (!seen) return;
+      if (needed(next).every((text) => text in widths)) go(next);
+      else awaited.set(next);
     });
   });
-  const hold = () => (/\btext-right\b/.test(props.class) ? 1 : /\btext-center\b/.test(props.class) ? 0.5 : 0);
-  /** How far the first character is from where it ends: the number is laid out as it ends. */
-  const start = (turn: Turn) => turn.width.map((width) => hold() * (turn.width.at(-1)! - width));
-  const end = (turn: Turn) => start(turn).map((left, knot) => left + turn.width[knot]! - turn.width.at(-1)!);
-  const moved = (course: (turn: Turn) => Course) => {
-    const now = turning();
-    return now ? { transform: [{ translateX: follow(now.at, course(now.turn)) }] } : undefined;
-  };
-  /** The places of a turn with where each stands, all told by that turn: the one it is sent on to may have more of them, or fewer. */
-  const standing = ({ turn, at }: { turn: Turn; at: AnimatedValue }) => {
-    const [lefts, first] = [edges(turn), start(turn)];
-    return turn.places.map((place, index) => {
-      const left = lefts[index]!;
-      return { ...place, at, testID: `place-${place.key}`, left: left.map((edge, knot) => edge - left.at(-1)! + first[knot]!) };
-    });
-  };
+  const side = () => (/\btext-right\b/.test(props.class) ? "justify-end" : /\btext-center\b/.test(props.class) ? "justify-center" : "");
   return (
-    <View class={`shrink flex-row items-baseline ${hold() === 1 ? "justify-end" : hold() ? "justify-center" : ""}`}>
+    <View class={`shrink flex-row items-baseline ${side()}`}>
       <If when={turning()} else={<Text class={`shrink ${props.class}`}>{resting()}</Text>}>
-        {(now) => {
-          // The same for every turn that sends this one on, see `turnTo`.
-          const { before, after } = numeral(shown)!;
-          return (
-            <View accessible accessibilityLabel={props.text} class="flex-row">
-              <If when={before}><Text class={props.class} style={moved(start)}>{unbroken(before)}</Text></If>
-              {standing(now()).map((place) => <PlaceReel {...place} class={props.class} height={measure()?.height ?? 0} />)}
-              <If when={after}><Text class={props.class} style={moved(end)}>{unbroken(after)}</Text></If>
-            </View>
-          );
-        }}
+        {(now) => (
+          <View accessible accessibilityLabel={props.text} class="flex-row">
+            {standing(now()).map((place) => <PlaceReel {...place} class={props.class} height={line} />)}
+          </View>
+        )}
       </If>
-      <If when={props.unit}><View style={moved(end)}><Text class={props.unitClass}>{props.unit}</Text></View></If>
-      <If when={!measure()}><Measure class={props.class} /></If>
+      <If when={props.unit}><Text class={props.unitClass}>{props.unit}</Text></If>
+      <If when={awaited()}>{(next) => <Measure class={props.class} texts={needed(next())} onMeasured={measured} />}</If>
     </View>
   );
 }
 
-const follow = (at: AnimatedValue, course: Course) => at.interpolate({ inputRange: [...KNOTS], outputRange: [...course] });
+/** The places of a turn, each told by the progress of that one: the turn that follows it may have more of them, or fewer. */
+const standing = ({ places, progress }: { places: Place[]; progress: Signal<number> }) =>
+  places.map((place) => ({ ...place, progress, testID: `place-${place.key}` }));
 
 /** One place of a number that turns. An unseen digit holds its line open, also where the place is on its way out. */
-function PlaceReel(props: Place & { at: AnimatedValue; left: Course; height: number; class: string; testID: string }): JSX.Element {
-  const width = props.width.at(-1)!;
-  const moves = { transform: [{ translateX: follow(props.at, props.left) }], opacity: follow(props.at, props.alpha) };
-  if (props.from === props.to && props.glyphs.length === 1 && width > 0) {
-    return <View testID={props.testID} style={{ width, ...moves }}><Text class={props.class}>{props.glyphs[0]!.text}</Text></View>;
-  }
+function PlaceReel(props: Place & { progress: Signal<number>; height: number; class: string; testID: string }): JSX.Element {
+  const still = props.from === props.to && props.glyphs.length === 1;
   // The window is wider than the place, since a digit set tight reaches out of its own room.
   const reach = token("space-tight");
   return (
-    <View testID={props.testID} style={{ width, ...moves }}>
-      <Text class={`${props.class} opacity-0`}>0</Text>
-      <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
-        {props.glyphs.map(({ slot, text }) => (
-          <View
-            class="absolute top-(--space-none)"
-            style={{ left: reach, transform: [{ translateY: props.at.interpolate({ inputRange: [0, 1], outputRange: [(slot - props.from) * props.height, (slot - props.to) * props.height] }) }] }}
-          >
-            <Text class={props.class}>{text}</Text>
-          </View>
-        ))}
-      </View>
+    <View testID={props.testID} class="shrink-0 items-start" style={{ width: along(props.width, props.progress()), opacity: along(props.alpha, props.progress()) }}>
+      <Text class={`shrink-0 whitespace-nowrap ${props.class} ${still ? "" : "opacity-0"}`}>{still ? unbroken(props.glyphs[0]!.text) : "0"}</Text>
+      <If when={!still}>
+        <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
+          {props.glyphs.map(({ slot, text }) => (
+            <View
+              class="absolute top-(--space-none)"
+              style={{ left: reach, transform: [{ translateY: (slot - props.from - (props.to - props.from) * props.progress()) * props.height }] }}
+            >
+              <Text class={props.class}>{text}</Text>
+            </View>
+          ))}
+        </View>
+      </If>
     </View>
   );
 }

@@ -1,7 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
-import { along, edges, MEASURED, turnTo, type Turn } from "./.taku-deps/taku-ui/rolling";
+import { alike, along, extents, type Place, turnTo } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
@@ -383,75 +383,113 @@ describe("taku-ui", () => {
     expect(app.texts()).toContain("$1,640.00");
   });
 
-  /** Digits as uneven as a proportional face has them. */
-  const widths = Object.fromEntries(MEASURED.map((character, index) => [character, character >= "0" && character <= "9" ? 20 + (index % 3) * 4 : 8]));
+  /**
+   * A line of type as Android sets the display face at 40 points in `tracking-tighter`: what each character takes, 2 less
+   * between any two of them, and closer where two meet that leave a gap.
+   */
+  const face: Record<string, number> = { "0": 25.6, "1": 16.7, "2": 24.1, "3": 24.2, "4": 25, "5": 24, "6": 24.5, "7": 22.6, "8": 24.9, "9": 24.5, ",": 10, ".": 10.1, "-": 18.2, "¥": 24.8, "%": 30.9 };
+  const kerns: Record<string, number> = { "0,": -0.6, ",0": -0.6, ",1": -1.6, "7,": -2.6, "74": -2.4, "47": -1.3, "0.": -0.6, ".0": -0.6 };
+  const set = (text: string) => [...text].reduce((sum, character, index) => sum + face[character]! + (index ? kerns[text[index - 1]! + character] ?? 0 : 0), 0) - 2 * ([...text].length - 1);
+  /** Where character [index] of [text] stands. */
+  const stands = (text: string, index: number) => set(text.slice(0, index + 1)) - face[text[index]!]!;
   const near = (value: number, expected: number) => expect(Math.abs(value - expected)).toBeLessThan(0.001);
-  const wide = (text: string) => [...text].reduce((sum, character) => sum + (widths[character] ?? 0), 0);
+  const turned = (from: string, to: string, passes: boolean, running?: { places: Place[]; progress: number }) =>
+    turnTo(from, to, Object.fromEntries([...extents(from), ...extents(to)].map((text) => [text, set(text)])), passes, running);
+  /** Where each place begins at [progress], with the end of the last one. */
+  const lefts = (places: Place[], progress: number) => places.reduce((reached, place) => [...reached, reached.at(-1)! + along(place.width, progress)], [0]);
+  const wide = (places: Place[], progress: number) => lefts(places, progress).at(-1)!;
+
+  test("a number that turns stands where it does as plain text, as it sets off and as it ends", () => {
+    for (const [from, to] of [["¥64,560", "¥65,000"], ["45,000", "46,500"], ["¥7,400", "¥47,100"], ["168", "80"], ["80", "168"], ["31%", "8%"]] as const) {
+      const places = turned(from, to, false)!;
+      for (const [text, progress] of [[from, 0], [to, 1]] as const) {
+        near(wide(places, progress), set(text));
+        const seen = places.flatMap((place, index) => (along(place.width, progress) > 0.001 ? [lefts(places, progress)[index]!] : []));
+        expect(seen.length).toBe(text.length);
+        seen.forEach((left, index) => near(left, stands(text, index)));
+      }
+    }
+  });
+
+  test("a comma has a comma's room all along, not a digit's", () => {
+    const places = turned("¥64,560", "¥65,000", false)!;
+    const comma = places.find(({ glyphs }) => glyphs[0]!.text === ",")!;
+    const digits = places.filter(({ glyphs }) => /\d/.test(glyphs[0]!.text));
+    for (let progress = 0; progress <= 1; progress += 0.05) {
+      expect(along(comma.width, progress)).toBeLessThan(face[","]!);
+      for (const digit of digits) expect(along(comma.width, progress) / along(digit.width, progress)).toBeLessThan(0.45);
+    }
+  });
+
+  test("the room of a number goes one way from what it was to what it is, without a jump", () => {
+    for (const [from, to] of [["168", "80"], ["125", "80"], ["80", "168"], ["¥64,560", "¥65,000"], ["9,500", "10,000"]] as const) {
+      for (const passes of [false, true]) {
+        const places = turned(from, to, passes)!;
+        const way = Math.sign(set(to) - set(from));
+        for (let step = 1; step <= 100; step++) {
+          const moved = wide(places, step / 100) - wide(places, (step - 1) / 100);
+          // The other way only by what the digits that stay take more or less than before.
+          expect(moved * way > -0.05).toBe(true);
+          expect(Math.abs(moved)).toBeLessThan((Math.abs(set(to) - set(from)) + 4) / 50);
+        }
+      }
+    }
+  });
+
+  test("only numbers of one kind turn to each other", () => {
+    expect(alike("¥80", "¥1,250.5")).toBe(true);
+    for (const [from, to] of [["¥80", "$80"], ["80 GB", "80 km"], ["80", "eighty"], ["3 h 20", "3 h 45"]] as const) expect(alike(from, to)).toBe(false);
+  });
 
   test("a digit that comes or goes is never drawn in less room than it takes, or over another", () => {
     for (const [from, to] of [["168", "80"], ["80", "168"], ["80", "125"], ["125", "80"], ["45,000", "46,500"], ["9,500", "10,000"], ["10,000", "9,500"], ["9.5", "10"], ["-3", "-12"]] as const) {
       for (const passes of [false, true]) {
-        const turn = turnTo(from, to, widths, passes)!;
-        near(along(turn.width, 0), wide(from));
-        near(along(turn.width, 1), wide(to));
-        const lefts = edges(turn);
+        const places = turned(from, to, passes)!;
         for (let progress = 0; progress <= 1; progress += 0.01) {
-          let free = 0;
-          turn.places.forEach((place, index) => {
-            const [left, width] = [along(lefts[index]!, progress), along(place.width, progress)];
-            expect(left > free - 0.001).toBe(true);
-            free = left + width;
+          for (const place of places) {
+            const width = along(place.width, progress);
+            expect(width >= 0).toBe(true);
             const comesOrGoes = place.width[0] === 0 || place.width.at(-1) === 0;
             if (comesOrGoes && along(place.alpha, progress) > 0.001) near(width, Math.max(...place.width));
-          });
-          near(free, along(turn.width, progress));
+          }
         }
       }
     }
   });
 
   test("a turn that is sent on sets off from where it stands", () => {
-    const first = turnTo("168", "80", widths, false)!;
+    const first = turned("168", "80", false)!;
     for (const progress of [0.1, 0.35, 0.5, 0.8]) {
-      const second = turnTo("80", "125", widths, false, { turn: first, progress })!;
-      near(along(second.width, 0), along(first.width, progress));
-      for (const place of first.places) {
-        const same = second.places.find(({ key }) => key === place.key)!;
+      const second = turned("80", "125", false, { places: first, progress })!;
+      near(wide(second, 0), wide(first, progress));
+      for (const place of first) {
+        const same = second.find(({ key }) => key === place.key)!;
         near(along(same.alpha, 0), along(place.alpha, progress));
         near(same.from, place.from + (place.to - place.from) * progress);
       }
-      near(along(second.width, 1), wide("125"));
+      near(wide(second, 1), set("125"));
     }
-    expect(turnTo("¥80", "$80", widths, false)).toBeUndefined();
   });
 
   test("a place that was sent off its reel comes back as a new one", () => {
     for (const [way, progress] of [[["80", "125", "80", "168"], 0.8], [["125", "80", "50", "250"], 0.88], [["80", "125", "80", "125", "80", "125"], 0.5]] as const) {
       for (const passes of [false, true]) {
-        let running: { turn: Turn; progress: number } | undefined;
+        let running: { places: Place[]; progress: number } | undefined;
         way.slice(1).forEach((next, index) => {
-          const turn = turnTo(way[index]!, next, widths, passes, running)!;
-          const lefts = edges(turn);
-          for (let step = 0; step <= 1; step += 0.05) {
-            turn.places.reduce((free, place, at) => {
-              expect(along(lefts[at]!, step) > free - 0.001).toBe(true);
-              return along(lefts[at]!, step) + along(place.width, step);
-            }, 0);
-          }
+          const places = turned(way[index]!, next, passes, running)!;
           if (running) {
-            const { turn: earlier, progress: stopped } = running;
-            near(along(turn.width, 0), along(earlier.width, stopped));
+            const { places: earlier, progress: stopped } = running;
+            near(wide(places, 0), wide(earlier, stopped));
             // What was seen where it was stopped is there still.
-            edges(earlier).forEach((edge, at) => {
-              const place = earlier.places[at]!;
-              const same = turn.places.findIndex(({ key }) => key === place.key);
-              if (along(place.alpha, stopped) > 0.001) near(along(lefts[same]!, 0), along(edge, stopped));
+            earlier.forEach((place, at) => {
+              const same = places.findIndex(({ key }) => key === place.key);
+              if (along(place.alpha, stopped) > 0.001) near(lefts(places, 0)[same]!, lefts(earlier, stopped)[at]!);
             });
           }
-          running = { turn, progress };
+          running = { places, progress };
         });
-        const { places, width } = running!.turn;
-        near(along(width, 1), wide(way.at(-1)!));
+        const { places } = running!;
+        near(wide(places, 1), set(way.at(-1)!));
         const ends = places.filter((place) => along(place.alpha, 1) === 1).map((place) => place.glyphs.find(({ slot }) => slot === place.to)!.text);
         expect(ends.join("")).toBe(way.at(-1)!);
       }
@@ -460,17 +498,18 @@ describe("taku-ui", () => {
 
   test("the units stay the units where a fraction comes or goes", () => {
     for (const [from, to] of [["10", "9.5"], ["9.5", "10"], ["1,000", "999.5"]] as const) {
-      const turn = turnTo(from, to, widths, false)!;
-      for (const place of turn.places) {
+      const places = turned(from, to, false)!;
+      for (const place of places) {
         expect(place.glyphs.some(({ text }) => text === ".") && place.glyphs.length > 1).toBe(false);
       }
-      const units = turn.places.find(({ key }) => key === 1)!;
+      const units = places.find(({ key }) => key === 1)!;
       const shown = (slot: number) => units.glyphs.find((glyph) => glyph.slot === slot)!.text;
       expect([shown(units.from), shown(units.to)]).toEqual([from, to].map((text) => text.split(".")[0]!.at(-1)!));
     }
   });
 
-  const following = (options: { width?: number } = {}) => open("./App.tsx", { platform: "android", height: 2400, ...options, host: { params: { surface: "feed", following: true } } });
+  /** On a [clock] of the test's own, all that is asked between two waits is of one frame. */
+  const following = (options: { width?: number; clock?: object } = {}) => open("./App.tsx", { platform: "android", height: 2400, ...options, host: { params: { surface: "feed", following: true } } });
 
   test("the unit stands on one line with a number that gains and loses digits", async () => {
     const app = await following();
@@ -494,6 +533,35 @@ describe("taku-ui", () => {
       const grows = at().x >= start.x;
       seen.push(at().x);
       seen.reduce((last, x) => (expect(grows ? x >= last - 0.5 : x <= last + 0.5).toBe(true), x));
+    }
+  });
+
+  test("a text that a card has beside a number goes along with it", async () => {
+    const app = await following({ clock: {} });
+    await app.wait(900);
+    for (const [button, before, after] of [["To 80", "168", "80"], ["To 125", "80", "125"]] as const) {
+      const rows = ["GB direct", "GB continuous"].map((text) => ({ text }));
+      const starts = rows.map(({ text }) => app.layout(`text:${text}`)!);
+      await app.press(`label:${button}`);
+      await app.waitUntil(() => !app.texts().includes(before));
+      const seen = rows.map((): number[] => []);
+      for (let frame = 0; frame < 45; frame++) {
+        rows.forEach(({ text }, index) => {
+          const at = app.layout(`text:${text}`)!;
+          expect(at.y).toBe(starts[index]!.y);
+          seen[index]!.push(at.x);
+        });
+        await app.wait(16);
+      }
+      expect(app.texts()).toContain(after);
+      rows.forEach(({ text }, index) => {
+        const [xs, end] = [seen[index]!, app.layout(`text:${text}`)!.x];
+        const whole = Math.abs(end - starts[index]!.x);
+        expect(whole).toBeGreaterThan(10);
+        // It sets off from where it stood, is on its way for a while, and there when the number is plain text again.
+        expect(xs.filter((x) => Math.abs(x - end) > 1 && Math.abs(x - starts[index]!.x) > 1).length).toBeGreaterThan(3);
+        [starts[index]!.x, ...xs].reduce((last, x) => (expect(Math.abs(x - last)).toBeLessThan(whole / 2), expect(end > last ? x >= last - 0.5 : x <= last + 0.5).toBe(true), x));
+      });
     }
   });
 
@@ -532,18 +600,22 @@ describe("taku-ui", () => {
     expect(app.texts()).toContain(String(kept[0]));
   });
 
-  const interrupted = () => open("./App.tsx", { platform: "android", height: 2400, width: 900, host: { params: { surface: "feed", interrupted: true } } });
+  const interrupted = () => open("./App.tsx", { platform: "android", height: 2400, width: 900, clock: {}, host: { params: { surface: "feed", interrupted: true } } });
 
   test("a number that is sent on to more digits or fewer keeps every digit in a place of its own", async () => {
     for (const way of ["80 125 80", "168 80 125", "80 85 125", "80 125 80 168", "9.5 10 9.5"]) {
       const app = await interrupted();
       await app.wait(900);
       await app.press(`label:${way}`);
+      // The first of them is turned to at once, the others follow after 1500 ms.
+      await app.wait(900);
       await app.waitUntil(() => app.count("id:place-1") > 0);
       const last = way.split(" ").at(-1)!;
       for (let frame = 0; frame < 60; frame++) {
         const places = [3, 2, 1, 0, -1].map((key) => app.layout(`id:place-${key}`)).filter((place) => place != undefined);
-        places.reduce((free, { x, width }) => (expect(x > free - 0.5).toBe(true), x + width), 0);
+        // What is left of a place that has all but closed is still drawn a pixel wide.
+        const end = places.reduce((free, { x, width }) => (expect(x > free - 1.01).toBe(true), x + width), 0);
+        expect(app.layout("text:beside")!.x > end - 1.01).toBe(true);
         await app.wait(16);
       }
       expect(app.count("id:place-1")).toBe(0);
@@ -566,10 +638,13 @@ describe("taku-ui", () => {
       expect(dragged).toBeDefined();
       expect(dragged.endsWith(",000")).toBe(false);
       expect(app.count("id:place-1")).toBe(0);
-      const from = Date.now();
-      // Ends when all is still: the thumb is after 190 ms, the number after 320.
+      // The finger's own time passes, and then a frame at a time.
+      app.clock!.pause();
       await app.touch([{ id: 1, actions: [{ type: "pause", duration: still }, { type: "up" }] }]);
-      expect(Date.now() - from - still).toBeGreaterThan(300);
+      await app.clock!.runFor(50);
+      expect(app.count("id:place-1")).toBe(1);
+      await app.clock!.runFor(400);
+      expect(app.count("id:place-1")).toBe(0);
       expect(number()!.endsWith(",000")).toBe(true);
     }
   });

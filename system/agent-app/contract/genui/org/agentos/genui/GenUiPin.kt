@@ -51,8 +51,13 @@ object GenUiPin {
 
     /** Two airports or stations by their codes, however the way between them is written. */
     private val CODED_ROUTE = Regex("(?<![A-Za-z])([A-Z]{3})\\s*(?:→|->|—|–|-|至|到|飞往|飞|\\bto\\b)\\s*([A-Z]{3})(?![A-Za-z])")
-    /** Two places a card says it goes between: "从羽田到关西的航班". */
-    private val NAMED_ROUTE = Regex("(?:^[从由]?|[从由])([\\u4e00-\\u9fff]{2,6}?)(?:飞往|至|到|飞|→)([\\u4e00-\\u9fff]{2,6}?)的?(?=航线|航班|机票|高铁|火车|列车|动车|新干线|路线)")
+    private const val JOURNEY = "(?:航线|航班|机票|高铁|火车|列车|动车|新干线|路线)"
+    /** What says more of a journey right behind the place it goes to: whose it is, or of what kind. */
+    private const val JOURNEY_DETAIL = "(?:的|全日空|日航|国航|东航|南航|海航|厦航|川航|深航|山航|新航|亚航|国泰|春秋|吉祥|乐桃|捷星|" +
+        "(?:日本|中国|东方|南方|海南|厦门|四川|深圳|山东|大韩|韩亚|长荣|中华|新加坡)+[国东南]?航空?|直飞|往返|单程|早班|晚班|末班)"
+    /** Two places a card says it goes between: "从羽田到关西的全日空航班". */
+    private val NAMED_ROUTE = Regex("(?:^[从由]?|[从由])([\\u4e00-\\u9fff]{2,6}?)(?:飞往|至|到|飞|→)([\\u4e00-\\u9fff]{2,6}?)" +
+        "(?=(?:$JOURNEY_DETAIL[\\u4e00-\\u9fffA-Za-z0-9 ]{0,8}?)?$JOURNEY)")
     private val JOURNEYS = setOf("plane", "train", "pin")
     /** What asks for a card and does not name it: "帮我做一个". */
     private val REQUEST = Regex("^(?:请|麻烦)?(?:帮我|给我|为我)?(?:制作|做|生成|创建|设计|写|显示|展示)一[个张款份](?!人)")

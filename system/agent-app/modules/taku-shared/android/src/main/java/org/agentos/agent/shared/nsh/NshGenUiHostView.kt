@@ -166,17 +166,18 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private val seen get() = pageOnScreen && isShown
 
   /**
-   * Whether the frame around this view is still coming in, or on its way out. The card is hidden for as long: its layer
-   * lies over the holes of the cards around it, and a hole in a translucent frame would show it at once.
+   * Whether the card is kept out of sight: while the frame around this view comes in or goes, and while something over the
+   * whole page has it in the background. Its layer is not the window's: it lies over the holes of the cards around it, and
+   * its own hole shows it whole and sharp, whatever blurs the window or is drawn translucent above.
    */
-  var inTransit = false
+  var concealed = false
     set(value) {
       if (field == value) return
       field = value
       if (!value) enter() else if (mount?.entered == true) conceal()
     }
   /** The user can see and touch the card. */
-  private val letOut get() = mount?.entered == true && !inTransit
+  private val letOut get() = mount?.entered == true && !concealed
 
   /**
    * The part of this view that its owner's frames leave to be seen, in its own pixels; null for all of it. A surface is
@@ -325,7 +326,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     touches = null
     scenery = null
     visiblePart = null
-    inTransit = false
+    concealed = false
   }
 
   /** A gesture that starts while the card is hidden ends here: neither the card nor what lies behind this view gets it. */
@@ -455,10 +456,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     enter()
   }
 
-  /** Lets the card out once it has drawn and its frame has come in, or stays after all. */
+  /** Lets the card out once it has drawn and nothing keeps it out of sight. */
   private fun enter() {
     val current = mount?.takeIf { it.drawn } ?: return
-    if (inTransit) return
+    if (concealed) return
     val first = !current.entered
     current.entered = true
     if (scenery != null) groundSurface()

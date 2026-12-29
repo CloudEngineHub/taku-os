@@ -435,7 +435,7 @@ class NshGenUiHostViewTest {
 
     reply(InlineRenderContract.MSG_LONG_PRESS, before)
     assertEquals("the card before it is gone", 2, told.size)
-    host.inTransit = true
+    host.concealed = true
     settle()
     reply(InlineRenderContract.MSG_LONG_PRESS)
     assertEquals("and a card on its way somewhere is not held", 2, told.size)
@@ -827,7 +827,7 @@ class NshGenUiHostViewTest {
     pass(1)
     events.clear()
     val asked = mounts.size
-    host.inTransit = true
+    host.concealed = true
     assertVeilUp("at once")
     nextFrame()
     assertEquals(nothing, cardSurface.clipBounds)
@@ -835,7 +835,7 @@ class NshGenUiHostViewTest {
     touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
     assertEquals("nobody touches what is not seen", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))
 
-    host.inTransit = false
+    host.concealed = false
     pass(1)
     nextFrame()
     assertUnveiled("called back")
@@ -846,7 +846,7 @@ class NshGenUiHostViewTest {
 
   /** In a translucent frame the hole would show the card at once, and let it fade while the frame comes in. */
   @Test fun aCardThatHasDrawnWaitsForItsFrameToArrive() {
-    host.inTransit = true
+    host.concealed = true
     showNext()
     attach()
     pass(1)
@@ -854,11 +854,11 @@ class NshGenUiHostViewTest {
     assertEquals(nothing, cardSurface.clipBounds)
     assertNull(leftOfTheLayer())
     assertTrue(events.isEmpty())
-    host.inTransit = false
+    host.concealed = false
     assertEquals(listOf("mounted feed:b"), events)
     pass(1)
     assertUnveiled("it is there")
-    host.inTransit = false
+    host.concealed = false
     assertEquals("once", listOf("mounted feed:b"), events)
   }
 
@@ -921,7 +921,7 @@ class NshGenUiHostViewTest {
 
   @Test fun aHiddenCardTakesNoTouchesAndTheVeilLeavesThemToOneThatEnters() {
     keepFrameTime()
-    host.inTransit = true
+    host.concealed = true
     showNext()
     val reached = mutableListOf<Int>()
     cardSurface.setOnTouchListener { _, event -> reached += event.actionMasked; true }
@@ -934,7 +934,7 @@ class NshGenUiHostViewTest {
     tap()
     assertVeiled("it has drawn, and its frame is on its way")
     touch(MotionEvent.ACTION_DOWN)
-    host.inTransit = false
+    host.concealed = false
     touch(MotionEvent.ACTION_UP)
     assertTrue("$reached", reached.isEmpty())
     assertEquals("no tap was on the card", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))

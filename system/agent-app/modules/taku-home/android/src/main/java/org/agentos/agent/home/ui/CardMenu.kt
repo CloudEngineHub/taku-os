@@ -178,7 +178,7 @@ private fun PinnedCard(
     // Cut off within the frame's own edge, where its round corners do not reach.
     Box(Modifier.fillMaxSize().padding(pad).clipToBounds()) {
       Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(row - pad * 2, settledHeight - pad * 2)) {
-        CompositionLocalProvider(LocalCardInTransit provides !(open && arrived)) {
+        CompositionLocalProvider(LocalCardConcealed provides !(open && arrived)) {
           CardBody(card, height, ground, { controller.repo.setHeight(card.id, it) }, fixed = true, onWidth = { controller.repo.setWidth(card.id, it) })
         }
       }

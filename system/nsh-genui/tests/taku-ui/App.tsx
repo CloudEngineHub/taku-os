@@ -60,6 +60,9 @@ function Following() {
       <TakuButton label="Live" onPress={soon(() => live.set(12))} />
       <TakuMetric value={stored()} unit="/200 GB" />
       <TakuMetric value={budget().toLocaleString("en-US")} unit="/80,000" />
+      {(["direct", "continuous"] as const).map((mode) => (
+        <View testID={mode} class="flex-row items-baseline"><TakuRollingNumber mode={mode} value={stored()} /><Text>{`GB ${mode}`}</Text></View>
+      ))}
       <View class="flex-row"><TakuRollingNumber live value={`${live()} days`} /></View>
       <TakuSlider accessibilityLabel="Storage" value={stored()} max={200} step={25}
         onChange={({ value }) => { stored.set(value); said.update((all) => [...all, value]); }} onChangeEnd={({ value }) => kept.update((all) => [...all, value])} />
@@ -193,7 +196,7 @@ function Interrupted() {
           next.forEach((to, index) => setTimeout(() => value.set(to), 1500 + index * 150));
         }} />
       ))}
-      <View testID="number" class="flex-row"><TakuRollingNumber value={value()} /></View>
+      <View testID="number" class="flex-row items-baseline"><TakuRollingNumber value={value()} /><Text>beside</Text></View>
       <View class="flex-row"><TakuRollingNumber value={budget().toLocaleString("en-US")} /></View>
       <TakuSlider accessibilityLabel="Budget" value={budget()} min={20000} max={80000} step={1000} onChange={({ value }) => budget.set(value)} />
     </TakuSurface>

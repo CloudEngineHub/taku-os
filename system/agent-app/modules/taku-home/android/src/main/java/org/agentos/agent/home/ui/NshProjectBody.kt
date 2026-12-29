@@ -45,8 +45,8 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 /** False on a page of Home that is composed ahead, before the user turns to it. What plays once waits for that. */
 internal val LocalPageOnScreen = compositionLocalOf { true }
 
-/** Whether the frame of the card is still coming in or on its way out, see [NshGenUiHostView.inTransit]. */
-internal val LocalCardInTransit = compositionLocalOf { false }
+/** Whether what is around the card keeps it out of sight, see [NshGenUiHostView.concealed]. */
+internal val LocalCardConcealed = compositionLocalOf { false }
 
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until it has drawn, so the space
@@ -83,7 +83,7 @@ internal fun NshProjectBody(
   }
   if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
   val pageOnScreen = LocalPageOnScreen.current
-  val inTransit = LocalCardInTransit.current
+  val concealed = LocalCardConcealed.current
   val window = LocalView.current
   val ground = CardGround(TakuTheme.colors.isDark, if (wallpaper == null) behind.toArgb() else 0)
   Column(if (height == null) modifier else modifier.shell(height)) {
@@ -97,7 +97,7 @@ internal fun NshProjectBody(
             host.actions = actions
             host.touches = touches
             host.pageOnScreen = pageOnScreen
-            host.inTransit = inTransit
+            host.concealed = concealed
             place.wallpaper = wallpaper
             host.show(project, surface, ground)
           },

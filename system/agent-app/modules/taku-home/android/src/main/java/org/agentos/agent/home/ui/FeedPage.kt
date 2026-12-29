@@ -221,11 +221,13 @@ fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?
     controller.register(card.id, layer)
     onDispose { controller.unregister(card.id, layer) }
   }
-  CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card), modifier, layer, leaving,
-    bodyWidth = width, onBodyWidth = { controller.repo.setWidth(card.id, it) },
-    onPlaced = { controller.place(card.id, it) },
-    onTap = controller::feedCardTapped,
-    onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.openMenu(card.id) })
+  CompositionLocalProvider(LocalCardConcealed provides (controller.isBehindMenu(card.id) || LocalCardConcealed.current)) {
+    CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card), modifier, layer, leaving,
+      bodyWidth = width, onBodyWidth = { controller.repo.setWidth(card.id, it) },
+      onPlaced = { controller.place(card.id, it) },
+      onTap = controller::feedCardTapped,
+      onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.openMenu(card.id) })
+  }
 }
 
 /** The card's frame: a control 64 high and as wide as its body, see [Capsule], a half one square, any other as high as its body, see [CardBody]. */
@@ -322,7 +324,7 @@ fun CardFrame(
       .semantics { contentDescription = "${card.app}: ${card.summary}" }
       .padding(padding),
   ) {
-    CompositionLocalProvider(LocalCardInTransit provides (leaving || LocalCardInTransit.current)) {
+    CompositionLocalProvider(LocalCardConcealed provides (leaving || LocalCardConcealed.current)) {
       CardBody(card, bodyHeight, ground, onBodyHeight, capsule?.body ?: Modifier, onWidth = onBodyWidth, touches = touches)
     }
   }

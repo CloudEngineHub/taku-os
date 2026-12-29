@@ -460,6 +460,9 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
 
   fun closeMenu() { menu = null }
 
+  /** Whether the Feed's card [cardId] is in the background of a menu: of another card's, or of a pin that has been opened. */
+  fun isBehindMenu(cardId: String) = menu?.let { it.fromPin || it.cardId != cardId } ?: false
+
   fun remove(cardId: String) {
     closeMenu()
     guard { repo.remove(cardId, FeedOrigin.GUI) }

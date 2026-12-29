@@ -121,14 +121,14 @@ class FeedPageTest {
       val host = (hosts() - there).singleOrNull() ?: return@List null
       val frame = controller.bounds("new")!!
       assertTrue("$frame", frame.isEmpty || frame.bottom <= controller.bounds("a")!!.top)
-      assertTrue("its surface waits for all of its room", host.inTransit || gap("new", "a") == 16f && host.visiblePart == null)
+      assertTrue("its surface waits for all of its room", host.concealed || gap("new", "a") == 16f && host.visiblePart == null)
       val part = host.visiblePart ?: Rect(0, 0, host.width, host.height)
       assertTrue("$part in $frame", part.isEmpty || part.bottom + padding <= frame.height + 1f)
       part.height()
     }.filterNotNull()
     assertTrue("$seen", seen.first() < 60 * density && seen.zipWithNext().all { (one, next) -> next >= one - 1 })
     assertEquals("and then all of it", 280 * density, seen.last().toFloat(), 1f)
-    assertTrue(hosts().all { it.visiblePart == null && !it.inTransit })
+    assertTrue(hosts().all { it.visiblePart == null && !it.concealed })
   }
 
   @Test fun aCardOnItsWayToAnotherHeightIsSeenAsFarAsItsFrameHasCome() {
@@ -145,6 +145,36 @@ class FeedPageTest {
       assertEquals(height * density, seen.last().toFloat(), 1f)
       if (height == 420f) assertTrue("cut off on the way: $seen", seen.any { it < seen.last() - 1 })
     }
+  }
+
+  /** A surface is not blurred with the page, and shows through the buttons of the menu. */
+  @Test fun onlyTheCardOfTheMenuIsSeenWhileItIsOpen() {
+    repo.setHeight("a", 420f)
+    repo.setHeight("b", 160f)
+    repeat(30) { frame() }
+    val there = hosts()
+    fun host(dp: Int) = there.single { abs(it.height - dp * density) <= 1f }
+    val (a, b) = host(420) to host(160)
+    fun concealed() = a.concealed to b.concealed
+    assertEquals(false to false, concealed())
+
+    controller.openMenu("a")
+    frame()
+    assertEquals("the card above the scrim, and the one below it", false to true, concealed())
+    controller.openMenu("b")
+    frame()
+    assertEquals(true to false, concealed())
+    controller.closeMenu()
+    frame()
+    assertEquals("back at once", false to false, concealed())
+
+    controller.openMenu("c", fromPin = true)
+    frame()
+    assertEquals("a pinned card is opened over all of them", true to true, concealed())
+    controller.closeMenu()
+    frame()
+    assertEquals(false to false, concealed())
+    assertEquals("none of them was mounted again", there, hosts())
   }
 
   @Test fun aControlClosesAroundWhatItSaysAndItsProjectKeepsTheWholeRow() {
