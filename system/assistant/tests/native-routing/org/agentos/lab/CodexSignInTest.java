@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -293,6 +294,27 @@ public final class CodexSignInTest {
         }
     }
 
+    /** Without a proxy of its own, Codex leaves by the one Android gives the phone's browser, and follows it. */
+    private static void androidsProxyIsFollowed(Path directory) throws Exception {
+        AtomicReference<String> android = new AtomicReference<>();
+        CodexAppServer.shared.close();
+        CodexAppServer.shared = null;
+        CodexAppServer.network = new PhoneNetwork(directory.resolve("no-setting").toFile(), 1, android::get);
+        refused("chatgptDeviceCode", "network");
+        check(proxy().isEmpty(), "No proxy anywhere is a direct route");
+        try (ServerSocket system = listen(0)) {
+            android.set("http://127.0.0.1:" + system.getLocalPort());
+            signsIn();
+            check(proxy().equals(android.get()), "A retry starts the runtime on Android's proxy");
+            AgentAccount.cancelled();
+        }
+        android.set(null);
+        dueTick();
+        check(CodexAppServer.shared == null, "A runtime on a proxy Android dropped is retired");
+        CodexAppServer.shared();
+        check(proxy().isEmpty(), "The next one is direct again");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("runtime")) { runtime(); return; }
         ModelConnection.runtime = CodexSignInTest.class.getName();
@@ -325,6 +347,7 @@ public final class CodexSignInTest {
             Files.delete(marker);
             refused("chatgptDeviceCode", "network");
             check(proxy().equals("http://127.0.0.1:" + port), "A proxy the user set is used, and reported, even when unreachable");
+            androidsProxyIsFollowed(directory);
         } finally {
             if (CodexAppServer.shared != null) CodexAppServer.shared.close();
             CodexAppServer.shared = null;

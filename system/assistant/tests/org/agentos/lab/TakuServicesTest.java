@@ -3212,6 +3212,16 @@ public final class TakuServicesTest {
         Files.writeString(setting, "http://127.0.0.1:" + port + "\n");
         Files.delete(temp.resolve("network-proxy-automatic.auto"));
         check(network.proxy() != null, "a setting without the automatic marker is the user's and is never bypassed");
+        PhoneNetwork behindAndroid = new PhoneNetwork(setting.toFile(), port, () -> "http://10.0.2.2:8888");
+        check(("http://127.0.0.1:" + port).equals(behindAndroid.runtimeEndpoint()), "a setting wins over Android's proxy");
+        Files.createFile(temp.resolve("network-proxy-automatic.auto"));
+        check("http://10.0.2.2:8888".equals(behindAndroid.runtimeEndpoint()) && behindAndroid.proxy() == null,
+                "Android's proxy replaces an FlClash that is not running, for native runtimes only");
+        check("http://proxy.example:80".equals(PhoneNetwork.proxyUrl("proxy.example", 80))
+                && "http://[fd00::1]:80".equals(PhoneNetwork.proxyUrl("fd00::1", 80)), "Android's proxy becomes a URL");
+        for (String host : new String[] {null, "", "a b", "a@b", "a/b"})
+            check(PhoneNetwork.proxyUrl(host, 80) == null, "unusable proxy host " + host);
+        check(PhoneNetwork.proxyUrl("localhost", -1) == null, "a PAC proxy that is still starting has no port");
     }
 
     private static JSONObject callRodinWithCredentials(TakuServices services, FakeGateway gateway,

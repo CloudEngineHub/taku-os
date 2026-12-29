@@ -763,7 +763,7 @@ public final class CodexAppServer implements AutoCloseable {
     }
 
     private static String route() throws IOException {
-        String endpoint = network.endpoint();
+        String endpoint = network.runtimeEndpoint();
         return endpoint == null ? "" : endpoint;
     }
 
