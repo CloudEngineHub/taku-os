@@ -1,5 +1,6 @@
 package org.agentos.lab;
 
+import org.agentos.memory.RecallRequest;
 import org.json.*;
 import java.io.File;
 
@@ -151,8 +152,7 @@ final class HarnessContext {
         long start = System.nanoTime();
         JSONObject response;
         try {
-            response = MemoryBridge.provider("context", new JSONObject().put("text",
-                    prompt.substring(0, Math.min(500, prompt.length()))));
+            response = MemoryBridge.provider("context", RecallRequest.forTurn(prompt));
             response.getString("state");
             response.getJSONArray("items");
         } catch (Exception unavailable) {

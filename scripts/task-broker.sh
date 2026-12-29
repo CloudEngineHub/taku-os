@@ -9,7 +9,10 @@ task_broker_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # The CommonMark parser of the shared app receipt rule, pinned in markdown-dependencies.json.
 TASK_BROKER_LIBRARIES=$(python3 "$task_broker_root/scripts/prepare-markdown.py")
 IFS=: read -r -a TASK_BROKER_LIBRARY_JARS <<< "$TASK_BROKER_LIBRARIES"
-TASK_BROKER_SHARED_SOURCES=("$task_broker_root"/system/agent-app/contract/localapp/org/agentos/localapp/*.kt)
+TASK_BROKER_SHARED_SOURCES=(
+  "$task_broker_root"/system/agent-app/contract/localapp/org/agentos/localapp/*.kt
+  "$task_broker_root"/system/memory/src/org/agentos/memory/RecallRequest.java
+)
 TASK_BROKER_SOURCES=(
   "$task_broker_root"/adapters/multi-runtime/updates/*.kt
   "$task_broker_root"/system/assistant/broker/org/agentos/lab/*.java
