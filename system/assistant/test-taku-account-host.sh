@@ -44,19 +44,22 @@ CP="$JSON_JAR:$ANDROID_JAR"
   system/assistant/broker/org/agentos/lab/AgyAcpPolicy.java \
   system/assistant/broker/org/agentos/lab/TakuCreditsCatalog.java \
   system/assistant/broker/org/agentos/lab/TakuProxyRelay.java \
+  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
   system/assistant/broker/org/agentos/lab/MagpieGatewayAuth.java \
   system/assistant/broker/org/agentos/lab/ScreenScreenshotWindow.java \
   system/assistant/broker/org/agentos/lab/MagpieWorkerRelay.java \
   system/assistant/tests/org/agentos/lab/TakuProxyRelayTest.java \
   system/assistant/tests/org/agentos/lab/ScreenScreenshotWindowTest.java \
   system/assistant/tests/org/agentos/lab/MagpieWorkerRelayTest.java
+# A host name that is not a loopback name, so the relay's upstream route is exercised on loopback sockets.
+printf '127.0.0.1 localhost worker.example.com\n' > "$OUTPUT/hosts"
 for test in \
   org.agentos.assistant.TakuAccountStoreTest \
   org.agentos.assistant.TakuAuthManagerTest \
   org.agentos.assistant.TakuSignInSyncTest \
   org.agentos.lab.TakuProxyRelayTest \
   org.agentos.lab.MagpieWorkerRelayTest; do
-  "$JDK/bin/java" --add-modules jdk.httpserver -cp "$OUTPUT/classes:$CP" "$test"
+  "$JDK/bin/java" --add-modules jdk.httpserver -Djdk.net.hosts.file="$OUTPUT/hosts" -cp "$OUTPUT/classes:$CP" "$test"
 done | tee "$OUTPUT/result.txt"
 
 # The control plane only uses the generated staging resource when constructed on Android.
