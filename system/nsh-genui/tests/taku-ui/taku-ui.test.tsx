@@ -3,7 +3,7 @@ import manifest from "./.taku-deps/taku-ui/package.json";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
-  open("./App.tsx", { platform: "android", colorScheme, height: 3200, host: { params: { surface } } });
+  open("./App.tsx", { platform: "android", colorScheme, height: 4800, host: { params: { surface } } });
 const color = (name: keyof typeof theme.cssVars.light, mode: "light" | "dark" = "light") => {
   const value = theme.cssVars[mode][name].toLowerCase();
   return value.length === 7 ? `${value}ff` : value;
@@ -71,7 +71,7 @@ describe("taku-ui", () => {
     const app = await show("chat");
     const { "font-sans": body, "font-display": display } = theme.cssVars.theme;
     expect(app.spanStyle("text:plain").fontFamily).toBe(body);
-    for (const number of ["¥8,000", "PVG", "7.2"]) expect(app.spanStyle(`text:${number}`).fontFamily).toBe(display);
+    for (const number of ["¥8,000", "18:20", "7.2", "$580"]) expect(app.spanStyle(`text:${number}`).fontFamily).toBe(display);
   });
 
   test("text without a color can be read on every ground", async () => {
@@ -79,26 +79,27 @@ describe("taku-ui", () => {
       const app = await show("chat", mode);
       expect(app.spanStyle("text:plain").color).toBe(color("foreground", mode));
       for (const said of ["on accent", "Gate changed", "Later"]) expect(app.spanStyle(`text:${said}`).color).toBe(color("accent-foreground", mode));
-      expect(app.viewStyle("label:Navigate")?.backgroundColor).toBe(color("primary", mode));
+      expect(app.viewStyle("label:Navigate")?.backgroundColor).toBe(color("accent-foreground", mode));
+      expect(app.spanStyle("text:Navigate").color).toBe(color("labels-on-ink", mode));
     }
   });
 
   test("a card and all that stands on it follow a tone that changes", async () => {
     const app = await show("chat");
-    const looks = (ink: string, quiet: string, value: string, action: string) => {
-      for (const said of ["Boarding", "Seat 14A"]) expect(app.spanStyle(`text:${said}`).color).toBe(ink);
+    const looks = (title: string, ink: string, quiet: string, value: string, action: string) => {
+      for (const said of ["Boarding", "Seat 14A"]) expect(app.spanStyle(`text:${said}`).color).toBe(title);
       expect(app.spanStyle("text:on changing card").color).toBe(ink);
       expect(app.spanStyle("text:Gate 12").color).toBe(quiet);
       expect(app.spanStyle("text:25").color).toBe(value);
       expect(app.viewStyle("label:Show pass")?.backgroundColor).toBe(action);
     };
-    const before = () => looks(color("foreground"), color("muted-foreground"), color("accents-brand"), color("accent"));
+    const before = () => looks(color("labels-secondary"), color("foreground"), color("muted-foreground"), color("accents-brand"), color("accent"));
     before();
     const plain = app.layout("text:Boarding")!.x;
     await app.press("label:Now urgent");
     await app.wait(400);
     const ink = color("accent-foreground");
-    looks(ink, app.spanStyle("text:Gate 12").color!, ink, color("primary"));
+    looks(ink, ink, app.spanStyle("text:Gate 12").color!, ink, ink);
     expect(app.spanStyle("text:Gate 12").color).not.toBe(color("muted-foreground"));
     expect(app.layout("text:Boarding")!.x).toBe(plain + parseFloat(theme.cssVars.theme["space-regular"]));
     await app.press("label:Now urgent");
@@ -110,7 +111,7 @@ describe("taku-ui", () => {
   test("a pill and its text follow a tone that changes", async () => {
     const app = await show("chat");
     const pill = "label:Washer, 12 min left";
-    const looks = (ground: string, ink: string, first: string, inset: "space-small" | "space-standard") => {
+    const looks = (ground: string, ink: string, first: string, inset: "space-regular" | "space-standard") => {
       expect(app.viewStyle(pill)?.backgroundColor).toBe(ground);
       expect(app.spanStyle("text:Washer").color).toBe(ink);
       expect(app.layout(first)!.x - app.layout(pill)!.x).toBe(parseFloat(theme.cssVars.theme[inset]));
@@ -119,7 +120,7 @@ describe("taku-ui", () => {
     before();
     await app.press(pill);
     await app.wait(400);
-    looks(color("accent"), color("accent-foreground"), "text:!", "space-small");
+    looks(color("accent"), color("accent-foreground"), "text:!", "space-regular");
     await app.press(pill);
     await app.wait(400);
     before();
@@ -137,9 +138,32 @@ describe("taku-ui", () => {
     const app = await show("chat");
     const [from, to] = [app.layout("text:PVG")!, app.layout("text:NRT")!];
     const card = app.layout("label:PVG Shanghai Pudong 18:20 T2 · D85 → NRT Tokyo Narita 21:27, 2h 7m, 12 min late")!;
-    expect(from.x).toBe(card.x);
-    expect(Math.round(to.x + to.width)).toBe(Math.round(card.x + card.width));
+    const before = from.x + from.width / 2 - card.x;
+    const after = card.x + card.width - (to.x + to.width / 2);
+    expect(Math.abs(before - after)).toBeLessThan(1);
     expect(from.y).toBe(to.y);
+  });
+
+  test("a flight is a card, a square and a line, each with all it says", async () => {
+    const app = await show("chat");
+    const [card, tile] = [app.layout("id:flight")!, app.layout("id:tile")!];
+    // The height Figma draws it with, give or take the leading of the text.
+    expect(Math.abs(card.height - 233)).toBeLessThan(8);
+    expect(Math.abs(tile.height - tile.width)).toBeLessThan(1);
+    for (const said of ["Flight booked", "$580", "Premium Economic", "14:40 AMS", "SFO to JFK", "Nov 9 · 5h 30m"]) expect(app.texts()).toContain(said);
+    expect(app.count("label:YHZ Halifax Nov 2 23:00 → KIX Kyoto Nov 3 09:12, Air Canada, EK 801, 13h 48m, Flight booked")).toBe(1);
+    await app.press("label:View detail");
+    expect(app.texts()).toContain("did detail");
+    await app.press("label:Washer, 12 min left");
+    expect(app.texts()).toContain("14h 20m");
+  });
+
+  test("what stands on a scene follows light and dark with it", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await show("chat", mode);
+      expect(app.spanStyle("text:on a scene").color).toBe(color("foreground", mode));
+      for (const said of ["Sunset", "Today", "Air Canada", "23:00"]) expect(app.spanStyle(`text:${said}`).color).toBe(color("labels-secondary", mode));
+    }
   });
 
   test("a cell is a checkbox that answers over the touch target, and not while disabled", async () => {
@@ -155,7 +179,9 @@ describe("taku-ui", () => {
   test("bars, rings and rows say their values", async () => {
     const app = await show("chat");
     for (const label of ["Food ¥18,000, Rides 13", "Week", "Move, 36 %", "Sleep, 7.2 h", "Shopping"]) expect(app.count(`label:${label}`)).toBe(1);
-    expect(app.texts()).toContain("¥18,000");
+    expect(app.texts()).toContain("Food ¥18,000");
+    expect(app.count("label:Old gate C52 → New gate C48 From 1:40 pm, EK 801, 9 min walk")).toBe(1);
+    expect(app.count("label:41 of 100 days")).toBe(1);
     await app.press("label:Door locked, 8 min ago");
     expect(app.count("label:Move, 80 %")).toBe(1);
   });

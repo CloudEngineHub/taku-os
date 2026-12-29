@@ -137,8 +137,22 @@ class FontTest(unittest.TestCase):
         self.assertEqual(shipped, [path.name for path in self.faces])
         soong = read(MODULE / 'Android.bp')
         self.assertEqual(re.findall(r'"(%s/[^"]+)"' % directory, soong), ['%s/%s' % (directory, path.name) for path in self.faces])
-        self.assertIn('assets: [":taku-nsh-genui-fonts"]', soong)
+        self.assertRegex(soong, r'assets: \[[^\]]*":taku-nsh-genui-fonts"')
         self.assertFalse((LIBRARY / 'fonts').exists(), 'the design system keeps the only copy')
+
+
+class MediaTest(unittest.TestCase):
+    sky = 'system/agent-app/modules/taku-home/android/src/main/assets/feed/presets/flight-sky.jpg'
+
+    def test_both_builds_ship_the_picture_the_library_imports(self):
+        self.assertTrue((ROOT / self.sky).is_file())
+        self.assertIn('from "./media/flight-sky.jpg"', read(LIBRARY / 'index.tsx'))
+        self.assertIn('cp %s "$work/assets/taku-ui/media/"' % self.sky, read(MODULE / 'build.sh'))
+        soong = read(MODULE / 'Android.bp')
+        self.assertRegex(soong, r'assets: \[[^\]]*":taku-nsh-genui-media"')
+        self.assertIn('out: ["taku-ui/media/flight-sky.jpg"]', soong)
+        self.assertIn('srcs: ["%s"]' % self.sky.removeprefix('system/agent-app/'), read(ROOT / 'system/agent-app/Android.bp'))
+        self.assertEqual([path.name for path in (LIBRARY / 'media').iterdir()], ['plane.svg'], 'the Feed presets keep the only copy of the sky')
 
 
 class PrivacyTest(unittest.TestCase):
@@ -153,7 +167,7 @@ class NoTemplatesTest(unittest.TestCase):
 
     def test_the_render_host_ships_no_card(self):
         self.assertEqual(sorted(path.name for path in (MODULE / 'assets').iterdir()), ['taku-ui'])
-        self.assertNotRegex(read(MODULE / 'build.sh'), r'assets/(?!taku-ui)')
+        self.assertNotRegex(read(MODULE / 'build.sh'), r'\$(?:work|module)/assets/(?!taku-ui)')
 
     def test_no_publisher_names_a_bundle(self):
         folders = [KOTLIN, ROOT / 'system/memory/src', ROOT / 'system/assistant/src', ROOT / 'system/assistant/broker',

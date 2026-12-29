@@ -1,7 +1,7 @@
 import { host, mount, signal, Text, token, View } from "nsh";
 import {
-  TAKU_UI_VERSION, TakuBadge, TakuButton, TakuCard, TakuChip, TakuDialog, TakuInput, TakuMatrixCell, TakuMetric, TakuMotion, TakuPill,
-  TakuProgress, TakuRingGauge, TakuRoute, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTokens,
+  TAKU_UI_VERSION, TakuBadge, TakuButton, TakuCard, TakuChange, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput,
+  TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuProgress, TakuRingGauge, TakuRoute, TakuSceneCard, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTokens,
 } from "taku-ui";
 
 /** One of each control, reporting what it was asked to do. */
@@ -68,9 +68,23 @@ function App() {
           </View>
         </TakuCard>
         <TakuPill title="Washer" subtitle="12 min left" tone={late() ? "brand" : "default"} leading={late() ? <Text>!</Text> : undefined} onPress={() => late.set(!late())} />
+        <TakuChange title="EK 801" note="9 min walk" from={{ label: "Old gate", value: "C52" }} to={{ label: "New gate", value: "C48", detail: "From 1:40 pm" }} />
+        <TakuDotGrid value={41} accessibilityLabel="41 of 100 days" />
         <TakuButton label="Now urgent" onPress={() => urgent.set(!urgent())} />
         <View testID="ground" style={{ height: token("size-divider"), backgroundColor: token("card") }} />
       </TakuCard>
+      <View testID="flight">
+        <TakuRoute variant="card" carrier="Air Canada" number="EK 801" booked="Flight booked" duration={late() ? "14h 20m" : "13h 48m"}
+          from={{ code: "YHZ", time: "23:00", date: "Nov 2", label: "Halifax" }} to={{ code: "KIX", time: "09:12", date: "Nov 3", label: "Kyoto" }}
+          fact={{ value: "$580", label: "Premium Economic" }} action={<TakuButton label="View detail" variant="secondary" onPress={() => did("detail")} />} />
+      </View>
+      <View testID="tile" style={{ width: 182 }}>
+        <TakuRoute variant="tile" carrier="KLM" number="KL 862" duration="14h" from={{ code: "AMS", time: "14:40" }} to={{ code: "TPE", time: "10:35" }} />
+      </View>
+      <TakuRoute variant="pill" from={{ code: "SFO", date: "Nov 9" }} to={{ code: "JFK" }} duration="5h 30m" />
+      <TakuSceneCard scene="sunset" title="Sunset" icon={<TakuIcon name="locate" />} trailing="Today">
+        <TakuGlassFrame><TakuDotGlyph name="sun" level={50} /><Text>on a scene</Text></TakuGlassFrame>
+      </TakuSceneCard>
       <TakuDialog open={asking()} title="Delete this plan?" confirmLabel="Delete" destructive
         onConfirm={() => { did("deleted"); asking.set(false); }} onClose={() => { did("kept"); asking.set(false); }} />
       <TakuDialog open={saving()} title="Save this plan?" onConfirm={() => { did("saved"); saving.set(false); }} />

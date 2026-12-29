@@ -4,7 +4,7 @@
 # Packages:
 #  - pinned nsh runtime (classes.jar + arm64-v8a/libnsh.so)
 #  - cross-compiled ARM64 Rust JNI bundler (arm64-v8a/libtaku_nsh_compiler.so)
-#  - fixed on-device taku-ui assets, with the design system's Latin fonts
+#  - fixed on-device taku-ui assets, with the design system's Latin fonts and the Feed presets' sky
 #  - strips all network permissions (verified by aapt2 dump permissions)
 set -euo pipefail
 
@@ -39,6 +39,8 @@ cp -R "$module/assets/taku-ui" "$work/assets/taku-ui"
 mkdir -p "$work/assets/taku-ui/fonts"
 # Without the Chinese faces: every card would hold a copy of what Android already has.
 cp system/design-system/res/font/{hanken_grotesk_{medium,regular,semibold},jetbrains_mono_regular,space_grotesk_regular}.ttf "$work/assets/taku-ui/fonts/"
+# The sky of the flight card in the app's own presets, which keeps the only copy.
+cp system/agent-app/modules/taku-home/android/src/main/assets/feed/presets/flight-sky.jpg "$work/assets/taku-ui/media/"
 
 "$TOOLS/aapt2" link -I "$ANDROID_JAR" \
   --manifest "$module/AndroidManifest.xml" \

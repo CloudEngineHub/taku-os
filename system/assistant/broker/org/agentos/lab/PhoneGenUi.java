@@ -64,7 +64,7 @@ final class PhoneGenUi {
                 + "'panel:<slug>' for something the user keeps and comes back to (a tracker, a plan, a dashboard, a calculator), with several parts. "
                 + "Use 'chat:<threadId>' only when the user explicitly asks to have it inside the conversation. "
                 + "A Feed card also takes layout {span, surface}: full/card is the ordinary card; half/card a square tile for one number; "
-                + "control a capsule 64 high for one TakuPill; media has no frame or inset, for TakuCard tone=\"accent\" or a picture to the edge. "
+                + "control a capsule 64 high for one TakuPill; media has no frame or inset, for a flight, a trip or the sky on a scene, an accent card, or a picture to the edge. "
                 + "Do NOT call open_build for these; Taku shows them by itself. "
                 + "Before authoring a new NSH TSX project, call find_projects to reuse a matching owner project revision. "
                 + "Submit complete snapshots (entry, files, optional assets, purpose, inputContract, operationContract, reusable) or reuse {projectId, projectRevision}.\n"

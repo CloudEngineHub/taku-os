@@ -48,7 +48,7 @@ final class HarnessContext {
               * `chat:$CODEX_THREAD_ID` only when the user explicitly asks to have it in this conversation.
             - A Feed card takes a `layout` too: {span:"full"|"half", surface:"card"|"control"|"media"}.
               Half is a square tile for one number; control is a capsule 64 high for one TakuPill;
-              media has no frame or inset, for a TakuCard with tone="accent" or a picture to the edge.
+              media has no frame or inset, for a flight, a trip or the sky on a scene, an accent card, or a picture to the edge.
             - Do NOT call `open_build`: the Feed and Panels show the card by themselves.
             - Reply in one or two sentences that say where it is now, not what it contains.
 

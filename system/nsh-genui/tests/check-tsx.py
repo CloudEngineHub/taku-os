@@ -23,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / 'system/nsh-genui'
 LIBRARY = MODULE / 'assets/taku-ui'
+# What both builds of the app copy beside the library's own media.
+SKY = ROOT / 'system/agent-app/modules/taku-home/android/src/main/assets/feed/presets/flight-sky.jpg'
 BROKER = ROOT / 'system/assistant'
 TOOLCHAIN = ROOT / 'system/agent-app/contract/genui/org/agentos/genui/GenUiToolchain.kt'
 DECLARATIONS = '// Generated from index.tsx by system/nsh-genui/tests/check-tsx.py --write. Do not edit.\n'
@@ -76,6 +78,7 @@ class Toolchain:
         for path, text in (files or {}).items():
             (directory / path).write_text(text, encoding='utf-8')
         shutil.copytree(LIBRARY, directory / '.taku-deps/taku-ui')
+        shutil.copy(SKY, directory / '.taku-deps/taku-ui/media')
         (directory / 'nsh.json').write_text(json.dumps({
             'id': 'taku.check', 'name': name, 'version': '1.0.0', 'entry': 'App.tsx', 'theme': './.taku-deps/taku-ui/tokens.json',
             'resolve': {'alias': {'taku-ui': './.taku-deps/taku-ui/index.tsx'}}, 'capabilities': {'host': ['taku.*']}}))

@@ -27,7 +27,7 @@ export declare const TakuTokens: {
     };
     /** Text without a family has `body`. As classes: `font-sans`, `font-display`, `font-mono`. */
     fonts: {
-        /** Space Grotesk, for the number or code a card is about. It has one weight: size it, do not embolden it. */
+        /** Space Grotesk, for the number or code a card is about. It has one weight, and its tabular 1 has a foot: size it, no bold and no `tabular-nums`. */
         readonly display: string;
         /** Hanken Grotesk, with the phone's own Noto Sans for Chinese. */
         readonly body: string;
@@ -57,16 +57,27 @@ export interface TakuSurfaceProps {
  * Text inside takes its color, where text outside any surface is black in light and dark alike.
  */
 export declare function TakuSurface(props: TakuSurfaceProps): JSX.Element;
+export type TakuIconName = "plane" | "arrow-right" | "check" | "clock" | "file-attachment" | "home" | "locate" | "lock" | "map" | "photos" | "wifi";
+export interface TakuIconProps {
+    name: TakuIconName;
+    /** By default 16, as beside a card's title. */
+    size?: number;
+}
+/** A small line glyph in the ink of the text beside it. */
+export declare function TakuIcon(props: TakuIconProps): JSX.Element;
 export interface TakuCardProps {
     children?: JSX.Element;
+    /** What the card is, small and quiet: its content is the headline. */
     title?: string;
     subtitle?: string;
+    /** Before the title, 16 high: a `TakuIcon` or a logo. */
+    icon?: JSX.Element;
     /**
      * `accent` fills the card with the brand color, for the one thing that cannot wait; `subtle` sets a part
      * apart. In the Feed publish an `accent` card with `layout.surface: "media"`, so it reaches the frame's edge.
      */
     tone?: "default" | "accent" | "subtle";
-    /** At the end of the title row: a badge or one compact control. */
+    /** At the end of the title row: a word or two ("Today", "41%"), a badge or one compact control. */
     trailing?: JSX.Element;
     padding?: number;
     gap?: number;
@@ -74,6 +85,24 @@ export interface TakuCardProps {
 }
 /** One card. In the Feed, and inside another card, one without a tone keeps its content and draws no second frame. */
 export declare function TakuCard(props: TakuCardProps): JSX.Element;
+/** The sky is a photograph by day and by night; the others are light alone. All of them follow the appearance. */
+export type TakuScene = "sky" | "sunset" | "emerald" | "aurora";
+export interface TakuSceneCardProps extends Pick<TakuCardProps, "children" | "title" | "icon" | "trailing" | "class"> {
+    scene?: TakuScene;
+}
+/**
+ * A card that shows a place: a scene to its edge, its title on the scene, and a `TakuGlassFrame` below for
+ * the facts. In the Feed publish it with `layout.surface: "media"`. One on a page, never one in another card.
+ */
+export declare function TakuSceneCard(props: TakuSceneCardProps): JSX.Element;
+export interface TakuGlassFrameProps {
+    children?: JSX.Element;
+    /** The brighter band along the bottom, in one row: the price or the gate on the left, one button on the right. */
+    footer?: JSX.Element;
+    class?: string;
+}
+/** Frosted glass over a scene, with a lit rim. Only in a `TakuSceneCard`: on a plain card there is nothing to frost. */
+export declare function TakuGlassFrame(props: TakuGlassFrameProps): JSX.Element;
 /** `brand` is the one action a card is for; `primary` the plain commit; the others stay quiet. */
 export type TakuButtonVariant = "primary" | "brand" | "secondary" | "ghost" | "destructive";
 export interface TakuButtonProps {
@@ -203,7 +232,7 @@ export interface TakuMotionProps {
 export declare function TakuMotion(props: TakuMotionProps): JSX.Element;
 export interface TakuMetricProps {
     value: string | number;
-    /** Small, on the number's baseline: "%", "km", "日元". */
+    /** Small, on the number's baseline: "%", "km", "/200 GB". */
     unit?: string;
     /** What is counted, above the number. Leave it out where the card's title says it. */
     label?: string;
@@ -216,29 +245,71 @@ export interface TakuMetricProps {
 /** The one number a card is about. */
 export declare function TakuMetric(props: TakuMetricProps): JSX.Element;
 export interface TakuRouteStop {
-    /** The short name, largest: "PVG", "上海虹桥". */
+    /** The short name: "PVG", "上海虹桥". */
     code: string;
-    /** The place in full. */
+    /** The city or the place in full. */
     label?: string;
+    /** With a time, it is the large line and the code stands above it. */
     time?: string;
+    /** "Nov 2", "11 月 2 日". */
+    date?: string;
     /** Terminal, gate, platform. */
     detail?: string;
 }
 export interface TakuRouteProps {
+    /**
+     * `card` is the full-width scene card, `tile` a square for half the width, `pill` one line 64 high. Each is a
+     * whole card: publish them in the Feed as `media`, half `media` and `control`. Without one it is the two
+     * ends and the way between them, for a card of your own.
+     */
+    variant?: "card" | "tile" | "pill";
     from: TakuRouteStop;
     to: TakuRouteStop;
-    /** Under the line: "准点", "晚 12 分钟". */
-    status?: string;
-    /** Under the line, before the status: "3h 7m". */
+    /** Who runs it: "Air Canada", "JR 东海". */
+    carrier?: string;
+    /** Its logo, 16 high and round. By default a plane. */
+    carrierIcon?: JSX.Element;
+    /** "EK 801", "のぞみ 23". */
+    number?: string;
+    /** "3h 7m". */
     duration?: string;
+    /** What is settled, at the end of the title row with a check: "Flight booked", "已值机". */
+    booked?: string;
+    /** What is not as planned: "晚 12 分钟". */
+    status?: string;
     /** How much of the way is done, from 0 to 100; leave it out for a trip that is not under way. */
     progress?: number;
     icon?: "plane" | "dot";
-    /** One line below: the flight, the seat, the booking. */
-    meta?: string;
+    /** In the footer of a `card`: the price, the gate or the seat, and a few words about it. */
+    fact?: {
+        value: string;
+        label?: string;
+    };
+    /** In the footer of a `card`: one `TakuButton variant="secondary"`. */
+    action?: JSX.Element;
+    scene?: TakuScene;
 }
 /** From one place to another: a flight, a train, a ride. */
 export declare function TakuRoute(props: TakuRouteProps): JSX.Element;
+/** An airliner, 40 wide, to lead a `TakuPill` about a flight. */
+export declare function TakuPlane(): JSX.Element;
+export interface TakuChangeSide {
+    /** What it is: "Old gate", "新登机口". */
+    label: string;
+    /** Short, as it is set large: "C52". */
+    value: string;
+    detail?: string;
+}
+export interface TakuChangeProps {
+    from: TakuChangeSide;
+    to: TakuChangeSide;
+    /** Above the arrow: "EK 801". */
+    title?: string;
+    /** Below the arrow: "9 min walk". */
+    note?: string;
+}
+/** Something that is now something else: a gate, a price, a time. On a `TakuCard tone="accent"` when it cannot wait. */
+export declare function TakuChange(props: TakuChangeProps): JSX.Element;
 export interface TakuMatrixCellProps {
     checked: boolean;
     /** Its row and its column: "周一 早起". The state is said for you. */
@@ -246,10 +317,11 @@ export interface TakuMatrixCellProps {
     onPress?: () => void;
     /** One or two characters shown in place of the check: a day, a seat. */
     label?: string;
+    /** `primary` is what is done; `brand` marks the one that is now: today, your seat. */
     tone?: "brand" | "positive" | "primary";
     disabled?: boolean;
 }
-/** One square of a grid the user fills in: a habit's day, a seat, a slot. Put a row of them in `flex-row justify-between`. */
+/** One dot of a grid the user fills in: a habit's day, a seat, a slot. Put a row of them in `flex-row justify-between`. */
 export declare function TakuMatrixCell(props: TakuMatrixCellProps): JSX.Element;
 export interface TakuSegment {
     value: number;
@@ -260,12 +332,13 @@ export interface TakuSegment {
 }
 export interface TakuSegmentedBarProps {
     segments: TakuSegment[];
-    /** What a full bar is; the rest of it stays empty. By default the segments fill it. */
+    /** What a full bar is; the rest of it is hatched. By default the segments fill it. */
     total?: number;
-    /** `ticks` draws a scale of fine strokes in place of solid parts. */
+    /** `bar` is a tray of blocks, `ticks` a scale of fine strokes. */
     variant?: "bar" | "ticks";
     /** Names the segments below the bar. Leave it out where rows below already do. */
     legend?: boolean;
+    /** By default 64; 48 in a tile. Below 24 the blocks lose their tray. */
     height?: number;
     accessibilityLabel?: string;
 }
@@ -274,6 +347,8 @@ export declare function TakuSegmentedBar(props: TakuSegmentedBarProps): JSX.Elem
 export interface TakuRingGaugeProps {
     /** From 0 to 100. */
     value: number;
+    /** `half` is an arch, for a tile that has a button below. */
+    variant?: "full" | "half";
     /** Shown in place of the rounded value: "7.2". */
     display?: string;
     unit?: string;
@@ -281,16 +356,37 @@ export interface TakuRingGaugeProps {
     label?: string;
     size?: number;
     strokeWidth?: number;
+    /** By default it says how much there is: orange up to 20, yellow up to 50, green above. */
     tone?: TakuTone;
 }
 /** One share of a whole as a ring, with its number inside: a day's goal, a battery. */
 export declare function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element;
+export interface TakuDotGridProps {
+    /** How many are done. The last of them is the one that is now, and takes the brand color. */
+    value: number;
+    total?: number;
+    columns?: number;
+    accessibilityLabel: string;
+}
+/** Each part of a whole as a dot: the days of a plan, the sessions of a course, 41 of 100. */
+export declare function TakuDotGrid(props: TakuDotGridProps): JSX.Element;
+export type TakuDotGlyphName = "sun" | "partly-cloudy" | "cloud" | "rain" | "wind" | "moon" | "bolt" | "leaf";
+export interface TakuDotGlyphProps {
+    name: TakuDotGlyphName;
+    /** By default 40, to lead a pill; 32 in a row of hours, 64 beside a large number. */
+    size?: number;
+    tone?: TakuTone;
+    /** From 0 to 100, for a charge: only the dots up to it from below are in full color. */
+    level?: number;
+}
+/** A sign made of dots, for the weather, the air or a charge. Say in words what it stands for. */
+export declare function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element;
 export interface TakuPillProps {
     title: string;
     subtitle?: string;
-    /** Up to 40 high: an image, a ring, a dot. */
+    /** Up to 40 high: a `TakuDotGlyph`, a `TakuPlane`, a ring, an image, a dot. */
     leading?: JSX.Element;
-    /** A value, or one compact control. */
+    /** The value, which is set large ("23°", "80%"), or one compact control. */
     trailing?: JSX.Element;
     tone?: "default" | "brand";
     onPress?: () => void;

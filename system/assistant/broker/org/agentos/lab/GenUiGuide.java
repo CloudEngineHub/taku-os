@@ -22,16 +22,16 @@ final class GenUiGuide {
             """;
 
     static final String LAYOUT = """
-            - One focal point per card: the fact the user came for, in TakuMetric or class="font-display text-5xl tabular-nums", at least twice the size of anything else. The rest is quiet: text-sm, text-muted-foreground.
-            - Show data in its own shape, never as a column of text lines: TakuRoute for a trip, TakuMatrixCell for habits by day or seats, TakuSegmentedBar for how a whole divides, TakuRingGauge for one share, TakuStatRow for a list of amounts, TakuPill for one line of state.
-            - The components are a start, not a limit. When the user wants a look, a drawing or a motion of their own, compose it freely with Canvas, Plot, createMotion, createAnimatedValue and transitions.
-            - Keep nine tenths of a card in ink on its surface. The signal color #FF5A1F (tone="brand", bg-accent) marks the single thing that matters now; green, yellow and red only say a state. Take colors from classes and tokens, so light and dark both work, unless the user names a palette.
-            - Hierarchy comes from size, weight and space: at most three text sizes beside the focal one, gap-2 within a group, gap-4 or more between groups. Values line up on the right edge, names on the left.
-            - No box in a box: space before a line, a line before a fill, a fill before a frame. No border around a filled block, no small label above a title, no 01/02 numbering.
+            - Choose the shape first. Feed layout surface "media" is a card that is a picture: TakuRoute variant="card", TakuSceneCard or TakuCard tone="accent"; with span "half" a square: TakuRoute variant="tile" or a TakuSceneCard class="aspect-square". Surface "control" is one TakuPill or TakuRoute variant="pill". Surface "card" is everything else, plain.
+            - A scene is for a place or a moment (a flight, a trip, a hotel, tonight's sky): TakuSceneCard scene="sky" (day in light, stars in dark), "sunset", "emerald" or "aurora", its title on the scene and the facts in one TakuGlassFrame, whose footer holds a price or gate and one button. Money, habits, lists and controls stay on the plain surface.
+            - A flight, train or ride is TakuRoute, never redrawn from text: variant="card" with carrier, number, booked, duration, fact={{ value: "$580", label: "Premium" }}, action={<TakuButton variant="secondary" ... />}. A changed gate, price or time is TakuChange, on TakuCard tone="accent" when it cannot wait.
+            - Show other data in its own shape, never as a column of text lines: TakuSegmentedBar legend for how a whole divides, TakuRingGauge for one share (variant="half" above a button), TakuDotGrid for progress in days, TakuMatrixCell for a grid the user fills in (tone="brand" for today), TakuDotGlyph for weather, air or charge, TakuStatRow for a list of amounts.
+            - A card's title is small and quiet (title, icon={<TakuIcon name="locate" />}, trailing="10 min ago"); its content is the headline: one TakuMetric with its unit on the baseline (value="80" unit="/200 GB"), at least twice the size of anything else. At most three text sizes beside it, gap-2 within a group, gap-4 between groups, values on the right edge.
+            - Color has a job. Ink and grays carry a plain card; #FF5A1F (tone="brand", bg-accent) marks its one part that matters now: the largest share, today, the new gate. Green, yellow and red say how much is left or a state; TakuBadge only an exception. Take colors from classes and tokens, so light and dark both work, unless the user names a palette.
+            - No box in a box: space before a line, a line before a fill, a fill before a frame. The glass frame of a scene is the one exception, once. No small label above a title, no 01/02 numbering.
             - Say each fact once and let the form explain itself. Never write how to use it ("tap to check, tap again to undo"), what it cannot do ("refresh is not supported"), where the data came from, or a disabled button for either.
-            - At most one primary button (variant="brand"), named for its result: "Reply to Ada", "Pay $12". Never "OK", "Confirm" or "View". Any other is "secondary" or "ghost".
-            - TakuBadge marks an exception (late, failed, running low), never a count such as "3 items" or a normal state.
-            - Motion explains a change or an arrival, once, under 300 ms and without overshoot. Nothing loops, and nothing grows from zero.
+            - At most one main button, named for its result: "Reply to Ada", "Pay $12", "Show boarding pass". Never "OK", "Confirm" or "View". variant="brand" on a plain card, "secondary" on glass, the default on an accent card; any other is "secondary" or "ghost".
+            - The components are a start, not a limit: for a look, a drawing or a motion the user wants, compose Canvas, Plot, createMotion, createAnimatedValue and transitions. Motion explains a change or an arrival, once, under 300 ms and without overshoot. Nothing loops, and nothing grows from zero.
             """;
 
     static final String RULES = "NSH TSX syntax:\n" + SYNTAX + "Layout:\n" + LAYOUT;

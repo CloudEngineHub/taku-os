@@ -244,9 +244,11 @@ class CompilerProvider : ContentProvider() {
             val takuDepsDir = File(workRoot, ".taku-deps/taku-ui")
             takuDepsDir.mkdirs()
             for (name in TAKU_UI_FILES) {
-                val content = readAssetText(ctx, "taku-ui/$name")
+                val content = readAsset(ctx, "taku-ui/$name")
                     ?: throw CompilerQuotaException("STORAGE_UNAVAILABLE", "Missing bundled taku-ui library")
-                File(takuDepsDir, name).writeText(content, StandardCharsets.UTF_8)
+                val target = File(takuDepsDir, name)
+                target.parentFile?.mkdirs()
+                target.writeBytes(content)
             }
 
             // Write validated source files.
@@ -404,9 +406,11 @@ class CompilerProvider : ContentProvider() {
         }
     }
 
-    private fun readAssetText(ctx: Context, path: String): String? = runCatching {
-        ctx.assets.open(path).use { it.readBytes().toString(StandardCharsets.UTF_8) }
+    private fun readAsset(ctx: Context, path: String): ByteArray? = runCatching {
+        ctx.assets.open(path).use { it.readBytes() }
     }.getOrNull()
+
+    private fun readAssetText(ctx: Context, path: String): String? = readAsset(ctx, path)?.toString(StandardCharsets.UTF_8)
 
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -426,8 +430,8 @@ class CompilerProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     companion object {
-        /** What a compiled project takes from the library: its source, the version it reports and its theme. */
-        private val TAKU_UI_FILES = listOf("index.tsx", "package.json", "tokens.json")
+        /** What a compiled project takes from the library: its source, the version it reports, its theme, glyphs and pictures. */
+        private val TAKU_UI_FILES = listOf("index.tsx", "package.json", "tokens.json", "icons.json", "media/flight-sky.jpg", "media/plane.svg")
         private val ARTIFACT_KEY_RE = Regex("^[A-Za-z0-9._-]{8,128}$")
     }
 }

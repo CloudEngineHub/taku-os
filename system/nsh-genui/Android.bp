@@ -32,12 +32,23 @@ genrule {
     cmd: "mkdir -p $(genDir)/taku-ui/fonts && cp $(in) $(genDir)/taku-ui/fonts/",
 }
 
+// The sky behind a scene card, beside the library's own media, as in build.sh.
+genrule {
+    name: "taku-nsh-genui-media",
+    srcs: [":taku-feed-preset-sky"],
+    out: ["taku-ui/media/flight-sky.jpg"],
+    cmd: "cp $(in) $(out)",
+}
+
 android_app {
     name: "TakuNshGenUi",
     manifest: "AndroidManifest.xml",
     srcs: ["src/**/*.kt", ":taku-genui-contract-sources"],
     asset_dirs: ["assets"],
-    assets: [":taku-nsh-genui-fonts"],
+    assets: [
+        ":taku-nsh-genui-fonts",
+        ":taku-nsh-genui-media",
+    ],
     static_libs: ["taku-nsh-runtime"],
     jni_libs: ["libtaku_nsh_compiler"],
     static_kotlin_stdlib: true,
