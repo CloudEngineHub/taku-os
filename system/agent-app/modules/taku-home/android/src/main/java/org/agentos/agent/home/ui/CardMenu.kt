@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,11 +26,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -45,7 +48,7 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.layout
@@ -65,38 +68,55 @@ import org.agentos.agent.home.feed.FeedCard
 import kotlin.math.roundToInt
 
 /**
- * 0-3: the long-pressed card redrawn in place above a 24 % black scrim (the scene below is
- * blurred σ4 by [HomeScreen]); Remove / Pin to top / Ask Taku 8 dp below the card.
+ * 0-3: the long-pressed card redrawn above a 24 % black scrim (the scene below is blurred σ4 by
+ * [HomeScreen]), in place or as near to it as all of it can be seen, see [menuPlace];
+ * Remove / Pin to top / Ask Taku 8 dp below the card.
  * A tapped pin becomes the live card below the pinned row, with Unpin / Ask Taku, and goes back into its pill.
  */
 @Composable
 fun CardMenu(controller: HomeController, backdrop: Backdrop?, scrim: Float, topInset: Float) {
-  val open = controller.menu
-  // A card on its way back into its pill is no longer open, and still drawn.
-  var shown by remember { mutableStateOf(open) }
-  if (open != null && open != shown) shown = open
-  val target = shown ?: return
-  key(target) { CardMenu(target, open == target, { if (controller.menu == null) shown = null }, controller, backdrop, scrim, topInset) }
+  val target = controller.shownMenu ?: return
+  key(target) { CardMenu(target, controller.menu == target, controller, backdrop, scrim, topInset) }
+}
+
+/** How far the page behind the menu is blurred and darkened. */
+@Composable
+internal fun menuScrim(controller: HomeController): State<Float> =
+  animateFloatAsState(if (controller.menu != null) 1f else 0f, TakuMotion.scrim(), label = "scrim")
+
+/**
+ * Where [card] stands while its menu is open: where it is, or moved as little as puts all of it between [top] and [bottom].
+ * One that is higher than that is made smaller around its middle.
+ */
+internal fun menuPlace(card: Rect, top: Float, bottom: Float): Rect {
+  val size = card.size * ((bottom - top) / card.height).coerceIn(0f, 1f)
+  return Rect(Offset(card.center.x - size.width / 2, card.top.coerceAtMost(bottom - size.height).coerceAtLeast(top)), size)
 }
 
 @Composable
-private fun CardMenu(target: MenuTarget, open: Boolean, onGone: () -> Unit, controller: HomeController, backdrop: Backdrop?, scrim: Float, topInset: Float) {
+private fun CardMenu(target: MenuTarget, open: Boolean, controller: HomeController, backdrop: Backdrop?, scrim: Float, topInset: Float) {
   // The menu shows and acts on the card as the Feed has it now: it follows a new publication and
   // closes once the card has left the row or list it was opened from.
   val feed by controller.repo.state.collectAsStateWithLifecycle()
   val card = (if (target.fromPin) feed.pins else feed.cards).firstOrNull { it.id == target.cardId }
   BackHandler(enabled = open) { controller.closeMenu() }
-  if (card == null) { LaunchedEffect(Unit) { controller.closeMenu(); onGone() }; return }
   val opened = remember { Animatable(0f) }
-  LaunchedEffect(open) {
-    if (open || target.fromPin) opened.animateTo(if (open) 1f else 0f, TakuMotion.appear())
-    if (!open) onGone()
+  val behind by rememberUpdatedState(scrim)
+  LaunchedEffect(open, card == null) {
+    if (card == null) controller.closeMenu()
+    else opened.animateTo(if (open) 1f else 0f, if (open || target.fromPin) TakuMotion.appear() else TakuMotion.scrim())
+    if (open) return@LaunchedEffect
+    snapshotFlow { behind }.first { it == 0f }
+    controller.menuGone()
   }
-  val primary = if (target.fromPin) MenuAction("Unpin", { controller.unpin(card.id) }, ButtonStyle.Frosted)
-  else MenuAction("Remove", { controller.remove(card.id) }, ButtonStyle.Frosted)
+  if (card == null) return Scrim(scrim, onDismiss = null)
+  // The buttons of a menu on its way out are still seen, and do nothing any more.
+  fun whileOpen(act: (String) -> Unit): () -> Unit = { if (controller.menu == target) act(card.id) }
+  val primary = if (target.fromPin) MenuAction("Unpin", whileOpen(controller::unpin), ButtonStyle.Frosted)
+  else MenuAction("Remove", whileOpen(controller::remove), ButtonStyle.Frosted)
   val actions = buildList {
-    if (!target.fromPin) add(MenuAction("Pin to top", { controller.pinToTop(card.id) }))
-    add(MenuAction("Ask Taku", { controller.askTaku(card.id) }, icon = TakuIcons.Sparkle))
+    if (!target.fromPin) add(MenuAction("Pin to top", whileOpen(controller::pinToTop)))
+    add(MenuAction("Ask Taku", whileOpen(controller::askTaku), icon = TakuIcons.Sparkle))
   }
 
   Scrim(scrim, onDismiss = controller::closeMenu.takeIf { open }) {
@@ -109,10 +129,15 @@ private fun CardMenu(target: MenuTarget, open: Boolean, onGone: () -> Unit, cont
     } else {
       val bounds = controller.bounds(target.cardId)
       val layer = controller.layer(target.cardId)
-      if (bounds != null && layer != null) {
-        // The live card, redrawn above the scrim without scale or shadow.
-        Canvas(Modifier.fillMaxSize()) { translate(bounds.left, bounds.top) { drawLayer(layer) } }
-        AnchoredMenu(bounds, actions, opened.value, leading = listOf(primary), bottomReserve = 120.dp)
+      // One that has been removed turns to dust where it was.
+      if (bounds != null && layer != null && card.id !in feed.leaving) BoxWithConstraints(Modifier.fillMaxSize()) {
+        val bottom = constraints.maxHeight - with(LocalDensity.current) { (BELOW_BUTTONS + TakuSize.control + TakuSpacing.sm).toPx() }
+        val place = lerp(bounds, menuPlace(bounds, topInset, bottom), opened.value)
+        // The live card, redrawn above the scrim without shadow. Its surface goes where it is drawn.
+        Canvas(Modifier.fillMaxSize()) {
+          withTransform({ translate(place.left, place.top); (place.width / bounds.width).let { scale(it, it, Offset.Zero) } }) { drawLayer(layer) }
+        }
+        AnchoredMenu(Rect(bounds.left, place.top, bounds.right, place.bottom), actions, opened.value, leading = listOf(primary))
       }
     }
   }
@@ -200,6 +225,9 @@ private fun PinnedCard(
     content = actions,
   )
 }
+
+/** What the buttons of a card leave free at the bottom of the screen: the entry to Taku and the navigation bar. */
+private val BELOW_BUTTONS = 120.dp
 
 /** How far the card has opened when nothing of the pill's face is left, when the card begins to be seen, and when it all is. */
 private const val FACE_GONE = 0.3f

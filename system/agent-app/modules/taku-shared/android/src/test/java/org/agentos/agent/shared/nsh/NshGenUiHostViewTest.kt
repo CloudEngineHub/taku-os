@@ -1325,7 +1325,7 @@ class NshGenUiHostViewTest {
 
   @Test fun clearReleasesTheSessionAndTheViewCanBeUsedAgain() {
     host.clear()
-    settle()
+    pass(1)
     assertEquals("feed:a", releases.last().data.getString("presentationRef"))
     assertNull(host.listener)
     assertEquals(1, shadowOf(activity.application).unboundServiceConnections.size)
@@ -1338,9 +1338,27 @@ class NshGenUiHostViewTest {
     assertEquals("feed:b", mounts.last().data.getString("presentationRef"))
   }
 
+  /** On the screen is still the frame with its hole, where only its bare ground would be left. */
+  @Test fun aCardThatLeavesIsKeptUntilTheWindowIsSeenWithoutIt() {
+    val before = releases.size
+    val parent = host.parent as FrameLayout
+    parent.removeView(host)
+    settle()
+    assertEquals(before, releases.size)
+    assertTrue(shadowOf(activity.application).unboundServiceConnections.isEmpty())
+
+    parent.addView(host)
+    settle()
+    assertEquals("back before that, it is mounted anew", 2, mounts.size)
+    idle(Duration.ofSeconds(1))
+    assertEquals("and only the one that left is over", MountIdentity.from(mounts.first().data), MountIdentity.from(releases.last().data))
+    assertEquals(before + 1, releases.size)
+    assertEquals(1, shadowOf(activity.application).unboundServiceConnections.size)
+  }
+
   @Test fun leavingTheWindowReleasesTheSession() {
     (host.parent as FrameLayout).removeView(host)
-    settle()
+    pass(1)
     assertEquals("feed:a", releases.last().data.getString("presentationRef"))
     assertEquals(1, shadowOf(activity.application).unboundServiceConnections.size)
   }

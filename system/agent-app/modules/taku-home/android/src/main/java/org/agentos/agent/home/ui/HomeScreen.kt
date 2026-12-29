@@ -3,8 +3,6 @@ package org.agentos.agent.home.ui
 import org.agentos.agent.home.design.*
 import android.os.Build
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -84,8 +82,7 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
   val topInset = max(statusInset, 52.dp) + 13.dp
   val bottomInset = 150.dp + navInset
   val scene = rememberGraphicsLayer()
-  val menuOpen = controller.menu != null
-  val scrim by animateFloatAsState(if (menuOpen) 1f else 0f, tween(220), label = "scrim")
+  val scrim by menuScrim(controller)
 
   LaunchedEffect(pager) {
     snapshotFlow { pager.currentPage == PAGE_FEED && !pager.isScrollInProgress }.collect { controller.feedOnScreen = it }

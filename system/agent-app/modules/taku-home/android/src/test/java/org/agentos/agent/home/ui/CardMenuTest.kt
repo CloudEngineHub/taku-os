@@ -75,7 +75,7 @@ class CardMenuTest {
   @Before fun openPin() {
     publish(1, "Rain today.")
     controller.openMenu("note", fromPin = true)
-    activity.get().setContent { TakuTheme { CardMenu(controller, null, 1f, 0f) } }
+    activity.get().setContent { TakuTheme { CardMenu(controller, null, menuScrim(controller).value, 0f) } }
     settle()
   }
 

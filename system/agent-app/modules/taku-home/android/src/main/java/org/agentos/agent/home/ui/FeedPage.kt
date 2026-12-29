@@ -225,6 +225,7 @@ fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?
     CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card), modifier, layer, leaving,
       bodyWidth = width, onBodyWidth = { controller.repo.setWidth(card.id, it) },
       onPlaced = { controller.place(card.id, it) },
+      lifted = { controller.isLifted(card.id) },
       onTap = controller::feedCardTapped,
       onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.openMenu(card.id) })
   }
@@ -290,7 +291,13 @@ fun CardFrame(
   layer: GraphicsLayer = rememberGraphicsLayer(), leaving: Boolean = false,
   /** How wide the body of a control is, once it has said so. */
   bodyWidth: Float? = null, onBodyWidth: (Float) -> Unit = {},
-  onPlaced: (Rect) -> Unit = {}, onLongPress: (() -> Unit)? = null,
+  onPlaced: (Rect) -> Unit = {},
+  /**
+   * Whether [layer] is drawn above the page instead. The hole of a project is not to be in the page then: a page that is
+   * blurred has a soft edge around each, through which the window's background shines.
+   */
+  lifted: () -> Boolean = { false },
+  onLongPress: (() -> Unit)? = null,
   /** Observes a tap without consuming it; the body still handles the tap. */
   onTap: (() -> Unit)? = null,
 ) {
@@ -307,11 +314,11 @@ fun CardFrame(
     modifier
       .then(sizing)
       .then(capsule?.frame ?: Modifier)
-      .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()); onPlaced(it.boundsInRoot()) }
+      .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()); onPlaced(area) }
       .graphicsLayer { alpha = if (leaving) 0f else 1f }
       .drawWithContent {
         layer.record { this@drawWithContent.drawContent() }
-        drawLayer(layer)
+        if (!lifted()) drawLayer(layer)
       }
       .clip(shape)
       .drawBehind {

@@ -38,6 +38,10 @@ import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.Locale
 import kotlin.math.abs
+import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
 
 /** Where the rows of the Feed stand, frame by frame. */
 @RunWith(RobolectricTestRunner::class)
@@ -49,6 +53,8 @@ class FeedPageTest {
   private val controller = HomeController(activity.get(), repo, ReactCardPool(activity.get()), scope)
   private val density = activity.get().resources.displayMetrics.density
   private var onScreen by mutableStateOf(true)
+  private val feedList = LazyListState()
+  private var scrim = 0f
 
   private fun publish(id: String, rank: Double, surface: String = "card") = repo.publishCard(JSONObject("""
     {"schema":"taku.feed-card/1","id":"$id","rank":$rank,"source":{"id":"agent","app":"Notes"},"summary":"$id",
@@ -64,6 +70,8 @@ class FeedPageTest {
     // Compose lays out while drawing when its own size stays, and Robolectric does not draw.
     views(activity.get().window.decorView).filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
   }
+  private fun nodes() = views(activity.get().window.decorView).filterIsInstance<RootForTest>()
+    .flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
   private fun hosts() = views(activity.get().window.decorView).filterIsInstance<NshGenUiHostView>().toSet()
   private fun top(id: String) = controller.bounds(id)!!.top / density
   private fun gap(above: String, below: String) = (controller.bounds(below)!!.top - controller.bounds(above)!!.bottom) / density
@@ -76,7 +84,8 @@ class FeedPageTest {
     activity.get().setContent {
       TakuTheme {
         CompositionLocalProvider(LocalPageOnScreen provides onScreen) {
-          FeedPage(repo.state.collectAsState().value, controller, null, LazyListState(), 0.dp, 0.dp)
+          FeedPage(repo.state.collectAsState().value, controller, null, feedList, 0.dp, 0.dp)
+          CardMenu(controller, null, menuScrim(controller).value.also { scrim = it }, STATUS_BAR * density)
         }
       }
     }
@@ -119,7 +128,7 @@ class FeedPageTest {
       frame()
       assertTrue("the cards below are the same views", hosts().containsAll(there))
       val host = (hosts() - there).singleOrNull() ?: return@List null
-      val frame = controller.bounds("new")!!
+      val frame = nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Notes: new") }.boundsInRoot
       assertTrue("$frame", frame.isEmpty || frame.bottom <= controller.bounds("a")!!.top)
       assertTrue("its surface waits for all of its room", host.concealed || gap("new", "a") == 16f && host.visiblePart == null)
       val part = host.visiblePart ?: Rect(0, 0, host.width, host.height)
@@ -151,6 +160,8 @@ class FeedPageTest {
   @Test fun onlyTheCardOfTheMenuIsSeenWhileItIsOpen() {
     repo.setHeight("a", 420f)
     repo.setHeight("b", 160f)
+    publish("c", 0.0)
+    repo.pin("c", FeedOrigin.GUI, 0)
     repeat(30) { frame() }
     val there = hosts()
     fun host(dp: Int) = there.single { abs(it.height - dp * density) <= 1f }
@@ -164,17 +175,80 @@ class FeedPageTest {
     controller.openMenu("b")
     frame()
     assertEquals(true to false, concealed())
-    controller.closeMenu()
-    frame()
-    assertEquals("back at once", false to false, concealed())
+    assertTrue("the page is without the card above it", controller.isLifted("b") && !controller.isLifted("a"))
+    repeat(30) { frame() }
+    backOnceNothingIsLeft(true to false, ::concealed)
+    assertTrue("and has it again", !controller.isLifted("b"))
 
     controller.openMenu("c", fromPin = true)
     frame()
     assertEquals("a pinned card is opened over all of them", true to true, concealed())
+    repeat(30) { frame() }
+    backOnceNothingIsLeft(true to true, ::concealed)
+    assertEquals("none of them was mounted again", there, hosts())
+  }
+
+  /** Closes the menu: what it had in the background stays out of sight as long as the page is blurred at all. */
+  private fun backOnceNothingIsLeft(behind: Pair<Boolean, Boolean>, concealed: () -> Pair<Boolean, Boolean>) {
+    assertEquals(1f, scrim)
     controller.closeMenu()
+    var fading = 0
+    for (turn in 1..60) {
+      frame()
+      if (controller.shownMenu == null) break
+      assertEquals("$scrim", behind, concealed())
+      if (scrim > 0f) fading++
+    }
+    assertTrue("it takes a moment: $fading", fading > 5)
+    assertEquals(0f, scrim)
     frame()
     assertEquals(false to false, concealed())
-    assertEquals("none of them was mounted again", there, hosts())
+  }
+
+  /** The card and the buttons of the open menu, on the screen. */
+  private fun assertAllOfTheMenuIsSeen(id: String) {
+    val screen = activity.get().window.decorView.height
+    val card = menuPlace(controller.bounds(id)!!, STATUS_BAR * density, screen - (120 + 40 + 8) * density)
+    val buttons = nodes().filter { SemanticsProperties.Role in it.config }
+      .filter { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text in setOf("Remove", "Pin to top", "Ask Taku") } }
+      .map { it.boundsInRoot }
+    assertEquals(3, buttons.size)
+    assertTrue("$card below the status bar", card.top >= STATUS_BAR * density)
+    assertEquals("all of the card", controller.bounds(id)!!.height, card.height, 1f)
+    for (button in buttons) {
+      assertEquals("right below the card", card.bottom + 8 * density, button.top, 2f)
+      assertTrue("$button on a screen $screen high", button.height >= 39 * density && button.bottom <= screen - 119 * density)
+    }
+  }
+
+  @Test fun aCardHalfOffTheTopOrTheBottomComesInWholeWithItsButtonsBelowIt() {
+    repo.setHeight("a", 420f)
+    repo.setHeight("b", 420f)
+    for (n in 1..4) publish("more$n", -n.toDouble())
+    repeat(40) { frame() }
+    feedList.dispatchRawDelta(controller.bounds("a")!!.top + 200 * density)
+    repeat(3) { frame() }
+    assertEquals("all of it, also what is cut off", -200 * density, controller.bounds("a")!!.top, 1f)
+    assertEquals(444 * density, controller.bounds("a")!!.height, 1f)
+    controller.openMenu("a")
+    repeat(60) { frame() }
+    assertAllOfTheMenuIsSeen("a")
+    controller.closeMenu()
+    repeat(30) { frame() }
+
+    val screen = activity.get().window.decorView.height
+    val low = listOf("b", "more1", "more2", "more3", "more4").first { id -> controller.bounds(id)?.let { it.top < screen && it.bottom > screen } == true }
+    controller.openMenu(low)
+    repeat(60) { frame() }
+    assertAllOfTheMenuIsSeen(low)
+  }
+
+  @Test fun aCardStaysWhereItIsUnlessItWouldBeCutOffAndIsSmallerWhereThereIsNoRoom() {
+    fun place(top: Float, height: Float) = menuPlace(ComposeRect(10f, top, 110f, top + height), 50f, 650f)
+    assertEquals("in place", ComposeRect(10f, 200f, 110f, 500f), place(200f, 300f))
+    assertEquals("off the top", ComposeRect(10f, 50f, 110f, 350f), place(-180f, 300f))
+    assertEquals("off the bottom", ComposeRect(10f, 350f, 110f, 650f), place(600f, 300f))
+    assertEquals("higher than the room", ComposeRect(35f, 50f, 85f, 650f), place(-100f, 1200f))
   }
 
   @Test fun aControlClosesAroundWhatItSaysAndItsProjectKeepsTheWholeRow() {
@@ -239,6 +313,8 @@ class FeedPageTest {
     assertEquals("a", controller.menu!!.cardId)
     assertEquals("the card is still mounted where it was", before, hosts())
   }
+
+  private companion object { const val STATUS_BAR = 65f }
 
   @Test fun theDayIsWrittenAsItsLanguageDoes() {
     val day = GregorianCalendar(2026, Calendar.DECEMBER, 29).time

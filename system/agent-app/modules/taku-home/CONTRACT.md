@@ -130,7 +130,9 @@ these card-body rules do not add network-image rendering to native pin pills.
   `SurfaceView` reach the layer only where the platform's flag `clip_surfaceviews` is on. Until the body has drawn, and while
   it is `concealed`, nothing of the layer is left. It is so while its frame comes in or goes, where it would show through the
   holes of the cards next to it, and while the menu of another card or an opened pin has it in the background, where it
-  would show through that, untouched by the blur.
+  would show through that, untouched by the blur, until nothing is left of the menu and the blur (`shownMenu`). The card
+  the menu is of is drawn above the page only: the soft edge a blur gives its hole would let the window's background through.
+* The render host is told to end a body once the window is seen without its hole, at most half a second after it left.
 * A touch on a body goes to the body's own window as it begins, with everything that taps or moves sideways. Once it goes up
   or down and nothing in the body claims it (`PageScroll`), that window gives it back, and the Feed or the Panel scrolls.
   A list in the body lets go of it at its end, and a row that scrolls sideways at once. What was given back stays in the

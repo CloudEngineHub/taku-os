@@ -286,9 +286,8 @@ fun TakuTextField(
 data class MenuAction(val label: String, val onClick: () -> Unit, val style: ButtonStyle = ButtonStyle.Glass, val icon: TakuIcons? = null)
 
 /**
- * Row of pill actions anchored to [anchor] (root coordinates): below it, or above when
- * there is no room. [leading] actions sit at the anchor's left edge and [actions] at its right
- * (the 0-3 layout); with no leading actions the row is centred on the anchor.
+ * Row of pill actions below [anchor] (root coordinates), whose owner leaves room for them.
+ * [leading] actions sit at the anchor's left edge and [actions] at its right (the 0-3 layout); with no leading actions the row is centred on the anchor.
  */
 @Composable
 fun AnchoredMenu(
@@ -298,7 +297,6 @@ fun AnchoredMenu(
   modifier: Modifier = Modifier,
   leading: List<MenuAction> = emptyList(),
   spanAnchor: Boolean = leading.isNotEmpty(),
-  bottomReserve: Dp = 140.dp,
 ) {
   Layout(modifier = modifier.fillMaxSize(), content = {
     Row(horizontalArrangement = Arrangement.spacedBy(TakuSpacing.sm), verticalAlignment = Alignment.CenterVertically,
@@ -311,11 +309,9 @@ fun AnchoredMenu(
     val row = measurables.first().measure(Constraints())
     val gap = TakuSpacing.sm.roundToPx()
     val margin = TakuSpacing.gutter.roundToPx()
-    val below = anchor.bottom + gap + row.height < constraints.maxHeight - bottomReserve.roundToPx()
     val x = if (spanAnchor) anchor.left.roundToInt()
     else (anchor.center.x - row.width / 2f).roundToInt().coerceIn(margin, (constraints.maxWidth - margin - row.width).coerceAtLeast(margin))
-    val y = if (below) anchor.bottom.roundToInt() + gap else anchor.top.roundToInt() - gap - row.height
-    layout(constraints.maxWidth, constraints.maxHeight) { row.place(x, y) }
+    layout(constraints.maxWidth, constraints.maxHeight) { row.place(x, anchor.bottom.roundToInt() + gap) }
   }
 }
 

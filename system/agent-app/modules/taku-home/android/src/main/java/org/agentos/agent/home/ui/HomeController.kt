@@ -79,7 +79,11 @@ class DustRun(val dissolve: DustDissolve) {
  */
 @Stable
 class HomeController(val context: Context, val repo: FeedRepository, val pool: ReactCardPool, private val scope: CoroutineScope) {
+  /** The menu the user has open. */
   var menu by mutableStateOf<MenuTarget?>(null)
+    private set
+  /** The menu there is something to see of: [menu], and one that has been closed until [menuGone]. */
+  var shownMenu by mutableStateOf<MenuTarget?>(null)
     private set
   var editingPins by mutableStateOf(false)
   var assistantExpanded: Boolean
@@ -445,6 +449,7 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
 
   fun register(cardId: String, layer: GraphicsLayer) { layers[cardId] = layer }
   fun unregister(cardId: String, layer: GraphicsLayer) { if (layers[cardId] === layer) { layers.remove(cardId); bounds.remove(cardId) } }
+  /** [rect] is all of the card, also what the edge of the screen cuts off. */
   fun place(cardId: String, rect: Rect) { bounds[cardId] = rect }
   fun layer(cardId: String): GraphicsLayer? = layers[cardId]
   fun bounds(cardId: String): Rect? = bounds[cardId]
@@ -456,12 +461,19 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
     editingPins = false
     assistantExpanded = false
     menu = MenuTarget(cardId, fromPin)
+    shownMenu = menu
   }
 
   fun closeMenu() { menu = null }
 
+  /** Nothing is left of a closed menu: neither its card and buttons, nor what blurs and darkens the page. */
+  fun menuGone() { if (menu == null) shownMenu = null }
+
   /** Whether the Feed's card [cardId] is in the background of a menu: of another card's, or of a pin that has been opened. */
-  fun isBehindMenu(cardId: String) = menu?.let { it.fromPin || it.cardId != cardId } ?: false
+  fun isBehindMenu(cardId: String) = shownMenu?.let { it.fromPin || it.cardId != cardId } ?: false
+
+  /** Whether the menu shows the Feed's card [cardId] above the page, which is then without it. */
+  fun isLifted(cardId: String) = shownMenu?.let { !it.fromPin && it.cardId == cardId } ?: false
 
   fun remove(cardId: String) {
     closeMenu()

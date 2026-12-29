@@ -209,7 +209,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** What the window has a hole for and the card's layer is cut off at. */
   private var opening = NOTHING
   private var serviceMessenger: Messenger? = null
-  private var bound = false
+  private var connection: Connection? = null
   private var mount: Mount? = null
   private var mountCount = 0L
   private var attempts = Attempts()
@@ -245,8 +245,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     override fun handleMessage(msg: Message) = onReply(msg.what, msg.data)
   })
 
-  private val connection = object : ServiceConnection {
+  /** One for each time this view binds, so the one it leaves can end while the next is there already. */
+  private inner class Connection : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+      if (connection !== this) return
       serviceMessenger = Messenger(service)
       hostInstance = null
       worker.execute { hostInstance = renderHost.instance() }
@@ -254,9 +256,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       maybeMount(force = true)
     }
 
-    override fun onServiceDisconnected(name: ComponentName?) = onConnectionLost(retryDelayMs = 180L)
+    override fun onServiceDisconnected(name: ComponentName?) = onConnectionLost(this, retryDelayMs = 180L)
 
-    override fun onBindingDied(name: ComponentName?) = onConnectionLost(retryDelayMs = 250L)
+    override fun onBindingDied(name: ComponentName?) = onConnectionLost(this, retryDelayMs = 250L)
   }
 
   /** Both in the frame that is about to be drawn, so there is never a hole without the card, or a card beyond its hole. */
@@ -316,8 +318,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   /** Ends the render session, drops its surface and forgets the project and its callbacks. */
   fun clear() {
-    endSession()
-    unbind()
+    leave()
     removeSurface()
     shown = null
     rollback = null
@@ -366,8 +367,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   override fun onDetachedFromWindow() {
-    endSession()
-    unbind()
+    leave()
     dropSurfacePackage()
     viewTreeObserver.removeOnPreDrawListener(openBeforeDraw)
     super.onDetachedFromWindow()
@@ -745,30 +745,59 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     override fun surfaceDestroyed(holder: SurfaceHolder) {
       if (source !== surfaceView) return
       surfaceReady = false
-      endSession()
+      endSession(::onceUnseen)
     }
   }
 
   private fun ensureBound() {
-    if (bound) return
+    if (connection != null) return
+    val next = Connection().also { connection = it }
     val intent = Intent().setComponent(ComponentName(HOST_PACKAGE, "$HOST_PACKAGE.InlineRenderService"))
-    bound = runCatching {
-      context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+    val bound = runCatching {
+      context.applicationContext.bindService(intent, next, Context.BIND_AUTO_CREATE)
     }.onFailure { Log.w(TAG, "bindService to $HOST_PACKAGE failed: ${it.message}", it) }.getOrDefault(false)
     if (bound) return
     // A refused bind still registers the connection.
-    runCatching { context.applicationContext.unbindService(connection) }
+    connection = null
+    runCatching { context.applicationContext.unbindService(next) }
     Log.w(TAG, "InlineRenderService of $HOST_PACKAGE is unavailable")
     shown?.let { listener?.onFailed(it.project.presentationRef, "BIND_FAILED", null) }
   }
 
-  private fun unbind() {
-    if (bound) runCatching { context.applicationContext.unbindService(connection) }
-    bound = false
+  private fun unbind() = forgetService()()
+
+  /** What is left to do to be rid of the service this view had. */
+  private fun forgetService(): () -> Unit {
+    val left = connection
+    connection = null
     serviceMessenger = null
+    return { if (left != null) runCatching { context.applicationContext.unbindService(left) } }
   }
 
-  private fun onConnectionLost(retryDelayMs: Long) {
+  /** Ends all this view has in the render host, which goes on with it until nobody sees the card any more. */
+  private fun leave() {
+    endSession(::onceUnseen)
+    if (connection != null) onceUnseen(forgetService())
+  }
+
+  /**
+   * Runs [end] once the window shows a frame without what has just been taken from it. Until then the screen has the one
+   * with the hole, and a card the render host ends meanwhile leaves its bare ground there. A window that draws no more
+   * does not keep the card for longer than [UNSEEN_AT_LATEST_MS].
+   */
+  private fun onceUnseen(end: () -> Unit) {
+    val once = AtomicBoolean()
+    val run = Runnable { if (once.compareAndSet(false, true)) end() }
+    mainHandler.postDelayed(run, UNSEEN_AT_LATEST_MS)
+    val window = rootSurfaceControl ?: return
+    SurfaceControl.Transaction().use { shown ->
+      shown.addTransactionCommittedListener(mainHandler::post) { run.run() }
+      window.applyTransactionOnDraw(shown)
+    }
+  }
+
+  private fun onConnectionLost(lost: Connection, retryDelayMs: Long) {
+    if (connection !== lost) return
     unbind()
     val current = mount
     if (current == null) scheduleMountRetry(retryDelayMs)
@@ -804,7 +833,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (lost != null) return listener?.onFailed(target.project.presentationRef, lost, null) ?: Unit
     if (serviceMessenger == null) {
       ensureBound()
-      if (bound) scheduleMountRetry(delayMs = 80L)
+      if (connection != null) scheduleMountRetry(delayMs = 80L)
       return
     }
     @Suppress("DEPRECATION")
@@ -876,10 +905,12 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   /** Tells the render host to drop this view's session; the service and the project stay. */
-  private fun endSession() {
+  private fun endSession(tell: (() -> Unit) -> Unit = { it() }) {
     cancelMountRetry()
-    sendToSession(MSG_RELEASE) {}
+    val identity = mount?.identity
+    val messenger = serviceMessenger
     mount?.let(::letGo)
+    if (identity != null && messenger != null) tell { send(messenger, MSG_RELEASE, identity::writeTo) }
   }
 
   /** [current] is over without a word on the project. */
@@ -903,8 +934,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   /** False when the service has gone away. */
-  private fun send(what: Int, fill: Bundle.() -> Unit): Boolean {
-    val messenger = serviceMessenger ?: return false
+  private fun send(what: Int, fill: Bundle.() -> Unit): Boolean = serviceMessenger?.let { send(it, what, fill) } ?: false
+
+  private fun send(messenger: Messenger, what: Int, fill: Bundle.() -> Unit): Boolean {
     val message = Message.obtain(null, what).apply {
       // The session keeps the messenger it was mounted with; nothing else is answered.
       if (what == MSG_MOUNT) replyTo = replyMessenger
@@ -927,6 +959,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     private const val HOST_PACKAGE = "org.agentos.nshgenui"
     private const val MAX_MOUNT_RETRIES = 15
     private const val FIRST_FRAME_MS = 8_000L
+    private const val UNSEEN_AT_LATEST_MS = 500L
     private const val RECOMPILE_CHECK_MS = 2_000L
     private const val REMOUNT_MS = 200L
     private const val TURN_CHECK_MS = 500L

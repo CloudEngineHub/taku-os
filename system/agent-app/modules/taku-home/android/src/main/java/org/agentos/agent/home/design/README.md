@@ -40,7 +40,7 @@ activity stays. `Backdrop` is the wallpaper by day and a near-black gradient by 
 | `TakuIconButton` | `Inverse` (play), `Subtle` (prev/next), `Badge` (24 dp edit "−") |
 | `TakuSwitch` | 40×24 switch; display-only or toggleable |
 | `TakuTextField` | Single-line pill input (folder names) |
-| `AnchoredMenu` + `MenuAction` | Pill actions anchored below/above an element (card and icon menus) |
+| `AnchoredMenu` + `MenuAction` | Pill actions anchored below an element (card menu) |
 | `Scrim`, `TakuDialog` | Dismissable dimming layer; centred frosted panel (folders) |
 | `PageDots`, `Vinyl`, `PixelGlyph`, `TakuIcon` | Launcher dots, record behind album art, dot-matrix glyphs, Figma vector icons |
 | `rememberAppear`, `Modifier.staggeredAppear` | Shared entrance motion |

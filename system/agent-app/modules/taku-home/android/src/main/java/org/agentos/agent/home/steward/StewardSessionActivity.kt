@@ -10,13 +10,13 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.interfaces.fabric.ReactSurface
 import com.facebook.react.modules.core.DefaultHardwareBackBtnHandler
 import org.agentos.agent.home.R
+import org.agentos.agent.home.design.drawBehindSystemBars
 
 /**
  * One My projects session on its own window, in the system's light or dark: the React root `TakuStewardSession` on the
@@ -31,7 +31,6 @@ class StewardSessionActivity : AppCompatActivity(), DefaultHardwareBackBtnHandle
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    WindowCompat.setDecorFitsSystemWindows(window, false)
     val container = FrameLayout(this)
     // React draws under the status and navigation bars (safe-area insets); only the keyboard
     // shrinks the root so the composer stays above it.
@@ -70,11 +69,7 @@ class StewardSessionActivity : AppCompatActivity(), DefaultHardwareBackBtnHandle
   }
 
   private fun followSystemAppearance() {
-    val light = !resources.configuration.isNightModeActive
-    WindowCompat.getInsetsController(window, window.decorView).apply {
-      isAppearanceLightStatusBars = light
-      isAppearanceLightNavigationBars = light
-    }
+    drawBehindSystemBars(resources.configuration.isNightModeActive)
     window.setBackgroundDrawableResource(R.color.taku_steward_canvas)
     // React Native hears of it only from its activities, and keeps what it heard last.
     host?.onConfigurationChanged(this)

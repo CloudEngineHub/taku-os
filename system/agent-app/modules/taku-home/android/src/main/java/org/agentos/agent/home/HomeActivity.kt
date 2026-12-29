@@ -139,6 +139,7 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
       val dark = isSystemInDarkTheme()
       LaunchedEffect(dark) {
         drawBehindSystemBars(dark)
+        window.setBackgroundDrawableResource(R.color.taku_home_canvas)
         // My projects is drawn by React Native, which hears of it only from its activities.
         pool.host?.onConfigurationChanged(this@HomeActivity)
       }
