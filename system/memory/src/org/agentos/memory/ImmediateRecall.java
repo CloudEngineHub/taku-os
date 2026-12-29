@@ -8,9 +8,11 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /** A read of the current grants, revisions and evidence under the MemoryStore monitor. */
 final class ImmediateRecall {
@@ -18,6 +20,8 @@ final class ImmediateRecall {
     private static final float MIN_RELEVANCE = .50f;
     // A second excerpt must stand on stronger evidence than the best available match.
     private static final float SECOND_RELEVANCE = .60f;
+    // Do not fill the second slot with a distant match after a specific lookup.
+    private static final float SECOND_FRACTION = .75f;
     private static final int RECENT_LIMIT = 400;
     private static final long RECENT_MS = 7L * 86400000L;
     private final MemoryStore store;
@@ -93,8 +97,67 @@ final class ImmediateRecall {
                 && !Privacy.selfSensitive(text) && !Privacy.thirdPartySensitive(text);
     }
 
+    // A direct question about a saved fact need not be a request for a recommendation.
+    // This extra route never searches captured conversations or the inferred profile.
+    private static final Pattern QUESTION = Pattern.compile(
+            "[?？]|哪|什么|怎么|多少|如何|是否|谁|吗|几[个步点时天次]|还记得|"
+            + "(?i)\\b(what|when|where|which|who|how|remember|remind me)\\b");
+    private static final Pattern PERSONAL = Pattern.compile(
+            "我|之前|上次|当时|记得|记录|笔记|清单|原来|"
+            + "(?i)\\b(i|me|my|we|our|remember|previously|notes?)\\b");
+
+    private record SavedQuestion(Set<String> terms, boolean personal) {
+        static SavedQuestion from(String prompt) {
+            if (!QUESTION.matcher(prompt).find() || Privacy.instruction(prompt)) return null;
+            Set<String> terms = Proactive.grams(prompt, null);
+            terms.addAll(SearchTerms.hanWords(prompt));
+            terms.removeAll(SearchTerms.ZH_FILLER);
+            terms.removeAll(SearchTerms.EN_FILLER);
+            boolean personal = PERSONAL.matcher(prompt).find();
+            return terms.isEmpty() && !personal ? null : new SavedQuestion(terms, personal);
+        }
+
+        float rank(RecallModel.Query query, float[] vector, String body) {
+            float similarity = query.similarity(vector);
+            // Domain projections can rank a generic preference above the exact subject
+            // of a question. Match content words as well as the semantic direction.
+            if (similarity < .30f && !query.personalize) return 0;
+            int matches = similarity >= .30f ? Proactive.overlap(terms, body) : 0;
+            float lexical = .10f * Math.min(matches, 2);
+            float topic = query.topicBoost(vector);
+            // Recommendations retain the full learned topic score, including
+            // cross-language matches without shared words.
+            if (query.personalize) return similarity + topic + lexical;
+            if (matches == 0 && !(personal && similarity >= .45f)) return 0;
+            if (matches < 2 && similarity < (personal ? .35f : .40f)) return 0;
+            return similarity + Math.min(.12f, topic) + lexical;
+        }
+
+        // Give specific words more weight than a topic repeated by most of the
+        // eligible records. Only compare the already filtered, authorized shortlist.
+        void rerank(List<Candidate> saved) {
+            if (saved.size() < 2 || terms.isEmpty()) return;
+            Map<String,Integer> counts = new HashMap<>();
+            List<Set<String>> shared = new ArrayList<>();
+            for (Candidate c : saved) {
+                Set<String> hits = Proactive.grams(c.body, null);
+                hits.retainAll(terms);
+                shared.add(hits);
+                for (String term : hits) counts.merge(term, 1, Integer::sum);
+            }
+            for (int i = 0; i < saved.size(); i++) {
+                Candidate c = saved.get(i);
+                float weight = 0;
+                for (String term : shared.get(i)) weight += 1f / counts.get(term);
+                float score = c.score + .20f * Math.min(weight, 2);
+                saved.set(i, new Candidate(c.id, c.body, c.revision, c.created, c.updated, c.source, score));
+            }
+        }
+    }
+
     private void collect(List<Candidate> out, boolean saved, Embedder encoder, RecallModel.Query query,
-                         String prompt, long from, long to, boolean automatic, boolean history) throws Exception {
+                         String prompt, long from, long to, boolean automatic, boolean history,
+                         SavedQuestion question) throws Exception {
         long now = store.now();
         String sql = saved
                 ? "SELECT m.id,m.body,m.revision,m.created,m.modified,m.source,v.v FROM explicit_memory m"
@@ -118,7 +181,7 @@ final class ImmediateRecall {
                 if (!saved && !validity.allows(c.getString(0), history)) continue;
                 if (!saved && recent++ >= RECENT_LIMIT) break;
                 String body = c.getString(1);
-                if (automatic && body.equalsIgnoreCase(prompt)) continue;
+                if (automatic && (body.equalsIgnoreCase(prompt) || body.codePointCount(0, body.length()) > MAX_CHARS)) continue;
                 float[] vector;
                 if (c.isNull(6)) {
                     if (pending <= 0 || (automatic && !suitable(body))) continue;
@@ -126,7 +189,7 @@ final class ImmediateRecall {
                     vector = encoder.encode(saved ? body : Recall.evidenceText(ChatTurn.TITLE, "", body));
                 } else vector = Embedder.unpack(c.getBlob(6));
                 if (!saved && !model.reusable(vector)) continue;
-                float score = query.relevance(vector);
+                float score = question == null ? query.relevance(vector) : question.rank(query, vector, body);
                 if (score >= MIN_RELEVANCE && (!automatic || suitable(body))) out.add(new Candidate(c.getString(0), body, c.getInt(2),
                         c.getLong(3), c.getLong(4), c.getString(5), score));
             }
@@ -142,7 +205,7 @@ final class ImmediateRecall {
         if (vector == null) return items;
         List<Candidate> candidates = new ArrayList<>();
         collect(candidates, true, Recall.embedder(store.context), model.new Query(vector),
-                query, window.from, window.to, false, window.history);
+                query, window.from, window.to, false, window.history, null);
         candidates.sort(ORDER);
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < items.length(); i++) seen.add(items.getJSONObject(i).getString("id"));
@@ -162,6 +225,10 @@ final class ImmediateRecall {
     }
 
     static List<Candidate> select(List<Candidate> candidates, String board) {
+        return select(candidates, board, false);
+    }
+
+    static List<Candidate> select(List<Candidate> candidates, String board, boolean directQuestion) {
         candidates = new ArrayList<>(candidates);
         candidates.sort(ORDER);
         List<Candidate> chosen = new ArrayList<>(MAX_ITEMS);
@@ -179,8 +246,9 @@ final class ImmediateRecall {
                 if (duplicate.saved() != hit.saved() || duplicate.updated >= hit.updated) continue;
                 chosen.remove(duplicate);
                 remaining += duplicate.body.codePointCount(0, duplicate.body.length());
-            } else if (chosen.size() == MAX_ITEMS || (!chosen.isEmpty() && hit.score < SECOND_RELEVANCE)) {
-                continue;
+            } else if (!chosen.isEmpty()) {
+                if (chosen.size() == MAX_ITEMS || hit.score < SECOND_RELEVANCE) continue;
+                if (directQuestion && hit.saved() && hit.score < chosen.get(0).score * SECOND_FRACTION) continue;
             }
             if (size > remaining) continue;
             chosen.add(hit);
@@ -281,28 +349,35 @@ final class ImmediateRecall {
         return new JSONObject().put("state", "applied");
     }
 
-    JSONObject context(String prompt) throws Exception {
+    JSONObject context(RecallRequest request) throws Exception {
         long started = SystemClock.elapsedRealtime();
-        boolean history = store.prefs.getBoolean("queryEnabled", false);
-        boolean profile = chatCitationsEnabled();
-        boolean shared = store.explicit.shared();
+        String prompt = request.text();
+        boolean useMemory = !request.skipMemory();
+        boolean history = useMemory && store.prefs.getBoolean("queryEnabled", false);
+        boolean profile = useMemory && chatCitationsEnabled();
+        boolean shared = useMemory && store.explicit.shared();
         JSONObject board = history ? store.agentBoardView() : new JSONObject();
         long now = store.now(), built = profile ? store.profileTime(now) : 0;
         JSONObject card = built > 0 ? store.validity(now).currentProfile(store.profile()) : new JSONObject();
         JSONArray items = new JSONArray(), habits = new JSONArray();
         String state = profile || shared ? "no_match" : "disabled";
         float[] vector = null;
-        if ((profile || shared) && !prompt.isBlank() && !ChatTurn.sensitive(prompt)) {
+        if ((profile || shared) && !prompt.isBlank() && !ChatTurn.sensitive(prompt)
+                && !request.skipPreferences()) {
             Embedder encoder = Recall.embedder(store.context);
             if (encoder == null) state = "unavailable";
             else {
                 vector = encoder.encode(prompt);
                 RecallModel.Query query = model.new Query(vector);
-                if (query.personalize) {
+                SavedQuestion question = shared ? SavedQuestion.from(prompt) : null;
+                if (query.personalize || question != null) {
                     List<Candidate> candidates = new ArrayList<>();
-                    if (shared) collect(candidates, true, encoder, query, prompt, 0, now, true, false);
-                    if (profile) {
-                        collect(candidates, false, encoder, query, prompt, Math.max(now - RECENT_MS, built + 1), now, true, false);
+                    if (shared) {
+                        collect(candidates, true, encoder, query, prompt, 0, now, true, false, question);
+                        if (question != null) question.rerank(candidates);
+                    }
+                    if (profile && query.personalize) {
+                        collect(candidates, false, encoder, query, prompt, Math.max(now - RECENT_MS, built + 1), now, true, false, null);
                         JSONArray me = card.optJSONArray("me");
                         for (int i = 0; me != null && i < me.length(); i++) {
                             String fact = me.getJSONObject(i).getString("item");
@@ -312,7 +387,7 @@ final class ImmediateRecall {
                                 candidates.add(new Candidate("", fact, 0, built, built, "profile", score));
                         }
                     }
-                    for (Candidate hit : select(candidates, board.optString("text"))) {
+                    for (Candidate hit : select(candidates, board.optString("text"), question != null)) {
                         if (hit.id.isEmpty()) habits.put(new JSONObject().put("item", hit.body));
                         else items.put(evidence(hit));
                     }

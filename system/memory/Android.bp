@@ -7,6 +7,11 @@ android_library_import {
     extract_jni: true,
 }
 
+filegroup {
+    name: "taku-memory-recall-request",
+    srcs: ["src/org/agentos/memory/RecallRequest.java"],
+}
+
 android_app {
     name: "TakuMemory",
     manifest: "AndroidManifest.xml",

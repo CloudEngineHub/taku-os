@@ -1624,13 +1624,13 @@ public final class NativeBridgeRoutingTest {
         String thread="clock-thread",turn="clock-turn";start(thread,turn);
         int id=21000,before=PhoneNativeTools.executions.get();
         NativeBridge.setPhonePermission(thread,"readOnly");
-        for(String action:new String[]{"list_alarms","get_alarm","next_alarm","create_alarm","update_alarm","toggle_alarm","delete_alarm","set_timer","dismiss_timer","unknown"}){
+        for(String action:new String[]{"list_alarms","get_alarm","next_alarm","list_timers","create_alarm","update_alarm","toggle_alarm","delete_alarm","set_timer","dismiss_timer","unknown"}){
             int request=id++;JSONObject args=new JSONObject().put("action",action).put("alarmId",42).put("enabled",true);
             moduleRequest(server,call(request,thread,turn,"taku_phone.clock",args));
             awaitReply(server,request);
             check(server.replies.get(request).getBoolean("success")==ClockBridge.observation(args),"Clock read-only gate: "+action);
         }
-        awaitCleanup();check(PhoneNativeTools.executions.get()==before+3,"Only three clock reads dispatch in read-only mode");
+        awaitCleanup();check(PhoneNativeTools.executions.get()==before+4,"Only four clock reads dispatch in read-only mode");
         for(String mode:new String[]{"ask","full"}){
             NativeBridge.setPhonePermission(thread,mode);
             JSONObject args=new JSONObject().put("action","delete_alarm").put("alarmId",42);
@@ -1679,7 +1679,7 @@ public final class NativeBridgeRoutingTest {
             NativeBridge.executePhone(server,direct,call(direct,thread,turn,"clock",args).getJSONObject("params"));
             awaitReply(server,direct);check(!server.replies.get(direct).getBoolean("success"),"Read-only direct dispatch rejects "+action);
         }
-        awaitCleanup();check(PhoneNativeTools.executions.get()==before+15,"Only approved/authorized clock operations dispatched");
+        awaitCleanup();check(PhoneNativeTools.executions.get()==before+16,"Only approved/authorized clock operations dispatched");
         complete(thread,turn);
     }
 
