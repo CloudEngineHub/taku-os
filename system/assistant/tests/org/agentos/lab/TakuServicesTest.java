@@ -3212,19 +3212,39 @@ public final class TakuServicesTest {
         Files.writeString(setting, "http://127.0.0.1:" + port + "\n");
         Files.delete(temp.resolve("network-proxy-automatic.auto"));
         check(network.proxy() != null, "a setting without the automatic marker is the user's and is never bypassed");
-        PhoneNetwork behindAndroid = new PhoneNetwork(setting.toFile(), port, () -> PhoneNetwork.Route.of("http://10.0.2.2:8888"));
-        check(("http://127.0.0.1:" + port).equals(behindAndroid.runtimeRoute().endpoint()), "a setting wins over Android's proxy");
+        PhoneNetwork behindAndroid = new PhoneNetwork(setting.toFile(), port, () -> "http://10.0.2.2:8888");
+        check(("http://127.0.0.1:" + port).equals(behindAndroid.runtimeEndpoint()), "a setting wins over Android's proxy");
         Files.createFile(temp.resolve("network-proxy-automatic.auto"));
-        check("http://10.0.2.2:8888".equals(behindAndroid.runtimeRoute().endpoint()) && behindAndroid.proxy() == null,
+        check("http://10.0.2.2:8888".equals(behindAndroid.runtimeEndpoint()) && behindAndroid.proxy() == null,
                 "Android's proxy replaces an FlClash that is not running, for native runtimes only");
-        check(".example.org,intranet".equals(PhoneNetwork.noProxy(new String[]{
-                "*.example.org", " intranet ", "", null, "a b", "bad\nline", "*", ".example.org"}))
-                && PhoneNetwork.noProxy(null).isEmpty(), "Android host and suffix exclusions");
         check("http://proxy.example:80".equals(PhoneNetwork.proxyUrl("proxy.example", 80))
                 && "http://[fd00::1]:80".equals(PhoneNetwork.proxyUrl("fd00::1", 80)), "Android's proxy becomes a URL");
         for (String host : new String[] {null, "", "a b", "a@b", "a/b"})
             check(PhoneNetwork.proxyUrl(host, 80) == null, "unusable proxy host " + host);
         check(PhoneNetwork.proxyUrl("localhost", -1) == null, "a PAC proxy that is still starting has no port");
+        check(PhoneNetwork.readAndroidProxy(Object::new, ignored -> null) == null,
+                "explicit null Android ProxyInfo resolves to direct");
+        check(PhoneNetwork.readAndroidProxy(Object::new, ignored -> new FakeAndroidProxyInfo(null, -1)) == null,
+                "PAC Android ProxyInfo without host:port resolves to direct");
+        check("http://10.0.2.2:8888".equals(
+                PhoneNetwork.readAndroidProxy(Object::new, ignored -> new FakeAndroidProxyInfo("10.0.2.2", 8888))),
+                "valid Android ProxyInfo resolves to proxy URL");
+        boolean nullBinderFailed = false;
+        try { PhoneNetwork.readAndroidProxy(() -> null, ignored -> null); }
+        catch (IOException expected) { nullBinderFailed = true; }
+        check(nullBinderFailed, "missing Android connectivity binder throws IOException");
+        boolean queryFailed = false;
+        try { PhoneNetwork.readAndroidProxy(Object::new, ignored -> { throw new SecurityException("denied"); }); }
+        catch (IOException expected) { queryFailed = true; }
+        check(queryFailed, "Android connectivity lookup failure throws IOException instead of direct");
+    }
+
+    public static final class FakeAndroidProxyInfo {
+        private final String host;
+        private final int port;
+        FakeAndroidProxyInfo(String host, int port) { this.host = host; this.port = port; }
+        public String getHost() { return host; }
+        public int getPort() { return port; }
     }
 
     private static JSONObject callRodinWithCredentials(TakuServices services, FakeGateway gateway,

@@ -13,10 +13,8 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * The phone's route to the internet for processes of the system user (the task broker and the
@@ -32,7 +30,6 @@ public final class PhoneNetwork {
             "127.0.0.1", IPV4_LOOPBACK,
             "localhost", IPV4_LOOPBACK,
             "[::1]", new byte[] {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
-    private static volatile boolean androidProxyFailed;
     private final File setting, automaticMarker;
     private final int automaticPort;
     private final AndroidProxy androidProxy;
@@ -43,14 +40,16 @@ public final class PhoneNetwork {
     }
 
     interface AndroidProxy {
-        Route read() throws IOException;
+        /** Android's active proxy as {@code http://HOST:PORT}, or null when explicitly direct. */
+        String read() throws IOException;
     }
 
-    /** Both the proxy and its exclusions are fixed when a native process starts. */
-    record Route(String endpoint, String exclusions) {
-        static Route of(String endpoint) {
-            return new Route(endpoint == null ? "" : endpoint, "");
-        }
+    interface AndroidLookup<T> {
+        T get() throws ReflectiveOperationException;
+    }
+
+    interface AndroidProxyQuery {
+        Object query(Object binder) throws ReflectiveOperationException;
     }
 
     PhoneNetwork(File setting, int automaticPort, AndroidProxy androidProxy) {
@@ -84,50 +83,55 @@ public final class PhoneNetwork {
     }
 
     /**
-     * Keep the configured Taku route when in use. Otherwise Codex needs the same proxy and
-     * exclusions Android gives applications for this network.
+     * The proxy for a native runtime, or null for none: the setting in effect, else the proxy Android
+     * gives apps (Wi-Fi, VPN or {@code http_proxy}). Android applies that one inside each app, so a
+     * native process that is not told would leave through another country than the phone's browser.
      */
-    Route runtimeRoute() throws IOException {
+    String runtimeEndpoint() throws IOException {
         String configured = endpoint();
-        return configured == null ? androidProxy.read() : Route.of(configured);
+        return configured == null ? androidProxy.read() : configured;
     }
 
     /** {@code ConnectivityManager.getDefaultProxy()} without a Context, which the broker does not have. */
-    private static Route androidProxy() {
+    private static String androidProxy() throws IOException {
+        final Class<?> serviceManager;
         try {
-            Object binder = Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
-                    .invoke(null, "connectivity");
-            if (binder == null) return Route.of(null);
-            Object connectivity = Class.forName("android.net.IConnectivityManager$Stub")
-                    .getMethod("asInterface", Class.forName("android.os.IBinder")).invoke(null, binder);
-            // No network means the one Android routes this UID through, a VPN included.
-            Method read = Class.forName("android.net.IConnectivityManager")
-                    .getMethod("getProxyForNetwork", Class.forName("android.net.Network"));
-            Object proxy = read.invoke(connectivity, new Object[] {null});
-            if (proxy == null) return Route.of(null);
-            String endpoint = proxyUrl((String) proxy.getClass().getMethod("getHost").invoke(proxy),
-                    (Integer) proxy.getClass().getMethod("getPort").invoke(proxy));
-            if (endpoint == null) return Route.of(null);
-            String[] exclusions = (String[]) proxy.getClass().getMethod("getExclusionList").invoke(proxy);
-            return new Route(endpoint, noProxy(exclusions));
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
-            // Asked every few seconds: say it once.
-            if (!androidProxyFailed) System.err.println("Android proxy unavailable: " + unavailable.getClass().getSimpleName());
-            androidProxyFailed = true;
-            return Route.of(null);
+            serviceManager = Class.forName("android.os.ServiceManager");
+        } catch (ClassNotFoundException | LinkageError notAndroid) {
+            // Host JVM tests have no Android ServiceManager.
+            return null;
         }
+        return readAndroidProxy(
+                () -> serviceManager.getMethod("getService", String.class).invoke(null, "connectivity"),
+                binder -> {
+                    Object connectivity = Class.forName("android.net.IConnectivityManager$Stub")
+                            .getMethod("asInterface", Class.forName("android.os.IBinder")).invoke(null, binder);
+                    // No network means the one Android routes this UID through, a VPN included.
+                    Method read = Class.forName("android.net.IConnectivityManager")
+                            .getMethod("getProxyForNetwork", Class.forName("android.net.Network"));
+                    return read.invoke(connectivity, new Object[] {null});
+                });
     }
 
-    /** Convert Android's wildcard domains to the suffix notation understood by NO_PROXY. */
-    static String noProxy(String[] exclusions) {
-        Set<String> domains = new LinkedHashSet<>();
-        if (exclusions != null) for (String entry : exclusions) {
-            if (entry == null) continue;
-            String domain = entry.trim();
-            if (domain.startsWith("*.")) domain = domain.substring(1);
-            if (!domain.isEmpty() && domain.matches("[A-Za-z0-9._:/\\[\\]-]+")) domains.add(domain);
+    /**
+     * Reads Android's active proxy once running on Android. Distinguishes an explicit direct route
+     * ({@code null} or PAC proxy with no static host/port) from a failed connectivity lookup, which
+     * throws {@link IOException} instead of silently downgrading to direct.
+     */
+    static String readAndroidProxy(AndroidLookup<Object> getBinder, AndroidProxyQuery queryProxy) throws IOException {
+        try {
+            Object binder = getBinder.get();
+            if (binder == null) throw new IOException("Assistant network connection failed: Android proxy unavailable");
+            Object proxy = queryProxy.query(binder);
+            if (proxy == null) return null;
+            return proxyUrl((String) proxy.getClass().getMethod("getHost").invoke(proxy),
+                    (Integer) proxy.getClass().getMethod("getPort").invoke(proxy));
+        } catch (IOException failure) {
+            throw failure;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+            // A failed lookup on Android is not confirmation that the user cleared the proxy.
+            throw new IOException("Assistant network connection failed: Android proxy unavailable", unavailable);
         }
-        return String.join(",", domains);
     }
 
     /** Null unless Android's {@code host} and {@code port} name a usable proxy; a PAC proxy still starting has no port. */

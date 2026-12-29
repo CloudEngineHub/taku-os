@@ -60,7 +60,7 @@ public final class CodexSignInTest {
                     result.put("turn", new JSONObject().put("id", "first-turn").put("status", "inProgress"));
                     completed = thread;
                 }
-                if (method.equals("test/proxy")) result.put("proxy", proxy).put("bypass", System.getenv("TAKU_NETWORK_NO_PROXY"));
+                if (method.equals("test/proxy")) result.put("proxy", proxy);
                 if (method.equals("account/login/start") && params.getString("type").equals("chatgpt")) {
                     if (!listening(proxy))
                         reply.put("error", new JSONObject().put("code", -32603).put("message", "failed to start login server"));
@@ -297,46 +297,77 @@ public final class CodexSignInTest {
         }
     }
 
+    /** Test double with the public getters {@link PhoneNetwork#readAndroidProxy} invokes on Android ProxyInfo. */
+    public static final class FakeProxyInfo {
+        private final String host;
+        private final int port;
+        FakeProxyInfo(String host, int port) { this.host = host; this.port = port; }
+        public String getHost() { return host; }
+        public int getPort() { return port; }
+    }
+
     /** Without a proxy of its own, Codex leaves by the one Android gives the phone's browser, and follows it. */
     private static void androidsProxyIsFollowed(Path directory) throws Exception {
-        AtomicReference<PhoneNetwork.Route> android = new AtomicReference<>(PhoneNetwork.Route.of(null));
+        AtomicReference<Object> binder = new AtomicReference<>(new Object());
+        AtomicReference<Object> proxyInfo = new AtomicReference<>();
+        AtomicReference<RuntimeException> queryFailure = new AtomicReference<>();
         CodexAppServer.shared.close();
         CodexAppServer.shared = null;
-        CodexAppServer.network = new PhoneNetwork(directory.resolve("no-setting").toFile(), 1, () -> {
-            if (android.get() == null) throw new java.io.IOException("Assistant network connection failed");
-            return android.get();
-        });
+        CodexAppServer.network = new PhoneNetwork(directory.resolve("no-setting").toFile(), 1, () ->
+                PhoneNetwork.readAndroidProxy(binder::get, ignored -> {
+                    RuntimeException error = queryFailure.get();
+                    if (error != null) throw error;
+                    return proxyInfo.get();
+                }));
         refused("chatgptDeviceCode", "network");
         check(proxy().isEmpty(), "No proxy anywhere is a direct route");
         try (ServerSocket system = listen(0)) {
             String endpoint = "http://127.0.0.1:" + system.getLocalPort();
-            android.set(new PhoneNetwork.Route(endpoint, ".example.org,intranet"));
+            proxyInfo.set(new FakeProxyInfo("127.0.0.1", system.getLocalPort()));
             signsIn();
             check(proxy().equals(endpoint), "A retry starts the runtime on Android's proxy");
-            check(CodexAppServer.shared.call("test/proxy", new JSONObject()).getString("bypass").equals(".example.org,intranet"),
-                    "Home forwards the Android exclusions to Codex");
             AgentAccount.cancelled();
-            CodexAppServer previous = CodexAppServer.shared;
-            android.set(PhoneNetwork.Route.of(endpoint));
+            CodexAppServer proxied = CodexAppServer.shared;
             CodexAppServer.login("chatgpt");
-            check(CodexAppServer.shared != previous && proxy().equals(endpoint), "Changing exclusions alone refreshes Settings");
+            check(CodexAppServer.shared == proxied && proxy().equals(endpoint), "Settings reuses the proxied runtime");
             check(account().getString("phase").equals("pending") && account().getString("code").isEmpty()
                     && account().getString("url").equals("https://auth.openai.com/authorize"), "Settings starts browser login");
-            android.set(PhoneNetwork.Route.of(null));
+            proxyInfo.set(null);
             dueTick();
             check(proxy().equals(endpoint), "An outstanding browser callback keeps its process");
             AgentAccount.cancelled();
-            android.set(null);
+
+            // Repeated Binder failures must neither retire the proxied runtime nor start a direct login.
+            proxyInfo.set(new FakeProxyInfo("127.0.0.1", system.getLocalPort()));
+            queryFailure.set(new SecurityException("connectivity binder failed"));
+            dueTick();
+            dueTick();
+            check(CodexAppServer.shared == proxied && proxy().equals(endpoint),
+                    "Repeated Binder lookup failures keep the proxied runtime");
+            refused("chatgptDeviceCode", "network");
             refused("chatgpt", "network");
-            check(proxy().equals(endpoint), "An unreadable route cannot start a new login on the previous proxy");
-            android.set(PhoneNetwork.Route.of(endpoint));
+            check(CodexAppServer.shared == proxied && proxy().equals(endpoint),
+                    "Neither Home nor Settings starts a direct login while Binder lookup fails");
+
+            // Missing connectivity binder on cold start also refuses direct login and recovers on retry.
+            queryFailure.set(null);
+            binder.set(null);
+            CodexAppServer.shared.close();
+            CodexAppServer.shared = null;
+            refused("chatgptDeviceCode", "network");
+            refused("chatgpt", "network");
+            check(CodexAppServer.shared == null, "Missing connectivity binder does not spawn a direct runtime");
+
+            binder.set(new Object());
             CodexAppServer.login("chatgpt");
-            check(account().getString("phase").equals("pending"), "Settings can retry after proxy lookup recovers");
+            check(account().getString("phase").equals("pending") && proxy().equals(endpoint),
+                    "Settings can retry once connectivity lookup recovers");
             AgentAccount.cancelled();
         }
-        android.set(PhoneNetwork.Route.of(null));
+        // PAC proxy without a static host:port resolves to explicit direct route instead of erroring.
+        proxyInfo.set(new FakeProxyInfo(null, -1));
         dueTick();
-        check(CodexAppServer.shared == null, "A runtime on a proxy Android dropped is retired");
+        check(CodexAppServer.shared == null, "A runtime on a proxy replaced by an explicit direct/PAC route is retired");
         CodexAppServer.shared();
         check(proxy().isEmpty(), "The next one is direct again");
     }

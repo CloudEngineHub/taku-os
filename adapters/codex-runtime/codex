@@ -22,7 +22,7 @@ fi
 taku_proxy=${TAKU_NETWORK_PROXY-$(cat /data/local/agentos/network-proxy 2>/dev/null)}
 if [ -n "$taku_proxy" ]; then
   export HTTPS_PROXY="$taku_proxy" HTTP_PROXY="$taku_proxy" ALL_PROXY="$taku_proxy"
-  export NO_PROXY="127.0.0.1,localhost${TAKU_NETWORK_NO_PROXY:+,$TAKU_NETWORK_NO_PROXY}"
+  export NO_PROXY=127.0.0.1,localhost
 fi
 mkdir -p "$CODEX_HOME" "$TMPDIR"
 if [ -x /system_ext/bin/codex-aarch64-unknown-linux-musl ]; then
