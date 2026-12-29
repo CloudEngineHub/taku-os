@@ -69,7 +69,11 @@ public final class NotificationsBridgeTest {
             NotificationsBridge.Approval approval = NotificationsBridge.prepareApproval(args);
             check(MemoryBridge.command[7].equals("resolve_action"), "Pre-approval resolves authoritative metadata");
             check(approval.details().toString().contains("Chat") && approval.details().toString().contains("Lunch plan"), "App and title shown");
-            if (!action.equals("dismiss")) check(approval.details().toString().contains(resolved(action).getString("actionTitle")), "Exact button label shown");
+            if (action.equals("dismiss")) {
+                check(NotificationsBridge.approvalReason(args).equals("Dismiss this notification?"), "Dismissal prompt");
+                check(approval.details().toList().equals(Arrays.asList("App: Chat (org.chat)", "Notification: Lunch plan")),
+                        "Dismissal details must not repeat the question as a statement");
+            } else check(approval.details().getString(2).equals("Action button: " + resolved(action).getString("actionTitle")), "Exact button label shown");
             if (action.equals("reply")) check(approval.details().getString(3).equals("Full reply text:\n" + args.getString("text")), "Entire reply shown without trimming or truncation");
             check(args.toString().equals(original) && approval.arguments().getLong("generation") == 7, "Preparation leaves original unchanged and pins generation");
             if (!action.equals("dismiss")) check(approval.arguments().getString("actionTitle").equals(resolved(action).getString("actionTitle")), "Action title frozen");

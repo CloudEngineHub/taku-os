@@ -1295,7 +1295,10 @@ final class NativeBridge {
     if(matchesTool(tool,"calls"))visible.put("approvalDetails",CallsBridge.approvalDetails(args));
     else if(matchesTool(tool,"photos"))visible.put("approvalDetails",PhotosBridge.approvalDetails(args));
     else if(matchesTool(tool,"device_settings"))visible.put("approvalDetails",DeviceSettingsBridge.approvalDetails(args));
-    else if(matchesTool(tool,"clock"))visible.put("approvalDetails",ClockBridge.approvalDetails(args));
+    else if(matchesTool(tool,"clock")){
+     var prepared=ClockBridge.prepareApproval(args);
+     visible.put("arguments",prepared.arguments()).put("approvalDetails",prepared.details());
+    }
     else if(matchesTool(tool,"files")){
      var prepared=FilesBridge.prepareApproval(args);
      visible.put("arguments",prepared.arguments()).put("approvalDetails",prepared.details());
