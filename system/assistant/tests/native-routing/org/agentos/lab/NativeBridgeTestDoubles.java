@@ -562,6 +562,9 @@ final class NotebookBridge {
 // The routing fixtures keep conversation activity persistence outside their scope.
 final class ThreadActivity {
     static void forget(String thread) {}
+    interface Reader {JSONObject read(String thread) throws Exception;}
+    static java.util.List<JSONObject> pinnedBeyond(java.util.function.Predicate<String> listed, Reader reader, String provider) {return java.util.List.of();}
+    static JSONObject pinToTop(String thread, boolean pin, long now) {return new JSONObject();}
     static boolean replyPending(String thread) {return false;}
     static void restoreReply(String thread, String reply) {}
     static JSONObject fields(String thread, JSONObject row) {return row;}

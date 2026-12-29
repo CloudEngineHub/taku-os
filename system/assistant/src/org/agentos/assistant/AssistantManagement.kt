@@ -17,6 +17,7 @@ internal object AssistantManagement {
         "mainThread/set" to setOf("threadId"),
         "mainThread/clear" to emptySet(),
         "thread/markRead" to setOf("threadId"),
+        "thread/pinToTop/set" to setOf("threadId", "pinned"),
         "thread/name/get" to setOf("threadId"),
         "thread/name/set" to setOf("threadId", "name"),
         "thread/goal/get" to setOf("threadId"),
@@ -100,6 +101,10 @@ internal object AssistantManagement {
             "mainThread/set" -> MainThread.write(context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE), thread!!)
             "mainThread/clear" -> MainThread.write(context.getSharedPreferences("agent-settings", Context.MODE_PRIVATE), "")
             "thread/markRead" -> TaskRequests.control("thread/activity/markRead", JSONObject().put("threadId", thread!!))
+            "thread/pinToTop/set" -> {
+                if (params.opt("pinned") !is Boolean) throw IOException("INVALID_ARGUMENT")
+                TaskRequests.control(operation, params)
+            }
             "thread/name/get" -> readTitle(thread!!)
             "thread/name/set" -> {
                 val name = text(params, "name", AgentGatewayProtocol.MAX_REQUEST).trim()

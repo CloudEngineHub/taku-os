@@ -494,6 +494,8 @@ public final class CodexAppServer implements AutoCloseable {
                 .put("systemRevision", SystemAi.config().getLong("revision"));
     }
 
+    private String modelProvider() { return magpie ? "magpie" : "openai"; }
+
     private void prepareExecution(String method, JSONObject params) throws Exception {
         if (method.equals("mcpServer/tool/call") && params != null) {
             try (CleanupWork.Held held = NativeBridge.lock()) {
@@ -511,7 +513,7 @@ public final class CodexAppServer implements AutoCloseable {
         if (params == null) return;
         if (method.equals("turn/steer")) validateImages(params);
         if (method.equals("thread/start") || method.equals("thread/resume") || method.equals("thread/fork")) {
-            params.put("modelProvider", magpie ? "magpie" : "openai");
+            params.put("modelProvider", modelProvider());
             if (!params.has("model")) {
                 // Read every time: the default follows the signed-in account and its refusals.
                 String model = magpie ? ModelConnection.settings().getString("model") : refusals.resolve(catalog());
@@ -973,7 +975,7 @@ public final class CodexAppServer implements AutoCloseable {
             JSONObject params = request.optJSONObject("params");
             if (params == null) params = new JSONObject();
             JSONObject result;
-            boolean acpRead = ("thread/read".equals(method) || "thread/activity/markRead".equals(method)) && !RuntimeManager.isCodexThread(params.optString("threadId"));
+            boolean acpRead = Set.of("thread/read", "thread/activity/markRead", "thread/pinToTop/set").contains(method) && !RuntimeManager.isCodexThread(params.optString("threadId"));
             boolean acpDefault = "thread/start".equals(method) && !RuntimeManager.isActiveCodex();
             CodexAppServer server = acpRead || acpDefault || "thread/list".equals(method) ? shared : shared();
             if (method.startsWith("skills/")) {
@@ -1019,18 +1021,22 @@ public final class CodexAppServer implements AutoCloseable {
             } else if ("thread/list".equals(method)) {
                 // Opening an ACP chat must remain possible even when Codex is offline.
                 try {
-                    result = shared().call(method, new JSONObject()
+                    CodexAppServer codex = shared();
+                    JSONArray data = codex.call(method, new JSONObject()
                             .put("cwd", "/data/local/agentos/work").put("limit", 100)
                             // The interactive queue also serves composer sends. Do not scan rollouts here.
-                            .put("useStateDbOnly", true).put("sourceKinds", new JSONArray()));
+                            .put("useStateDbOnly", true).put("sourceKinds", new JSONArray())).getJSONArray("data");
+                    for (int i = 0; i < data.length(); i++) {
+                        JSONObject row = data.getJSONObject(i);
+                        if (!AgentViews.threads.containsKey(row.getString("id"))) AgentViews.saveMetadata(row);
+                    }
+                    for (JSONObject pinned : ThreadActivity.pinnedBeyond(id -> AgentViews.threads.containsKey(id)
+                            || !RuntimeManager.isCodexThread(id) || SessionRemovalRuntime.pending(id),
+                            id -> codex.call("thread/read", new JSONObject().put("threadId", id).put("includeTurns", false)).getJSONObject("thread"),
+                            codex.modelProvider()))
+                        AgentViews.saveMetadata(pinned);
                 } catch (Exception unavailable) {
                     if (!RuntimeManager.hasAcpHistory()) throw unavailable;
-                    result = new JSONObject().put("data", new JSONArray());
-                }
-                JSONArray data = result.getJSONArray("data");
-                for (int i = 0; i < data.length(); i++) {
-                    JSONObject row = data.getJSONObject(i);
-                    if (!AgentViews.threads.containsKey(row.getString("id"))) AgentViews.saveMetadata(row);
                 }
                 RuntimeManager.restoreAcpThreads();
                 AgentViews.index();
@@ -1041,6 +1047,13 @@ public final class CodexAppServer implements AutoCloseable {
                 String id = params.getString("threadId");
                 if (!id.matches("[a-f0-9-]{36}")) throw new IOException("Invalid conversation identifier");
                 result = ThreadActivity.markRead(id, System.currentTimeMillis());
+                AgentViews.index();
+            } else if ("thread/pinToTop/set".equals(method)) {
+                String id = params.getString("threadId");
+                boolean pin = params.getBoolean("pinned");
+                // Unpinning always works; a pin outlives everything else in the record, so it must name a live conversation.
+                if (pin) requireLive(server, id);
+                result = ThreadActivity.pinToTop(id, pin, System.currentTimeMillis());
                 AgentViews.index();
             } else if ("thread/name/set".equals(method)) {
                 String id = params.getString("threadId"), name = params.getString("name").trim();
@@ -1100,6 +1113,13 @@ public final class CodexAppServer implements AutoCloseable {
         }
         TaskBroker.write(new File(directory, "response.json"), answer.toString());
         TaskBroker.write(new File(directory, "done"), "control");
+    }
+
+    private static void requireLive(CodexAppServer server, String id) throws Exception {
+        if (SessionRemovalRuntime.pending(id) || FeedTurns.hidden(id)) throw new IOException("THREAD_UNAVAILABLE");
+        if (!RuntimeManager.isCodexThread(id)) RuntimeManager.readAcpThread(id);
+        else if (PhoneSubAgents.removalState(server::call, id) != SessionRemovals.State.ACTIVE)
+            throw new IOException("THREAD_UNAVAILABLE");
     }
 
     private static JSONObject accountControl(
