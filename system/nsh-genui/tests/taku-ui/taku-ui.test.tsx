@@ -698,6 +698,26 @@ describe("taku-ui", () => {
     }
   });
 
+  test("a place that is sent on once it is off its reel keeps its room, and has no window to draw", async () => {
+    const app = await interrupted();
+    await app.wait(900);
+    await app.press("label:10010 9500 9000 8000");
+    await app.wait(900);
+    await app.waitUntil(() => app.count("id:place-1") > 0);
+    type Node = ReturnType<typeof app.layoutTree>[number];
+    const all = (nodes: Node[]): Node[] => nodes.flatMap((node) => [node, ...all(node.children)]);
+    for (let frame = 0; frame < 60; frame++) {
+      for (const place of all(app.layoutTree()).filter(({ testID }) => testID?.startsWith("place-"))) {
+        for (const { frame: { x, y, width, height } } of all([place])) expect([x, y, width, height].every(Number.isFinite)).toBe(true);
+        // A window without an end to its width is one that has no character in it.
+        for (const inside of place.children) expect(inside.type === "text" || inside.children.length > 0).toBe(true);
+      }
+      await app.wait(16);
+    }
+    expect(app.count("id:place-1")).toBe(0);
+    expect(app.texts()).toContain("8,000");
+  });
+
   test("a slider that is let go right after it moved turns its number to the step", async () => {
     for (const still of [16, 40]) {
       const app = await interrupted();
@@ -807,6 +827,8 @@ describe("taku-ui", () => {
     for (const text of ["Flight booked", "已值机"]) expect(app.count(`text:${text}`)).toBe(1);
     for (const text of ["false", "true"]) expect(app.count(`text:${text}`)).toBe(0);
     expect(app.count("label:HND → KIX, 12, 801, 7")).toBe(1);
+    expect(app.count("label:Left, 42 days")).toBe(1);
+    expect(app.count("label:Unknown")).toBe(1);
     for (const text of ["12", "801", "42"]) expect(app.texts()).toContain(text);
   });
 

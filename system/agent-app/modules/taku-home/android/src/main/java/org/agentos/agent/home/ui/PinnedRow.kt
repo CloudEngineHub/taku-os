@@ -38,6 +38,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,13 +74,17 @@ import org.agentos.agent.home.feed.FeedCard
 import org.agentos.agent.home.feed.PinIcon
 import org.agentos.agent.home.ui.effects.Shaders
 
-/** Which pins the row had last. */
+/** Which pins the row had last. Saved with where it is scrolled to: the Feed gives up a row that is off the screen. */
 private class ShownPins(private var ids: List<String>) {
   /** Takes over [next] and says whether it begins with a pin that was not there. */
   fun leadsAnew(next: List<String>): Boolean {
     val before = ids
     ids = next
     return next.isNotEmpty() && next.first() !in before
+  }
+
+  companion object {
+    val Saver = listSaver(save = { shown: ShownPins -> shown.ids }, restore = ::ShownPins)
   }
 }
 
@@ -94,7 +100,7 @@ fun PinnedRow(pins: List<FeedCard>, controller: HomeController, backdrop: Backdr
   val density = LocalDensity.current.density
   val haptics = LocalHapticFeedback.current
   val ids = pins.map { it.id }
-  val shown = remember { ShownPins(ids) }
+  val shown = rememberSaveable(saver = ShownPins.Saver) { ShownPins(ids) }
   // The list keeps the pill it began with where it is, so one that comes before it would be out of sight.
   SideEffect {
     if (shown.leadsAnew(ids)) state.requestScrollToItem(0)

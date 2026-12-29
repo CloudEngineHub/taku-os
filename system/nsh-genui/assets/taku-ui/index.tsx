@@ -1329,10 +1329,12 @@ const standing = ({ places, progress }: { places: Place[]; progress: Signal<numb
 /** One place of a number that turns. An unseen digit holds its line open, also where the place is on its way out. */
 function PlaceReel(props: Place & { progress: Signal<number>; height: number; class: string; testID: string }): JSX.Element {
   const still = props.from === props.to && props.glyphs.length === 1;
+  // A place that was sent on once its reel had left the window has nothing on it: only its room is left to close.
+  const turns = !still && props.glyphs.length > 0;
   // The window is as wide as its widest character, and wider, since a digit set tight reaches out of its own room. It
   // stays on the middle of the place, and each character on that of the window: what is wider than the place comes and
   // goes over both its sides alike, not over what is beside the number.
-  const wide = Math.max(...props.glyphs.map(({ width }) => width)) + 2 * token("space-tight");
+  const wide = turns ? Math.max(...props.glyphs.map(({ width }) => width)) + 2 * token("space-tight") : 0;
   return (
     <View testID={props.testID} class="shrink-0 items-start" style={{ width: props.room(props.progress()), opacity: along(props.alpha, props.progress()) }}>
       <Text
@@ -1341,7 +1343,7 @@ function PlaceReel(props: Place & { progress: Signal<number>; height: number; cl
       >
         {still ? unbroken(props.glyphs[0]!.text) : "0"}
       </Text>
-      <If when={!still}>
+      <If when={turns}>
         <View class="absolute top-(--space-none) overflow-hidden" style={{ left: inset(props, wide, props.progress()), width: wide, height: props.height, maskImage: REEL_WINDOW }}>
           {props.glyphs.map(({ slot, text, width }) => (
             <View
@@ -1450,7 +1452,7 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
   const { onAccent, strong, quiet } = inks();
   const ink = () => (!onAccent() && METRIC_INK[props.tone ?? "default"]) || strong();
   return (
-    <View accessible accessibilityLabel={[props.label, `${props.value}${props.unit ? ` ${props.unit}` : ""}`, props.detail].filter(Boolean).join(", ")}>
+    <View accessible accessibilityLabel={[given(props.label), [given(props.value), given(props.unit)].filter(Boolean).join(" "), given(props.detail)].filter(Boolean).join(", ")}>
       <If when={props.label}>
         <Text class={`text-sm ${quiet()}`}>{props.label}</Text>
       </If>

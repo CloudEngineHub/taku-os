@@ -189,14 +189,14 @@ function Interrupted() {
   const budget = signal(45400);
   return (
     <TakuSurface>
-      {["80 125 80", "168 80 125", "80 85 125", "80 125 80 168", "9.5 10 9.5"].map((way) => (
+      {["80 125 80", "168 80 125", "80 85 125", "80 125 80 168", "9.5 10 9.5", "10010 9500 9000 8000"].map((way) => (
         <TakuButton label={way} onPress={() => {
           const [first, ...next] = way.split(" ").map(Number);
           value.set(first!);
           next.forEach((to, index) => setTimeout(() => value.set(to), 1500 + index * 150));
         }} />
       ))}
-      <View testID="number" class="flex-row items-baseline"><TakuRollingNumber value={value()} /><Text>beside</Text></View>
+      <View testID="number" class="flex-row items-baseline"><TakuRollingNumber value={value().toLocaleString("en-US")} /><Text>beside</Text></View>
       <View class="flex-row"><TakuRollingNumber value={budget().toLocaleString("en-US")} /></View>
       <TakuSlider accessibilityLabel="Budget" value={budget()} min={20000} max={80000} step={1000} onChange={({ value }) => budget.set(value)} />
     </TakuSurface>
@@ -233,6 +233,8 @@ function Handed() {
       <View testID="numbers"><TakuRoute variant="card" {...ends} {...loose({ carrier: 12, number: 801, status: false, meta: 7, brand: true })} /></View>
       <TakuBrandMark {...loose({ name: 7 }) as { name: string }} />
       <TakuTextRoll {...loose({ text: 42 }) as { text: string }} />
+      <TakuMetric label="Left" value={42} unit="days" {...loose({ detail: true })} />
+      <TakuMetric label="Unknown" {...loose({ value: undefined, unit: false }) as { value: string }} />
     </TakuSurface>
   );
 }

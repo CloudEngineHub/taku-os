@@ -346,6 +346,36 @@ class FeedPageTest {
     assertEquals(16f, gap("new", "a"), 1f)
   }
 
+  /** The list gives up the row some way after it has left the screen, and only what was saved of it comes back. */
+  @Test fun aPinThatComesFirstWhileTheRowIsOffTheScreenIsSeenOnTheWayBack() {
+    val pins = List(5) { "a-pin-of-some-width-$it" }
+    for (id in pins + "new") publish(id, 0.0)
+    pins.forEachIndexed { index, id -> repo.pin(id, FeedOrigin.GUI, index) }
+    for (n in 1..8) publish("more$n", -n.toDouble())
+    repeat(40) { frame() }
+    fun left(id: String) = controller.pinBounds(id)!!.left / density
+    fun row() = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Pinned") }
+    fun awayAndBack(meanwhile: () -> Unit) {
+      val step = 600 * density
+      repeat(2) { feedList.dispatchRawDelta(step); repeat(5) { frame() } }
+      assertNull("the row is given up", row())
+      meanwhile()
+      repeat(5) { frame() }
+      feedList.dispatchRawDelta(-2 * step)
+      repeat(40) { frame() }
+    }
+    val start = left(pins[0])
+    val step = left(pins[1]) - start
+    row()!!.config[SemanticsActions.ScrollBy].action!!(step * density, 0f)
+    repeat(40) { frame() }
+    assertEquals(start, left(pins[1]), 1f)
+
+    awayAndBack { }
+    assertEquals("nothing has come", start, left(pins[1]), 1f)
+    awayAndBack { controller.pinToTop("new") }
+    assertEquals(start, left("new"), 0.5f)
+  }
+
   @Test fun aCardHeldInItsOwnWindowOpensItsMenuOverTheLiveCard() {
     val before = hosts()
     val held = before.single { host -> IntArray(2).also(host::getLocationInWindow)[1] < controller.bounds("b")!!.top }
