@@ -75,6 +75,10 @@ internal class AcpAgentRuntime(
     @Volatile var canLoad = false
         private set
 
+    @Volatile internal var isolatedDecisions = false
+        private set
+    @Volatile internal var decisionSessionVerified = false
+        private set
     private val writeLock = Any()
     private val nextId = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, CompletableFuture<JSONObject>>()
@@ -129,6 +133,7 @@ internal class AcpAgentRuntime(
         if (process != null || socket != null) close()
         attached.clear()
         toolCallOwners.clear()
+        decisionSessions.clear()
         closed = false
         try {
             connectTransport()
@@ -158,6 +163,8 @@ internal class AcpAgentRuntime(
             agentInfo?.optString("name").orEmpty().ifEmpty { "acp-v1" }
         }
         canLoad = result.optJSONObject("agentCapabilities")?.optBoolean("loadSession", false) == true
+        decisionSessionVerified = false
+        isolatedDecisions = result.optJSONObject("_meta")?.opt("takuIsolatedDecisions") == true
         capabilities = parseCapabilities(result)
         parseModelsFrom(result.optJSONArray("models"))
         parseAuthMethodsFrom(result.optJSONArray("authMethods"))
@@ -174,6 +181,7 @@ internal class AcpAgentRuntime(
         val result = rpcCall("session/new", params, SESSION_TIMEOUT_MS)
         val sessionId = result.optString("sessionId")
         if (sessionId.isEmpty()) throw IOException("RUNTIME_UNAVAILABLE")
+        if (sessionId in decisionSessions) throw InvitationDecision.IsolationUnavailable()
         parseModelsFrom(result.optJSONObject("models")?.optJSONArray("availableModels") ?: result.optJSONArray("models"))
         return sessionId
     }
@@ -181,6 +189,7 @@ internal class AcpAgentRuntime(
     @Throws(Exception::class)
     override fun loadSession(threadId: String, remoteSessionId: String, cwd: String, mcpServer: JSONObject?) {
         ensureReady()
+        if (remoteSessionId in decisionSessions) throw InvitationDecision.IsolationUnavailable()
         val mcpServers = JSONArray()
         if (mcpServer != null) mcpServers.put(mcpServer)
         val params = JSONObject()
@@ -188,6 +197,68 @@ internal class AcpAgentRuntime(
             .put("cwd", cwd)
             .put("mcpServers", mcpServers)
         rpcCall("session/load", params, SESSION_TIMEOUT_MS)
+    }
+
+    private class DecisionOutput {
+        val text = StringBuilder()
+        @Volatile var refused = false
+    }
+    private val decisions = ConcurrentHashMap<String, DecisionOutput>()
+    // Even after a reply, an adapter must not reuse that conversation for a later notification.
+    private val decisionSessions = ConcurrentHashMap.newKeySet<String>()
+
+    // Probe with an empty, tool-free session before offering consent. Never reuse the
+    // probe for an invitation. Every real session must independently confirm its mode.
+    internal fun verifyDecisionIsolation(cwd: String) {
+        if (!decisionSessionVerified) newDecisionSession(cwd)
+    }
+
+    private fun newDecisionSession(cwd: String): String {
+        // Only the connection owner may start a transport. A revoked probe must
+        // never reopen a profile that was closed while it was waiting.
+        if (!isReady) throw IOException("RUNTIME_UNAVAILABLE")
+        if (!isolatedDecisions) throw InvitationDecision.IsolationUnavailable()
+        val created = rpcCall("session/new", JSONObject().put("cwd", cwd).put("mcpServers", JSONArray())
+            .put("_meta", JSONObject().put("permissionMode", "readOnly").put("ephemeral", true)
+                .put("tools", false)), SESSION_TIMEOUT_MS)
+        val accepted = created.optJSONObject("_meta")
+        val session = created.opt("sessionId") as? String
+        if (accepted == null || accepted.opt("ephemeral") != true || accepted.opt("tools") != false ||
+            accepted.optString("permissionMode") != "readOnly" || session.isNullOrBlank() ||
+            attached.values.any { it.session == session } || activeTurns.containsKey(session) ||
+            !decisionSessions.add(session)) {
+            isolatedDecisions = false
+            decisionSessionVerified = false
+            throw InvitationDecision.IsolationUnavailable()
+        }
+        decisionSessionVerified = true
+        return session
+    }
+
+    /** Session updates are consumed here, without going through the chat transcript.
+     * No session is attached to a phone bridge. Permission requests have no active turn. */
+    internal fun invitation(cwd: String, claim: java.util.concurrent.Callable<String>): JSONObject {
+        val session = newDecisionSession(cwd)
+        val output = DecisionOutput()
+        if (decisions.putIfAbsent(session, output) != null) throw InvitationDecision.IsolationUnavailable()
+        try {
+            val spec = MemoryGen.spec("invitation")
+            val prefix = spec.getString("instructions") + "\nReturn a single JSON object matching " +
+                spec.getJSONObject("schema").toString() + "\nNotification data follows.\n"
+            val blocks = JSONArray()
+            val response = rpcCall("session/prompt", JSONObject().put("sessionId", session).put("prompt", blocks),
+                90_000L, beforeWrite = {
+                    if (!isReady || !isolatedDecisions || output.refused) throw IOException("DECISION_INCOMPLETE")
+                    blocks.put(JSONObject().put("type", "text").put("text", prefix + claim.call()))
+                })
+            if (output.refused || TurnOutcome.fromStopReason(response.optString("stopReason")) != TurnOutcome.DONE)
+                throw IOException("DECISION_INCOMPLETE")
+            val text = output.text.toString().ifEmpty { response.optString("text") }
+            return JSONObject().put("final", text).put("model", runtimeId)
+                .put("usage", response.optJSONObject("usage"))
+        } finally {
+            decisions.remove(session)
+        }
     }
 
     @Throws(Exception::class)
@@ -544,6 +615,13 @@ internal class AcpAgentRuntime(
         val sessionId = params.optString("sessionId")
         val update = params.optJSONObject("update") ?: return
         val kind = update.optString("sessionUpdate")
+        decisions[sessionId]?.let { decision ->
+            when (kind) {
+                "agent_message_chunk" -> decision.text.append(extractChunkText(update))
+                "tool_call", "tool_call_update" -> decision.refused = true
+            }
+            return
+        }
         if (kind == "tool_call" || kind == "tool_call_update") {
             handleToolUpdate(sessionId, activeTurns[sessionId], update)
             return
@@ -666,6 +744,7 @@ internal class AcpAgentRuntime(
     private fun handleServerRequest(id: Any, method: String, params: JSONObject) {
         if (method == "session/request_permission") {
             val sessionId = params.optString("sessionId")
+            decisions[sessionId]?.refused = true
             val toolCallId = params.optJSONObject("toolCall")?.optString("toolCallId").orEmpty()
             // A request for an earlier turn's tool call is refused, never shown or approved under the current turn.
             val turn = activeTurns[sessionId]
@@ -829,6 +908,7 @@ internal class AcpAgentRuntime(
                 }
             }
         } catch (e: Exception) {
+            if (e is java.util.concurrent.CancellationException) throw e
             val cause = e.cause ?: e
             throw if (cause is IOException) cause else IOException(cause.message ?: "RUNTIME_UNAVAILABLE", cause)
         } finally {

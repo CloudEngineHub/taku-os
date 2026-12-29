@@ -66,7 +66,7 @@ final class RecorderBridge {
             case "start" -> {
                 if (!args.has("title")) args.put("title", "Recording_" + System.currentTimeMillis());
                 if (!args.has("maxDurationSeconds")) args.put("maxDurationSeconds", 300);
-                details.put(approvalReason(args)).put("Title: " + display(args.getString("title")))
+                details.put("Title: " + display(args.getString("title")))
                         .put("Maximum duration: " + args.getInt("maxDurationSeconds") + " seconds")
                         .put("Target folder: Recordings/ (filename strips controls/path separators; empty titles use Recording_<timestamp>)");
             }

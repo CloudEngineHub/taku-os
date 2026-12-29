@@ -1,6 +1,6 @@
 # Clock alarms and timers
 
-ALWAYS use `taku_phone.clock` or the Clock CLI below to check, create, edit, toggle, or delete alarms and set timers. NEVER open the Clock UI to scroll/tap. These interfaces use the same DeskClock alarm templates and trigger instances shown by the Clock app, plus Android AlarmManager's next alarm. There is no separate alarm database.
+ALWAYS use `taku_phone.clock` or the Clock CLI below to check, create, edit, toggle, or delete alarms and manage timers. NEVER open the Clock UI to scroll/tap. These interfaces use the same DeskClock alarm templates and trigger instances shown by the Clock app, plus Android AlarmManager's next alarm. There is no separate alarm database.
 
 ## Native tool
 
@@ -16,7 +16,8 @@ Call `taku_phone.clock` with an `action` and its parameters:
 | `toggle_alarm` | `alarms/toggle` | Required `alarmId` and strict boolean `enabled`. Returns the verified result. |
 | `delete_alarm` | `alarms/delete` | Required `alarmId`. Cancels the schedule and verifies deletion. Returns `{deleted:true,alarmId,time,label}`. |
 | `set_timer` | `timer/set` | Required integer `durationSeconds` (1..86400), optional `label` (default empty). Returns `{started:true,durationSeconds,label,action:"ACTION_SET_TIMER"}` after launching DeskClock's timer intent. |
-| `dismiss_timer` | `timer/dismiss` | No parameters. Returns `{requested:true,action:"ACTION_DISMISS_TIMER"}` after launching the dismissal intent; this is not verified dismissal. |
+| `list_timers` | `timer/list` | No parameters. Returns `{items,total}` for running, paused, expired and missed timers. Each item includes `timerId` (starting at 0), `state`, `label`, `durationMs`, `remainingMs` and `anchor`. Remaining time can be negative. |
+| `dismiss_timer` | `timer/dismiss` | Optional integer `timerId`. Without an ID there must be exactly one active timer. DeskClock resets or removes that timer and verifies the result before returning `{requested:true,dismissed:true,timerId}`. |
 
 Alarm objects contain `{alarmId,hour,minutes,time,enabled,days,repeating,vibrate,label,deleteAfterUse}`. `time` is zero-padded `HH:mm`. When an active DeskClock instance exists, `nextTriggerMs` (epoch milliseconds) and `nextTriggerIso` (UTC ISO timestamp) are included. Missed, predismissed and dismissed instances are not next triggers. Do not invent a trigger by calculating from an enabled template alone. `deleteAfterUse` reports the actual DeskClock flag, including DeskClock's handling of one-shot API alarms.
 
@@ -63,6 +64,8 @@ content call --user "$U" --uri "$C" --method alarms/toggle --arg '{"alarmId":42,
 content call --user "$U" --uri "$C" --method alarms/toggle --arg '{"alarmId":42,"enabled":true}'
 content call --user "$U" --uri "$C" --method alarms/delete --arg '{"alarmId":42}'
 content call --user "$U" --uri "$C" --method timer/set --arg '{"durationSeconds":300,"label":"Tea"}'
+content call --user "$U" --uri "$C" --method timer/list --arg '{}'
+# Only when exactly one timer is active. Otherwise pass its timerId in the JSON.
 content call --user "$U" --uri "$C" --method timer/dismiss --arg '{}'
 ```
 
@@ -72,7 +75,7 @@ The upstream provider's lifecycle calls use `arg` as the positive decimal alarm 
 
 ## Unavailable data and errors
 
-Stock DeskClock does not expose an active timer list through a content provider. Timer state, timer IDs, remaining seconds, pause/resume and confirmed dismissal are unavailable through this interface. `set_timer` reports successful intent submission, not timer-store readback. `dismiss_timer` submits Android's standard request and may let DeskClock show its own selection UI; never claim a particular timer was dismissed or open Clock to select one yourself. Alarm fields outside this interface, such as custom ringtone and increasing volume, are not editable here; updates and toggles preserve those existing fields.
+`timer/get` accepts the same selector as `timer/dismiss` and reads one timer for approval. The approval binds its ID and `anchor` (DeskClock’s monotonic per-instance creation token, which changes whenever a timer is recreated). The Assistant uses DeskClock’s signature-protected `list_timers` and `dismiss_timer` methods. DeskClock checks the token again on its main thread before cancelling. `set_timer` confirms intent submission only. Read the list to check the result. Pausing and resuming timers are unavailable. Alarm fields outside this interface, such as custom ringtone and increasing volume, are not editable here; updates and toggles preserve those existing fields.
 
 | Code | Meaning |
 | --- | --- |
@@ -84,7 +87,9 @@ Stock DeskClock does not expose an active timer list through a content provider.
 | `ALARM_CREATE_NOT_VERIFIED`, `ALARM_UPDATE_NOT_VERIFIED`, `ALARM_DELETE_NOT_VERIFIED` | The required post-write state was not observed within the verification window. Changes may already have happened; re-read before retrying. |
 | `CLOCK_OPERATION_INTERRUPTED` | Verification was interrupted; re-read to discover any completed writes. |
 | `CLOCK_APP_UNAVAILABLE`, `CLOCK_SOURCE_UNAVAILABLE`, `CLOCK_SERVICE_UNAVAILABLE`, `CLOCK_PROVIDER_ERROR` | Missing handler, missing cursor/provider response, missing AlarmManager, or unexpected internal/upstream failure. |
-| `CLOCK_ACTION_UNSUPPORTED` | Unknown action/method, including timer-list requests. |
+| `CLOCK_ACTION_UNSUPPORTED` | Unknown action or method. |
+| `INVALID_TIMER_ID`, `TIMER_NOT_FOUND`, `TIMER_AMBIGUOUS` | Use a nonnegative integer ID from the active timer list. Multiple matches require an explicit ID. |
+| `TIMER_CHANGED`, `TIMER_DISMISS_NOT_VERIFIED`, `CLOCK_OPERATION_TIMEOUT` | The timer changed, the cancellation could not be verified or DeskClock timed out. Read the list before retrying. |
 | `TOO_LARGE_TO_CONFIRM` | Exact approval details exceed the native card's capacity. |
 | `RESULT_TOO_LARGE_NARROW_QUERY` | Reply exceeds the bound; narrow query or enabled filter. |
 | `CURRENT_ANDROID_USER_UNAVAILABLE` | Broker could not resolve the active Android user; it never substitutes another user. |

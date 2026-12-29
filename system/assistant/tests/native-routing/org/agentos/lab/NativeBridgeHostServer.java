@@ -27,7 +27,7 @@ final class CodexAppServer {
     volatile RequestHook requestHook;
     int nextRequest;
     void nativeRequest(NativeBridge.Call call)throws Exception {
-        if(call.result.isDone())return;
+        call.claimDispatch();
         int id=++nextRequest;
         if(!call.cleanup)NativeBridge.admissions.beforeSend(id,call.admission);
         call.nativeSent=true;NativeBridge.calls.put(id,call);

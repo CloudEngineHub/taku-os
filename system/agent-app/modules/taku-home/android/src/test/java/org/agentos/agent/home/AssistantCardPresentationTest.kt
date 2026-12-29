@@ -1,6 +1,7 @@
 package org.agentos.agent.home
 
 import org.agentos.agent.home.assistant.*
+import org.agentos.agent.home.island.VoiceSetupPrompt
 import org.agentos.agent.home.island.assistantCardHeadline
 import org.agentos.agent.home.island.assistantCardListening
 import org.agentos.localapp.LocalAppKind
@@ -9,6 +10,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantCardPresentationTest {
+  @Test fun releasedHoldReportsTranscriptionAndSpecificFailures() {
+    val hold = AssistantState(entry = EntryMode.Voice)
+    val finishing = VoiceState(operationId = 1, target = VoiceTarget.Hold, phase = VoicePhase.Finalizing)
+    assertFalse(assistantCardListening(hold, finishing))
+    assertEquals("Transcribing…", assistantCardHeadline(hold, finishing))
+    assertEquals("正在识别…", assistantCardHeadline(hold, finishing, zh = true))
+    for ((reason, label) in mapOf("PROVIDER_TIMEOUT" to "超时", "PROCESSING_TIMEOUT" to "超时",
+      "NETWORK_FAILED" to "网络", "PROVIDER_AUTH_FAILED" to "验证失败", "PROVIDER_RATE_LIMITED" to "频繁",
+      "PROVIDER_UNAVAILABLE" to "暂时不可用")) {
+      val failed = hold.copy(error = AssistantSession.voiceError(reason))
+      assertTrue(reason, assistantCardHeadline(failed, finishing, zh = true).contains(label))
+      assertNotEquals("Transcribing…", assistantCardHeadline(failed, finishing))
+    }
+  }
+
   @Test fun holdSaysListeningOnlyOnceTheMicrophoneRecords() {
     val hold = AssistantState(entry = EntryMode.Voice)
     val preparing = VoiceState(operationId = 1, target = VoiceTarget.Hold, phase = VoicePhase.Preparing)
@@ -20,6 +36,17 @@ class AssistantCardPresentationTest {
   @Test fun holdEntryShowsMicrophoneStartupEvenWithAnOlderReply() {
     val old = TurnView("old", "old headline", false, false, "old question", "old reply", emptyList(), emptyList())
     assertEquals("Starting microphone…", assistantCardHeadline(AssistantState(entry = EntryMode.Voice, turn = old), VoiceState()))
+  }
+  @Test fun aMissingMicrophonePermissionIsNamedAndFixedFromTheCard() {
+    val refused = AssistantState(error = AssistantSession.voiceError("PERMISSION_DENIED"))
+    assertEquals("Voice input needs the microphone. Tap here to allow it.", assistantCardHeadline(refused, VoiceState()))
+    val prompt = VoiceSetupPrompt.of(refused.error)!!
+    assertEquals("Microphone access is off", prompt.title)
+    assertEquals("Allow microphone", prompt.actionLabel)
+    assertEquals(VoiceSetupPrompt.FalKey, VoiceSetupPrompt.of(AssistantSession.voiceError("PROVIDER_NOT_CONFIGURED")))
+    for (code in listOf("NETWORK_FAILED", "RESOURCE_BUSY", "POLICY_DISABLED", "ENGINE_UNAVAILABLE"))
+      assertNull("$code has no one-tap fix", VoiceSetupPrompt.of(AssistantSession.voiceError(code)))
+    assertNull(VoiceSetupPrompt.of(null))
   }
   @Test fun completedTurnUsesTheActualReplyInsteadOfAHeadlineOrGreeting() {
     val turn = TurnView("turn", "summary", false, false, "question", "The actual agent response.", emptyList(), emptyList())

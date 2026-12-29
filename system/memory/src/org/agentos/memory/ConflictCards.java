@@ -93,12 +93,12 @@ final class ConflictCards {
     }
 
     // Run under the store and notification locks after refreshing consent and retention.
-    private List<Group> groups(){
-        if(!enabled())return List.of();
+    private List<Group> groups(boolean inspecting){
+        if(!enabled() && !inspecting)return List.of();
         var byId=new LinkedHashMap<String,List<Item>>();
         for(Item item:store.decisions.notifications()){
             var invite=item.match.invite();
-            String id=input.visibleCard(invite);
+            String id=inspecting?input.reviewCard(invite):input.visibleCard(invite);
             if(id!=null)byId.computeIfAbsent(id,k->new ArrayList<>()).add(item);
         }
         return byId.entrySet().stream().map(e->new Group(e.getKey(),e.getValue())).toList();
@@ -119,7 +119,7 @@ final class ConflictCards {
         synchronized(store){
             synchronized(input){
                 input.read(store.now());
-                visible=groups();
+                visible=groups(false);
                 retained=input.cardIds();
                 revision=++snapshotRevision;
                 for(Group group:visible){
@@ -162,7 +162,7 @@ final class ConflictCards {
         synchronized(store){
             synchronized(input){
                 input.read(store.now());
-                for(Group group:groups())for(Item item:group.items){
+                for(Group group:groups(store.personal.managed()))for(Item item:group.items){
                     if(!id.equals(item.id) || revision!=item.revision)continue;
                     if(p.has("expectedMatches")){
                         var expected=p.getJSONArray("expectedMatches");
@@ -183,9 +183,10 @@ final class ConflictCards {
                                 matches.put(entry);
                                 if(other==item)result.put("memory",entry.get("memory")).put("conflict",entry.get("conflict"));
                             }
-                            return result.put("source",input.source()).put("draft",ConflictPresentation.draft(store.context,item.match))
-                                    .put("matches",matches).put("overlapMinutes",group.minutes())
-                                    .put("invitation",item.match.invite().time().json(store.now()).put("state","invited"));
+                            var invitation=item.match.invite();
+                            result.put("source",input.source()).put("draft",ConflictPresentation.draft(store.context,item.match))
+                                    .put("matches",matches).put("invitation",invitation.description(store.now()));
+                            return invitation.startOnly()!=null?result.put("startOnly",true):result.put("overlapMinutes",group.minutes());
                         }
                         case "draft" -> {
                             return result.put("draft",ConflictPresentation.draft(store.context,item.match));

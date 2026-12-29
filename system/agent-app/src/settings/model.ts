@@ -2,13 +2,21 @@
  * Settings data as the system gateway reports it, and the pure rules the pages show it by. No
  * React here, so `model.test.mjs` covers them on the host.
  */
+import type {Language} from '../i18n';
+import type {AccountText} from '../i18n/accounts';
 import type {SettingsText} from '../i18n/settings';
 import {hasSettingsText} from '../i18n/settings';
 import type {PageRef} from './kit';
 
+export const TAKU_API_KEYS_URL = 'https://taku.ai/console/api-keys';
+
 export type SystemAiModel = {id: string; name: string; kind?: string; textInput?: boolean; imageInput?: boolean};
 export type ModelGroup = {id: string; name?: string; members: string[]};
 export type UsageRecord = {consumer: string; model: string; at: number; elapsedMs: number; status: string; code?: string};
+export type TakuCreditsPools = {
+  monthly?: {remaining: number; cap: number; resetsAt?: string | null} | null;
+  extraUsage?: {remaining: number; nextExpiryAt?: string | null} | null;
+};
 export type TakuAccountSummary = {
   authState: string;
   email?: string | null;
@@ -16,6 +24,7 @@ export type TakuAccountSummary = {
   transientOffline?: boolean;
   creditsBalance?: number | null;
   creditsUpdatedAt?: number;
+  creditsPools?: TakuCreditsPools | null;
   relayGeneration?: string | null;
 };
 
@@ -47,6 +56,101 @@ export function latestCredits(account: TakuAccountSummary, shared?: TakuAccountS
     && shared.relayGeneration === account.relayGeneration && shared.email === account.email
     && (shared.relayGeneration || shared.email) && (shared.creditsUpdatedAt ?? 0) > (account.creditsUpdatedAt ?? 0)) return shared;
   return account;
+}
+
+const enMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Clean credit figure: drop `.00` on whole amounts, keep two decimals otherwise. */
+export function formatCreditsAmount(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+/** Formats an ISO timestamp as a short UTC month/day label for pool reset & expiry notes. */
+export function formatShortMonthDay(iso: string | null | undefined, language: Language): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  return language === 'zh' ? `${month + 1}月${day}日` : `${enMonths[month]} ${day}`;
+}
+
+export type TakuCreditsDisplayRow = {
+  key: 'monthly' | 'extraUsage' | 'total';
+  label: string;
+  value: string;
+  note?: string;
+  noteTone?: 'secondary' | 'destructive';
+};
+
+/**
+ * Dual-pool rows (Monthly Credits + Extra Usage) when `/payment/balance` reports `pools`; falls
+ * back to the single Taku Credits total row before balance loads or on older responses.
+ */
+export function takuCreditsRows(
+  credits: TakuAccountSummary | null | undefined,
+  loadingCredits: boolean,
+  language: Language,
+  t: AccountText,
+): TakuCreditsDisplayRow[] {
+  const availability = !credits ? undefined : credits.transientOffline ? t('takuOffline')
+    : credits.providerRegistered ? undefined : t('takuConnecting');
+  const availabilityTone: 'secondary' | 'destructive' = credits?.transientOffline ? 'destructive' : 'secondary';
+  const pools = credits?.creditsPools;
+  if (pools && (pools.monthly || pools.extraUsage)) {
+    const rows: TakuCreditsDisplayRow[] = [];
+    if (pools.monthly) {
+      const remaining = formatCreditsAmount(pools.monthly.remaining);
+      const hasCap = Number.isFinite(pools.monthly.cap) && pools.monthly.cap > 0;
+      const value = hasCap
+        ? t('takuMonthlyRatio', {remaining, cap: formatCreditsAmount(pools.monthly.cap)})
+        : t('takuBalance', {balance: remaining});
+      const resetDate = formatShortMonthDay(pools.monthly.resetsAt, language);
+      rows.push({
+        key: 'monthly',
+        label: t('takuMonthlyCredits'),
+        value,
+        note: resetDate ? t('takuResetsOn', {date: resetDate}) : undefined,
+        noteTone: 'secondary',
+      });
+    }
+    if (pools.extraUsage) {
+      const remaining = formatCreditsAmount(pools.extraUsage.remaining);
+      const expiryDate = pools.extraUsage.remaining > 0
+        ? formatShortMonthDay(pools.extraUsage.nextExpiryAt, language)
+        : null;
+      rows.push({
+        key: 'extraUsage',
+        label: t('takuExtraUsage'),
+        value: t('takuBalance', {balance: remaining}),
+        note: expiryDate ? t('takuEarliestExpiry', {date: expiryDate}) : undefined,
+        noteTone: 'secondary',
+      });
+    }
+    if (availability && rows.length > 0) {
+      const last = rows[rows.length - 1];
+      rows[rows.length - 1] = {
+        ...last,
+        note: last.note ? `${last.note} · ${availability}` : availability,
+        noteTone: availabilityTone,
+      };
+    }
+    return rows;
+  }
+
+  const balance = typeof credits?.creditsBalance === 'number'
+    ? t('takuBalance', {balance: credits.creditsBalance.toFixed(2)})
+    : t(loadingCredits ? 'takuBalanceLoading' : 'takuBalanceUnknown');
+  return [{
+    key: 'total',
+    label: t('takuTitle'),
+    value: balance,
+    note: availability,
+    noteTone: availabilityTone,
+  }];
 }
 
 /** `readSystemAi`. */
@@ -293,6 +397,40 @@ export type RuntimeStatus = {label: string; tone: 'active' | 'idle' | 'error'; s
 
 const signingInPhases = ['starting', 'pending', 'verifying'];
 
+/** Only the selected runtime's account matters. A stopped process can still be signed in.
+ * Custom bridges own their authentication outside Settings, except for local OpenCode. */
+export function runtimeSetupReminder(list: RuntimeList | null) {
+  const runtime = activeRuntime(list);
+  const account = runtime?.account;
+  if (!runtime || !account || (runtime.builtIn === false && !account.openCode)) return null;
+  const phase = account.subscription?.phase;
+  if (phase === 'loading' || signingInPhases.includes(phase ?? '')) return {state: 'checking'} as const;
+  // The broker resolves the selected route (subscription, API key or Magpie), including
+  // any model required for that route. Unknown or incomplete reads aren't a sign-out.
+  if (account.configured !== false || phase === 'unknown') return null;
+  return {state: 'disconnected', id: runtime.id} as const;
+}
+
+type DictationOffer = {
+  fal?: {configured?: boolean} | null;
+  dictation?: Record<string, {isDefault?: boolean; backends?: {profileId: string; available: boolean}[]} | undefined> | null;
+};
+
+/**
+ * After a fal key is saved: the `configureDictation` command that switches desktop and chat
+ * dictation to fal Whisper, or null when there is nothing to offer. Only a scope with no saved
+ * choice is offered, and only once fal Whisper is usable; a saved choice (local or cloud) is
+ * never changed. Nothing is saved until the user confirms, so a key kept for translation or
+ * Grok Voice never sends dictation audio to fal on its own.
+ */
+export function whisperDictationOffer(snapshot: DictationOffer | null) {
+  const view = snapshot?.dictation?.['assistant-entry'];
+  if (snapshot?.fal?.configured !== true || view?.isDefault !== true) return null;
+  if (!view.backends?.some(backend => backend.profileId === 'fal-whisper' && backend.available)) return null;
+  return {action: 'configureDictation', scope: 'assistant-entry', primaryProfileId: 'fal-whisper',
+    fallbackProfileId: null, language: 'system'} as const;
+}
+
 /** The bundled adapter accepts automatic routing and a restricted model ID alphabet. */
 export function runtimeMagpieModels(account: RuntimeAccount, models: SystemAiModel[], t: SettingsText) {
   if (!account.openCode) return models;
@@ -493,6 +631,11 @@ const sectionPages: Record<string, PageRef> = {
 
 /** The pages a link opens: Home, then the section's page (Voice pages over Settings › Voice, so Back goes there first). */
 export function settingsStack(section: unknown, from: unknown): PageRef[] {
+  if (section === 'live-provider') return [{name: 'home'}, {name: 'voice', params: {picker: 'live'}}];
+  if (section === 'voice-keys') {
+    const key = typeof from === 'string' && ['moss', 'fal', 'gemini'].includes(from) ? from : '';
+    return [{name: 'home'}, {name: 'account', params: {from: 'voice', key}}];
+  }
   const page = typeof section === 'string' && Object.hasOwn(sectionPages, section) ? sectionPages[section] : undefined;
   if (!page) return [{name: 'home'}];
   if (page.name === 'account' && from === 'connectors') return [{name: 'account', params: {from: 'connectors'}}];

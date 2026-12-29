@@ -93,9 +93,10 @@ final class DiningPollInput {
                     requireAutomationAvailable();
                     registry.validate(lease);
                     if (screen.userId != PhoneAppCatalog.currentUser()) throw error("ANDROID_USER_CHANGED");
+                    PhoneGestures.wake(screen);
                     PhoneGestures.prepare(screen);
                     PhoneGestures.requireIdle(screen.displayId);
-                    JSONObject task = visibleTask(taskInventory(), screen.displayId, screen.userId);
+                    JSONObject task = awaitVisibleTask(screen.displayId, screen.userId);
                     requireCurrent(request, owner);
                     WorkspacePolicy.requireAppAllowed(PACKAGE);
                     JSONObject argument = new JSONObject().put("screenKey", screen.screenKey)
@@ -218,6 +219,47 @@ final class DiningPollInput {
         return top;
     }
 
+    static JSONObject awaitVisibleTask(int display, int user) throws Exception {
+        return awaitVisibleTask(display, user, PACKAGE);
+    }
+
+    static JSONObject awaitVisibleTask(int display, int user, String packageName) throws Exception {
+        return awaitVisibleTask(display, user, packageName, DiningPollInput::taskInventory,
+                System::nanoTime, Thread::sleep);
+    }
+
+    interface TaskSupplier { JSONArray get() throws Exception; }
+    interface Sleeper { void sleep(long millis) throws InterruptedException; }
+
+    static JSONObject awaitVisibleTask(int display, int user, String packageName,
+            TaskSupplier supplier, java.util.function.LongSupplier clock, Sleeper sleeper) throws Exception {
+        long deadline = clock.getAsLong() + TimeUnit.SECONDS.toNanos(2);
+        for (;;) {
+            JSONArray tasks = supplier.get();
+            try {
+                return visibleTask(tasks, display, user, packageName);
+            } catch (IOException unavailable) {
+                if (!wakingTask(tasks, display, user, packageName) || clock.getAsLong() >= deadline)
+                    throw unavailable;
+            }
+            sleeper.sleep(100);
+        }
+    }
+
+    static boolean wakingTask(JSONArray tasks, int display, int user, String packageName) throws Exception {
+        if (display <= 0) return false;
+        JSONObject top = null;
+        int matchingTasks = 0;
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject task = tasks.getJSONObject(i);
+            if (task.getInt("userId") != user || task.getInt("displayId") != display) continue;
+            if (top == null) top = task;
+            if (packageName.equals(task.optString("packageName"))) matchingTasks++;
+        }
+        return matchingTasks == 1 && top != null && packageName.equals(top.optString("packageName"))
+                && packageName.equals(top.optString("topPackage")) && !Boolean.TRUE.equals(top.opt("visible"));
+    }
+
     private static IOException error(String code) { return new IOException(code); }
 
     private static final class CleanupOwners {
@@ -256,13 +298,20 @@ final class DiningPollInput {
         return new File(TaskBroker.ROOT, "dining-poll-input");
     }
 
+    static int pendingOwner(int uid) throws IOException {
+        if (uid != android.os.Process.ROOT_UID && uid != android.os.Process.SYSTEM_UID)
+            throw error("DINING_POLL_OPERATION_UNAVAILABLE");
+        return uid;
+    }
+
     private static void markPending(String token) throws Exception {
+        int owner = pendingOwner(android.os.Process.myUid());
         File directory = pendingDirectory();
         if (!directory.isDirectory() && !directory.mkdirs()) throw error("DINING_POLL_OPERATION_UNAVAILABLE");
-        Os.chown(directory.getPath(), 0, 0);
+        Os.chown(directory.getPath(), owner, owner);
         Os.chmod(directory.getPath(), 0700);
         File marker = new File(directory, token);
-        // The root-owned filename is sufficient after a crash, even with a partial body.
+        // The broker-owned filename is sufficient after a crash, even with a partial body.
         if (!marker.createNewFile()) throw error("DINING_POLL_OPERATION_UNAVAILABLE");
         Os.chmod(marker.getPath(), 0600);
         try (FileOutputStream output = new FileOutputStream(marker)) {

@@ -79,16 +79,23 @@ final class ModelConnection {
         return result.put("version", version());
     }
 
+    /** A task is running, or queued to run on the current model connection. */
     static boolean busy() {
+        if (running()) return true;
+        File[] pending = TaskBroker.TASKS.listFiles();
+        if (pending != null) for (File task : pending)
+            if (new File(task, "ready").exists() && !new File(task, "done").exists()) return true;
+        return false;
+    }
+
+    /** A task, turn or native request is in progress. */
+    static boolean running() {
         if (RuntimeManager.isBusy()) return true;
         if (CodexAppServer.currentRequest != null || !NativeBridge.calls.isEmpty()) return true;
         try (CleanupWork.Held bridgeHeld = NativeBridge.lock()) {
             for (JSONObject state : NativeBridge.state.values())
                 if (!state.optString("activeTurnId").isEmpty()) return true;
         }
-        File[] pending = TaskBroker.TASKS.listFiles();
-        if (pending != null) for (File task : pending)
-            if (new File(task, "ready").exists() && !new File(task, "done").exists()) return true;
         return false;
     }
 
@@ -115,7 +122,7 @@ final class ModelConnection {
                 } else model = "";
                 if(mode.equals("magpie")) model=MagpieSettings.bindModel("assistant",model,true);
                 JSONObject next = new JSONObject().put("mode", mode).put("model", model);
-                write(new JSONObject().put("mode",mode));
+                write(new JSONObject().put("mode",mode).put("decisionRevision",java.util.UUID.randomUUID().toString()));
                 if (CodexAppServer.shared != null) { CodexAppServer.shared.close(); CodexAppServer.shared = null; }
                 AgentAccount.refreshRequested = true;
                 return next;

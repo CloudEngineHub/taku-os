@@ -71,7 +71,7 @@ export const MANUAL_ONLY_SCOPES: readonly PermissionScope[] = ['memory.write', '
 
 export type PermissionErrorCode =
   | 'UNAVAILABLE' | 'UNSUPPORTED' | 'INVALID_RESPONSE' | 'INVALID_ARGUMENT'
-  | 'NOT_FOUND' | 'CONFLICT' | 'PERMISSION_DENIED' | 'OPERATION_FAILED';
+  | 'NOT_FOUND' | 'CONFLICT' | 'PERMISSION_DENIED' | 'OPERATION_FAILED' | 'ROOT_FOR_ALL_UNSUPPORTED';
 export type PermissionResult<T> = {ok: true; value: T} | {ok: false; code: PermissionErrorCode; message: string};
 
 export interface AppPermissionsRepository {
@@ -91,6 +91,7 @@ export const unavailablePermissionsRepository: AppPermissionsRepository = {read:
 
 /** Maps gateway error codes (`AgentGatewayError.code`) onto the small set the screen explains. */
 export function normalizePermissionError(code: unknown): PermissionErrorCode {
+  if (code === 'ROOT_FOR_ALL_UNSUPPORTED') return code;
   if (typeof code !== 'string' || !code) return 'UNAVAILABLE';
   if (code === 'UNSUPPORTED_ACTION' || code === 'UNSUPPORTED_PARAMETER' || code === 'UNSUPPORTED') return 'UNSUPPORTED';
   if (code === 'NATIVE_UNAVAILABLE' || code === 'GATEWAY_UNAVAILABLE' || code === 'RUNTIME_UNAVAILABLE' || code === 'UNAVAILABLE') return 'UNAVAILABLE';
@@ -232,21 +233,21 @@ export const BLOCK_EXCEPTION_SCOPES: readonly PermissionScope[] = ['taku.agent.i
 
 /**
  * Whether the screen may offer this per-app switch. Deny blocks all third-party access except an active
- * Block-mode exception, which the user can only turn off here; global Root in YOLO owns Root.
+ * Block-mode exception, which the user can only turn off here. Root always needs a per-app grant.
  */
 export function scopeEditable(state: ModeState, scope: PermissionScope, entry?: Pick<ManagedAppEntry, 'effectiveScopes'>): boolean {
   if (state.mode === 'deny') return BLOCK_EXCEPTION_SCOPES.includes(scope) && !!entry?.effectiveScopes[scope];
-  return !(scope === 'taku.root' && state.mode === 'yolo' && state.allowRootInYolo);
+  return true;
 }
 
 /**
  * Why a switch shows what it shows, when the explicit choice and the enforced state differ.
  * Switches always render `effectiveScopes` (what is enforced now); this note explains the gap.
  */
-export type ScopeNote = 'rootForAll' | 'blockException' | 'savedPaused' | 'byAgent' | 'byOpenAccess' | 'needsYou' | null;
+export type ScopeNote = 'blockException' | 'savedPaused' | 'byAgent' | 'byOpenAccess' | 'needsYou' | null;
 export function scopeNote(state: ModeState, entry: ManagedAppEntry, scope: PermissionScope): ScopeNote {
   const explicit = entry.scopes[scope], effective = entry.effectiveScopes[scope], source = entry.grantSource;
-  if (scope === 'taku.root' && state.mode === 'yolo' && state.allowRootInYolo) return 'rootForAll';
+  if (scope === 'taku.root' && state.mode === 'yolo') return null;
   if (state.mode === 'deny' && effective && BLOCK_EXCEPTION_SCOPES.includes(scope)) return 'blockException';
   if (source !== 'default' && explicit && !effective) return 'savedPaused';
   if (effective && source === 'auto' && explicit) return 'byAgent';
@@ -255,16 +256,7 @@ export function scopeNote(state: ModeState, entry: ManagedAppEntry, scope: Permi
   return null;
 }
 
-/** How exposed Root is. `all` means every third-party app may run Root commands. */
-export function rootExposure(snapshot: AppPermissionsSnapshot): 'none' | 'some' | 'all' {
-  if (snapshot.mode === 'yolo' && snapshot.allowRootInYolo) return 'all';
-  return snapshot.apps.some(entry => entry.effectiveScopes['taku.root']) ? 'some' : 'none';
-}
-
-/**
- * Body for a mode change. Root-for-all is cleared on every mode change, so re-entering YOLO never
- * silently restores Root: it must be confirmed again through the dedicated switch.
- */
+/** Never forward a retired global Root grant when changing mode. */
 export function modeChange(mode: PermissionMode): {mode: PermissionMode; allowRootInYolo: false} {
   return {mode, allowRootInYolo: false};
 }

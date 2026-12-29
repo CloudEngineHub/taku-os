@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +48,13 @@ import org.agentos.agent.home.assistant.candidatePresentationIdentity
 import org.json.JSONArray
 import org.json.JSONObject
 
+// The initial Android 16 release supports island payloads but lacks the 36.1 promotion API.
+private fun Notification.Builder.requestPromotion(enabled: Boolean) = apply {
+  if (Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+    setRequestPromotedOngoing(enabled)
+  }
+}
+
 /** Bound by SystemUI, not an Activity. Backend thread state survives UI/content-host recreation. */
 @OptIn(FlowPreview::class)
 class IslandPublisherService : Service() {
@@ -63,6 +71,9 @@ class IslandPublisherService : Service() {
   private val pollObservation = MutableStateFlow<PollSendObservation?>(null)
   private data class Presentation(val state: AssistantState, val voice: VoiceState,
     val receipt: PollSendObservation?, val overlayIdentity: String?, val screenUsable: Boolean)
+  /** The assistant card SystemUI draws: its payload, with the actions the payload names by ID. */
+  internal class AssistantCard(val title: String, val body: String, val shortText: String, val payload: JSONObject,
+    val actions: Bundle, val open: PendingIntent)
   /** The hidden state is already applied for [hiddenHandoff]; see [publish]. */
   private var hiddenApplied = false
   private var hiddenHandoff: org.agentos.agent.home.assistant.Handoff? = null
@@ -96,10 +107,17 @@ class IslandPublisherService : Service() {
     scope.launch {
       val gateway = AgentGateway(contentResolver)
       val demands = session.state.map(PollSendStatusDemand::from).distinctUntilChanged()
-      combine(demands, session.screenUsable, ::Pair).collectLatest { (demand, usable) ->
+      val expansions = session.state.map { it.expansionRequest }.distinctUntilChanged()
+      combine(demands, session.screenUsable, expansions, ::Triple).collectLatest { (demand, usable, _) ->
         val owner = demand?.owner
         if (pollObservation.value?.owner != owner) pollObservation.value = null
-        if (demand == null || owner == null || !usable || pollObservation.value?.receipt?.sent == true) return@collectLatest
+        if (demand == null || owner == null || pollObservation.value?.receipt?.sent == true) return@collectLatest
+        if (!usable) {
+          // A missed or deferred USER_PRESENT broadcast leaves screenUsable stale; sync live state so
+          // collectLatest restarts immediately when the screen is actually unlocked.
+          session.refreshScreenUsable()
+          return@collectLatest
+        }
         var attempts = 0
         var receipt: PollSendReceipt? = null
         while (isActive && demand.shouldRead(deviceUsable(), receipt, attempts)) {
@@ -117,7 +135,9 @@ class IslandPublisherService : Service() {
             }
           } catch (cancelled: CancellationException) {
             throw cancelled
-          } catch (_: Exception) {
+          } catch (failure: Exception) {
+            val code = (failure as? org.agentos.agent.home.assistant.GatewayException)?.code ?: failure.javaClass.simpleName
+            android.util.Log.w("TakuIsland", "Poll status read unavailable: $code")
             null
           }
           if (!owner.owns(session.state.value)) break
@@ -281,7 +301,7 @@ class IslandPublisherService : Service() {
       .apply { if (LiveIslandCard.canOpen(view)) setContentIntent(open) }
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_CALL).setOngoing(true)
-      .setRequestPromotedOngoing(true)
+      .requestPromotion(true)
     // Exactly the keys the payload declares: one missing action makes SystemUI reject the card.
     for (id in actionIds) intents.getValue(id).let { (label, intent) ->
       val action = Notification.Action.Builder(null as Icon?, label, intent).build()
@@ -355,12 +375,17 @@ class IslandPublisherService : Service() {
     if (prefs.getString("thread", null) != state.threadId) {
       prefs.edit().putString("thread", state.threadId).putLong("created", System.currentTimeMillis()).apply()
     }
+    post(snapshot, tag, assistantCard(state, voice, observation))
+  }
+
+  internal fun assistantCard(state: AssistantState, voice: VoiceState, observation: PollSendObservation?): AssistantCard {
+    val thread = state.threadId ?: "entry"
     val holdStarting = state.entry == EntryMode.Voice && voice.startingHold
-    val falKeyMissing = state.error == AssistantSession.VOICE_FAL_KEY_MISSING
     val poll = pollSendPresentation(state, observation).takeUnless { voice.listening }
+    val voiceSetup = VoiceSetupPrompt.of(state.error).takeIf { poll == null }
     val title = when {
       poll != null -> "Taku"
-      falKeyMissing -> "fal API key missing"
+      voiceSetup != null -> voiceSetup.title
       state.error != null -> "Taku couldn’t finish"
       state.needsUser -> "Taku needs your confirmation"
       // Only once the microphone records (Capturing), never while it is still starting.
@@ -384,12 +409,18 @@ class IslandPublisherService : Service() {
       add(id, label, pollAction(id, state, poll.owner))
       if (actions.containsKey(id)) suggestions.put(id)
     }
-    // Voice needs a fal key: tapping the prompt (or its action) opens the fal setup page directly.
-    val falSetup = if (!falKeyMissing || poll != null) null else PendingIntent.getActivity(this, ID + 2,
-      org.agentos.agent.home.onboarding.ServiceSetup.intent(this, org.agentos.agent.home.onboarding.OnboardingService.FAL),
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    if (falSetup != null) add("falKey", "Add fal key", falSetup)
-    val open = falSetup ?: PendingIntent.getActivity(this, ID, Intent().setClassName(packageName, "org.agentos.agent.MainActivity")
+    // Tapping the prompt (or its button) opens what fixes it: the fal setup page or Android's microphone dialog.
+    // SystemUI draws a button only for the actions listed as suggestions.
+    val setUp = voiceSetup?.let { prompt ->
+      PendingIntent.getActivity(this, ID + 2, when (prompt) {
+        VoiceSetupPrompt.FalKey -> org.agentos.agent.home.onboarding.ServiceSetup.intent(this, org.agentos.agent.home.onboarding.OnboardingService.FAL)
+        VoiceSetupPrompt.Microphone -> org.agentos.agent.home.assistant.MicrophoneAccessActivity.intent(this)
+      }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE).also {
+        add(prompt.actionId, prompt.actionLabel, it)
+        if (actions.containsKey(prompt.actionId)) suggestions.put(prompt.actionId)
+      }
+    }
+    val open = setUp ?: PendingIntent.getActivity(this, ID, Intent().setClassName(packageName, "org.agentos.agent.MainActivity")
       .putExtra("threadId", state.threadId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     add("open", "Open conversation", action("open", thread, state.activityId))
@@ -414,12 +445,12 @@ class IslandPublisherService : Service() {
     val steps = JSONArray(state.turn?.steps.orEmpty().takeLast(8).map { step ->
       JSONObject().put("kind", step.kind.name.lowercase()).put("text", bounded(step.text, 120)).put("running", step.running)
     })
-    val primary = if (falSetup != null) "falKey" else "open"
+    val primary = voiceSetup?.actionId ?: "open"
     val payload: JSONObject = JSONObject().put("version", 2).put("timeoutS", 28800)
       .put("expanded", JSONObject().put("template", "assistant")
         .put("title", title).put("body", bounded(body, 1200)).put("steps", if (listening || poll != null) JSONArray() else steps)
         .put("actions", ids).put("primaryAction", primary).put("tapAction", primary)
-        .put("assistant", JSONObject().put("token", token).put("phase", if (listening) "listening" else if (poll?.working ?: state.working) "working" else "message")
+        .put("assistant", JSONObject().put("token", IslandIdentity.token(state.threadId, state.activityId)).put("phase", if (listening) "listening" else if (poll?.working ?: state.working) "working" else "message")
           .put("suggestions", suggestions)
           .put("heightDp", if (listening) kotlin.math.ceil(68 + 27.9 * resources.configuration.fontScale).toInt().coerceIn(96, 340) else 300)))
     // While an app builds or a task runs or waits for the user, the card folds into a capsule rather
@@ -432,19 +463,26 @@ class IslandPublisherService : Service() {
       payload.getJSONObject("expanded").put("body", bounded(text, (text.codePointCount(0, text.length) / 2)))
     }
     if (payload.toString().toByteArray(Charsets.UTF_8).size > 8192) payload.getJSONObject("expanded").put("steps", JSONArray())
-    val value = payload.toString() + state.working + state.island.name + tag + state.turn?.suggestions?.take(2).toString()
+    return AssistantCard(title, body, short, payload, actions, open)
+  }
+
+  private fun post(snapshot: Presentation, tag: String, card: AssistantCard) {
+    val (state, voice, _, _, screenUsable) = snapshot
+    val value = card.payload.toString() + state.working + state.island.name + tag + state.turn?.suggestions?.take(2).toString()
     if (fingerprint != value) {
       val icon = Icon.createWithResource(this, applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info)
       val extras = Bundle().apply {
-        putString("taku.island.v2", payload.toString())
+        putString("taku.island.v2", card.payload.toString())
         putBundle("taku.island.pics", Bundle().apply { putParcelable("taku", icon) })
-        putBundle("taku.island.actions", actions)
+        putBundle("taku.island.actions", card.actions)
       }
-      val notification = Notification.Builder(this, CHANNEL).setSmallIcon(icon).setContentTitle(title)
-        .setContentText(bounded(body, 200)).setContentIntent(open).setOnlyAlertOnce(true)
+      val notification = Notification.Builder(this, CHANNEL).setSmallIcon(icon).setContentTitle(card.title)
+        .setContentText(bounded(card.body, 200)).setContentIntent(card.open).setOnlyAlertOnce(true)
         .setCategory(Notification.CATEGORY_SERVICE).setOngoing(state.working || voice.listening)
-        .setShortCriticalText(short).setRequestPromotedOngoing(state.buildingApp).addExtras(extras)
-      for (index in 0 until ids.length()) actions.getParcelable(ids.getString(index), Notification.Action::class.java)?.let(notification::addAction)
+        .apply { if (Build.VERSION.SDK_INT >= 36) setShortCriticalText(card.shortText) }
+        .requestPromotion(state.buildingApp).addExtras(extras)
+      val ids = card.payload.getJSONObject("expanded").getJSONArray("actions")
+      for (index in 0 until ids.length()) card.actions.getParcelable(ids.getString(index), Notification.Action::class.java)?.let(notification::addAction)
       runCatching { manager.notify(tag, ID, notification.build()) }
         .onSuccess { fingerprint = value }
         .onFailure { android.util.Log.w("TakuIsland", "Notification unavailable", it) }
@@ -532,7 +570,7 @@ class IslandPublisherService : Service() {
       }
     }
     androidx.core.content.ContextCompat.registerReceiver(this, unlocked, android.content.IntentFilter(Intent.ACTION_USER_PRESENT),
-      androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+      androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     receivers += unlocked
     scope.launch {
       session.state.map { it.revealPending }.distinctUntilChanged().collectLatest { pending ->

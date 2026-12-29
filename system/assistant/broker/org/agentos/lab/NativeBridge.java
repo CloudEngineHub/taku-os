@@ -25,12 +25,39 @@ final class NativeBridge {
  static final MagpieDecisions decisions=new MagpieDecisions();
  static final class Call {
   interface Guard { void check()throws Exception; }
+  // Keep the queued request and the in-flight correlation table free of notification text.
+  java.util.concurrent.Callable<String> invitationInput;
+  JSONObject dispatchParams() throws Exception {
+   if(result.isDone())throw new java.util.concurrent.CancellationException();
+   if(invitationInput==null)return params;
+   if(!MemoryGen.owns(params.getString("threadId")))throw new java.util.concurrent.CancellationException();
+   JSONObject outbound=new JSONObject(params.toString());
+   outbound.getJSONArray("input").getJSONObject(0).put("text",invitationInput.call());
+   return outbound;
+  }
+  private enum Dispatch { QUEUED, CANCELLED, STARTED }
+  /**
+   * The caller giving up and the broker starting the request compete for the one transition out of QUEUED, so a
+   * request is either never started or keeps its result.
+   */
+  private final java.util.concurrent.atomic.AtomicReference<Dispatch> dispatch=
+    new java.util.concurrent.atomic.AtomicReference<>(Dispatch.QUEUED);
+  /** The broker starts this request: called once, before it is registered, sent or carried out. */
+  void claimDispatch(){
+   if(!dispatch.compareAndSet(Dispatch.QUEUED,Dispatch.STARTED))throw new java.util.concurrent.CancellationException();
+  }
+  /** The caller stops waiting: a request not started yet never runs; a started one may still be accepted. */
+  void giveUp(){
+   if(dispatch.compareAndSet(Dispatch.QUEUED,Dispatch.CANCELLED))result.cancel(false);
+  }
   final String method; JSONObject params; final CompletableFuture<JSONObject> result=new CompletableFuture<>();
   WorkspaceAdmissions.Ticket admission;
   String workspaceRequestId="";
-  volatile boolean nativeSent,responseReceived;
+  /** Set before the write: from then on the runtime may have the request. */
+  volatile boolean nativeSent;
+  volatile boolean responseReceived;
   Guard workspaceGuard;
-  boolean cleanup, workspaceHandback;
+  boolean cleanup, workspaceHandback, codexMemory;
   /**
    * The Taku app marked this request as the user's own words ("userWords" on the rpc request: the Agent UI's composer and
    * gateway steers), honoured only from the assistant process ({@link NativeBridge#userWords}). Other bridge callers
@@ -74,6 +101,10 @@ final class NativeBridge {
   return enqueuePrepared(call);
  }
  private static boolean enqueuePrepared(Call call)throws Exception {
+  if ("turn/interrupt".equals(call.method) && call.params != null && NativePollTask.interrupt(call.params)) {
+   call.result.complete(new JSONObject());
+   return true;
+  }
   call.admission=admissions.queue(call.method,call.params==null?"":call.params.optString("threadId"),call.workspaceRequestId);
   if (call.workspaceHandback && call.admission != null) call.admission.handback = true;
   if (call.params != null && Set.of("turn/interrupt","turn/steer","thread/read","thread/resume").contains(call.method)) {
@@ -91,7 +122,7 @@ final class NativeBridge {
  private static final ExecutorService acpStops = boundedPool("acp-stop");
  private static void dispatchAcp(Call call,String thread) {
   try {
-   if (call.result.isDone()) return;
+   call.claimDispatch();
    if (call.method.startsWith("thread/")) {
     JSONObject view = RuntimeManager.readAcpThread(thread);
     if (call.method.equals("thread/read") ? !call.params.optBoolean("includeTurns") : call.params.optBoolean("excludeTurns"))
@@ -144,7 +175,7 @@ final class NativeBridge {
   if(!inbox.offer(call))throw new IOException("WORKSPACE_RUNTIME_BUSY");
   try{return call.result.get(CleanupWork.timeout(),TimeUnit.MILLISECONDS);}
   finally{
-   call.result.cancel(false);inbox.remove(call);
+   call.giveUp();inbox.remove(call);
    calls.entrySet().removeIf(entry->entry.getValue()==call);
   }
  }
@@ -154,6 +185,14 @@ final class NativeBridge {
   Call call = new Call(method, params);
   if (!enqueue(call)) throw new IOException("WORKSPACE_RUNTIME_BUSY");
   return call.result.get(25, TimeUnit.SECONDS);
+ }
+ /**
+  * Waits for a queued call. One not started in time is given up, so it neither runs later nor holds the
+  * runtime. A started one may still be accepted, and what follows from that (chat memory) needs its result.
+  */
+ static JSONObject await(Call call,long timeout,TimeUnit unit)throws Exception {
+  try{return call.result.get(timeout,unit);}
+  catch(TimeoutException|InterruptedException unanswered){call.giveUp();throw unanswered;}
  }
  static final Map<Integer,Call> calls=new ConcurrentHashMap<>();
  static final Map<String,JSONObject> requests=new LinkedHashMap<>();
@@ -461,7 +500,7 @@ final class NativeBridge {
  // Only the assistant's signature-gated MemoryGatewayProvider forwards settings from Taku Memory.
  // Do not let other system processes set the recorder state or advance its settings generation.
  static boolean memoryCaller(int uid,java.util.function.Supplier<String> peerDomain,JSONObject input) {
-  return !Set.of("chatsSwitch","shadowChanged").contains(input.optString("action")) || assistantPeer(uid,peerDomain.get());
+  return !Set.of("chatsSwitch","shadowChanged","compareInvitation","decisionSubscriptions").contains(input.optString("action")) || assistantPeer(uid,peerDomain.get());
  }
  static final Set<String> ASSISTANT_DOMAINS = Set.of("taku_system_app", "system_app");
  /** The SELinux domain of a socket's peer ("taku_system_app" from "u:r:taku_system_app:s0:c512,c768"), or null if unreadable. */
@@ -598,7 +637,7 @@ final class NativeBridge {
      }
     }
     if(!enqueue(call))throw new IOException("Runtime is busy. Please retry later");
-    answer=call.result.get(40,TimeUnit.SECONDS);
+    answer=await(call,40,TimeUnit.SECONDS);
     break;
    }
    default:throw new IOException("Unsupported native operation");
@@ -654,6 +693,8 @@ final class NativeBridge {
     if(outboundWebResource(input))throw new IOException("OUTBOUND_ACTION_REQUIRES_CONVERSATION");
     if(matchesTool(input.getString("tool"),"shopping_compare"))
      throw new IOException("SHOPPING_COMPARE_REQUIRES_CONVERSATION");
+    if(matchesTool(input.getString("tool"),"dining_place")||matchesTool(input.getString("tool"),"dining_nearby"))
+     throw new IOException("DINING_LOOKUP_REQUIRES_CONVERSATION");
     String turn = UUID.randomUUID().toString();
     PhoneGestures.startTurn(thread, turn);
     JSONObject arguments = input.optJSONObject("arguments");
@@ -718,7 +759,7 @@ final class NativeBridge {
   * workspace preflight) still pumps provider events but never starts another inbox call. */
  static void tick()throws Exception {if(initializing||CodexAppServer.booting||draining)return;draining=true;try{drainInbox();}finally{draining=false;}}
  private static boolean draining;
- private static void drainInbox()throws Exception {for(int n=0;n<4;n++){Call call=inbox.poll();if(call==null)break;if(call.result.isDone())continue;try{if(call.method.equals("taku/modelConnection")){call.result.complete(ModelConnection.control(call.params));continue;}if(call.method.equals("taku/liveTask")){call.result.complete(CodexAppServer.liveTask(call.params));continue;}if(call.method.equals("thread/start")&&!RuntimeManager.isActiveCodex()){call.result.complete(RuntimeManager.createAcpThread());continue;}if(Set.of("turn/start","turn/steer","thread/realtime/start").contains(call.method)&&call.params!=null&&!DedicatedScreensOnDevice.shared().agentAdmitted(call.params.optString("threadId")))throw new IOException("SCREEN_AGENT_PAUSED");initializing=true;CodexAppServer server;try{server=CodexAppServer.shared();}finally{initializing=false;}if(call.method.equals("thread/start")){JSONObject p=call.params;if(p==null)p=new JSONObject();if(!p.has("cwd"))p.put("cwd","/data/local/agentos/work");if(!p.has("approvalPolicy"))p.put("approvalPolicy","never");if(!p.has("sandbox"))p.put("sandbox","danger-full-access");if(!p.has("dynamicTools"))p.put("dynamicTools",toolDefinitions());call.params=p;}server.nativeRequest(call);}catch(Exception e){admissions.failedBeforeSend(call.admission);call.result.completeExceptionally(e);}}}
+ private static void drainInbox()throws Exception {for(int n=0;n<4;n++){Call call=inbox.poll();if(call==null)break;if(call.result.isDone()){admissions.failedBeforeSend(call.admission);continue;}try{if(call.method.equals("taku/modelConnection")){call.claimDispatch();call.result.complete(ModelConnection.control(call.params));continue;}if(call.method.equals("taku/liveTask")){call.claimDispatch();call.result.complete(CodexAppServer.liveTask(call.params));continue;}if(call.method.equals("thread/start")&&!RuntimeManager.isActiveCodex()){if(call.codexMemory)throw new IOException("RUNTIME_CHANGED");call.claimDispatch();call.result.complete(RuntimeManager.createAcpThread());continue;}if(Set.of("turn/start","turn/steer","thread/realtime/start").contains(call.method)&&call.params!=null&&!DedicatedScreensOnDevice.shared().agentAdmitted(call.params.optString("threadId")))throw new IOException("SCREEN_AGENT_PAUSED");initializing=true;CodexAppServer server;try{server=CodexAppServer.shared();}finally{initializing=false;}if(call.method.equals("thread/start")){JSONObject p=call.params;if(p==null)p=new JSONObject();if(!p.has("cwd"))p.put("cwd","/data/local/agentos/work");if(!p.has("approvalPolicy"))p.put("approvalPolicy","never");if(!p.has("sandbox"))p.put("sandbox","danger-full-access");if(!p.has("dynamicTools"))p.put("dynamicTools",toolDefinitions());call.params=p;}server.nativeRequest(call);}catch(Exception e){admissions.failedBeforeSend(call.admission);call.result.completeExceptionally(e);}}}
  static void acceptedSongSteer(Call call) {
   if(!"turn/steer".equals(call.method)||call.params==null)return;
   String thread=call.params.optString("threadId"),turn=call.params.optString("expectedTurnId");
@@ -1258,7 +1299,10 @@ final class NativeBridge {
     if(matchesTool(tool,"calls"))visible.put("approvalDetails",CallsBridge.approvalDetails(args));
     else if(matchesTool(tool,"photos"))visible.put("approvalDetails",PhotosBridge.approvalDetails(args));
     else if(matchesTool(tool,"device_settings"))visible.put("approvalDetails",DeviceSettingsBridge.approvalDetails(args));
-    else if(matchesTool(tool,"clock"))visible.put("approvalDetails",ClockBridge.approvalDetails(args));
+    else if(matchesTool(tool,"clock")){
+     var prepared=ClockBridge.prepareApproval(args);
+     visible.put("arguments",prepared.arguments()).put("approvalDetails",prepared.details());
+    }
     else if(matchesTool(tool,"files")){
      var prepared=FilesBridge.prepareApproval(args);
      visible.put("arguments",prepared.arguments()).put("approvalDetails",prepared.details());
@@ -1348,6 +1392,8 @@ final class NativeBridge {
  private static String paidSearchName(String tool){
   if(matchesTool(tool,"public_discussion"))return "Reddit search";
   if(matchesTool(tool,"shopping_compare"))return "product comparison";
+  if(matchesTool(tool,"dining_place"))return "restaurant lookup";
+  if(matchesTool(tool,"dining_nearby"))return "nearby restaurant search";
   return null;
  }
  private static String paidSearchRefusal(String search,String thread,String mode){
@@ -1364,7 +1410,8 @@ final class NativeBridge {
  private static boolean outboundWebResource(JSONObject params){
   String tool=params.optString("tool");
   JSONObject args=params.optJSONObject("arguments");
-  return matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
+  return matchesTool(tool,"location")&&args!=null&&"dining_area".equals(args.optString("action"))
+      ||matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
       ||matchesTool(tool,"fetch_card_image")||matchesTool(tool,"surf")&&args!=null
       &&"webapp_inspect".equals(args.optString("action"));
  }
@@ -1401,6 +1448,8 @@ final class NativeBridge {
   if(matchesTool(tool,"recorder")&&args!=null)return RecorderBridge.approvalReason(args);
   if(matchesTool(tool,"camera")&&args!=null)return CameraBridge.approvalReason(args);
   if(matchesTool(tool,"media")&&args!=null)return MediaBridge.approvalReason(args);
+  if(matchesTool(tool,"location")&&args!=null&&"dining_area".equals(args.optString("action")))
+   return "Allow Android’s geocoder to resolve your approximate location to a city for dining? It may use a network service.";
   if(matchesTool(tool,"weather")&&args!=null)return WeatherBridge.approvalReason(args);
   if(matchesTool(tool,"notifications")&&args!=null)return NotificationsBridge.approvalReason(args);
   if(matchesTool(tool,"surf")){
@@ -1422,6 +1471,10 @@ final class NativeBridge {
   if(matchesTool(tool,"library_write"))return "Allow this change to your Taku Memory library?";
   if(matchesTool(tool,"notebook_save_note"))return "Allow saving this text/link note to Notebook?";
   if(matchesTool(tool,"shopping_compare"))return "Allow sending this product query through Taku to Google Shopping? This search may use Taku credits.";
+  if(matchesTool(tool,"dining_place"))return args!=null&&args.has("yelpFields")
+      ? "Allow sending this restaurant lookup through Taku to Yelp? This search may use Taku credits."
+      : "Allow sending this restaurant lookup through Taku to Yelp and public restaurant/map sources? This search may use Taku credits.";
+  if(matchesTool(tool,"dining_nearby"))return "Allow sending this nearby restaurant search through Taku to Yelp? This search may use Taku credits.";
   if(matchesTool(tool,"notebook_open"))return args!=null&&args.optString("destination").equals("source")
       ? "Allow opening the original post for this Notebook item on the main screen?"
       : "Allow opening this Notebook item on the main screen?";
@@ -2092,6 +2145,7 @@ final class NativeBridge {
   endAcpTools(thread,turn);
   for(Map.Entry<String,Set<Thread>> entry:phoneWorkers.entrySet())if(entry.getKey().equals(thread+"\n"+turn) || (turn.isEmpty()&&entry.getKey().startsWith(thread+"\n")))for(Thread worker:entry.getValue())worker.interrupt();
   PhoneSurf.turnEnded(thread,turn);
+  PhoneNativeTools.actionTurnEnded(thread,turn);
   VaultSecretScrubber.clearTurn(thread,turn);
   ShortcutEngineOnDevice.shared().cancelTurnRuns(thread,turn);
  } }

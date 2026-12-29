@@ -1,5 +1,15 @@
 # Taku Memory 0.19.0
 
+## Personal reminders
+
+Choose a notification app and opt into review in Memory or conflict cards on Home. The local example uses no quota. New checks require explicit model consent and leave existing subscriptions intact. The model extracts the invitation time, then local retrieval checks shared plans. Turning the preset off withdraws pending results and cards. Inspect current reasons, evidence and the daily allowance on the same page. See [trusted controls](../assistant/assets/skills/taku-open-access/references/assistant.md#personal-reminders).
+
+Consent applies to the current model connection. Changing provider, runtime or organizer model requires confirmation again. Adjusting the daily limit preserves current decisions and ordinary reminders. The bundled Claude and DSH adapters cannot confirm temporary, read-only, tool-free sessions, so personal reminders withhold notification text from them.
+
+Use **Add a plan** here or in Saved memories. Check the times before saving. Plans default to private. Allow use for each plan you want to compare. Editing a plan updates Memory and leaves the calendar unchanged.
+
+Personal presets screen messages on device for times and invitation cues. Locally skipped posts cost no personal checks. This can miss informal invitations or admit unrelated timed messages. When only the start is known, a plan covering that instant gives a busy-start reminder. Taku cannot determine the overlap duration or conclude you are free from an unmatched start.
+
 ## 0.19.0 · Memories and saved items
 
 Choose **Remember excerpt** on a text note in Saved. Keep one continuous passage from the title or body and decide whether Taku may use it in relevant replies. The default is private. Memories shows the latest shared entries. Open Saved memories to filter by permission, inspect the original note, correct an entry, withdraw permission or forget it.
@@ -70,6 +80,8 @@ On an isolated emulator build with `TAKU_TEST_VECTORS=1 bash system/memory/build
 ### Immediate recall before a reply
 
 The Broker reads the current `context` over Binder without launching a command process per turn. A timeout is recorded separately and never reuses earlier excerpts. A new conversation can use individually shared entries immediately. With general history and the assistant card both enabled, the selector also considers card preferences and up to 400 user chat records from the past seven days after the last card update. Without a card it uses the same time window. Capture and conversation recording still govern new writes. The board has its own sharing switch.
+
+Questions about saved facts can retrieve individually authorized entries and current note excerpts even outside the recommendation classifier. This lookup combines semantic similarity with matching terms, giving more weight to words specific to a candidate. It does not expand chat or profile access. Recognized requests to skip preferences suppress immediate excerpts. When the user says “don't use my memory”, automatic context also omits the board and profile for this turn without changing sharing settings.
 
 Selected preferences and verbatim evidence share a limit of two whole entries and 300 Unicode code points. Board duplicates are skipped. Unrelated requests may receive no evidence. People, upcoming plans and the board retain their separate budgets. After an edit, withdrawal or deletion, the next turn replaces or clears the affected modules, including in an existing thread. Previously delivered messages cannot be recalled. Selection alone does not establish use in the answer.
 

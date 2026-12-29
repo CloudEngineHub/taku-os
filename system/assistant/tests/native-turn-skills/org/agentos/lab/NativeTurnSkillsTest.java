@@ -28,7 +28,7 @@ public final class NativeTurnSkillsTest {
     private static final String FIGMA_MOTION = "taku-figma-motion";
     private static final List<String> BUILTINS = List.of("taku-app-development", "taku-system-ai-settings", "taku-slack",
             NAME, "taku-plugin-creator", FIGMA_MOTION, LIBTV, "taku-capcut-editing", HIGGSFIELD, MUSIC_WIDGETS, "taku-calendar",
-            "taku-tiktok", HYPER3D, FIGURINE, PRINTER, CLAW, "taku-venmo", SPOTIFY, "taku-gmail", INSTAGRAM);
+            "taku-tiktok", HYPER3D, FIGURINE, PRINTER, CLAW, "taku-venmo", SPOTIFY, "taku-gmail", INSTAGRAM, "taku-yelp");
     private static int checks;
 
     private static void check(boolean value, String message) {
@@ -387,7 +387,16 @@ public final class NativeTurnSkillsTest {
             MemoryBridge.context = new JSONObject().put("state", "matched").put("recallMs", 7)
                     .put("items", new JSONArray().put(fact)).put("profile", card).put("board", card);
             HarnessContext.prepare(rig.server, rig.thread, request);
-            check(MemoryBridge.prompt.equals("Dinner suggestions?"), "actual prompt reaches Memory");
+            String injected = rig.requests("thread/inject_items").toString();
+            int explicit = injected.indexOf("Honor an explicit meeting area");
+            int device = injected.indexOf("Otherwise call location", explicit);
+            int ask = injected.indexOf("Ask for a city only", device);
+            check(explicit >= 0 && explicit < device && device < ask && injected.contains("dining_area"),
+                    "group meals resolve chat and device before asking");
+            check(injected.contains("call dining_nearby first with groupMeal:true")
+                    && injected.contains("Never open Yelp for group meals") && !injected.contains("use_yelp_default"),
+                    "group meal instructions exclude screen fallback");
+            check(MemoryBridge.query.getString("text").equals("Dinner suggestions?"), "actual prompt reaches Memory");
             JSONObject state = HarnessContext.read(rig.thread);
             JSONObject evidence = state.getJSONObject("current").getJSONObject("memoryEvidence");
             check(evidence.getJSONArray("items").getJSONObject(0).getInt("revision")==2, "active revision injected");
@@ -401,21 +410,43 @@ public final class NativeTurnSkillsTest {
             MemoryBridge.context.put("recallMs", 13);
             HarnessContext.prepare(rig.server, rig.thread, request);
             check(rig.requests("thread/inject_items").size()==n,"timing must not cause a second injection");
+            String longPrompt = "Dinner suggestions? " + "x".repeat(520);
+            request.put("prompt", longPrompt + " Don't use my memory.");
+            HarnessContext.prepare(rig.server, rig.thread, request);
+            check(MemoryBridge.query.optBoolean("skipMemory") && !MemoryBridge.query.toString().contains("Don't"),
+                    "full user message controls recall even after the query cutoff");
+            JSONObject clear = injectedContext(rig, n++);
+            check(clear.has("memoryBoard") && clear.isNull("memoryBoard")
+                    && clear.has("memoryProfile") && clear.isNull("memoryProfile")
+                    && clear.getJSONObject("memoryEvidence").getJSONArray("items").length()==0,
+                    "opt-out clears all three modules in the running conversation");
+            request.put("prompt", "Dinner suggestions?");
+            HarnessContext.prepare(rig.server, rig.thread, request);
+            JSONObject resumed = injectedContext(rig, n++);
+            check(!MemoryBridge.query.optBoolean("skipMemory") && resumed.has("memoryBoard")
+                    && resumed.has("memoryProfile") && resumed.getJSONObject("memoryEvidence")
+                    .getJSONArray("items").getJSONObject(0).getString("id").equals("m-fixture"),
+                    "the next ordinary turn restores the board, profile and excerpt");
+            JSONObject preference = new JSONObject(request.toString()).put("prompt",longPrompt+" 不要使用我的偏好");
+            HarnessContext.preview(preference);
+            check(MemoryBridge.query.optBoolean("skipPreferences") && !MemoryBridge.query.optBoolean("skipMemory")
+                    && MemoryBridge.query.getString("text").equals(longPrompt.substring(0,500)),
+                    "late preference opt-out is distinct and does not extend the provider input");
+            HarnessContext.preview(preference.put("userWords",false));
+            check(MemoryBridge.query.getString("text").isEmpty() && !MemoryBridge.query.optBoolean("skipPreferences"),
+                    "a background request cannot supply recall instructions");
             MemoryBridge.context = new JSONObject().put("state","disabled").put("items", new JSONArray())
                     .put("revokedAt",System.currentTimeMillis());
             HarnessContext.prepare(rig.server, rig.thread, request);
-            JSONObject sent = rig.requests("thread/inject_items").get(n);
-            String message = sent.getJSONObject("params").getJSONArray("items").getJSONObject(0)
-                    .getJSONArray("content").getJSONObject(0).getString("text");
-            JSONObject patch = new JSONObject(message.substring(message.indexOf('{'), message.lastIndexOf('}') + 1));
+            JSONObject patch = injectedContext(rig, n);
             for (String key : List.of("memoryBoard","memoryProfile"))
                 check(patch.has(key) && patch.isNull(key), "clear removed module " + key);
             check(patch.has("memoryRevoked") && patch.getJSONObject("memoryEvidence").getJSONArray("items").length()==0
-                    && !message.contains("quiet"), "revocation removes previous evidence");
+                    && !patch.toString().contains("quiet"), "revocation removes previous evidence");
             check(!HarnessContext.read(rig.thread).toString().contains("I prefer a quiet table"), "no quote in prior receipts");
             request.put("userWords", false);
             HarnessContext.prepare(rig.server, rig.thread, request);
-            check(MemoryBridge.prompt.isEmpty(), "a background prompt cannot trigger personalization");
+            check(MemoryBridge.query.getString("text").isEmpty(), "a background prompt cannot trigger personalization");
             MemoryBridge.context = null;
             HarnessContext.prepare(rig.server, rig.thread, request);
             JSONObject now = HarnessContext.read(rig.thread).getJSONObject("current");
@@ -424,6 +455,12 @@ public final class NativeTurnSkillsTest {
         } finally {
             MemoryBridge.context = null;
         }
+    }
+
+    private static JSONObject injectedContext(Rig rig, int index) throws Exception {
+        String message = rig.requests("thread/inject_items").get(index).getJSONObject("params")
+                .getJSONArray("items").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text");
+        return new JSONObject(message.substring(message.indexOf('{'), message.lastIndexOf('}')+1));
     }
 
     private static void concurrentPreparation() throws Exception {
@@ -557,6 +594,14 @@ public final class NativeTurnSkillsTest {
 
     private static void composerKeepsBuildDisplay() throws Exception {
         try (Rig rig = new Rig(false, "")) {
+            File poll = new File(rig.root, "composer-poll");
+            TaskBroker.write(new File(poll, "request.json"), new JSONObject().put("id", "101")
+                    .put("conversationId", rig.thread).put("prompt", "fixture")
+                    .put("pollSendIntentId", "registered-id").toString());
+            TaskBroker.write(new File(poll, "ready"), "1");
+            TaskExecution.run(poll, args -> { throw new AssertionError("poll entered generic setup"); });
+            check(TaskBroker.read(new File(poll, "done")).equals("native-poll") && rig.requests("turn/start").isEmpty(),
+                    "registered poll bypasses model planning");
             File task = new File(rig.root, "composer-display");
             TaskBroker.write(new File(task, "request.json"), new JSONObject().put("id", "102")
                     .put("prompt", "fixture").put("conversationId", rig.thread).toString());

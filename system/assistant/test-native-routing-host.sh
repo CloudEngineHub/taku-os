@@ -33,6 +33,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/SessionRemovals.java \
  system/assistant/broker/org/agentos/lab/CleanupWork.java \
  system/assistant/broker/org/agentos/lab/BoundedUtf8.java \
+ system/assistant/broker/org/agentos/lab/AgentAccount.java \
  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
  system/assistant/broker/org/agentos/lab/VideoUnderstandClient.java \
  system/assistant/broker/org/agentos/lab/LocationBridge.java \
@@ -92,6 +93,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/broker/org/agentos/lab/ConnectorTools.java \
  system/assistant/broker/org/agentos/lab/CardMediaPolicy.java \
+ system/assistant/broker/org/agentos/lab/PinnedHttpsConnection.java \
  system/assistant/broker/org/agentos/lab/TakuServices.java \
  system/assistant/broker/org/agentos/lab/TakuServiceTools.java \
  system/assistant/broker/org/agentos/lab/ClawPipeline.java \
@@ -143,6 +145,7 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/SessionRemovals.java \
  system/assistant/broker/org/agentos/lab/CleanupWork.java \
  system/assistant/broker/org/agentos/lab/BoundedUtf8.java \
+ system/assistant/broker/org/agentos/lab/AgentAccount.java \
  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
  system/assistant/broker/org/agentos/lab/VideoUnderstandClient.java \
  system/assistant/broker/org/agentos/lab/LocationBridge.java \
@@ -202,6 +205,7 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/broker/org/agentos/lab/ConnectorTools.java \
  system/assistant/broker/org/agentos/lab/CardMediaPolicy.java \
+ system/assistant/broker/org/agentos/lab/PinnedHttpsConnection.java \
  system/assistant/broker/org/agentos/lab/TakuServices.java \
  system/assistant/broker/org/agentos/lab/TakuServiceTools.java \
  system/assistant/broker/org/agentos/lab/ClawPipeline.java \
@@ -213,11 +217,17 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/tests/native-routing/org/agentos/lab/CodexTaskOwnershipTest.java \
  system/assistant/tests/native-routing/org/agentos/lab/LiveTaskProgressTest.java \
  system/assistant/tests/native-routing/org/agentos/lab/ModelRefusalsTest.java \
- system/assistant/tests/native-routing/org/agentos/lab/CodexModelDefaultTest.java
+ system/assistant/tests/native-routing/org/agentos/lab/CodexModelDefaultTest.java \
+ system/assistant/tests/native-routing/org/agentos/lab/CodexSignInTest.java \
+ system/assistant/tests/native-routing/org/agentos/lab/NativeCallDispatchTest.java \
+ system/assistant/tests/org/agentos/lab/AccountStateTest.java
 "$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexTaskOwnershipTest | tee "$task_out/task-ownership-result.txt"
 "$JDK/bin/java" -cp "$task_out/task-ownership:$task_json" org.agentos.lab.LiveTaskProgressTest | tee -a "$task_out/task-ownership-result.txt"
 "$JDK/bin/java" -cp "$task_out/task-ownership:$task_json" org.agentos.lab.ModelRefusalsTest | tee -a "$task_out/task-ownership-result.txt"
 "$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexModelDefaultTest | tee -a "$task_out/task-ownership-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.CodexSignInTest | tee -a "$task_out/task-ownership-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.NativeCallDispatchTest | tee -a "$task_out/task-ownership-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/task-ownership:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.lab.AccountStateTest | tee -a "$task_out/task-ownership-result.txt"
 
 # Compile the production broker to catch drift in the native screen lease and callback adapters.
 compile_jvm "$task_out/dining" "$task_json:$ANDROID_JAR:$TASK_BROKER_LIBRARIES" \

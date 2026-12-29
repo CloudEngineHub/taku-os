@@ -13,6 +13,7 @@ mkdir -p "$task_out/classes"
  system/assistant/src/org/agentos/assistant/NativeAppAccess.java \
  system/assistant/src/org/agentos/assistant/DeviceSettingsStore.java \
  system/assistant/src/org/agentos/assistant/DeviceSettingsProvider.java \
+ system/assistant/broker/org/agentos/lab/PhoneLocationProbe.java \
  system/assistant/tests/calls/org/agentos/assistant/NativeAppTestDoubles.java \
  system/assistant/tests/device-settings/org/agentos/assistant/DeviceSettingsLogicTest.java \
  system/assistant/tests/device-settings/org/agentos/assistant/DeviceSettingsStoreTest.java \

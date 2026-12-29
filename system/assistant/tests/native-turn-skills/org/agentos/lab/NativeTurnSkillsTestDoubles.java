@@ -36,6 +36,7 @@ final class ModelConnection {
                 "--runtime", TaskBroker.ROOT.getPath());
     }
     static boolean local() { return false; }
+    static boolean running() { return false; }
     static JSONObject settings() { return new JSONObject().put("model", "fixture"); }
     static JSONObject read() { throw new AssertionError("Model settings are outside this test"); }
 }
@@ -49,6 +50,7 @@ final class TurnProcesses {
     void close() {}
 }
 final class WorkspaceAdmissions {
+    boolean active() { return false; }
     static final class Ticket {}
     Ticket queue(String method, String thread) { return new Ticket(); }
     void requireCurrent(Ticket ticket) {}
@@ -69,6 +71,8 @@ final class NativeBridge {
         Guard workspaceGuard;
         boolean nativeSent, cleanup, userWords;
         Call(String method, JSONObject params) { this.method = method; this.params = params; }
+        JSONObject dispatchParams() { return params; }
+        void claimDispatch() {}
     }
     static final WorkspaceAdmissions admissions = new WorkspaceAdmissions();
     static final Map<Integer, Call> calls = new HashMap<>();
@@ -135,10 +139,12 @@ final class HarnessEnvironment {
 }
 final class MemoryBridge {
     static JSONObject context;
-    static String prompt;
-    static JSONObject provider(String method, JSONObject params) {
+    static JSONObject query;
+    static JSONObject provider(String method, JSONObject params) throws Exception {
         if (!method.equals("context")) throw new AssertionError(method);
-        prompt = params.optString("text");
+        query = params;
+        if (params.optBoolean("skipMemory"))
+            return new JSONObject().put("state","disabled").put("items",new JSONArray());
         return context;
     }
 }
@@ -179,7 +185,7 @@ final class AgentAccount {
     static void starting() {}
     static void started(JSONObject response) {}
     static void cancelled() {}
-    static void failed() {}
+    static void failed(String detail) {}
 }
 final class PhoneGestures { static void endTurn(String thread, String turn) {} }
 final class UiCardRequest { static final String ROLES = ""; }
@@ -224,5 +230,12 @@ final class RuntimeManager {
     }
     static void runAcpTask(File directory, JSONObject request) throws Exception {
         throw new AssertionError("ACP runtime is outside this fixture");
+    }
+}
+
+final class NativePollTask {
+    static void run(File dir, JSONObject request) throws Exception {
+        if (!"registered-id".equals(request.getString("pollSendIntentId"))) throw new AssertionError();
+        TaskBroker.finish(dir, "native-poll");
     }
 }

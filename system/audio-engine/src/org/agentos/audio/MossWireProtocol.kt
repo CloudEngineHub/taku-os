@@ -474,6 +474,7 @@ internal object MossWireProtocol {
             errCode = err.optString("code").lowercase()
         }
         return when {
+            errCode in QUOTA_ERROR_CODES -> "PROVIDER_QUOTA_EXHAUSTED"
             statusCode == 402 || errType == "billing_error" || errCode in BILLING_ERROR_CODES -> "PROVIDER_BILLING"
             statusCode == 401 || statusCode == 403 || errType == "authentication_error" || errCode in AUTH_ERROR_CODES -> "PROVIDER_AUTH_FAILED"
             statusCode == 429 || errCode in RATE_LIMIT_ERROR_CODES -> "PROVIDER_RATE_LIMITED"
@@ -487,6 +488,7 @@ internal object MossWireProtocol {
         val normCode = code.lowercase()
         val normType = type.lowercase()
         return when {
+            normCode in QUOTA_ERROR_CODES -> "PROVIDER_QUOTA_EXHAUSTED"
             normType == "billing_error" || normCode in BILLING_ERROR_CODES -> "PROVIDER_BILLING"
             normType == "authentication_error" || normCode in AUTH_ERROR_CODES -> "PROVIDER_AUTH_FAILED"
             normCode in RATE_LIMIT_ERROR_CODES -> "PROVIDER_RATE_LIMITED"
@@ -531,7 +533,8 @@ internal object MossWireProtocol {
         else -> "unknown"
     }
 
-    private val BILLING_ERROR_CODES = setOf("insufficient_credits", "insufficient_quota", "payment_required", "billing_error", "quota_exceeded")
+    private val QUOTA_ERROR_CODES = setOf("insufficient_credits", "insufficient_quota", "quota_exceeded")
+    private val BILLING_ERROR_CODES = setOf("payment_required", "billing_error")
     private val AUTH_ERROR_CODES = setOf("invalid_api_key", "unauthorized", "forbidden", "authentication_error", "invalid_token")
     private val RATE_LIMIT_ERROR_CODES = setOf("rate_limit_exceeded", "too_many_requests", "rate_limited")
 

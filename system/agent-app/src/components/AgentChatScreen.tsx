@@ -8,7 +8,7 @@ import {StatusBar} from 'expo-status-bar';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import {AssistantBubble, ComposerGlassRim, QuickStarts} from '../chat/ChatSurfaces';
 import {useLiveTalk} from '../chat/useLiveTalk';
-import {liveToastForError, liveVideoErrorToast, type LiveToastInfo} from '../chat/liveVideo';
+import {liveProviderTarget, liveToastForError, liveVideoErrorToast, type LiveToastInfo} from '../chat/liveVideo';
 import {LiveCallScreen} from '../chat/LiveCallScreen';
 import {FLOATING_CARD_HEIGHT, LiveFloatingCard, floatingCardGlass} from '../chat/LiveFloatingCard';
 import {LiveToast, type LiveToastPayload} from '../chat/LiveToast';
@@ -40,15 +40,16 @@ import {EdgeBlur} from '../native/EdgeBlur';
 import {ChatIcon} from '../chat/ChatIcon';
 import {chatBlur, chatColors, getChatAppearance, homeColors, chatMetrics, chatTitle, chatType, themedStyles} from '../chat/chatTheme';
 import {chatText} from '../chat/chatText';
-import {TakuThemeProvider} from '../design-system';
+import {FloatingControlGlass, TakuThemeProvider} from '../design-system';
 import {RoundButton} from '../chat/ChatOverlays';
 import {LocalAppCard} from '../chat/LocalAppCard';
 import {WebAppCard} from '../chat/WebAppCard';
 import {useDictation, type DictationFailure} from '../chat/useDictation';
-import {dictationFailureText, failureOf, insertDictation, type DraftSelection} from '../chat/dictationText';
+import {dictationFailureText, dictationSetupText, failureOf, insertDictation, type DictationSetup, type DraftSelection} from '../chat/dictationText';
 import {useReplySpeechState, useVoiceChatFocus} from '../chat/useVoiceChatFocus';
 import {stopReplySpeech} from '../native/voice';
 import {openAiSetup} from '../native/aiSetup';
+import {allowMicrophone} from '../native/deviceSettings';
 import {DictationBar} from './DictationBar';
 import {ChatSidebar} from '../chat/ChatSidebar';
 import {TakuBotAvatar, type TakuBotState} from '../chat/TakuBotAvatar';
@@ -174,10 +175,16 @@ export interface AgentChatScreenProps {
 }
 
 /** A missing fal key is fixable from the chat: the prompt opens the fal connection card (Figma 2-5). */
-function promptFalKey(ct: ReturnType<typeof chatText>, message: 'voiceFalKeyMissing') {
-  Alert.alert(ct('voiceFalKeyTitle'), ct(message), [
+const voiceSetup: Record<DictationSetup, () => void> = {
+  falKeyMissing: () => { openAiSetup('fal'); },
+  micPermission: () => { void allowMicrophone(); },
+};
+
+function promptVoiceSetup(ct: ReturnType<typeof chatText>, reason: DictationSetup) {
+  const {title, message, action} = dictationSetupText[reason];
+  Alert.alert(ct(title), ct(message), [
     {text: ct('cancel'), style: 'cancel'},
-    {text: ct('addFalKey'), onPress: () => { openAiSetup('fal'); }},
+    {text: ct(action), onPress: voiceSetup[reason]},
   ]);
 }
 
@@ -252,6 +259,8 @@ const hasBody = (block: ChatMessageBlock) => !!block.text || !!block.parts?.some
 
 
 const blockKey = (block: ChatMessageBlock) => block.id;
+
+const HEADER_CONTROL_SIZE = 40;
 
 const MessageBody = memo(function MessageBody({block, language, maxBubbleWidth, renderMarkdown, renderCard, demand}: {block: ChatMessageBlock; language: Language; maxBubbleWidth: number; renderMarkdown?: AgentChatScreenProps['renderMarkdown']; renderCard?: AgentChatScreenProps['renderCard']; demand: CardDemand}) {
   return <View style={styles.messageParts}>
@@ -738,7 +747,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     scroll.current?.scrollToOffset({offset: y, animated: false});
   }, [stripShown, viewKey]);
   // The title row names where the user is: TAKU, or the open Task ("New task" until the runtime names it, side task 1725:5703).
-  const pageTitle = isMainChat ? chatTitle
+  const pageTitle = isMainChat ? ct('mainChatTitle')
     : props.session?.title || props.threads?.find(thread => thread.id === props.draftSessionId)?.title || ct('newTask');
   const composerHint = ct(isMainChat ? 'messageTaku' : 'replyInTask');
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -858,7 +867,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     latestDraftText.current = draft;
   }, [draftSessionId, draftRevision, draft]);
   const onVoiceFailure = (reason: DictationFailure) => {
-    if (reason === 'falKeyMissing') { promptFalKey(ct, 'voiceFalKeyMissing'); return; }
+    if (reason === 'falKeyMissing' || reason === 'micPermission') { promptVoiceSetup(ct, reason); return; }
     if (Platform.OS === 'android') ToastAndroid.show(ct(dictationFailureText[reason]), ToastAndroid.SHORT);
   };
   // Native voice knows conversations by thread: one without a thread is ''.
@@ -895,13 +904,24 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const [dismissedToastId, setDismissedToastId] = useState<string | null>(null);
   const [selectedCall, setSelectedCall] = useState<LiveCallRecord | null>(null);
   const toastSeq = useRef(0);
-  /** The tap-to-fix button of a Live toast: the fal key card, Taku Audio, or the assistant screenshots switch. */
-  const liveToastFix = (info: LiveToastInfo): Pick<LiveToastPayload, 'actionLabel' | 'onAction'> => {
+  /** The tap-to-fix button of a Live toast: the fal key card, the microphone permission, Taku Audio, or the assistant screenshots switch. */
+  const liveToastContent = (info: LiveToastInfo, provider?: string | null): Omit<LiveToastPayload, 'id'> => {
+    const target = liveProviderTarget(provider);
+    const related = ['audioSettings', 'manageKey', 'addKey', 'fal'].includes(info.action ?? '');
+    const prefix = target && related ? target.name + ' · ' : '';
+    return {message: prefix + chatText(language)(info.key), ...liveToastFix(info, target?.key)};
+  };
+  const liveToastFix = (info: LiveToastInfo, key?: string): Pick<LiveToastPayload, 'actionLabel' | 'onAction'> => {
     const tChat = chatText(language);
     switch (info.action) {
-      case 'fal': return {actionLabel: tChat('addFalKey'), onAction: () => { openAiSetup('fal'); }};
+      case 'fal': return {actionLabel: tChat('liveAddKey'),
+        onAction: () => router.push({pathname: '/system-ai', params: {section: 'voice-keys', from: 'fal'}})};
+      case 'microphone': return {actionLabel: tChat('allowMicrophone'), onAction: () => { void allowMicrophone(); }};
+      case 'manageKey':
+      case 'addKey': return {actionLabel: tChat(info.action === 'addKey' ? 'liveAddKey' : 'liveManageKey'),
+        onAction: () => router.push({pathname: '/system-ai', params: {section: 'voice-keys', from: key ?? ''}})};
       case 'audioSettings': return {actionLabel: tChat('liveOpenAudioSettings'),
-        onAction: () => router.push('/system-ai?section=voice')};
+        onAction: () => router.push('/system-ai?section=live-provider')};
       case 'screenshotSettings': return {actionLabel: tChat('liveOpenScreenshotSettings'), onAction: () => router.push('/system-ai')};
       default: return {};
     }
@@ -909,15 +929,15 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const surfaceLiveError = (code: string | null | undefined, setup?: 'fal' | null) => {
     const info = liveToastForError(code, setup);
     if (!info) return;
-    setManualToast({id: ++toastSeq.current, message: chatText(language)(info.key), ...liveToastFix(info)});
+    setManualToast({id: ++toastSeq.current, ...liveToastContent(info, live.state?.provider)});
   };
   // A derived toast keeps one key, and one id, for as long as its cause lasts: later snapshots of the same
-  // state neither restart its 3 s timer nor bring it back once dismissed.
+  // state neither restart its timer nor bring it back once dismissed.
   const derivedToast: {key: string; payload: LiveToastPayload} | null = (() => {
     const s = live.state;
     if (!s) return null;
     const derived = (key: string, info: LiveToastInfo) => dismissedToastId === key ? null
-      : {key, payload: {id: toastIdOf(key), message: chatText(language)(info.key), ...liveToastFix(info)}};
+      : {key, payload: {id: toastIdOf(key), ...liveToastContent(info, s.provider)}};
     if (s.lifecycle === 'closed' && (s.error || s.setup === 'fal')) {
       const info = liveToastForError(s.error, s.setup);
       return info ? derived(`close:${s.sessionId}`, info) : null;
@@ -1159,7 +1179,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
         σ 12) left text legible under the title (it read as no blur at all). */}
     <EdgeBlur style={StyleSheet.absoluteFill} topSharp={contentTop + (stripShown ? 12 : 0)} topFull={stripShown ? contentTop - 8 : insets.top}
       bottomSharp={composerTop} bottomFull={hostHeight - space.bottom}
-      sigma={chatBlur.chromeSigma} fade uniformSigma={replyMenu || expanded ? chatBlur.menuSigma : 0}
+      sigma={chatBlur.chromeSigma} fade uniformSigma={live.fullscreen || replyMenu || expanded ? chatBlur.menuSigma : 0}
       glass={edgeGlass}>
     <FlatList key={viewKey} ref={scroll} data={visibleBlocks} keyExtractor={blockKey} style={styles.flex}
       contentContainerStyle={listContentStyle}
@@ -1266,22 +1286,25 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
     {expanded && <Pressable testID="task-expanded-scrim" accessibilityRole="button" accessibilityLabel={t('close')}
       onPress={() => setExpandedTask(null)} style={[StyleSheet.absoluteFill, styles.taskScrim]}/>}
     {/* Glass title row ("Single Chat Flow" 1-0 / side task 1725:5516): the sidebar menu on TAKU and on a Task alike (TAKU is the sidebar's first row), centred title, collapse to the island. */}
-    <View style={[styles.header, {top: insets.top}]} pointerEvents="box-none">
-      {/* On TAKU the title is Taku Bot's face (1725:3040) at the 40 dp of the title row's buttons, without
-          a status disc; its eyes look down at the work while TAKU runs. A Task and Live Talk keep their words. */}
+    {!live.fullscreen && <View style={[styles.header, {top: insets.top}]} pointerEvents="box-none">
+      {/* Keep the main title centered independently of the two floating controls. */}
       {isMainChat
-        ? <View testID="chat-title" accessible accessibilityRole="header" accessibilityLabel={pageTitle} style={styles.titleAvatar} pointerEvents="none">
-          <TakuBotAvatar state={mainBotState === 'working' ? 'working' : 'idle'} size={40} badge={false}/>
+        ? <View testID="chat-title" accessible accessibilityRole="header" accessibilityLabel={pageTitle} style={styles.titleCenter} pointerEvents="none">
+          <View style={styles.titlePill}>
+            <FloatingControlGlass diameter={HEADER_CONTROL_SIZE} backdropBlurred pill/>
+            <TakuBotAvatar state={mainBotState === 'working' ? 'working' : 'idle'} size={24} badge={false}/>
+            <Text numberOfLines={1} style={[chatType.bodyLgMedium(containsChinese(pageTitle)), styles.titleLabel]}>{pageTitle}</Text>
+          </View>
         </View>
         : <Text testID="chat-title" accessibilityRole="header" numberOfLines={1} style={[chatType.bodyXlMedium(containsChinese(pageTitle)), styles.title]}>{pageTitle}</Text>}
-      <RoundButton testID={backToTaku ? 'return-main-chat' : 'open-history'} backdropBlurred
+      <RoundButton testID={backToTaku ? 'return-main-chat' : 'open-history'} size={HEADER_CONTROL_SIZE} backdropBlurred
         icon={backToTaku ? 'chevron' : 'burgerTitle'} iconSize={18} label={ct(backToTaku ? 'backToTaku' : 'openMenu')}
         expanded={backToTaku ? undefined : sidebarOpen}
         onPress={backToTaku ? () => { setOpenedFromTaku(null); selectMainChat(); } : openSidebar}/>
-      <RoundButton testID="collapse-chat" backdropBlurred icon="collapse" iconSize={18}
+      <RoundButton testID="collapse-chat" size={HEADER_CONTROL_SIZE} backdropBlurred icon="collapse" iconSize={18}
         label={ct('collapseToIsland')} onPress={collapseChat}/>
-    </View>
-    {stripShown && !expanded && <TaskStrip language={language} top={headerBottom}
+    </View>}
+    {!live.fullscreen && stripShown && !expanded && <TaskStrip language={language} top={headerBottom}
       onOpen={id => setExpandedTask({id, run: pinned.find(item => item.thread.id === id)?.state.runId ?? ''})}
       tasks={pinned.map(item => ({id: item.thread.id, title: item.thread.title || ct('newTask'), ...(item.step ? {step: item.step} : {})}))}/>}
     {expanded && <TaskExpandedCard key={expanded.thread.id} language={language} top={headerBottom} title={expanded.thread.title || ct('newTask')}
@@ -1418,8 +1441,9 @@ const styles = themedStyles(() => StyleSheet.create({
   header: {position: 'absolute', left: 0, right: 0, height: chatMetrics.header, paddingHorizontal: chatMetrics.side, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   pressed: {backgroundColor: chatColors.fillControl},
   title: {position: 'absolute', left: 64, right: 64, textAlign: 'center', color: chatColors.textPrimary},
-  // Two 7.5 × 15 dp Main/Surface/Default pills, 5 dp apart, centred in the row.
-  titleAvatar: {position: 'absolute', left: 0, right: 0, alignItems: 'center'},
+  titleCenter: {position: 'absolute', left: 64, right: 64, alignItems: 'center'},
+  titlePill: {height: HEADER_CONTROL_SIZE, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 10, paddingRight: 14},
+  titleLabel: {color: chatColors.textPrimary, flexShrink: 1},
   modalHeader: {minHeight: 56, paddingLeft: layout.gutter, paddingRight: 4, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border},
   headerTitle: {flex: 1, minWidth: 0, marginRight: 8}, messages: {paddingHorizontal: chatMetrics.side, gap: chatMetrics.itemGap}, stack: {gap: layout.gap},
   userText: {color: chatColors.userText},

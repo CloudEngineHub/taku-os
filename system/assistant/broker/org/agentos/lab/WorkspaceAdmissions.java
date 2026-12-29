@@ -74,12 +74,14 @@ final class WorkspaceAdmissions {
         return ticket != null && ticket.handback ? TurnStart.HANDBACK : TurnStart.ADMITTED;
     }
     synchronized void beginSkillMaintenance()throws IOException {
-        if(skillMaintenance || !pending.isEmpty() || !realtime.isEmpty())throw new IOException("A task is running. Manage skills after it finishes.");
+        if(skillMaintenance || active())throw new IOException("A task is running. Manage skills after it finishes.");
         skillMaintenance=true;
     }
     synchronized void endSkillMaintenance(){skillMaintenance=false;}
     synchronized int pending(String thread){int count=0;for(Ticket ticket:pending)if(ticket.thread.equals(thread))count++;return count;}
     synchronized boolean realtimeActive(String thread){return realtime.containsKey(thread);}
+    /** A native execution was accepted (queued, sent, or answered before its turn/started), or realtime is on. */
+    synchronized boolean active(){return !pending.isEmpty() || !realtime.isEmpty();}
     synchronized void realtimeStopped(String thread){realtime.remove(thread);}
     // Delivery uncertainty survives a native transport restart; only a reconciled
     // receipt may release its reservation.

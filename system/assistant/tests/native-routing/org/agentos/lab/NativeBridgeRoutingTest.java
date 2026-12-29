@@ -647,7 +647,7 @@ public final class NativeBridgeRoutingTest {
         NativeBridge.setPhonePermission(thread, "readOnly");
         int before = PhoneNativeTools.executions.get(), request = 9200;
         for (String[] step : new String[][]{{"location", "current"}, {"travel_plan", "plan"},
-                {"location", "register"}, {"location", "cancel"}, {"travel_plan", "remind"}}) {
+                {"location", "dining_area"}, {"location", "register"}, {"location", "cancel"}, {"travel_plan", "remind"}}) {
             boolean allowed = request < 9202;
             NativeBridge.request(server, call(request, thread, turn, "taku_phone." + step[0], new JSONObject().put("action", step[1])));
             awaitReply(server, request);
@@ -824,7 +824,7 @@ public final class NativeBridgeRoutingTest {
         check(server.replies.get(guide).getBoolean("success"), "A contained read runs in a read-only conversation");
         JSONObject image = new JSONObject().put("pageUrl", "https://example.org/hotel?d=private").put("entity", "Hotel");
         JSONObject query = new JSONObject().put("query", "my home address is 1 Private Lane");
-        for (String tool : new String[]{"fetch_card_image", "public_discussion", "shopping_compare", "understand_video", "weather_lookup"}) {
+        for (String tool : new String[]{"fetch_card_image", "public_discussion", "shopping_compare", "dining_place", "dining_nearby", "understand_video", "weather_lookup"}) {
             int request = id++;
             NativeBridge.request(server, call(request, thread, turn, "taku_phone__" + tool, tool.equals("fetch_card_image") ? image : query));
             check(!server.replies.get(request).getBoolean("success") && NativeBridge.state(thread).getJSONArray("requests").length() == 0,
@@ -1144,11 +1144,14 @@ public final class NativeBridgeRoutingTest {
                 check(NativeBridge.hasPhoneQuestion(thread)&&!server.replies.containsKey(request),"Recorder approval in "+mode+": "+action);
                 JSONObject pending=NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
                 String details=pending.getJSONArray("approvalDetails").toString();
-                if (action.equals("start")) check(details.contains("Exact voice memo")&&details.contains("60")&&details.contains("microphone")&&details.contains("Recordings/"),"Exact microphone approval");
+                if (action.equals("start")) check(pending.getString("reason").equals(RecorderBridge.approvalReason(args))
+                        && pending.getJSONArray("approvalDetails").length() == 3 && details.contains("Exact voice memo")
+                        && details.contains("60") && details.contains("Recordings/"), "Exact microphone approval");
                 else if (action.equals("stop")) check(details.contains("Active memo")&&details.contains("session-1"),"Stop approval resolves active session");
                 else check(details.contains("Voice memo.m4a")&&details.contains("Recordings/Sound records/")&&details.contains("1234")&&details.contains("5678"),"Authoritative item approval");
-                NativeBridge.respond(key(thread),new JSONObject().put("decision","cancel"));
-                check(!server.replies.get(request).getBoolean("success")&&MemoryBridge.recorderWrites==writes,"Cancel never writes");
+                NativeBridge.respond(key(thread),new JSONObject().put("decision",mode.equals("ask") ? "decline" : "cancel"));
+                check(!NativeBridge.hasPhoneQuestion(thread) && !server.replies.get(request).getBoolean("success")
+                        && MemoryBridge.recorderWrites == writes, "Declining closes the recorder card without writing");
                 request=id++;moduleRequest(server,call(request,thread,turn,"taku_phone/recorder",args));
                 args.put("title","changed").put("recordingId",99).put("sessionId","changed").put("maxDurationSeconds",3600);
                 String card=key(thread);
@@ -1222,11 +1225,14 @@ public final class NativeBridgeRoutingTest {
                 check(NativeBridge.hasPhoneQuestion(thread)&&!server.replies.containsKey(request),"Camera approval in "+mode+": "+action);
                 JSONObject pending=NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
                 String details=pending.getJSONArray("approvalDetails").toString();
-                if (action.equals("capture_photo")) check(details.contains("front")&&details.contains("off")&&details.contains("Pictures/Taku")&&details.contains("Open the camera")&&details.contains("photo library"),"Exact capture approval");
+                check(pending.getString("reason").equals(CameraBridge.approvalReason(args)), "Camera prompt is the card title");
+                if (action.equals("capture_photo")) check(pending.getJSONArray("approvalDetails").toList().equals(
+                        List.of("Lens: front", "Flash mode: off", "Target folder: Pictures/Taku")), "Exact capture approval");
                 else check(details.contains("on")&&details.contains("Camera ID: 0"),"Exact flashlight approval");
                 check(MemoryBridge.cameraWrites==writes,"Preparing approval never opens camera or writes");
-                NativeBridge.respond(key(thread),new JSONObject().put("decision","cancel"));
-                check(!server.replies.get(request).getBoolean("success")&&MemoryBridge.cameraWrites==writes,"Cancel never writes");
+                NativeBridge.respond(key(thread),new JSONObject().put("decision",mode.equals("ask") ? "decline" : "cancel"));
+                check(!NativeBridge.hasPhoneQuestion(thread) && !server.replies.get(request).getBoolean("success")
+                        && MemoryBridge.cameraWrites == writes, "Declining closes the camera card without writing");
                 request=id++;moduleRequest(server,call(request,thread,turn,"taku_phone/camera",args));
                 args.put("lens","back").put("flashMode","on").put("saveTo","camera").put("enabled",false).put("cameraId","999");
                 String card=key(thread);
@@ -1461,10 +1467,14 @@ public final class NativeBridgeRoutingTest {
                 JSONObject pending=NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
                 String details=pending.getJSONArray("approvalDetails").toString();
                 check(details.contains("Chat")&&details.contains("Lunch plan"),"Approval shows authoritative app/title");
-                if (!action.equals("dismiss")) check(details.contains(action.equals("reply")?"Send reply":"Mark read"),"Approval shows exact button");
+                if (action.equals("dismiss")) check(pending.getString("reason").equals("Dismiss this notification?")
+                        && pending.getJSONArray("approvalDetails").toList().equals(List.of("App: Chat (org.chat)", "Notification: Lunch plan")),
+                        "Dismiss approval asks once and shows only the target");
+                else check(details.contains(action.equals("reply")?"Send reply":"Mark read"),"Approval shows exact button");
                 if (action.equals("reply")) check(pending.getJSONArray("approvalDetails").getString(3).equals("Full reply text:\n"+args.getString("text")),"Approval shows full reply");
-                NativeBridge.respond(key(thread),new JSONObject().put("decision","cancel"));
-                check(!server.replies.get(request).getBoolean("success")&&MemoryBridge.notificationWrites==writes,"Cancellation never executes");
+                NativeBridge.respond(key(thread),new JSONObject().put("decision",mode.equals("ask") ? "decline" : "cancel"));
+                check(!NativeBridge.hasPhoneQuestion(thread) && !server.replies.get(request).getBoolean("success")
+                        && MemoryBridge.notificationWrites == writes, "Declining closes the notification card without writing");
                 request=id++;
                 moduleRequest(server,call(request,thread,turn,"taku_phone/notifications",args));
                 args.put("action","reply").put("key","changed").put("actionIndex",99).put("text","changed after approval shown");
@@ -1626,13 +1636,13 @@ public final class NativeBridgeRoutingTest {
         String thread="clock-thread",turn="clock-turn";start(thread,turn);
         int id=21000,before=PhoneNativeTools.executions.get();
         NativeBridge.setPhonePermission(thread,"readOnly");
-        for(String action:new String[]{"list_alarms","get_alarm","next_alarm","create_alarm","update_alarm","toggle_alarm","delete_alarm","set_timer","dismiss_timer","unknown"}){
+        for(String action:new String[]{"list_alarms","get_alarm","next_alarm","list_timers","create_alarm","update_alarm","toggle_alarm","delete_alarm","set_timer","dismiss_timer","unknown"}){
             int request=id++;JSONObject args=new JSONObject().put("action",action).put("alarmId",42).put("enabled",true);
             moduleRequest(server,call(request,thread,turn,"taku_phone.clock",args));
             awaitReply(server,request);
             check(server.replies.get(request).getBoolean("success")==ClockBridge.observation(args),"Clock read-only gate: "+action);
         }
-        awaitCleanup();check(PhoneNativeTools.executions.get()==before+3,"Only three clock reads dispatch in read-only mode");
+        awaitCleanup();check(PhoneNativeTools.executions.get()==before+4,"Only four clock reads dispatch in read-only mode");
         for(String mode:new String[]{"ask","full"}){
             NativeBridge.setPhonePermission(thread,mode);
             JSONObject args=new JSONObject().put("action","delete_alarm").put("alarmId",42);
@@ -1681,7 +1691,7 @@ public final class NativeBridgeRoutingTest {
             NativeBridge.executePhone(server,direct,call(direct,thread,turn,"clock",args).getJSONObject("params"));
             awaitReply(server,direct);check(!server.replies.get(direct).getBoolean("success"),"Read-only direct dispatch rejects "+action);
         }
-        awaitCleanup();check(PhoneNativeTools.executions.get()==before+15,"Only approved/authorized clock operations dispatched");
+        awaitCleanup();check(PhoneNativeTools.executions.get()==before+16,"Only approved/authorized clock operations dispatched");
         complete(thread,turn);
     }
 
@@ -2678,6 +2688,47 @@ public final class NativeBridgeRoutingTest {
             NativeBridge.request(server, call(9744, thread, turn, "shopping_compare", product));
             check(!server.replies.get(9744).getBoolean("success") && PhoneNativeTools.executions.get() == before + 4,
                     "Read-only price search remains blocked after a connector read");
+
+            connectors.forgetDeletedThread(thread);
+            JSONObject nearby = new JSONObject().put("area", "Ferry Building, San Francisco, CA").put("countryCode", "US");
+            NativeBridge.setPhonePermission(thread, "readOnly");
+            NativeBridge.request(server, call(9745, thread, turn, "dining_nearby", nearby));
+            check(!server.replies.get(9745).getBoolean("success") && PhoneNativeTools.executions.get() == before + 4,
+                    "Read-only nearby restaurant search is blocked");
+            NativeBridge.setPhonePermission(thread, "ask");
+            NativeBridge.request(server, call(9746, thread, turn, "dining_nearby", nearby));
+            JSONObject nearbyApproval = NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0);
+            check(nearbyApproval.getString("method").equals("phone/action/requestApproval")
+                    && nearbyApproval.getJSONObject("params").getString("reason").contains("Taku credits")
+                    && nearbyApproval.getJSONObject("params").getJSONArray("approvalDetails").toList()
+                            .containsAll(java.util.List.of("area: Ferry Building, San Francisco, CA", "countryCode: US"))
+                    && PhoneNativeTools.executions.get() == before + 4,
+                    "Ask shows the full outbound nearby restaurant search arguments");
+            NativeBridge.respond(key(thread), new JSONObject().put("decision", "accept"));
+            awaitReply(server, 9746);
+            check(server.replies.get(9746).getBoolean("success") && PhoneNativeTools.executions.get() == before + 5,
+                    "Accepting nearby restaurant search dispatches once");
+            JSONObject place = new JSONObject().put("name", "Tartine Bakery").put("location", "San Francisco, CA");
+            NativeBridge.setPhonePermission(thread, "ask");
+            NativeBridge.request(server, call(9749, thread, turn, "dining_place", place));
+            JSONObject placeApproval = NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0);
+            check(placeApproval.getJSONObject("params").getString("reason").contains("public restaurant/map sources"),
+                    "dining_place without yelpFields discloses public fallback sources in approval reason");
+            NativeBridge.respond(key(thread), new JSONObject().put("decision", "decline"));
+            awaitReply(server, 9749);
+            check(!server.replies.get(9749).getBoolean("success") && PhoneNativeTools.executions.get() == before + 5,
+                    "Declining restaurant lookup does not dispatch");
+            NativeBridge.setPhonePermission(thread, "full");
+            NativeBridge.request(server, call(9747, thread, turn, "dining_place", place));
+            awaitReply(server, 9747);
+            check(server.replies.get(9747).getBoolean("success") && PhoneNativeTools.executions.get() == before + 6,
+                    "Restaurant lookup dispatches in Full mode");
+            connectors.recordUse(thread);
+            NativeBridge.request(server, call(9748, thread, turn, "dining_place", place));
+            check(!server.replies.get(9748).getBoolean("success")
+                    && server.replies.get(9748).getString("text").contains("connected app")
+                    && PhoneNativeTools.executions.get() == before + 6,
+                    "Connector use blocks restaurant lookup");
         } finally {
             complete(thread, turn);
             awaitCleanup();

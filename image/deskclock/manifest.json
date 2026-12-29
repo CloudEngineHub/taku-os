@@ -2,7 +2,7 @@
   "schema": "taku.deskclock-patch/1",
   "upstreamCommit": "f2a918d77ff90be2c18c4dfed8c09ab1b12781fb",
   "repository": "packages/apps/DeskClock",
-  "patchSha256": "b640937bdf70c321bf4daf8d3ac655543a97781cf1c88c280d541997ca42034f",
+  "patchSha256": "d7164c419261d2ca3fa31d967d2fa12b49a5c4a6f20cbc15918f42723834a537",
   "files": [
     {
       "path": "AndroidManifest.xml",
@@ -10,9 +10,19 @@
       "afterSha256": "cde7177e7e10d49a42399a42e6690ab75b02f062ba70ec27918c2567277973b9"
     },
     {
+      "path": "src/com/android/deskclock/data/Timer.java",
+      "beforeSha256": "0cc8cb81a034e2d79d198e0e0c8a74263a2a46dbecced412e97c90ec0ffe1e95",
+      "afterSha256": "0327bc547de9f5e50b368389b0cef64271332d45f170b4521a0ee2d1978f6c6f"
+    },
+    {
+      "path": "src/com/android/deskclock/data/TimerDAO.java",
+      "beforeSha256": "679bd27e72a9bdb50ffd2332590bf0f7aa1c376b03e47cf337ee4c08d4480b4a",
+      "afterSha256": "09a4317628924d70215822eb37e98092b0481ed000386feb57ad194d975bf721"
+    },
+    {
       "path": "src/com/android/deskclock/provider/ClockProvider.java",
       "beforeSha256": "e4a06ce003120896ffe2255d925f4ecdbf34f57403322c21ea939ec4b8b54288",
-      "afterSha256": "afe36758a948f9ea7c27213062b06d60d0a5819c4b4fec444b42727334d78983"
+      "afterSha256": "de77f5b090be9f4e4c9097b5f75e4628489b39ba112252145148162cb926df13"
     }
   ]
 }

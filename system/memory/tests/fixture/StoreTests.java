@@ -500,6 +500,21 @@ public final class StoreTests extends Instrumentation {
   check(!store.explicitAction("remember",message,false).getBoolean("created"),"same plan exactly once");
   JSONObject moved=new JSONObject(when.toString()).put("start",day+"18:30");
   fails(()->store.explicitAction("remember",new JSONObject(message.toString()).put("schedule",moved),false),"same request cannot silently change time");
+  var add=new JSONObject().put("operationId","direct-plan").put("text","Weekly catch-up")
+          .put("schedule",when).put("allowUse",false);
+  JSONObject direct=store.explicitAction("explicitSave",add,false);
+  check(!direct.getBoolean("allowUse") && direct.has("schedule")
+          && !store.explicitAction("explicitSave",add,false).getBoolean("created"),"private manual plan is idempotent");
+  fails(()->store.explicitAction("explicitSave",new JSONObject(add.toString()).put("schedule",moved),false),"plan retry changed time");
+  fails(()->store.explicitAction("explicitSave",new JSONObject(add.toString()).put("operationId","forbidden")
+          .put("allowUse",true),false),"a manual plan cannot silently grant access");
+  var change=new JSONObject().put("id",direct.getString("id")).put("action","edit")
+          .put("text",add.getString("text")).put("schedule",moved).put("revision",1);
+  fails(()->store.explicitAction("explicitManage",change,false),"management cannot confirm a new time");
+  var updated=store.explicitAction("explicitManage",change,true);
+  check(updated.getInt("revision")==2 && updated.getJSONObject("schedule").getString("start").equals(moved.getString("start")),
+          "a time-only edit from the device keeps the text");
+  store.explicitAction("explicitManage",change.put("action","forget").put("revision",2),true);
   long now=java.time.Instant.parse("2032-08-13T09:00:00Z").toEpochMilli();
   invitationLifecycle(store,id,when);
   new NotificationDecisionTests(this,store,when).run();
@@ -566,15 +581,39 @@ public final class StoreTests extends Instrumentation {
   var large=new ImmediateRecall.Candidate("m-c","乙".repeat(101),1,1,1,"manual",.92f);
   check(ImmediateRecall.select(List.of(first,large,second),"").equals(List.of(first,second)),
           "skip entire over-budget excerpt and count Unicode code points");
+  var near=new ImmediateRecall.Candidate("m-main","木柜里的画板",1,1,1,"manual",1f);
+  var far=new ImmediateRecall.Candidate("m-other","工具箱里的颜料",1,1,1,"manual",.62f);
+  check(ImmediateRecall.select(List.of(near,far),"",true).equals(List.of(near)),"no weak second fact in a direct lookup");
+  check(ImmediateRecall.select(List.of(near,far),near.body(),true).equals(List.of(far)),"compare only against a usable primary");
   check(Recall.embedder(s.context)!=null,"use the actual on-device encoder");
   s.configure(new JSONObject().put("queryEnabled",false).put("enabled",false).put("takuChats",false));
   JSONObject manual=new JSONObject().put("operationId","only").put("allowUse",false).put("text",quiet);
   JSONObject local=s.explicitAction("explicitSave",manual,true);
   check(context(s,prompt).getString("state").equals("disabled"),"local save alone grants nothing");
+  var fact=s.explicitAction("explicitSave",new JSONObject().put("operationId","desk")
+          .put("text","我把折叠画板收在工作室的木柜里。").put("allowUse",true),true);
+  String question="我的折叠画板收在哪里？";
+  var answer=context(s,question);
+  check(answer.getJSONArray("items").getJSONObject(0).getString("id").equals(fact.getString("id"))
+          && !answer.has("profile") && !answer.has("board"),"direct saved fact without a history grant");
+  check(context(s,"不要使用我的记忆，我的折叠画板收在哪里？").getJSONArray("items").length()==0,
+          "this turn may decline saved context");
+  check(context(s,"不要忽略我的记忆，我的折叠画板在哪里？").getJSONArray("items").getJSONObject(0)
+          .getString("id").equals(fact.getString("id")),"asking not to ignore memory keeps the matching fact");
+  check(context(s,"不要忽略我的记忆，但这次不要使用我的记忆。"+question).getJSONArray("items").length()==0,
+          "a separate opt-out is still honored");
+  check(context(s,"什么时候出现了第一部电影？").getJSONArray("items").length()==0,"unrelated factual request");
+  s.explicitAction("explicitManage",fact.put("action","use").put("allowUse",false),true);
+  check(context(s,question).getJSONArray("items").length()==0,"a direct question never restores a grant");
+  s.explicitAction("explicitManage",fact.put("action","forget").put("revision",2),true);
   JSONObject grant=new JSONObject(local.toString()).put("action","use").put("allowUse",true);
   JSONObject shared=s.explicitAction("explicitManage",grant,true);
   String id=shared.getString("id");
   toolEligibility(s,id,"餐厅",true);
+  check(context(s,"别忘了我的偏好，推荐一个餐厅").getJSONArray("items").getJSONObject(0)
+          .getString("id").equals(id),"asking to remember preferences keeps recommendations");
+  check(context(s,"不要使用我的偏好，推荐一个餐厅").getJSONArray("items").length()==0,
+          "explicit preference opt-out suppresses recommendations");
   for(String text:List.of(prompt,paraphrase,"晚饭去哪里合适？")){
    JSONObject view=context(s,text);
    check(!view.has("board")&&!view.has("profile"),"per-entry grant never opens the library");
@@ -620,6 +659,29 @@ public final class StoreTests extends Instrumentation {
   JSONObject dup=s.explicitAction("explicitSave",manual.put("allowUse",true).put("operationId","copy"),true);
   selected=context(s,prompt).getJSONArray("items");
   check(selected.length()==1 && selected.toString().contains(dup.getString("id")),"prefer a single saved copy");
+  s.saveBoard(s.now(),new JSONObject().put("active",new JSONArray()).put("done",new JSONArray()));
+  s.saveProfile(s.now(),new JSONObject().put("me",new JSONArray()).put("people",new JSONArray()
+          .put(new JSONObject().put("name","婷婷").put("relation","朋友").put("closeness","核心"))));
+  String prefix=prompt+" ".repeat(510);
+  String full=prefix+"Don't use my memory.";
+  // Send the same serialized, bounded query the Broker hands to the provider.
+  JSONObject request=new JSONObject(RecallRequest.forTurn(full).toString());
+  check(request.getBoolean("skipMemory") && request.getString("text").isEmpty(),
+          "late opt-out sends no query text");
+  for(JSONObject query:List.of(request,new JSONObject().put("text",full))){
+   JSONObject skipped=s.agentQuery("context",query);
+   check(!skipped.has("board") && !skipped.has("profile") && skipped.getJSONArray("items").length()==0,
+           "late memory opt-out suppresses all modules through Broker and direct reads");
+   JSONObject next=s.agentQuery("context",RecallRequest.forTurn(prompt));
+   check(next.has("board") && next.getJSONObject("profile").getString("text").contains("婷婷")
+           && next.getJSONArray("items").getJSONObject(0).getString("id").equals(dup.getString("id")),
+           "next turn restores all three authorized modules");
+  }
+  JSONObject noPreferences=s.agentQuery("context",RecallRequest.forTurn(prefix+"不要使用我的偏好"));
+  check(noPreferences.has("board") && noPreferences.has("profile") && noPreferences.getJSONArray("items").length()==0,
+          "late preference-only instruction preserves board and people");
+  check(RecallRequest.forTurn("x".repeat(499)+"🍵").getString("text").length()==499,
+          "a bounded query cannot end in half a surrogate pair");
   s.saveProfile(s.now(),new JSONObject().put("me",new JSONArray().put(new JSONObject().put("item",quiet)
           .put("applies","选餐厅"))).put("people",new JSONArray()));
   JSONObject dedup=context(s,prompt);
@@ -627,7 +689,14 @@ public final class StoreTests extends Instrumentation {
   // Revoking only this grant preserves the independent source. Forgetting covers
   // automatic copies too (MemoryValidityTests.copies).
   s.explicitAction("explicitManage",dup.put("action","use").put("allowUse",false),true);
-  check(context(s,prompt).getJSONObject("profile").getString("text").contains(quiet),"relevant profile facts retained");
+  for(String skip:List.of("这次不用记忆。","Don't use my memory. ")){
+   JSONObject omitted=context(s,skip+prompt);
+   check(!omitted.has("board")&&!omitted.has("profile")&&omitted.getJSONArray("items").length()==0,
+           "a memory opt-out also suppresses the board and profile for this turn");
+  }
+  JSONObject resumed=context(s,prompt);
+  check(resumed.has("board")&&resumed.getJSONObject("profile").getString("text").contains(quiet),
+          "the next turn still has the shared board and relevant profile facts");
   check(!context(s,unrelated).toString().contains(quiet),"irrelevant profile facts withheld");
   s.configure(new JSONObject().put("agentProfile",false));
   toolEligibility(s,earlier,prompt,false);
@@ -1010,9 +1079,14 @@ public final class StoreTests extends Instrumentation {
   store.configure(new JSONObject().put("queryEnabled",false));
   String note = "a".repeat(64);
   NotebookStore.change(Map.of(note, 1));
-  String linked = store.explicit.excerpt("linked-room", "I prefer a quiet hotel room", true,
-          new ExplicitMemory.Note(note,1),true).getString("id");
-  String other = store.explicit.manual("separate-room", "I prefer a hotel near transit", true).getString("id");
+  // Match PersonalLibrary and MemoryStore lock order. The index worker may
+  // otherwise hold the store while a second writer holds SQLite's transaction.
+  String linked, other;
+  synchronized(store){
+   linked = store.explicit.excerpt("linked-room", "I prefer a quiet hotel room", true,
+           new ExplicitMemory.Note(note,1),true).getString("id");
+   other = store.explicit.manual("separate-room", "I prefer a hotel near transit", true).getString("id");
+  }
   JSONObject request = new JSONObject().put("id", linked);
   var original=store.agentQuery("get",request);
   check(original.getString("noteId").equals(note),"verified excerpt");

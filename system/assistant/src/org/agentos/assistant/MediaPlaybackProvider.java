@@ -21,7 +21,7 @@ public final class MediaPlaybackProvider extends ContentProvider {
             int uid = Binder.getCallingUid();
             JSONObject input = NativeAppAccess.parseRequest(arg, 32_000);
             long identity = Binder.clearCallingIdentity();
-            try { answer = NativeAppAccess.ok(MediaPlaybackStore.call(getContext(), method, input, uid)); }
+            try { answer = NativeAppAccess.ok(MediaPlaybackStore.dispatch(getContext(), method, input, uid)); }
             finally { Binder.restoreCallingIdentity(identity); }
         } catch (Exception failure) {
             String code = failure instanceof SecurityException ? "MEDIA_PERMISSION_DENIED" : failure.getMessage();

@@ -2907,7 +2907,7 @@ public final class TakuServicesTest {
     private static void testPhoneProxy(FakeGateway gateway, TakuProxyRelay.TokenSupplier supplier,
             Path work, Path temp) throws Exception {
         Path setting = temp.resolve("network-proxy");
-        PhoneNetwork network = new PhoneNetwork(setting.toFile());
+        PhoneNetwork network = new PhoneNetwork(setting.toFile(), 7890);
         Path output = work.resolve("proxied");
         JSONObject request = new JSONObject().put("action", "call").put("service", "hyper3d")
                 .put("method", "POST").put("path", "/download").put("saveDir", output.toString())
@@ -3120,7 +3120,7 @@ public final class TakuServicesTest {
             TakuServices direct = new TakuServices(gateway.base(), supplier, List.of(work.toFile()),
                     temp.resolve("direct-stage").toFile(), true,
                     host -> new InetAddress[]{InetAddress.getByAddress(host, new byte[]{127, 0, 0, 1})},
-                    connector, TakuServices.DEFAULT_STAGE_TTL_NANOS, new PhoneNetwork(temp.resolve("no-proxy").toFile()));
+                    connector, TakuServices.DEFAULT_STAGE_TTL_NANOS, new PhoneNetwork(temp.resolve("no-proxy").toFile(), 7890));
             gateway.customDownloadManifest = "{\"list\":[{\"url\":\"https://direct.example.com/file\"}]}";
             AtomicBoolean stopDirect = new AtomicBoolean(false);
             beforeConnect.set(() -> stopDirect.set(true));
@@ -3170,7 +3170,7 @@ public final class TakuServicesTest {
 
     private static void testProxySetting(Path temp) throws Exception {
         Path setting = temp.resolve("network-proxy-setting");
-        PhoneNetwork network = new PhoneNetwork(setting.toFile());
+        PhoneNetwork network = new PhoneNetwork(setting.toFile(), 7890);
         check(network.proxy() == null, "a missing proxy setting means a direct route");
         for (String host : List.of("127.0.0.1", "localhost", "LocalHost", "[::1]")) {
             Files.writeString(setting, "http://" + host + ":7890\n");
@@ -3191,6 +3191,27 @@ public final class TakuServicesTest {
             Files.writeString(setting, value);
             expectIoError(network::proxy, "Invalid phone network proxy configuration", "proxy setting " + value);
         }
+    }
+
+    /** The image points at its preinstalled FlClash before anyone has opened it. */
+    private static void testAutomaticProxy(Path temp) throws Exception {
+        Path setting = temp.resolve("network-proxy-automatic");
+        int port;
+        PhoneNetwork network;
+        try (ServerSocket flClash = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
+            port = flClash.getLocalPort();
+            network = new PhoneNetwork(setting.toFile(), port);
+            Files.writeString(setting, "http://127.0.0.1:" + port + "\n");
+            Files.createFile(temp.resolve("network-proxy-automatic.auto"));
+            check(("http://127.0.0.1:" + port).equals(network.endpoint()) && network.proxy() != null,
+                    "a listening FlClash carries the traffic");
+        }
+        check(network.endpoint() == null && network.proxy() == null, "an FlClash that is not running leaves the phone's own route");
+        Files.writeString(setting, "http://localhost:" + port + "\n");
+        check(network.proxy() != null, "a setting the user changed is kept even when nothing listens");
+        Files.writeString(setting, "http://127.0.0.1:" + port + "\n");
+        Files.delete(temp.resolve("network-proxy-automatic.auto"));
+        check(network.proxy() != null, "a setting without the automatic marker is the user's and is never bypassed");
     }
 
     private static JSONObject callRodinWithCredentials(TakuServices services, FakeGateway gateway,
@@ -5203,6 +5224,7 @@ public final class TakuServicesTest {
 
             // 9. Pinned DNS SSRF defense & redirect rebinding (#10)
             testProxySetting(tempRoot);
+            testAutomaticProxy(tempRoot);
             testPhoneProxy(gateway, supplier, allowedDir, tempRoot);
             TakuServices strictDefault = new TakuServices(
                     gateway.base(), supplier, Collections.singletonList(allowedDir.toFile()),

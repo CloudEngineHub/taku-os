@@ -15,6 +15,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/AppBudgetApproval.kt \
  system/assistant/broker/org/agentos/lab/ContentSignals.java \
  system/assistant/src/org/agentos/assistant/AssistantAccounts.kt \
+ system/assistant/src/org/agentos/assistant/ChatGptLogin.kt \
  system/assistant/src/org/agentos/assistant/AssistantRequests.kt \
  system/assistant/broker/org/agentos/lab/MailArgumentPrivacy.java \
  system/assistant/src/org/agentos/assistant/AgentGatewayProtocol.kt \
@@ -62,6 +63,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/DiningPollSendJournal.java \
  system/assistant/src/org/agentos/assistant/DiningPollSendSource.java \
  system/assistant/src/org/agentos/assistant/DiningPollSendEvidence.java \
+ system/assistant/src/org/agentos/assistant/DiningPollSendTarget.java \
  system/assistant/tests/agent-gateway/org/agentos/assistant/*.java \
  system/assistant/tests/frontend-route/org/agentos/assistant/*.java
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.AgentGatewayProtocolTest
@@ -77,6 +79,16 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerPanelContextTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerOptionsTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.DiningPollSendHostTest
+
+# The actual sign-in failure codes, with a broker that refuses the start.
+login_classes="$task_out/login-classes"
+rm -rf "$login_classes"
+mkdir -p "$login_classes"
+login_path="$login_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar"
+"$JDK/bin/javac" --release 17 -cp "$login_path" -d "$login_classes" \
+ system/assistant/tests/jev-settings/android/util/Log.java \
+ system/assistant/tests/chatgpt-login/org/agentos/assistant/ChatGptLoginTest.java
+"$JDK/bin/java" -cp "$login_path" org.agentos.assistant.ChatGptLoginTest
 
 # Run the actual request handling (cards, approvals) with a recording broker transport.
 requests_classes="$task_out/requests-classes"

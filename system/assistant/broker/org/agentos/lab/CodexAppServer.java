@@ -33,9 +33,40 @@ public final class CodexAppServer implements AutoCloseable {
     private final Thread reader;
     private volatile String readerFailure = "";
     private final java.util.concurrent.atomic.AtomicInteger nextId = new java.util.concurrent.atomic.AtomicInteger();
-    private final Map<String, JSONObject> freshThreads = new HashMap<>();
+    /** Read by sign-ins on socket workers while the pump adds and removes entries. */
+    final Map<String, FreshThread> freshThreads = new ConcurrentHashMap<>();
+    /** A conversation without a message yet: it exists only in the process that created it. */
+    static final class FreshThread {
+        private static final long FIRST_MESSAGE_NANOS = TimeUnit.MINUTES.toNanos(2);
+        final JSONObject result;
+        /**
+         * Until then a stale route waits for the first message, which its creator normally sends at once.
+         * One that never comes must not keep the route any longer.
+         */
+        volatile long expectedUntil = System.nanoTime() + FIRST_MESSAGE_NANOS;
+        FreshThread(JSONObject result) { this.result = result; }
+    }
     private static final class MissingThread extends IOException {}
+    private static final class Unanswered extends IOException {
+        Unanswered(String method) { super("Assistant connection timed out: " + method); }
+    }
+    /** The runtime refused a request; [detail] is its own text, for the broker only. */
+    private static final class Refused extends IOException {
+        final String detail;
+        Refused(String method, JSONObject error) {
+            super("Assistant connection failed: " + method + "（" + error.optInt("code") + "）");
+            detail = error.optString("message");
+        }
+    }
     private volatile boolean closed;
+    private static final long ROUTE_CHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
+    static PhoneNetwork network = PhoneNetwork.SYSTEM;
+    /** The proxy this process was started with; Codex reads it from its environment only once. */
+    private final String proxy;
+    /** When the route is compared next; at once when work that held the process ends. */
+    volatile long routeCheckDue = System.nanoTime() + ROUTE_CHECK_NANOS;
+    /** A sign-in request this process never answered can still finish and take over the next one. */
+    private volatile boolean loginAbandoned;
     private final boolean magpie;
     private final String workerRelayId;
     private final Map<String, String> threadModels = new HashMap<>();
@@ -242,6 +273,8 @@ public final class CodexAppServer implements AutoCloseable {
         ProcessBuilder builder = new ProcessBuilder(ModelConnection.command())
                 .redirectError(new File("/dev/null"));
         builder.environment().remove("TAKU_MAGPIE_KEY");
+        proxy = route();
+        builder.environment().put("TAKU_NETWORK_PROXY", proxy);
         String relayId = null;
         if (magpie) {
             MagpieWorkerRelay relay = MagpieWorkerRelay.shared();
@@ -383,18 +416,12 @@ public final class CodexAppServer implements AutoCloseable {
         if (call.cleanup) {
             // Nonblocking inbox admission already happened on the removal worker. No execution
             // admission or observation callback is needed for its state queries and mutations.
-            if (call.result.isDone()) return;
-            int id = nextId.incrementAndGet();
-            NativeBridge.calls.put(id, call);
-            if (call.result.isDone()) { NativeBridge.calls.remove(id, call); return; }
-            JSONObject request = new JSONObject().put("id", id).put("method", call.method);
-            if (call.params != null) request.put("params", call.params);
-            call.nativeSent = true;
-            send(request);
+            sendNative(call);
             return;
         }
         NativeBridge.admissions.requireCurrent(call.admission);
         if (call.method.equals("taku/workspacePreflight")) {
+            call.claimDispatch();
             call.result.complete(workspacePreflight(call.params));
             return;
         }
@@ -419,13 +446,26 @@ public final class CodexAppServer implements AutoCloseable {
         prepareExecution(call.method, call.params);
         if (call.workspaceGuard != null) call.workspaceGuard.check();
         TakuChatMemory.request(call.method, call.params, call.userWords, call.result);
+        sendNative(call);
+    }
+
+    // Resolve an invitation only after acquiring the same writer monitor as send().
+    private synchronized void sendNative(NativeBridge.Call call) throws Exception {
+        JSONObject outbound = call.dispatchParams();
+        call.claimDispatch();
         int id = nextId.incrementAndGet();
+        JSONObject request = new JSONObject().put("id", id).put("method", call.method);
+        if (outbound != null) request.put("params", outbound);
         NativeBridge.admissions.beforeSend(id, call.admission);
         NativeBridge.calls.put(id, call);
-        JSONObject request = new JSONObject().put("id", id).put("method", call.method);
-        if (call.params != null) request.put("params", call.params);
         call.nativeSent = true;
-        send(request);
+        try {
+            send(request);
+        } catch (Exception failed) {
+            // The admission stays: a failed write can still have delivered the request.
+            NativeBridge.calls.remove(id, call);
+            throw failed;
+        }
         starting(id, call.method, call.params);
     }
 
@@ -525,7 +565,7 @@ public final class CodexAppServer implements AutoCloseable {
     void rememberNativeThread(JSONObject result) throws Exception {
         if (result.has("thread")) {
             String id = result.getJSONObject("thread").getString("id");
-            freshThreads.put(id, result);
+            freshThreads.put(id, new FreshThread(result));
         }
     }
 
@@ -646,7 +686,7 @@ public final class CodexAppServer implements AutoCloseable {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (!responses.containsKey(id)) {
             pump(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
-            if (System.nanoTime() > deadline) throw new IOException("Assistant connection timed out: " + method);
+            if (System.nanoTime() > deadline) throw new Unanswered(method);
         }
         JSONObject response = responses.remove(id);
         if (response.has("error") && response.getJSONObject("error").optInt("code") == -32600
@@ -655,13 +695,7 @@ public final class CodexAppServer implements AutoCloseable {
         if (response.has("error"))
             if (response.getJSONObject("error").optString("message").contains("routing discovery"))
                 throw new IOException("Assistant network connection failed. Check the phone network and local proxy.");
-        if (response.has("error"))
-            throw new IOException(
-                    "Assistant connection failed: "
-                            + method
-                            + "（"
-                            + response.getJSONObject("error").optInt("code")
-                            + "）");
+        if (response.has("error")) throw new Refused(method, response.getJSONObject("error"));
         JSONObject result = response.getJSONObject("result");
         rememberModel(method, params, result);
         return result;
@@ -695,6 +729,93 @@ public final class CodexAppServer implements AutoCloseable {
         JSONObject account = call("account/read", new JSONObject().put("refreshToken", false));
         AgentAccount.read(account);
         return !account.isNull("account");
+    }
+
+    /**
+     * Starts one ChatGPT sign-in on the route in effect now, which the user may have just changed to
+     * retry; one that yields no page or code ends as failed in the account view.
+     */
+    static void login(String type) throws Exception {
+        CodexAppServer kept = shared;
+        if (kept != null) kept.routeCheckDue = System.nanoTime();
+        retireOutdated();
+        try {
+            shared().signIn(type);
+        } catch (Exception error) {
+            AgentAccount.failed(failureDetail(error));
+            throw error;
+        }
+    }
+
+    private void signIn(String type) throws Exception {
+        if (signedIn() || !AgentAccount.loginId().isEmpty()) return;
+        AgentAccount.starting();
+        try {
+            AgentAccount.started(call("account/login/start", new JSONObject().put("type", type)));
+        } catch (Unanswered abandoned) {
+            loginAbandoned = true;
+            throw abandoned;
+        }
+    }
+
+    private static String failureDetail(Exception error) {
+        return error instanceof Refused ? ((Refused) error).detail : String.valueOf(error.getMessage());
+    }
+
+    private static String route() throws IOException {
+        String endpoint = network.endpoint();
+        return endpoint == null ? "" : endpoint;
+    }
+
+    private boolean outdated() {
+        if (loginAbandoned) return true;
+        long now = System.nanoTime();
+        if (now - routeCheckDue < 0) return false;
+        routeCheckDue = now + ROUTE_CHECK_NANOS;
+        try { return !proxy.equals(route()); }
+        catch (IOException unreadable) { return false; }
+    }
+
+    /** Whether something would be lost with this process. A task still queued starts on the next one. */
+    private boolean inUse() {
+        return !legacyPending.isEmpty() || !AgentAccount.loginId().isEmpty()
+                || ModelConnection.running() || NativeBridge.admissions.active();
+    }
+
+    /** Whether a conversation that only this process has still expects its first message. */
+    private boolean awaitsFirstMessage() {
+        long now = System.nanoTime();
+        for (FreshThread thread : freshThreads.values()) if (thread.expectedUntil - now > 0) return true;
+        return !freshThreads.isEmpty() && firstMessageQueued();
+    }
+
+    /** A first message can wait behind other tasks for longer than any conversation is kept without one. */
+    private boolean firstMessageQueued() {
+        File[] tasks = new File(TaskBroker.ROOT, "tasks").listFiles();
+        if (tasks == null) return false;
+        for (File task : tasks) {
+            if (!new File(task, "ready").isFile() || new File(task, "done").exists()) continue;
+            try {
+                JSONObject request = new JSONObject(TaskBroker.read(new File(task, "request.json")));
+                if (freshThreads.containsKey(request.optString("conversationId"))) return true;
+            } catch (Exception damaged) {
+                // Sends nothing: TaskBroker sets a damaged record aside when its turn comes.
+            }
+        }
+        return false;
+    }
+
+    /** Between tasks, drops a process whose route or sign-in is stale; the next request starts a new one. */
+    private static void retireOutdated() {
+        CodexAppServer server = shared;
+        if (server == null) return;
+        if (server.inUse()) {
+            server.routeCheckDue = System.nanoTime();
+            return;
+        }
+        if (!server.outdated() || server.awaitsFirstMessage()) return;
+        server.close();
+        shared = null;
     }
 
     void pump(long millis) throws Exception {
@@ -893,14 +1014,15 @@ public final class CodexAppServer implements AutoCloseable {
                     result = server.call(method, options(seed.getString("text")).put("dynamicTools", NativeBridge.toolDefinitions()));
                     HarnessContext.started(result.getJSONObject("thread").getString("id"), seed);
                     AgentViews.save(result.getJSONObject("thread"));
-                    server.freshThreads.put(result.getJSONObject("thread").getString("id"), result);
+                    server.freshThreads.put(result.getJSONObject("thread").getString("id"), new FreshThread(result));
                 }
             } else if ("thread/list".equals(method)) {
                 // Opening an ACP chat must remain possible even when Codex is offline.
                 try {
                     result = shared().call(method, new JSONObject()
                             .put("cwd", "/data/local/agentos/work").put("limit", 100)
-                            .put("sourceKinds", new JSONArray()));
+                            // The interactive queue also serves composer sends. Do not scan rollouts here.
+                            .put("useStateDbOnly", true).put("sourceKinds", new JSONArray()));
                 } catch (Exception unavailable) {
                     if (!RuntimeManager.hasAcpHistory()) throw unavailable;
                     result = new JSONObject().put("data", new JSONArray());
@@ -926,7 +1048,7 @@ public final class CodexAppServer implements AutoCloseable {
                     throw new IOException("Invalid conversation title");
                 server.call(method, new JSONObject().put("threadId", id).put("name", name));
                 if (server.freshThreads.containsKey(id)) {
-                    result = server.freshThreads.get(id);
+                    result = server.freshThreads.get(id).result;
                     result.getJSONObject("thread").put("name", name);
                 } else result =
                         server.call(
@@ -944,7 +1066,7 @@ public final class CodexAppServer implements AutoCloseable {
                     fresh = projected.getJSONArray("turns").length() == 0;
                     result = new JSONObject().put("thread", projected);
                 } else if (fresh) {
-                    result = new JSONObject(server.freshThreads.get(id).toString());
+                    result = new JSONObject(server.freshThreads.get(id).result.toString());
                     JSONObject projected = AgentViews.snapshot(id);
                     if (projected != null) result.put("thread", projected);
                 } else try {
@@ -982,20 +1104,20 @@ public final class CodexAppServer implements AutoCloseable {
 
     private static JSONObject accountControl(
             CodexAppServer server, String method, JSONObject params) throws Exception {
+        if ("account/login/start".equals(method)) {
+            // Refused before anything starts, so the account view stays as it is.
+            if (server.magpie) throw new IOException("Manage Magpie services in Model connection.");
+            if (currentRequest != null) throw new IOException("execution active");
+            String type = params.optString("type");
+            if (!type.equals("chatgpt") && !type.equals("chatgptDeviceCode"))
+                throw new IOException("unsupported account mode");
+            try { login(type); }
+            catch (Exception error) { throw new IOException("account operation failed"); }
+            return new JSONObject();
+        }
         try {
             if ("account/read".equals(method)) {
                 server.signedIn();
-            } else if ("account/login/start".equals(method)) {
-                if (server.magpie) throw new IOException("Manage Magpie services in Model connection.");
-                if (currentRequest != null) throw new IOException("execution active");
-                if (server.signedIn()) return new JSONObject();
-                if (!AgentAccount.loginId().isEmpty()) return new JSONObject();
-                String type = params.optString("type");
-                if (!type.equals("chatgpt") && !type.equals("chatgptDeviceCode"))
-                    throw new IOException("unsupported account mode");
-                AgentAccount.starting();
-                JSONObject login = server.call(method, new JSONObject().put("type", type));
-                AgentAccount.started(login);
             } else if ("account/login/cancel".equals(method)) {
                 String id = AgentAccount.loginId();
                 if (!id.isEmpty()) server.call(method, new JSONObject().put("loginId", id));
@@ -1004,20 +1126,23 @@ public final class CodexAppServer implements AutoCloseable {
             // Queue responses contain no account metadata, code, URL, or token.
             return new JSONObject();
         } catch (Exception error) {
-            AgentAccount.failed();
+            AgentAccount.failed(failureDetail(error));
             throw new IOException("account operation failed");
         }
     }
 
     static void tick() throws Exception {
+        retireOutdated();
         NativeBridge.tick();
-        if (shared != null) {
-            shared.pump(1);
+        // A sign-in or a connection switch on a socket worker can replace the shared process meanwhile.
+        CodexAppServer server = shared;
+        if (server != null) {
+            server.pump(1);
             // Drain already-arrived events even while idle, up to 2000 lines; processing one long-output event per 150ms would delay turn completion by minutes.
-            for (int i = 0; i < 2000 && shared != null && !shared.output.isEmpty(); i++) shared.pump(0);
-            if (AgentAccount.refreshRequested) {
+            for (int i = 0; i < 2000 && server == shared && !server.output.isEmpty(); i++) server.pump(0);
+            if (AgentAccount.refreshRequested && server == shared) {
                 AgentAccount.refreshRequested = false;
-                shared.signedIn();
+                server.signedIn();
             }
         }
     }
@@ -1036,6 +1161,8 @@ public final class CodexAppServer implements AutoCloseable {
     }
 
     static void run(File directory, JSONObject request, LongSupplier monotonicNanos) throws Exception {
+        // Queued tasks run back to back, without a tick in between.
+        retireOutdated();
         CodexAppServer server = shared();
         currentRequest = request;
         finalText = "";
@@ -1058,7 +1185,7 @@ public final class CodexAppServer implements AutoCloseable {
             JSONObject result;
             if (chat) {
                 String requested = request.getString("conversationId");
-                result = server.freshThreads.containsKey(requested) ? server.freshThreads.get(requested)
+                result = server.freshThreads.containsKey(requested) ? server.freshThreads.get(requested).result
                         : server.call("thread/resume", options(HarnessContext.background(requested)).put("threadId", requested).put("excludeTurns", true));
             } else {
                 JSONObject seed = HarnessContext.seed();
@@ -1208,6 +1335,7 @@ public final class CodexAppServer implements AutoCloseable {
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
             currentRequest = null;
+            server.routeCheckDue = System.nanoTime();
             activeThread = "";
             activeTurn = "";
         }

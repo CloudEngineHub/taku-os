@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -34,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,15 +69,53 @@ import androidx.compose.foundation.background
  */
 @Composable
 internal fun BoxScope.AssistantEntry(scene: GraphicsLayer, controller: HomeController, pageCount: Int, page: Int, navInset: Dp, gestures: HomeGesturePolicy) {
+  val density = LocalDensity.current
   val haptics = LocalHapticFeedback.current
-  val type = TakuTheme.type
   val entryState by controller.assistant.state.collectAsStateWithLifecycle()
-  val expanded = entryState.hintExpanded
+  var touching by remember { mutableStateOf(false) }
+  val expanded = entryState.hintExpanded || touching
   val e by animateFloatAsState(if (expanded) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), label = "entry")
   // Losing window focus mid-hold (shade, recents, another window) cancels it; it never sends.
   val windowFocused = LocalWindowInfo.current.isWindowFocused
   LaunchedEffect(windowFocused) { if (!windowFocused) controller.abortVoiceHold() }
-  AssistantGlass(scene, e)
+  val visible = lerp(118.dp, 158.dp, e)
+  val region = rememberGraphicsLayer()
+  val fade = TakuTheme.colors.edgeFade
+  val effectKey = remember { arrayOfNulls<Any>(1) }
+
+  Canvas(
+    Modifier
+      .align(Alignment.BottomCenter)
+      .fillMaxWidth()
+      .height(visible),
+  ) {
+    val w = size.width
+    val h = size.height
+    val d = density.density
+    // Keep the lower ellipse intersections outside the viewport even during spring overshoot.
+    val radius = (240f - 12f * e).coerceAtLeast(228f) * w / 412f
+    val ellipse = floatArrayOf(w / 2f, 126.5f * d, radius, 78.5f * d)
+    // Drift across the bottom with the rising glass, including the spring's settling phase.
+    val drift = (1f - e) * 54f * w / 412f
+    val glows = arrayOf(
+      // Tuned against the 0-1 frame (README "Design notes"): yellow centre, blue left, red right, green.
+      floatArrayOf(205f * w / 412f + drift, 166f * d, 42f * d, 34f * d),
+      floatArrayOf(139f * w / 412f - drift, 162f * d, 62f * d, 36f * d),
+      floatArrayOf(296f * w / 412f + drift, 176f * d, 62f * d, 34f * d),
+      floatArrayOf(235f * w / 412f - drift, 176f * d, 46f * d, 34f * d),
+    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val key = listOf(w, h, e, fade)
+      if (effectKey[0] != key) {
+        region.renderEffect = Shaders.bottomGlass(w, h, 158f * d, d, ellipse, e, glows, 12f * d, fade).asComposeRenderEffect()
+        effectKey[0] = key
+      }
+    }
+    region.clip = true
+    val screenTop = scene.size.height - h
+    region.record(IntSize(w.toInt(), h.toInt())) { translate(0f, -screenTop) { drawLayer(scene) } }
+    drawLayer(region)
+  }
 
   // Touch target: the visible part of the sphere. Tap shows the hint, double tap types (1-2),
   // press and hold talks (1-1); while held, the finger is tracked over the Cancel / Keep talking arcs.
@@ -95,59 +133,64 @@ internal fun BoxScope.AssistantEntry(scene: GraphicsLayer, controller: HomeContr
           // edge starts available to Android, including a stationary hold on the handle.
           if (gestures.systemStart) return@awaitEachGesture
           // The long-press wait overlaps connecting to the Audio Engine, so "Speak now" follows the press.
-          controller.prepareVoiceHold()
-          var cancelled = false
-          val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-            var result: androidx.compose.ui.input.pointer.PointerInputChange? = null
-            while (true) {
-              val event = awaitPointerEvent()
-              val change = event.changes.firstOrNull { it.id == down.id }
-              if (event.changes.count { it.pressed } > 1 || change == null || change.isConsumed ||
-                  (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                cancelled = true; break
-              }
-              if (!change.pressed) { result = change; break }
-            }
-            result
-          }
-          if (cancelled) return@awaitEachGesture
-          if (up == null) {
-            // No haptic here: the one vibration comes when the microphone records (VoiceHold).
-            controller.startVoiceHold()
-            // Only a real lift sends. When the system takes the gesture over (navigation swipe,
-            // recents) Compose delivers ACTION_CANCEL as an up that is already consumed; that,
-            // a vanished pointer, or this coroutine being cancelled all abort the hold instead.
-            var released = false
-            try {
+          val start = origin + down.position
+          touching = true
+          try {
+            controller.prepareVoiceHold()
+            var cancelled = false
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+              var result: androidx.compose.ui.input.pointer.PointerInputChange? = null
               while (true) {
                 val event = awaitPointerEvent()
-                if (event.changes.count { it.pressed } > 1) break
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) {
-                  released = !change.isConsumed
-                  change.consume()
-                  if (released) controller.moveVoiceHold(origin + change.position)
-                  break
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (event.changes.count { it.pressed } > 1 || change == null || change.isConsumed ||
+                    (origin + change.position - start).getDistance() > viewConfiguration.touchSlop) {
+                  cancelled = true; break
                 }
-                change.consume()
-                if (controller.moveVoiceHold(origin + change.position)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (!change.pressed) { result = change; break }
               }
-            } finally {
-              if (released) controller.releaseVoiceHold() else controller.abortVoiceHold()
+              result
             }
-          } else {
-            up.consume()
-            val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown() }
-            if (second == null) controller.assistantExpanded = !controller.assistantExpanded
-            else {
-              if (gestures.systemStart) return@awaitEachGesture
-              second.consume()
-              val secondUp = waitForUpOrCancellation() ?: return@awaitEachGesture
-              secondUp.consume()
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              controller.openTextInput()
+            if (cancelled) return@awaitEachGesture
+            if (up == null) {
+              // No haptic here: the one vibration comes when the microphone records (VoiceHold).
+              touching = false
+              controller.startVoiceHold()
+              // Only a real lift sends. When the system takes the gesture over (navigation swipe,
+              // recents) Compose delivers ACTION_CANCEL as an up that is already consumed; that,
+              // a vanished pointer, or this coroutine being cancelled all abort the hold instead.
+              var released = false
+              try {
+                while (true) {
+                  val event = awaitPointerEvent()
+                  if (event.changes.count { it.pressed } > 1) break
+                  val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                  if (!change.pressed) {
+                    released = !change.isConsumed
+                    change.consume()
+                    if (released) controller.moveVoiceHold(origin + change.position)
+                    break
+                  }
+                  change.consume()
+                  if (controller.moveVoiceHold(origin + change.position)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+              } finally {
+                if (released) controller.releaseVoiceHold() else controller.abortVoiceHold()
+              }
+            } else {
+              up.consume()
+              val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown() }
+              if (second == null) controller.assistantExpanded = true
+              else {
+                if (gestures.systemStart) return@awaitEachGesture
+                second.consume()
+                val secondUp = waitForUpOrCancellation() ?: return@awaitEachGesture
+                secondUp.consume()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                controller.openTextInput()
+              }
             }
-          }
+          } finally { touching = false }
         }
       }
       .semantics {
@@ -162,55 +205,13 @@ internal fun BoxScope.AssistantEntry(scene: GraphicsLayer, controller: HomeContr
   )
 
   BasicText(
-    "Double tap to type or hold to talk",
-    style = type.bodyMd.copy(color = TakuTheme.colors.onboardingHint, textAlign = TextAlign.Center),
+    androidx.compose.ui.res.stringResource(org.agentos.agent.home.R.string.voice_entry_hint),
+    style = voiceHintStyle(),
     modifier = Modifier
       .align(Alignment.BottomCenter)
-      // The 20 dp hint ends 71 dp above the bottom on gesture navigation. Clear the
-      // page indicators even with a taller three-button navigation inset.
-      .padding(horizontal = 16.dp).padding(bottom = maxOf(71.dp, navInset + 32.dp))
+      .offset(y = -(158.dp - 80.dp - 20.dp))
       .graphicsLayer { alpha = e; translationY = (1f - e) * 12.dp.toPx() },
   )
 
   PageDots(pageCount, page, Modifier.align(Alignment.BottomCenter).padding(bottom = navInset + TakuSpacing.sm))
-}
-
-/** Visual surface only. The onboarding arc must never start a voice gesture. */
-@Composable
-internal fun BoxScope.AssistantGlass(scene: GraphicsLayer, e: Float, modifier: Modifier = Modifier) {
-  val density = LocalDensity.current
-  val visible = lerp(118.dp, 158.dp, e)
-  val region = rememberGraphicsLayer()
-  val fade = TakuTheme.colors.edgeFade
-  val effectKey = remember { arrayOfNulls<Any>(1) }
-
-  Canvas(
-    modifier
-      .align(Alignment.BottomCenter)
-      .fillMaxWidth()
-      .height(visible),
-  ) {
-    val w = size.width
-    val h = size.height
-    val d = density.density
-    val ellipse = floatArrayOf(w / 2f, 126.5f * d, (240f + (206f - 240f) * e) * w / 412f, 78.5f * d)
-    val glows = arrayOf(
-      // Tuned against the 0-1 frame (README "Design notes"): yellow centre, blue left, red right, green.
-      floatArrayOf(205f * w / 412f, 172f * d, 42f * d, 34f * d),
-      floatArrayOf(128f * w / 412f, 168f * d, 62f * d, 36f * d),
-      floatArrayOf(300f * w / 412f, 178f * d, 62f * d, 34f * d),
-      floatArrayOf(244f * w / 412f, 182f * d, 46f * d, 34f * d),
-    )
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      val key = listOf(w, h, e, fade)
-      if (effectKey[0] != key) {
-        region.renderEffect = Shaders.bottomGlass(w, h, 158f * d, d, ellipse, e, glows, 12f * d, fade).asComposeRenderEffect()
-        effectKey[0] = key
-      }
-    }
-    region.clip = true
-    val screenTop = scene.size.height - h
-    region.record(IntSize(w.toInt(), h.toInt())) { translate(0f, -screenTop) { drawLayer(scene) } }
-    drawLayer(region)
-  }
 }
