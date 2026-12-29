@@ -102,14 +102,16 @@ taku_call "$D" taku_service/call '{"service":"hyper3d","method":"POST","path":"/
 
 ## Network proxy for root runtimes
 
-The broker, Codex and Magpie send their traffic through the HTTP proxy in
-`/data/local/agentos/network-proxy` (one line, `http://HOST:PORT`, root-only, mode 0600)
-when the file exists. The broker accepts only a proxy on this phone: `HOST` must be `127.0.0.1`,
+The broker (including the Taku Credits relay and connectors), Taku account requests, Codex and
+Magpie send their traffic through the HTTP proxy in
+`/data/local/agentos/network-proxy` (one line, `http://HOST:PORT`, owner `system:system`, mode 0640)
+when the file exists. They run as the system user, so a file that only root can read breaks their
+network calls. The broker accepts only a proxy on this phone: `HOST` must be `127.0.0.1`,
 `[::1]` or `localhost`, which it maps to a fixed address without a DNS lookup; any other host
 fails its network calls with a configuration error. Read it with `su 0 cat /data/local/agentos/network-proxy`; set it with
-`su 0 sh -c 'umask 077; printf "%s\n" http://127.0.0.1:7890 > /data/local/agentos/network-proxy; rm -f /data/local/agentos/network-proxy.auto'`
+`su 0 sh -c 'printf "%s\n" http://127.0.0.1:7890 > /data/local/agentos/network-proxy && chown system:system /data/local/agentos/network-proxy && chmod 0640 /data/local/agentos/network-proxy && rm -f /data/local/agentos/network-proxy.auto'`
 and remove it with `su 0 rm -f /data/local/agentos/network-proxy /data/local/agentos/network-proxy.auto`. Codex and Magpie read it when
-they start; the broker reads it for every request. It is written automatically only for the
+they start; the broker and the assistant read it for every request. It is written automatically only for the
 ROM's preinstalled FlClash (marker `network-proxy.auto`), and that automatic value is removed
 when no preinstalled FlClash is present. An explicit setting is never changed. Unmarked
 values from older images are preserved because their origin is unknown; inspect and remove
@@ -136,6 +138,21 @@ to the account. Access to shared projects still requires the computer’s existi
 | `taku_relay/machines/revoke` | `machineId` | `taku.root` | `revoked` and independently `kicked` |
 | `taku_relay/client-keys` | None | `taku.control` | Public key IDs, fingerprints and status |
 | `taku_relay/client-keys/revoke` | `clientKeyId` | `taku.root` | `revoked` |
+
+`taku_relay/status` answers at once. Every other method contacts the Relay service on a bounded
+worker and returns `{"pending":true,"operationId":"..."}` in `result`; invalid arguments and a
+signed-out account still fail in the first call. From the same UID and Android user, replace `ID`
+below with that value and poll until the final result or error:
+
+```sh
+content call --user "$(am get-current-user)" --uri content://org.agentos.assistant.open-access --method operation/status --arg '{"operationId":"ID"}'
+```
+
+Polling needs `taku.control` or `taku.root`. At most two requests per UID and four in total can be
+in flight; excess work returns `OPERATION_BUSY`. A submitted request can't be cancelled
+(`OPERATION_NOT_CANCELLABLE`). Up to 16 completed results are kept for up to two minutes in memory;
+a missing, expired or foreign ticket returns `OPERATION_NOT_FOUND`. If the account signs out or is
+replaced before its result is read, the poll returns `ERR_SESSION_REPLACED`.
 
 Machine and client key IDs are UUIDs. Review the name, fingerprint and quota with the user
 before approving. Errors include `ERR_NOT_SIGNED_IN`, `ERR_RELAY_SIGN_IN`, `ERR_SESSION_REPLACED`,

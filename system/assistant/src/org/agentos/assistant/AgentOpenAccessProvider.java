@@ -144,7 +144,7 @@ public final class AgentOpenAccessProvider extends ContentProvider {
         Context context = getContext();
         if (composer || method.startsWith("song/") || AgentGatewayProtocol.FIGURINE_ACTIONS.contains(method) || method.equals("nativeFigurineReady") ||
                 method.equals("nativeFigurineDelivery") || method.startsWith("capture/") || method.startsWith("accounts/") || method.startsWith("requests/") ||
-                method.startsWith("runtime/") ||
+                method.startsWith("runtime/") || NativeProviderJobs.handles(method) ||
                 method.startsWith("taku_account/") || method.startsWith("taku_account_") || method.startsWith("taku_relay/") ||
                 method.startsWith("connectors/") || method.startsWith("taku_service/") || method.startsWith("events/") ||
                 method.equals("readTaskDetail") || SYSTEM_AI.contains(method) || TURN_CONTROL.contains(method) ||
@@ -223,8 +223,9 @@ public final class AgentOpenAccessProvider extends ContentProvider {
             }
             if (arg != null && arg.length() > AgentGatewayProtocol.MAX_REQUEST) throw new IOException("INVALID_ARGUMENT");
             JSONObject input = arg == null || arg.isEmpty() ? new JSONObject() : new JSONObject(arg);
-            if (method.startsWith("taku_relay/")) {
-                JSONObject result = TakuRelayControl.openAccess(context, method, input);
+            // Relay requests run on workers. They are the only open-access operations with tickets.
+            if (method.startsWith("taku_relay/") || NativeProviderJobs.handles(method)) {
+                JSONObject result = TakuRelayControl.openAccess(context, caller, method, input);
                 JSONObject relayEnvelope = new JSONObject().put("ok", !result.has("error"));
                 if (result.has("error")) relayEnvelope.put("code", result.getString("error")).put("details", result);
                 else relayEnvelope.put("result", result);

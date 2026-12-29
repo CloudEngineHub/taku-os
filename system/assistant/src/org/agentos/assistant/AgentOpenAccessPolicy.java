@@ -108,6 +108,9 @@ public final class AgentOpenAccessPolicy {
         // Taku Vault's provider methods forwarded for the Agent (VaultOpenAccess). An app calls the
         // Vault under its own UID instead, where it sees only its own packages' items.
         if (method.startsWith("vault/")) return trusted ? null : "PERMISSION_DENIED";
+        // A ticket answers only the UID whose operation was already admitted, under either scope.
+        if (method.startsWith("operation/"))
+            return allowed.test("taku.control") || allowed.test("taku.root") ? null : "PERMISSION_DENIED";
         return allowed.test(requiredScope(method)) ? null : "PERMISSION_DENIED";
     }
 
