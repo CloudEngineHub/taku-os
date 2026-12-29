@@ -844,6 +844,34 @@ class NshGenUiHostViewTest {
     assertTrue("nothing new for its owner", events.isEmpty())
   }
 
+  @Test fun aCardThatWasSeenIsBackAtOnceWithoutASecondEntrance() {
+    pass(1)
+    keepFrameTime()
+    host.concealed = true
+    assertVeilUp("something is over the page")
+    drawFrames(2)
+    assertNull(leftOfTheLayer())
+
+    host.concealed = false
+    assertUnveiled("in the same frame as its layer")
+    nextFrame()
+    assertEquals(whole, leftOfTheLayer())
+  }
+
+  @Test fun aCardThatIsHiddenWhileItEntersIsWholeWhenItIsBack() {
+    keepFrameTime()
+    showNext()
+    attach()
+    drawFrames(5)
+    assertEquals("still on its way", View.VISIBLE, veil.visibility)
+    host.concealed = true
+    assertVeilUp("at once")
+    host.concealed = false
+    assertUnveiled("it does not enter again")
+    drawFrames(20)
+    assertUnveiled("nor later")
+  }
+
   /** In a translucent frame the hole would show the card at once, and let it fade while the frame comes in. */
   @Test fun aCardThatHasDrawnWaitsForItsFrameToArrive() {
     host.concealed = true

@@ -456,15 +456,19 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     enter()
   }
 
-  /** Lets the card out once it has drawn and nothing keeps it out of sight. */
+  /**
+   * Lets the card out once it has drawn and nothing keeps it out of sight. It makes its entrance once: called back from
+   * behind something else it is there at once, with what was before it.
+   */
   private fun enter() {
     val current = mount?.takeIf { it.drawn } ?: return
     if (concealed) return
     val first = !current.entered
     current.entered = true
     if (scenery != null) groundSurface()
+    if (!first) return unveil()
     reveal()
-    if (first) listener?.onMounted(current.identity.presentationRef, current.identity.key)
+    listener?.onMounted(current.identity.presentationRef, current.identity.key)
   }
 
   /** What is behind a transparent ground is to be seen, unless [scenery] stands for it. */
@@ -474,6 +478,12 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     veil.setBackgroundColor(ground)
     veil.alpha = 1f
     veil.visibility = if (Color.alpha(ground) == 0 && scenery == null) GONE else VISIBLE
+    postInvalidateOnAnimation()
+  }
+
+  private fun unveil() {
+    veil.animate().cancel()
+    veil.visibility = GONE
     postInvalidateOnAnimation()
   }
 

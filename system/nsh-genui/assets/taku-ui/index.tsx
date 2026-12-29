@@ -7,7 +7,7 @@
  * draws, but for a number that turns, which is laid out anew with every frame so that what is beside it goes along.
  * Nothing that moves blocks a touch, and all of it holds still for a user who asks for less motion.
  */
-import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { Canvas, cleanup, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, ImageAsset, JSX, MotionOptions, Signal, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
@@ -17,7 +17,7 @@ import lines from "./lines.json";
 import sky from "./media/flight-sky.jpg";
 import plane from "./media/plane.svg";
 import manifest from "./package.json";
-import { alike, along, eased, extents, numeral, turnTo } from "./rolling";
+import { alike, along, eased, extents, numeral, SOFT_EDGE, turnTo } from "./rolling";
 import type { Place } from "./rolling";
 
 export const TAKU_UI_VERSION: string = manifest.version;
@@ -1132,7 +1132,7 @@ function CodeReels(props: CodeReelsProps): JSX.Element {
 /** Characters that fit beside another side of a card in the largest text they are set in. */
 const FITS = 6;
 /** Characters come and go through a soft edge, above and below where any character reaches. The window is one line high. */
-const REEL_WINDOW = "linear-gradient(transparent, black 12%, black 88%, transparent)";
+const REEL_WINDOW = `linear-gradient(transparent, black ${SOFT_EDGE * 100}%, black ${100 - SOFT_EDGE * 100}%, transparent)`;
 
 /** A space at the edge of a text has no width, and here each character is a text. */
 const unbroken = (text: string) => text.replaceAll(" ", "\u00a0");
@@ -1210,15 +1210,16 @@ function Rolling(props: RollingProps): JSX.Element {
   let shown = untracked(resting);
   let asked = shown;
   let changed = -FOLLOWS_MS;
-  let latest = 0;
-  const needed = (next: string) => [...new Set([...(untracked(turning) ? [] : extents(shown)), ...extents(next)])];
+  let coming: number | undefined;
+  const passes = () => props.mode === "continuous";
+  const needed = (next: string) => untracked(() => [...new Set([...(turning() ? [] : extents(shown, passes())), ...extents(next, passes())])]);
   const measured = (text: string, { width, height }: { width: number; height: number }) => {
     [widths[text], line] = [width, height];
     const next = untracked(awaited);
     if (next !== undefined && needed(next).every((each) => each in widths)) awaited.set(undefined);
   };
   const rest = (text: string) => {
-    latest++;
+    cancelAnimationFrame(coming);
     shown = text;
     widths = {};
     awaited.set(undefined);
@@ -1228,22 +1229,23 @@ function Rolling(props: RollingProps): JSX.Element {
   const go = (next: string) => {
     const running = turning();
     const [old, now] = [numeral(shown)!.value, numeral(next)!.value];
-    const places = turnTo(shown, next, widths, props.mode === "continuous", running && { places: running.places, progress: running.progress() });
+    const places = turnTo(shown, next, widths, passes(), running && { places: running.places, progress: running.progress() });
     if (!places) return rest(next);
-    const [progress, mine, began] = [signal(0), ++latest, performance.now()];
-    const duration = props.duration ?? (props.mode === "continuous" && old !== undefined && now !== undefined ? countingTime(now - old) : TURN_MS);
+    const [progress, began] = [signal(0), performance.now()];
+    const duration = props.duration ?? (passes() && old !== undefined && now !== undefined ? countingTime(now - old) : TURN_MS);
     shown = next;
     widths = {};
     turning.set({ places, progress });
     const frame = () => {
-      if (mine !== latest) return;
       const part = (performance.now() - began) / duration;
       if (part >= 1) return rest(next);
       progress.set(eased(LAND, part));
-      requestAnimationFrame(frame);
+      coming = requestAnimationFrame(frame);
     };
-    requestAnimationFrame(frame);
+    cancelAnimationFrame(coming);
+    coming = requestAnimationFrame(frame);
   };
+  cleanup(() => cancelAnimationFrame(coming));
   effect(() => {
     const [next, seen] = [props.text, props.duration !== undefined || onScreen(), awaited()];
     untracked(() => {
@@ -1286,7 +1288,7 @@ function PlaceReel(props: Place & { progress: Signal<number>; height: number; cl
     <View testID={props.testID} class="shrink-0 items-start" style={{ width: along(props.width, props.progress()), opacity: along(props.alpha, props.progress()) }}>
       <Text class={`shrink-0 whitespace-nowrap ${props.class} ${still ? "" : "opacity-0"}`}>{still ? unbroken(props.glyphs[0]!.text) : "0"}</Text>
       <If when={!still}>
-        <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
+        <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width.map(([, room]) => room)) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
           {props.glyphs.map(({ slot, text }) => (
             <View
               class="absolute top-(--space-none)"

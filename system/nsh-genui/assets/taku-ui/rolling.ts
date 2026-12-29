@@ -12,10 +12,12 @@ export type Widths = Readonly<Record<string, number>>;
 export interface Glyph {
   slot: number;
   text: string;
+  /** How wide it is laid out alone. */
+  width: number;
 }
 
-/** A value at each of `KNOTS`, and in a straight line between them. */
-export type Course = readonly number[];
+/** What a value is at some moments of the progress, the first at 0 and the last at 1, and in a straight line between them. */
+export type Course = readonly (readonly [progress: number, value: number])[];
 
 /** One place of a number: a digit, a separator between them, or all that is printed before or after it. */
 export interface Place {
@@ -28,6 +30,8 @@ export interface Place {
   /** The slot the reel shows when it sets off, and when it is there. */
   from: number;
   to: number;
+  /** How much farther on than its character is wide the next place begins, as it sets off and when it is there. */
+  gap: readonly [from: number, to: number];
   /** Of its room, and of its ink. A place that comes has all its room before it is seen, and one that goes keeps it until it is not. */
   width: Course;
   alpha: Course;
@@ -35,17 +39,38 @@ export interface Place {
 
 /** What goes is gone in the first third, and what comes is seen in the last: never both. */
 const GONE = 0.35;
-const KNOTS: Course = [0, GONE, 1 - GONE, 1];
+/** The part of the window's height in which characters come and go, above and below where any of them reaches. */
+export const SOFT_EDGE = 0.12;
+/** So many slots away from the one the reel is at, nothing of a character is in the window. */
+const UNSEEN = 1 - SOFT_EDGE;
+/** The part of a digit's width that it leaves blank at its end. */
+const BLANK = 0.04;
 
-/** From [from] to [to], both kept outside of the stretch from [start] to [end], which are knots. */
-const between = (from: number, to: number, start = 0, end = 1): Course =>
-  KNOTS.map((knot) => from + (to - from) * Math.min(1, Math.max(0, (knot - start) / (end - start))));
+/** From [from] to [to], both kept outside of the stretch from [start] to [end]. */
+const between = (from: number, to: number, start: number, end: number): Course => [[0, from], [start, from], [end, to], [1, to]];
+
+const mixed = (from: number, to: number, part: number) => from + (to - from) * part;
 
 /** The value of [course] at [progress]. */
 export function along(course: Course, progress: number): number {
-  const next = Math.min(KNOTS.length - 1, Math.max(1, KNOTS.findIndex((knot) => knot >= progress)));
-  const [start, end] = [KNOTS[next - 1]!, KNOTS[next]!];
-  return course[next - 1]! + ((course[next]! - course[next - 1]!) * (progress - start)) / (end - start);
+  const next = Math.min(course.length - 1, Math.max(1, course.findIndex(([at]) => at >= progress)));
+  const [[start, from], [end, to]] = [course[next - 1]!, course[next]!];
+  return start === end ? to : mixed(from, to, (progress - start) / (end - start));
+}
+
+/** The lowest way from [first] to [last] that is nowhere below any of [points] and never turns up again once it bends down. */
+function over(first: Course[number], points: Course, last: Course[number]): Course {
+  const within = points.filter(([at]) => at > first[0] && at < last[0]).sort(([one, low], [other, high]) => one - other || low - high);
+  const way = [first];
+  for (const point of [...within, last]) {
+    while (way.length > 1) {
+      const [[start, from], [at, value]] = [way.at(-2)!, way.at(-1)!];
+      if ((at - start) * (point[1] - from) < (value - from) * (point[0] - start)) break;
+      way.pop();
+    }
+    way.push(point);
+  }
+  return way;
 }
 
 /** How far the curve of a CSS `cubic-bezier` is once [part] of its time has gone. */
@@ -89,13 +114,14 @@ export function alike(shown: string, next: string): boolean {
 }
 
 /**
- * The texts to lay out to know where each place of [text] stands in it: each alone, and with all that leads up to it.
+ * The texts to lay out to know where each place of [text] stands in it: each alone, and with all that leads up to it. And
+ * every digit where the number [passes] those between, since each of them is to have its room as it goes by.
  * A character's own width does not say how far on the next one is, since that is also a matter of the letter spacing,
  * which a line has only between its characters, and of the two characters that meet.
  */
-export function extents(text: string): string[] {
+export function extents(text: string, passes: boolean): string[] {
   let led = "";
-  return pieces(text).flatMap((piece) => [piece.text, (led += piece.text)]);
+  return [...pieces(text).flatMap((piece) => [piece.text, (led += piece.text)]), ...(passes ? "0123456789" : "")];
 }
 
 /** The places of [text] with the room each has in it: up to where the next one begins. */
@@ -106,29 +132,46 @@ function placed(text: string, widths: Widths) {
 }
 
 /** A place at rest, as it stands in a text. */
-const still = (key: number, text: string, room: number): Place => (
-  { key, glyphs: [{ slot: 0, text }], from: 0, to: 0, width: [room, room, room, room], alpha: [1, 1, 1, 1] }
-);
+function still(key: number, text: string, room: number, width: number): Place {
+  const gap = room - width;
+  return { key, glyphs: [{ slot: 0, text, width }], from: 0, to: 0, gap: [gap, gap], width: [[0, room], [1, room]], alpha: [[0, 1], [1, 1]] };
+}
 
 /**
  * [place] where it is at [progress], with nothing on its reel but what is in its window then. That can be nothing at
  * all, where the place was on its way in or out: then only what is left of its room still counts.
  */
 function halted(place: Place, progress: number): Place {
-  const at = place.from + (place.to - place.from) * progress;
-  const [width, alpha] = [along(place.width, progress), along(place.alpha, progress)];
+  const at = mixed(place.from, place.to, progress);
+  const [gap, width, alpha] = [mixed(...place.gap, progress), along(place.width, progress), along(place.alpha, progress)];
   return {
     key: place.key,
     glyphs: place.glyphs.filter(({ slot }) => Math.abs(slot - at) < 1),
     from: at,
     to: at,
-    width: [width, width, width, width],
-    alpha: [alpha, alpha, alpha, alpha],
+    gap: [gap, gap],
+    width: [[0, width], [1, width]],
+    alpha: [[0, alpha], [1, alpha]],
   };
 }
 
+/**
+ * The room the characters on a reel need, from when each comes into the window to when it has left it, but not before
+ * [since]. Between two digits that turn straight to each other the blank at their end will do: what is asked for more
+ * than that is not seen, but would add up over the places of a number.
+ */
+function needs({ glyphs, from, to, gap }: Pick<Place, "glyphs" | "from" | "to" | "gap">, since: number): Course {
+  if (from === to) return [];
+  const blank = Math.abs(to - from) > 1 ? 0 : BLANK;
+  return glyphs.flatMap(({ slot, width }) => {
+    const [one, other] = [(slot - UNSEEN - from) / (to - from), (slot + UNSEEN - from) / (to - from)];
+    const [comes, leaves] = [Math.max(since, Math.min(one, other)), Math.min(1, Math.max(one, other))];
+    return comes < leaves ? [comes, leaves].map((at) => [at, width * (1 - blank) + mixed(...gap, at)] as const) : [];
+  });
+}
+
 /** Sends the reel of [place] on to [digit], up or down, past the digits between them where the number [passes] those. */
-function sendOn(place: Place, digit: string, rises: boolean, passes: boolean): Place {
+function sendOn(place: Place, digit: string, widths: Widths, rises: boolean, passes: boolean): Place {
   const step = rises ? 1 : -1;
   const ahead = place.glyphs.find(({ slot, text }) => text === digit && (slot - place.from) * step >= 0);
   if (ahead) return { ...place, to: ahead.slot };
@@ -136,7 +179,7 @@ function sendOn(place: Place, digit: string, rises: boolean, passes: boolean): P
   let last = glyphs.reduce((end, glyph) => ((glyph.slot - end.slot) * step > 0 ? glyph : end));
   do {
     const next = passes && isDigit(last.text) ? String((Number(last.text) + step + 10) % 10) : digit;
-    last = { slot: last.slot + step, text: next };
+    last = { slot: last.slot + step, text: next, width: widths[next]! };
     glyphs.push(last);
   } while (last.text !== digit);
   return { ...place, glyphs, to: last.slot };
@@ -155,31 +198,35 @@ export function turnTo(shown: string, next: string, widths: Widths, passes: bool
   const up = now.value !== undefined && now.value < 0 ? !rises : rises;
   const before = new Map(running
     ? running.places.map((place) => [place.key, halted(place, running.progress)] as const)
-    : [...placed(shown, widths)].map(([key, { text, room }]) => [key, still(key, text, room)] as const));
+    : [...placed(shown, widths)].map(([key, { text, room }]) => [key, still(key, text, room, widths[text]!)] as const));
+  const seen = (key: number) => {
+    const place = before.get(key);
+    return place !== undefined && along(place.alpha, 0) > 0;
+  };
+  /** Room that one place gives and another takes changes hands while neither is seen, so the number is never wider than at both its ends. */
+  const trades = [...before.keys()].some((key) => !will.has(key)) && [...will.keys()].some((key) => !seen(key));
+  const [opens, closed] = trades ? [GONE, 1 - GONE] : [0, 1];
   const places: Place[] = [];
   for (const key of [...new Set([...before.keys(), ...will.keys()])].sort((one, other) => (one < other ? 1 : -1))) {
     const [stood, comes] = [before.get(key), will.get(key)];
+    const [width, alpha] = stood ? [along(stood.width, 0), along(stood.alpha, 0)] : [0, 0];
     if (comes === undefined) {
-      const [width, alpha] = [stood!.width[0]!, stood!.alpha[0]!];
       const leaves = isDigit(stood!.glyphs[0]?.text) ? stood!.from + (up ? 1 : -1) : stood!.from;
-      places.push({ ...stood!, to: leaves, width: between(width, 0, GONE), alpha: between(alpha, 0, 0, GONE) });
+      places.push({ ...stood!, to: leaves, width: between(width, 0, GONE, closed), alpha: between(alpha, 0, 0, GONE) });
       continue;
     }
     const { text, room: full } = comes;
-    /** There before anything more of the place is seen. */
-    const opened = (room: number): Course => [...between(room, Math.max(room, full), 0, 1 - GONE).slice(0, -1), full];
-    if (!stood?.glyphs.length) {
-      places.push({ key, glyphs: [{ slot: 0, text }], from: isDigit(text) ? (up ? -1 : 1) : 0, to: 0, width: opened(stood?.width[0] ?? 0), alpha: between(0, 1, 1 - GONE) });
-      continue;
-    }
-    if (!isDigit(text) && !stood.glyphs.some((glyph) => glyph.text === text)) return undefined;
-    const [width, alpha] = [stood.width[0]!, stood.alpha[0]!];
-    const complete = alpha === 1;
-    places.push({
-      ...(isDigit(text) ? sendOn(stood, text, up, passes) : stood),
-      width: complete ? between(width, full) : opened(width),
-      alpha: between(alpha, 1, 1 - GONE),
-    });
+    if (stood?.glyphs.length && !isDigit(text) && !stood.glyphs.some((glyph) => glyph.text === text)) return undefined;
+    const own = widths[text]!;
+    const reel = !stood?.glyphs.length
+      ? { glyphs: [{ slot: 0, text, width: own }], from: isDigit(text) ? (up ? -1 : 1) : 0, to: 0 }
+      : isDigit(text) ? sendOn(stood, text, widths, up, passes) : stood;
+    const gap = [stood?.gap[0] ?? full - own, full - own] as const;
+    // What is not seen yet has all its room before anything of it is.
+    const room = seen(key)
+      ? over([0, width], needs({ ...reel, gap }, 0), [1, full])
+      : [[0, width] as const, ...over([opens, width], [[1 - GONE, Math.max(width, full)], ...needs({ ...reel, gap }, 1 - GONE)], [1, full])];
+    places.push({ key, glyphs: reel.glyphs, from: reel.from, to: reel.to, gap, width: room, alpha: between(alpha, 1, 1 - GONE, 1) });
   }
   return places;
 }

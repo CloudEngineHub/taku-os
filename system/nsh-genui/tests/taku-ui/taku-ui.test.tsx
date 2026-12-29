@@ -1,7 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
-import { alike, along, extents, type Place, turnTo } from "./.taku-deps/taku-ui/rolling";
+import { alike, along, extents, type Place, SOFT_EDGE, turnTo } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
@@ -394,7 +394,7 @@ describe("taku-ui", () => {
   const stands = (text: string, index: number) => set(text.slice(0, index + 1)) - face[text[index]!]!;
   const near = (value: number, expected: number) => expect(Math.abs(value - expected)).toBeLessThan(0.001);
   const turned = (from: string, to: string, passes: boolean, running?: { places: Place[]; progress: number }) =>
-    turnTo(from, to, Object.fromEntries([...extents(from), ...extents(to)].map((text) => [text, set(text)])), passes, running);
+    turnTo(from, to, Object.fromEntries([...extents(from, passes), ...extents(to, passes)].map((text) => [text, set(text)])), passes, running);
   /** Where each place begins at [progress], with the end of the last one. */
   const lefts = (places: Place[], progress: number) => places.reduce((reached, place) => [...reached, reached.at(-1)! + along(place.width, progress)], [0]);
   const wide = (places: Place[], progress: number) => lefts(places, progress).at(-1)!;
@@ -428,9 +428,60 @@ describe("taku-ui", () => {
         const way = Math.sign(set(to) - set(from));
         for (let step = 1; step <= 100; step++) {
           const moved = wide(places, step / 100) - wide(places, (step - 1) / 100);
-          // The other way only by what the digits that stay take more or less than before.
-          expect(moved * way > -0.05).toBe(true);
-          expect(Math.abs(moved)).toBeLessThan((Math.abs(set(to) - set(from)) + 4) / 50);
+          // The other way only by what the digits on the reels take more or less than those at the ends.
+          const digits = passes ? 0.5 : 0.1;
+          expect(moved * way > -digits).toBe(true);
+          expect(Math.abs(moved)).toBeLessThan((Math.abs(set(to) - set(from)) + 4) / 50 + digits);
+        }
+      }
+    }
+  });
+
+  /** By how much a character that is seen at [progress] is wider than its place, with what the next one stands closer than that. */
+  const short = (places: Place[], progress: number) => Math.max(0, ...places.flatMap((place) => {
+    const at = place.from + (place.to - place.from) * progress;
+    if (along(place.alpha, progress) < 0.001) return [];
+    const closer = place.gap[0] + (place.gap[1] - place.gap[0]) * progress;
+    return place.glyphs.filter(({ slot }) => Math.abs(slot - at) < 1 - SOFT_EDGE).map(({ width }) => width + closer - along(place.width, progress));
+  }));
+
+  test("every digit a measurement passes has its room as it goes by", () => {
+    for (const [from, to] of [["1", "9"], ["9", "1"], ["1", "4"], ["8", "1"], ["0", "2"], ["168", "80"], ["80", "168"], ["1", "37"]] as const) {
+      const places = turned(from, to, true)!;
+      near(wide(places, 0), set(from));
+      near(wide(places, 1), set(to));
+      for (let step = 0; step <= 400; step++) expect(short(places, step / 400)).toBeLessThan(0.001);
+    }
+    // Three eighths of the way from 1 to 9 it shows the 4, which is wider than both.
+    const [reel] = turned("1", "9", true)!;
+    expect(reel!.glyphs.find(({ slot }) => slot === reel!.from + (reel!.to - reel!.from) * 0.375)!.text).toBe("4");
+    expect(along(reel!.width, 0.375) >= face["4"]!).toBe(true);
+    // Also where it is sent on before it is there.
+    for (const progress of [0.05, 0.3, 0.7]) {
+      const first = turned("1", "9", true)!;
+      const sent = turned("9", "2", true, { places: first, progress })!;
+      near(wide(sent, 0), wide(first, progress));
+      for (let step = 0; step <= 400; step++) expect(short(sent, step / 400)).toBeLessThan(0.001);
+    }
+  });
+
+  test("a digit that turns straight to a wider or narrower one reaches out of its place by no more than its blank end", () => {
+    for (const [from, to] of [["1", "4"], ["4", "1"], ["19", "21"], ["0", "9"], ["45,000", "46,500"]] as const) {
+      const places = turned(from, to, false)!;
+      for (let step = 0; step <= 400; step++) expect(short(places, step / 400)).toBeLessThan(1.05);
+    }
+  });
+
+  test("a number that loses a digit and gains a fraction, or the other way round, is never wider than at both its ends", () => {
+    for (const [from, to] of [["10", "9.5"], ["9.5", "10"], ["1,000", "999.5"], ["999.5", "1,000"]] as const) {
+      for (const passes of [false, true]) {
+        const places = turned(from, to, passes)!;
+        near(wide(places, 0), set(from));
+        near(wide(places, 1), set(to));
+        for (let step = 1; step <= 100; step++) {
+          // But for what the digits that stay have not yet given back, a fiftieth of it.
+          expect(wide(places, step / 100)).toBeLessThan(Math.max(set(from), set(to)) * 1.02);
+          expect(Math.abs(wide(places, step / 100) - wide(places, (step - 1) / 100))).toBeLessThan(0.6);
         }
       }
     }
@@ -449,8 +500,8 @@ describe("taku-ui", () => {
           for (const place of places) {
             const width = along(place.width, progress);
             expect(width >= 0).toBe(true);
-            const comesOrGoes = place.width[0] === 0 || place.width.at(-1) === 0;
-            if (comesOrGoes && along(place.alpha, progress) > 0.001) near(width, Math.max(...place.width));
+            const comesOrGoes = along(place.width, 0) === 0 || along(place.width, 1) === 0;
+            if (comesOrGoes && along(place.alpha, progress) > 0.001) near(width, Math.max(...place.width.map(([, room]) => room)));
           }
         }
       }
