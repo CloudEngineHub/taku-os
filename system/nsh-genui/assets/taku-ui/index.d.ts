@@ -275,7 +275,7 @@ export interface TakuMotionProps {
     duration?: number;
     class?: string;
 }
-/** Brings its content in once, when it is first shown. For an effect of your own use `createMotion`. */
+/** Brings its content in once, when a new card is first seen. For an effect of your own use `createMotion`. */
 export declare function TakuMotion(props: TakuMotionProps): JSX.Element;
 export interface TakuMetricProps {
     value: string | number;

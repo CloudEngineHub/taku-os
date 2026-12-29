@@ -1,0 +1,116 @@
+package org.agentos.agent.home.ui
+
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.home.feed.FeedOrigin
+import org.agentos.agent.home.feed.FeedRepository
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
+import java.time.Duration
+
+/** Where the rows of the Feed stand, frame by frame. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE, qualifiers = "w412dp-h1600dp")
+class FeedPageTest {
+  private val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+  private val scope = MainScope()
+  private val repo = FeedRepository(activity.get(), emptyList()) { JSONObject("""{"cards":[]}""") }
+  private val controller = HomeController(activity.get(), repo, ReactCardPool(activity.get()), scope)
+  private val density = activity.get().resources.displayMetrics.density
+  private var onScreen by mutableStateOf(true)
+
+  private fun publish(id: String, rank: Double) = repo.publishCard(JSONObject("""
+    {"schema":"taku.feed-card/1","id":"$id","rank":$rank,"source":{"id":"agent","app":"Notes"},"summary":"$id",
+     "pin":{"label":"$id","icon":{"kind":"pixel","glyph":"chat"}},
+     "ui":{"catalog":"taku-nsh-1","project":{"projectId":"taku.$id","projectRevision":1,"artifactKey":"key"}}}
+  """), FeedOrigin.GUI)
+
+  private fun views(view: View): List<View> =
+    listOf(view) + ((view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { views(group.getChildAt(it)) } } ?: emptyList())
+
+  private fun frame() {
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+    // Compose lays out while drawing when its own size stays, and Robolectric does not draw.
+    views(activity.get().window.decorView).filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
+  }
+  private fun top(id: String) = controller.bounds(id)!!.top / density
+  private fun gap(above: String, below: String) = (controller.bounds(below)!!.top - controller.bounds(above)!!.bottom) / density
+
+  @Before fun showTwoCards() {
+    ShadowChoreographer.setPaused(true)
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+    publish("a", 2.0)
+    publish("b", 1.0)
+    activity.get().setContent {
+      TakuTheme {
+        CompositionLocalProvider(LocalPageOnScreen provides onScreen) {
+          FeedPage(repo.state.collectAsState().value, controller, null, LazyListState(), 0.dp, 0.dp)
+        }
+      }
+    }
+    repeat(40) { frame() }
+  }
+
+  @After fun close() {
+    repeat(40) { frame() }
+    activity.pause().stop().destroy()
+    scope.cancel()
+    frame()
+    ShadowChoreographer.setPaused(false)
+  }
+
+  @Test fun theCardBelowKeepsItsDistanceWhileOneGrowsAndShrinks() {
+    for (height in listOf(420f, 160f)) {
+      val before = top("b")
+      repo.setHeight("a", height)
+      val tops = List(30) { frame(); assertEquals(16f, gap("a", "b"), 1f); top("b") }
+      assertTrue("it takes a moment", tops.any { it != before && it != tops.last() })
+      assertEquals(height - (tops.last() - top("a") - 16f - 24f), 0f, 1f)
+    }
+  }
+
+  @Test fun aNewCardMakesRoomForItselfWithASmallStepTooFar() {
+    val before = top("a")
+    publish("new", 3.0)
+    val tops = List(30) { frame(); assertEquals(16f, gap("a", "b"), 1f); top("a") }
+    assertTrue("from where it was", tops.first() - before < 60f)
+    assertEquals(16f, gap("new", "a"), 1f)
+    assertEquals("past its place and back", 2f, tops.max() - tops.last(), 1f)
+  }
+
+  @Test fun aNewCardWaitsForTheUserToTurnToTheFeed() {
+    onScreen = false
+    frame()
+    val before = top("a")
+    publish("new", 3.0)
+    repeat(30) { frame() }
+    assertEquals(before, top("a"), 1f)
+    onScreen = true
+    repeat(30) { frame() }
+    assertEquals(16f, gap("new", "a"), 1f)
+  }
+}

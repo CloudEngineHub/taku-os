@@ -213,8 +213,8 @@ describe("taku-ui", () => {
     expect(app.layout("text:Gate changed")!.x).toBe(parseFloat(theme.cssVars.theme["space-regular"]));
   });
 
-  const moving = (options: { entered?: boolean; reducedMotion?: boolean } = {}) =>
-    open("./App.tsx", { platform: "android", height: 1600, reducedMotion: options.reducedMotion, host: { params: { surface: "feed", moving: true, entered: options.entered } } });
+  const moving = (options: { entered?: boolean; onScreen?: boolean; reducedMotion?: boolean } = {}) =>
+    open("./App.tsx", { platform: "android", height: 1600, reducedMotion: options.reducedMotion, host: { params: { surface: "feed", moving: true, entered: options.entered, onScreen: options.onScreen } } });
   /** A press waits until all is still, so what is to be seen on its way is set off by a timer. */
   const underway = async (app: Awaited<ReturnType<typeof moving>>, button: string) => {
     await app.press(button);
@@ -239,6 +239,43 @@ describe("taku-ui", () => {
     await underway(app, "label:Soon and back");
     await app.wait(1100);
     for (const before of ["$1,580.00", "8°", "1,200 m", "C52", "On time", "20"]) expect(app.texts()).toContain(before);
+  });
+
+  test("a value dragged through a hundred others keeps only what is in its window, and ends on the last one", async () => {
+    const app = await moving();
+    await app.wait(900);
+    const texts = () => app.texts().slice(app.texts().indexOf("Above zero") + 1, app.texts().indexOf("1°"));
+    await app.press("label:Drag");
+    await app.waitUntil(() => app.count("label:0 min") === 0 && !app.texts().includes("0 min"));
+    let most = 0;
+    while (!app.texts().includes("120 min")) {
+      most = Math.max(most, texts().length);
+      await app.wait(16);
+    }
+    // Three digits of at most two that pass and the one they end on, and the five characters of the unit.
+    expect(most).toBeGreaterThan(5);
+    expect(most <= 3 * 3 + 4).toBe(true);
+  });
+
+  test("a measurement that falls below zero while it is counted is shown as it is", async () => {
+    const app = await moving();
+    await app.wait(900);
+    await app.press("label:Below zero");
+    await app.waitUntil(() => app.texts().includes("-1°"));
+    await app.wait(900);
+    expect(app.texts()).toContain("-1°");
+    await app.press("label:Above zero");
+    await app.waitUntil(() => app.texts().includes("1°"));
+  });
+
+  test("the value of a pill turns to the next one", async () => {
+    const app = await moving();
+    await app.wait(900);
+    await underway(app, "label:Soon");
+    expect(app.count("label:38%")).toBe(1);
+    expect(app.texts()).not.toContain("38%");
+    await app.wait(900);
+    expect(app.texts()).toContain("38%");
   });
 
   test("only what changes turns", async () => {
@@ -269,6 +306,16 @@ describe("taku-ui", () => {
     await app.wait(900);
     expect(app.texts()).toContain("B27");
     expect(app.texts().filter((text) => text === "B11").length).toBe(1);
+  });
+
+  test("a card on the next page is ready, and plays what is new once it is turned to", async () => {
+    const app = await moving({ onScreen: false });
+    await app.wait(1200);
+    const gates = () => ["B11", "B27"].map((gate) => app.texts().filter((text) => text === gate).length);
+    expect(gates()).toEqual([2, 0]);
+    await app.host.send("taku.onScreen");
+    await app.wait(900);
+    expect(gates()).toEqual([1, 1]);
   });
 
   test("a segment is as wide as its word, and the layer over the labels is not read out again", async () => {

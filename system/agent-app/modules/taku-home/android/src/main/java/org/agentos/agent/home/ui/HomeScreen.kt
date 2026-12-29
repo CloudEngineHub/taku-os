@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -219,28 +220,30 @@ internal fun HomeScreen(controller: HomeController, backdrop: Backdrop?, pager: 
             ) { page ->
               // Each page is clipped to its own bounds: feed cards (embedded surfaces, glows) must not
               // leave a sliver on the neighbouring page once the pager settles (#30 N4).
-              Box(Modifier.fillMaxSize().clipToBounds()) {
-                val panelId = controller.panelAt(page)
-                when {
-                  page == PAGE_FEED -> FeedPage(state, controller, backdrop, feedList, topInset, bottomInset)
-                  page == PAGE_HOME -> HomePage(controller, 0, state, backdrop, homeScroll, topInset - 1.dp + if (controller.editingHome) 48.dp else 0.dp, bottomInset)
-                  page == controller.myProjectsPage -> org.agentos.agent.home.steward.MyProjectsPage(
-                    pool = controller.pool,
-                    mounted = kotlin.math.abs(page - pager.currentPage) <= 1,
-                    top = topInset,
-                    bottom = bottomInset,
-                  )
-                  panelId != null -> PanelPage(
-                    panelId = panelId,
-                    title = controller.panelTitle(panelId),
-                    mounted = kotlin.math.abs(page - pager.currentPage) <= 1,
-                    selected = controller.selectedPanelId == panelId,
-                    backdrop = backdrop,
-                    top = topInset,
-                    bottom = bottomInset,
-                  )
-                  page == controller.updateRequiredPage -> PanelsUpdateRequiredPage(topInset, bottomInset)
-                  else -> HomePage(controller, controller.homePageAt(page) ?: 0, state, backdrop, rememberScrollState(), topInset - 1.dp + if (controller.editingHome) 48.dp else 0.dp, bottomInset)
+              CompositionLocalProvider(LocalPageOnScreen provides (page == pager.currentPage)) {
+                Box(Modifier.fillMaxSize().clipToBounds()) {
+                  val panelId = controller.panelAt(page)
+                  when {
+                    page == PAGE_FEED -> FeedPage(state, controller, backdrop, feedList, topInset, bottomInset)
+                    page == PAGE_HOME -> HomePage(controller, 0, state, backdrop, homeScroll, topInset - 1.dp + if (controller.editingHome) 48.dp else 0.dp, bottomInset)
+                    page == controller.myProjectsPage -> org.agentos.agent.home.steward.MyProjectsPage(
+                      pool = controller.pool,
+                      mounted = kotlin.math.abs(page - pager.currentPage) <= 1,
+                      top = topInset,
+                      bottom = bottomInset,
+                    )
+                    panelId != null -> PanelPage(
+                      panelId = panelId,
+                      title = controller.panelTitle(panelId),
+                      mounted = kotlin.math.abs(page - pager.currentPage) <= 1,
+                      selected = controller.selectedPanelId == panelId,
+                      backdrop = backdrop,
+                      top = topInset,
+                      bottom = bottomInset,
+                    )
+                    page == controller.updateRequiredPage -> PanelsUpdateRequiredPage(topInset, bottomInset)
+                    else -> HomePage(controller, controller.homePageAt(page) ?: 0, state, backdrop, rememberScrollState(), topInset - 1.dp + if (controller.editingHome) 48.dp else 0.dp, bottomInset)
+                  }
                 }
               }
             }

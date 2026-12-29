@@ -230,6 +230,40 @@ class NshGenUiHostViewTest {
     assertEquals(400, mount.getInt("width"))
   }
 
+  private val seen get() = sent.filter { it.what == InlineRenderContract.MSG_ON_SCREEN }
+
+  @Test fun aCardOnTheNextPageIsMountedAheadAndSaidToBeSeenOnce() {
+    assertTrue("on the page the user is on", mounts.last().data.getBoolean(InlineRenderContract.KEY_ON_SCREEN))
+    host.pageOnScreen = false
+    showNext()
+    attach()
+    assertFalse(mounts.last().data.getBoolean(InlineRenderContract.KEY_ON_SCREEN))
+    assertTrue(seen.isEmpty())
+    val asked = mounts.size
+    repeat(2) {
+      host.pageOnScreen = true
+      settle()
+      host.pageOnScreen = false
+      settle()
+    }
+    assertEquals(MountIdentity.from(mounts.last().data), MountIdentity.from(seen.single().data))
+    assertEquals("it is not mounted again", asked, mounts.size)
+  }
+
+  @Test fun aCardThatDoesNotDrawAheadIsGivenUpWithoutBlameAndMountedWhenItIsSeen() {
+    host.pageOnScreen = false
+    showNext()
+    embed()
+    val asked = mounts.size
+    idle(Duration.ofSeconds(9))
+    assertTrue("no failure is reported", events.isEmpty())
+    assertEquals(asked, mounts.size)
+    host.pageOnScreen = true
+    settle()
+    assertEquals(asked + 1, mounts.size)
+    assertTrue(mounts.last().data.getBoolean(InlineRenderContract.KEY_ON_SCREEN))
+  }
+
   @Test fun aScriptActingWithoutATouchIsRefused() {
     val answer = scriptActs()
     assertFalse(answer.getBoolean("ok"))

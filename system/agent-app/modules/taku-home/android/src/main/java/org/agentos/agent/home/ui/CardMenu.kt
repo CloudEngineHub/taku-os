@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -159,8 +160,9 @@ private fun PinnedCard(
     Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(settledWidth, settledHeight).padding(pad)) {
       CardBody(card, height, ground, { controller.repo.setHeight(card.id, it) }, fixed = true)
     }
-    // The pill's own face over the card, until the frame has left the pill's shape.
-    Box(
+    // The pill's own face over the card, until the frame has left the pill's shape. After that the card is touched.
+    val faceShown by remember { derivedStateOf { opened.value < FACE_GONE } }
+    if (faceShown) Box(
       Modifier.matchParentSize()
         .graphicsLayer { alpha = 1f - (opened.value / FACE_GONE).coerceIn(0f, 1f) }
         .background(ground)

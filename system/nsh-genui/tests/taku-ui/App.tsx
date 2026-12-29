@@ -9,11 +9,22 @@ function Moving() {
   const next = signal(false);
   const size = signal("s");
   const then = <T,>(before: T, after: T) => (next() ? after : before);
+  const dragged = signal(0);
+  const cold = signal(1);
+  /** Sets [value] to each of [values], a few milliseconds apart, as a finger on a slider does. */
+  const drag = (value: { set(to: number): void }, values: number[]) =>
+    values.forEach((to, index) => setTimeout(() => value.set(to), 1500 + index * 8));
   return (
     <TakuSurface>
       <TakuButton label="Next" onPress={() => next.set(!next())} />
       <TakuButton label="Soon" onPress={() => setTimeout(() => next.set(true), 1500)} />
       <TakuButton label="Soon and back" onPress={() => { setTimeout(() => next.set(true), 1500); setTimeout(() => next.set(false), 1600); }} />
+      <TakuButton label="Drag" onPress={() => drag(dragged, Array.from({ length: 120 }, (_, index) => index + 1))} />
+      <TakuButton label="Below zero" onPress={() => drag(cold, [0, -1])} />
+      <TakuButton label="Above zero" onPress={() => drag(cold, [0, 1])} />
+      <View testID="dragged" class="flex-row"><TakuRollingNumber value={`${dragged()} min`} /></View>
+      <View testID="cold" class="flex-row"><TakuRollingNumber mode="continuous" value={`${cold()}°`} /></View>
+      <TakuPill title="Tokyo" trailing={then("31%", "38%")} />
       <TakuPressable size="card" accessibilityLabel="Cover" onPress={() => next.set(!next())} class="self-stretch"><Text>cover</Text></TakuPressable>
       <View testID="price" class="flex-row"><TakuRollingNumber value={then("$1,580.00", "$1,640.00")} /></View>
       <View testID="heat" class="flex-row"><TakuRollingNumber mode="continuous" value={then("8°", "23°")} /></View>

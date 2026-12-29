@@ -137,7 +137,11 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
       val metrics = resources.displayMetrics
       // The activity stays when the system changes its appearance (uiMode in the manifest); the composition follows.
       val dark = isSystemInDarkTheme()
-      LaunchedEffect(dark) { drawBehindSystemBars(dark) }
+      LaunchedEffect(dark) {
+        drawBehindSystemBars(dark)
+        // My projects is drawn by React Native, which hears of it only from its activities.
+        pool.host?.onConfigurationChanged(this@HomeActivity)
+      }
       val backdrop by produceState<Backdrop?>(null, dark) {
         // Not the other appearance's: the canvas stands in for the moment it takes.
         value = null

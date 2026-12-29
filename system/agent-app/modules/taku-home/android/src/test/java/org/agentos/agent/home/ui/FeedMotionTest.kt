@@ -27,14 +27,46 @@ class FeedMotionTest {
     assertEquals(4, feedIndex(cards, "d"))
   }
 
-  @Test fun aRowIsNewOnceAndOnlyAboveOneThatWasThere() {
-    val arrivals = FeedArrivals()
-    arrivals.update(rows(listOf(card("a"), card("b"))))
-    assertFalse("the first page", arrivals.take("a"))
-    arrivals.update(rows(listOf(card("new"), card("a"), card("b"), card("older"))))
-    assertFalse("a page loaded below", arrivals.take("older"))
-    assertTrue(arrivals.take("new"))
-    assertFalse("scrolled away and back", arrivals.take("new"))
+  private val arrivals = FeedArrivals()
+  private fun update(vararg cards: FeedCard, endReached: Boolean = true) = arrivals.update(rows(cards.toList()), endReached)
+
+  @Test fun aCardIsNewOnceAndOnlyAboveOneThatWasThereWhileOlderOnesLoad() {
+    update(card("a"), card("b"), endReached = false)
+    assertFalse("the first page", arrivals.lands("a") || arrivals.opens("a"))
+    update(card("new"), card("a"), card("b"), card("older"))
+    assertFalse("a page loaded below", arrivals.lands("older") || arrivals.opens("older"))
+    assertTrue(arrivals.lands("new") && arrivals.opens("new"))
+    assertFalse("scrolled away and back", arrivals.lands("new") || arrivals.opens("new"))
+  }
+
+  @Test fun theFirstCardOfAnEmptyFeedIsNew() {
+    update(endReached = false)
+    update()
+    update(card("first"))
+    assertTrue(arrivals.lands("first") && arrivals.opens("first"))
+  }
+
+  @Test fun theFeedAsItIsStoredIsNotNew() {
+    update(endReached = false)
+    update(card("a", "half"), card("b"))
+    assertFalse(arrivals.lands("a") || arrivals.lands("b") || arrivals.opens("a"))
+  }
+
+  @Test fun aSquareThatFillsARowIsNewAndTheOneBesideItIsNot() {
+    update(card("old", "half"), card("b"))
+    update(card("new", "half"), card("old", "half"), card("b"))
+    assertTrue(arrivals.lands("new"))
+    assertFalse(arrivals.lands("old"))
+    assertFalse("the row was there", arrivals.opens("new|old"))
+  }
+
+  @Test fun rowsCloseRanksOnlyWhenOneHasGone() {
+    update(card("a"), card("b"))
+    update(card("new"), card("a"), card("b"))
+    assertFalse(arrivals.rowsLeft)
+    update(card("new"), card("b"))
+    assertTrue(arrivals.rowsLeft)
+    assertFalse("the row is only moved", arrivals.lands("b"))
   }
 
   @Test fun rowsThatMakeRoomGoAStepTooFarAndComeBackEitherWay() {

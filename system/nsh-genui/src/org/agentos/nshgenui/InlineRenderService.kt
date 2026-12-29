@@ -22,6 +22,7 @@ import org.agentos.genui.InlineRenderContract.ARTIFACT_NOT_FOUND
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.CAPABILITY_VERSION
 import org.agentos.genui.InlineRenderContract.KEY_CAPABILITY_VERSION
+import org.agentos.genui.InlineRenderContract.KEY_ON_SCREEN
 import org.agentos.genui.InlineRenderContract.MOUNT_FAILED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
@@ -31,6 +32,7 @@ import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_ERROR
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_REPLY
+import org.agentos.genui.InlineRenderContract.MSG_ON_SCREEN
 import org.agentos.genui.InlineRenderContract.MSG_PUSH_DATA
 import org.agentos.genui.InlineRenderContract.MSG_RELAYOUT
 import org.agentos.genui.InlineRenderContract.MSG_RELEASE
@@ -75,6 +77,7 @@ class InlineRenderService : Service() {
                 MSG_RELAYOUT -> handleRelayout(mount, data, msg.replyTo)
                 MSG_PUSH_DATA -> handlePushData(mount, data, msg.replyTo)
                 MSG_GROUND -> handleGround(mount, data, msg.replyTo)
+                MSG_ON_SCREEN -> handleOnScreen(mount, msg.replyTo)
                 MSG_RELEASE -> handleRelease(mount, msg.replyTo)
                 else -> replyError(msg.replyTo, msg.what, mount, "UNKNOWN_MESSAGE", "Unknown message ${msg.what}")
             }
@@ -151,6 +154,7 @@ class InlineRenderService : Service() {
             surface = surface,
             buildId = data.getString("buildId").orEmpty(),
             ground = ground.argb,
+            onScreen = data.getBoolean(KEY_ON_SCREEN, true),
             onActionRequest = { actionObj, reply ->
                 if (replyTo == null) {
                     reply.reject("HOST_ACTION_BRIDGE_UNAVAILABLE")
@@ -236,6 +240,12 @@ class InlineRenderService : Service() {
         val entry = mountedOrReply(MSG_GROUND, mount, replyTo) ?: return
         entry.session.ground = CardGround.from(data).argb
         sendReply(replyTo, MSG_GROUND, mount, Bundle().apply { putBoolean("ok", true) })
+    }
+
+    private fun handleOnScreen(mount: MountIdentity, replyTo: Messenger?) {
+        val entry = mountedOrReply(MSG_ON_SCREEN, mount, replyTo) ?: return
+        entry.session.comeOnScreen()
+        sendReply(replyTo, MSG_ON_SCREEN, mount, Bundle().apply { putBoolean("ok", true) })
     }
 
     /** What [mount] shows, or null after answering that it has ended or was replaced. */

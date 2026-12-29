@@ -31,6 +31,7 @@ import org.agentos.genui.InlineRenderContract.ARTIFACT_NOT_FOUND
 import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.CAPABILITY_VERSION
 import org.agentos.genui.InlineRenderContract.KEY_CAPABILITY_VERSION
+import org.agentos.genui.InlineRenderContract.KEY_ON_SCREEN
 import org.agentos.genui.InlineRenderContract.MOUNT_FAILED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
@@ -40,6 +41,7 @@ import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_ERROR
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_REPLY
+import org.agentos.genui.InlineRenderContract.MSG_ON_SCREEN
 import org.agentos.genui.InlineRenderContract.MSG_PUSH_DATA
 import org.agentos.genui.InlineRenderContract.MSG_RELAYOUT
 import org.agentos.genui.InlineRenderContract.MSG_RELEASE
@@ -89,6 +91,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     /** The card's surface is in this view: from here on the user can touch it. */
     var attached = false
     var drawn = false
+    /** The render host knows that the user has the card before them. */
+    var seen = false
     /** Where the card's own window takes over a gesture, on Android 15 and later. */
     var inputToken: InputTransferToken? = null
     val touches = NshTouchGate(ViewConfiguration.get(context).scaledTouchSlop)
@@ -109,6 +113,17 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   var listener: Listener? = null
   /** What the shown card may ask Taku to do; null refuses every action. */
   var actions: NshCardActions? = null
+  /**
+   * Whether the user has turned to the page this view is on. On a page that is only near, the project is
+   * mounted and drawn ahead, and its entrance waits.
+   */
+  var pageOnScreen = true
+    set(value) {
+      if (field == value) return
+      field = value
+      onSeen()
+    }
+  private val seen get() = pageOnScreen && isShown
 
   private val instanceId = UUID.randomUUID().toString()
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -231,7 +246,17 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   /** A view that was hidden gave its mount up; see [onFirstFrameDeadline]. */
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
-    if (isVisible && isAttachedToWindow && mount == null) maybeMount(force = true)
+    if (isVisible && isAttachedToWindow && mount == null) maybeMount(force = true) else onSeen()
+  }
+
+  /** Tells the mounted project once that it is seen. One given up while nobody saw it is mounted again. */
+  private fun onSeen() {
+    if (!seen || !isAttachedToWindow) return
+    val current = mount ?: return maybeMount(force = true)
+    if (current.seen) return
+    current.seen = true
+    if (!current.drawn) awaitFirstFrame()
+    sendToSession(MSG_ON_SCREEN) {}
   }
 
   override fun onDetachedFromWindow() {
@@ -335,11 +360,16 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     veil.animate().alpha(0f).setDuration(ENTRANCE_MS).setInterpolator(ENTRANCE_CURVE).withEndAction { veil.visibility = GONE }
   }
 
-  /** Counted from when the mount was asked for, so a render host that never answers is noticed too. */
+  private fun awaitFirstFrame() {
+    mainHandler.removeCallbacks(firstFrameDeadline)
+    mainHandler.postDelayed(firstFrameDeadline, FIRST_FRAME_MS)
+  }
+
+  /** Counted from when the mount was asked for or seen, so a render host that never answers is noticed too. */
   private fun onFirstFrameDeadline() {
     val current = mount?.takeIf { !it.drawn } ?: return
     // A view nobody sees need not draw, which says nothing about the project. Others may be waiting for it to end.
-    if (!isShown) return endSession()
+    if (!seen) return endSession()
     if (current.attached) settleTimeout(current, ledger::failed) else askHost(current)
   }
 
@@ -637,13 +667,14 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (rest > 0 || !ledger.admits(target.project)) return awaitTurn(rest.coerceAtLeast(TURN_CHECK_MS))
     cancelMountRetry()
     val identity = MountIdentity(target.project.presentationRef, instanceId, ++mountCount)
-    val next = Mount(identity)
+    val next = Mount(identity).also { it.seen = seen }
     mount = next
     ledger.sent(target.project, identity.key)
-    mainHandler.postDelayed(firstFrameDeadline, FIRST_FRAME_MS)
+    awaitFirstFrame()
     val sent = send(MSG_MOUNT) {
       identity.writeTo(this)
       target.ground.writeTo(this)
+      putBoolean(KEY_ON_SCREEN, next.seen)
       putString("artifactKey", target.project.artifactKey)
       if (hostToken != null) putBinder("hostToken", hostToken)
       if (hostInputTransferToken != null) putParcelable("hostInputTransferToken", hostInputTransferToken)

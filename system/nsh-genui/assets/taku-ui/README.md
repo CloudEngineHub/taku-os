@@ -56,15 +56,16 @@ The components are a start. When the user wants a look of their own, build it: `
 `"nsh/base/plot"` for charts, `TakuPressable` to make any shape pressable.
 
 - **What the components do by themselves:** a press gives in 90 ms and is back in 190; a changed number or code turns; the fill of
-  `TakuSegmented` slides; a route is drawn and dots light up one after the other, once, when the card is new. Only give them the new value.
+  `TakuSegmented` slides; a route is drawn and dots light up one after the other, once, when a new card is first seen. Only give them the new value.
 - **A state change:** `class="transition-all duration-200 ease-out"`.
-- **An entrance or an accent:** `const m = createMotion({ enter: "fadeInUp" })` with `style={m.style}`, then `m.play("shake")`.
+- **An entrance:** `TakuMotion`. **An accent:** `const m = createMotion()` with `style={m.style}`, then `m.play("shake")`.
 - **A value that moves:** `const x = createAnimatedValue(0)`, bound in a `style` or used as a number in a Canvas, then `x.spring(1)` or
   `x.timing(1, { duration: 300 })`. **A layout that changes:** `LayoutAnimation.easeInEaseOut()` before the change.
 
 All of it runs on the UI thread. Move `transform`, `opacity` and `clipPath`. Most changes take 200 to 350 ms, a drawing that unfolds up to
 640; a small overshoot lands what springs. An entrance or a demonstration plays once: `host.params.entered` is true when this card has been
-seen before. Only what is going on now may loop. Use `reduceMotion()` to put a value you drive yourself where it ends.
+seen before. `host.params.onScreen` is false while the card is only prepared, on the page next to the one the user is on; the event
+`taku.onScreen` says when it is seen. Only what is going on now may loop. Use `reduceMotion()` to put a value you drive yourself where it ends.
 
 ## What the user sets has to last
 

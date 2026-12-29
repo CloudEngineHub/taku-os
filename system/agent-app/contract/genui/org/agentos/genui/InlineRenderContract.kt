@@ -22,6 +22,11 @@ object InlineRenderContract {
   const val MSG_GROUND = 10
   /** The mounted project has drawn content of its own, by the measure [CAPABILITY_VERSION] stands for. */
   const val MSG_FIRST_FRAME = 11
+  /** The user has the mounted card before them, which [KEY_ON_SCREEN] denied when it was mounted. */
+  const val MSG_ON_SCREEN = 12
+
+  /** In [MSG_MOUNT]: whether the user has the card before them. A page is prepared before it is turned to. */
+  const val KEY_ON_SCREEN = "onScreen"
 
   /**
    * What the render host's answers mean. The host and the apps that embed it are updated apart, so it

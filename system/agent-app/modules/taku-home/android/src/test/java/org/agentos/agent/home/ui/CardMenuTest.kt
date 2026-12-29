@@ -1,6 +1,8 @@
 package org.agentos.agent.home.ui
 
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -43,7 +45,8 @@ class CardMenuTest {
 
   private fun publish(revision: Int, summary: String) = repo.publishCard(JSONObject("""
     {"schema":"taku.feed-card/1","id":"note","source":{"id":"agent","app":"Notes"},"summary":"$summary","pinned":true,
-     "pin":{"label":"Note","icon":{"kind":"pixel","glyph":"chat"}},
+     "pin":{"label":"Note","icon":{"kind":"pixel","glyph":"chat"},"trailing":{"icon":"play","actionId":"play"}},
+     "actions":{"play":{"label":"Play","intent":{"type":"none"}}},
      "ui":{"catalog":"taku-nsh-1","project":{"projectId":"taku.test","projectRevision":$revision,"artifactKey":"key-$revision"}}}
   """), FeedOrigin.GUI)
 
@@ -119,6 +122,19 @@ class CardMenuTest {
     controller.closeMenu()
     frames(60)
     ShadowChoreographer.setPaused(false)
+  }
+
+  @Test fun theOpenCardIsTouchedWhereItsPillHadAButton() {
+    val touched = mutableListOf<Float>()
+    val density = activity.get().resources.displayMetrics.density
+    host()!!.getChildAt(0).setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_DOWN) touched += event.rawX; true }
+    // Along the middle of where the pill was: under the pinned row, 64 high.
+    val across = (40..260 step 10).map { it * density }
+    for (x in across) for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+      val at = SystemClock.uptimeMillis()
+      MotionEvent.obtain(at, at, action, x, (136 + 32) * density, 0).let { activity.get().window.decorView.dispatchTouchEvent(it); it.recycle() }
+    }
+    assertEquals(across.size, touched.size)
   }
 
   @Test fun thePreviewClosesWhenItsCardIsWithdrawn() {

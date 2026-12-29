@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,9 @@ import org.agentos.agent.shared.nsh.NshSurface
 import org.agentos.genui.CardGround
 
 internal enum class NshBodyState { LOADING, SHOWN, FAILED }
+
+/** False on a page of Home that is composed ahead, before the user turns to it. What plays once waits for that. */
+internal val LocalPageOnScreen = compositionLocalOf { true }
 
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until it has drawn, so the space
@@ -57,6 +61,7 @@ internal fun NshProjectBody(
     }
   }
   if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
+  val pageOnScreen = LocalPageOnScreen.current
   val ground = CardGround(TakuTheme.colors.isDark, behind.toArgb())
   Column(if (height == null) modifier else modifier.shell(height)) {
     Box(Modifier.weight(1f)) {
@@ -66,6 +71,7 @@ internal fun NshProjectBody(
           update = { host ->
             host.listener = listener
             host.actions = actions
+            host.pageOnScreen = pageOnScreen
             host.show(project, surface, ground)
           },
           onRelease = NshGenUiHostView::clear,

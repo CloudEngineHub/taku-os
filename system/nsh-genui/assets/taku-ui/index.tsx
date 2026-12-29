@@ -7,7 +7,7 @@
  * the compositor draws, never blocks a touch, and holds still for a user who asks for less motion.
  */
 import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, reduceMotion, signal, Text, token, untracked, View } from "nsh";
-import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, JSX, MotionSpec, Tokens } from "nsh";
+import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, JSX, MotionOptions, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import glyphs from "./icons.json";
@@ -77,14 +77,23 @@ const pressed = (size: TakuPressSize) => (reduceMotion() ? {} : { transform: [{ 
  * it is mounted again whenever it scrolls in or the appearance changes, and none of that is news.
  */
 const isNew = () => untracked(() => host.params?.entered !== true && !reduceMotion());
+/** Whether the user has the card before them. The host prepares the cards of the next page too, and says when it is turned to. */
+const onScreen = signal(host.params?.onScreen !== false);
+host.on("taku.onScreen", () => onScreen.set(true));
+/** Runs [play] once the card is before the user. */
+const whenSeen = (play: () => void) => {
+  effect(() => {
+    if (onScreen()) untracked(play);
+  });
+};
 /** The host takes its veil off the card meanwhile. */
 const UNVEILED_MS = 180;
 
-/** From 0 to 1 once, when the card is new; 1 from the start otherwise. */
+/** From 0 to 1 once, when a new card is seen; 1 from the start otherwise. */
 function createEntrance(duration: number, easing: Easing, delay = UNVEILED_MS): AnimatedValue {
   const plays = isNew();
   const value = createAnimatedValue(plays ? 0 : 1);
-  if (plays) void value.timing(1, { duration, easing, delay });
+  if (plays) whenSeen(() => void value.timing(1, { duration, easing, delay }));
   return value;
 }
 
@@ -842,8 +851,21 @@ export function TakuProgress(props: TakuProgressProps): JSX.Element {
 /** One place of a text that turns: what passes through its window, the character it ends on last. */
 interface Reel {
   strip: string[];
-  /** Which of [strip] is in the window. */
+  /** The slot the first of [strip] has on the reel. */
+  first: number;
+  /** Which slot is in the window. */
   at: AnimatedValue;
+}
+
+const lastSlot = (reel: Reel) => reel.first + reel.strip.length - 1;
+
+/** [reel] stopped at [at] and sent on to [now]: only what is in the window stays before it, however often this happens. */
+function sentOn(reel: Reel, at: number, now: string): Reel {
+  const inWindow = reel.strip.map((_, index) => index).filter((index) => Math.abs(reel.first + index - at) < 1);
+  const [start, end] = [inWindow[0]!, inWindow.at(-1)!];
+  const strip = reel.strip.slice(start, end + 1);
+  const arrives = end === reel.strip.length - 1 && strip.at(-1) === now;
+  return { strip: arrives ? strip : [...strip, now], first: reel.first + start, at: reel.at };
 }
 
 /** The characters of the next text, each with what was in its place. A character that is the same stands still. */
@@ -891,7 +913,7 @@ interface ReelsProps {
 
 /**
  * A text whose places turn from what they were to what they are, and pass nothing in between. At rest it is
- * plain text. A change while it turns joins the reels that turn, so nothing jumps.
+ * plain text. A change while it turns sends the reels on from where they are, so nothing jumps.
  */
 function Reels(props: ReelsProps): JSX.Element {
   const turning = signal<{ reels: Reel[]; falls: boolean } | undefined>(undefined);
@@ -900,35 +922,55 @@ function Reels(props: ReelsProps): JSX.Element {
   let shown = untracked(resting);
   let latest = 0;
   let delay = shown === untracked(() => props.text) ? 0 : UNVEILED_MS;
+  /** The reels have been stopped to be sent on, and where they stand is not known yet. */
+  let stopping = false;
+  const rest = (text: string) => {
+    latest++;
+    stopping = false;
+    shown = text;
+    resting.set(text);
+    turning.set(undefined);
+  };
+  /** Turns from [shown] to [next]. [stops] says where the reels that turned were stopped. */
+  const turn = (next: string, stops: number[]) => {
+    const [from, running, started] = [shown, turning(), ++latest];
+    shown = next;
+    const places = props.places(from, next);
+    const moves: Promise<unknown>[] = [];
+    const reels = places.map(({ was, now }, index): Reel => {
+      const slot = index - places.length;
+      const before = running?.reels.at(slot);
+      const reel = before && before.strip.at(-1) === was
+        ? sentOn(before, stops.at(slot)!, now)
+        : { strip: now === was ? [now] : [was, now], first: 0, at: createAnimatedValue(0) };
+      if (reel.strip.length > 1) {
+        moves.push(reel.at.timing(lastSlot(reel), { duration: props.duration, easing: props.easing, delay: delay + (props.stagger ?? 0) * moves.length }));
+      }
+      return reel;
+    });
+    delay = 0;
+    if (moves.length === 0) return rest(next);
+    turning.set({ reels, falls: running?.falls ?? props.falls?.(from, next) ?? false });
+    void Promise.all(moves).then(() => {
+      if (started === latest) rest(next);
+    });
+  };
   effect(() => {
-    const [next, laidOut] = [props.text, height() > 0];
+    // How far a place turns is known once the text it starts from has been laid out.
+    const [next, ready] = [props.text, height() > 0 && onScreen()];
     untracked(() => {
-      if (next === shown) return;
-      const turns = shown !== "" && !reduceMotion() && !(props.fit && next.length > FITS);
-      // How far a place turns is known once the text it starts from has been laid out.
-      if (turns && !laidOut) return;
-      const [from, running, turn] = [shown, turning(), ++latest];
-      const rest = () => {
-        resting.set(next);
-        turning.set(undefined);
-      };
-      shown = next;
-      if (!turns) return rest();
-      const places = props.places(from, next);
-      const moves: Promise<unknown>[] = [];
-      const reels = places.map(({ was, now }, index): Reel => {
-        const before = running?.reels.at(index - places.length);
-        const reel = before && before.strip.at(-1) === was ? before : { strip: [was], at: createAnimatedValue(0) };
-        if (now === was) return reel;
-        const strip = [...reel.strip, now];
-        moves.push(reel.at.timing(strip.length - 1, { duration: props.duration, easing: props.easing, delay: delay + (props.stagger ?? 0) * moves.length }));
-        return { strip, at: reel.at };
-      });
-      delay = 0;
-      if (moves.length === 0) return rest();
-      turning.set({ reels, falls: running?.falls ?? props.falls?.(from, next) ?? false });
-      void Promise.all(moves).then(() => {
-        if (turn === latest) rest();
+      if (next === shown && !stopping) return;
+      if (shown === "" || reduceMotion() || (props.fit && next.length > FITS)) return rest(next);
+      // Whatever comes while the reels are being stopped is read once they have.
+      if (!ready || stopping) return;
+      const running = turning();
+      if (!running) return turn(next, []);
+      stopping = true;
+      const stopped = ++latest;
+      void Promise.all(running.reels.map((reel) => reel.at.stop())).then((stops) => {
+        if (stopped !== latest) return;
+        stopping = false;
+        turn(untracked(() => props.text), stops.map(({ value }) => value));
       });
     });
   });
@@ -964,19 +1006,22 @@ const REEL_WINDOW = "linear-gradient(transparent, black 12%, black 88%, transpar
 const unbroken = (text: string) => text.replaceAll(" ", "\u00a0");
 
 function ReelWindow(props: Reel & { height: number; falls: boolean; class: string }): JSX.Element {
-  const last = props.strip.length - 1;
+  const last = lastSlot(props);
   const away = props.falls ? -props.height : props.height;
   return (
     <View>
-      {props.strip.map((text, slot) => (
+      {props.strip.map((text, index) => {
+        const slot = props.first + index;
         // The one it ends on holds the place open, the others pass over it.
-        <View
-          class={slot === last ? "" : "absolute top-(--space-none) left-(--space-none)"}
-          style={last === 0 ? undefined : { transform: [{ translateY: props.at.interpolate({ inputRange: [slot - 1, slot, slot + 1], outputRange: [away, 0, -away] }) }] }}
-        >
-          <Text class={props.class}>{unbroken(text)}</Text>
-        </View>
-      ))}
+        return (
+          <View
+            class={slot === last ? "" : "absolute top-(--space-none) left-(--space-none)"}
+            style={props.strip.length === 1 ? undefined : { transform: [{ translateY: props.at.interpolate({ inputRange: [slot - 1, slot, slot + 1], outputRange: [away, 0, -away] }) }] }}
+          >
+            <Text class={props.class}>{unbroken(text)}</Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -985,7 +1030,9 @@ function ReelWindow(props: Reel & { height: number; falls: boolean; class: strin
 const COUNTED = /^(\D*?)(\d+)(?:\.(\d+))?([^\d.,]*)$/;
 const counted = (text: string) => {
   const [, before = "", whole, fraction = "", after = ""] = COUNTED.exec(text) ?? [];
-  return whole === undefined || /[-−]$/.test(before) ? undefined : { before, after, decimals: fraction.length, last: Number(whole + fraction), value: Number(`${whole}.${fraction}`) };
+  if (whole === undefined || /[-−]$/.test(before)) return undefined;
+  const last = Number(whole + fraction);
+  return { before, after, decimals: fraction.length, digits: String(last).padStart(fraction.length + 1, "0"), last, value: Number(`${whole}.${fraction}`) };
 };
 /** A step of one takes 280 ms, one of sixty or more 620. */
 const countingTime = (distance: number) => 280 + 340 * Math.min(1, Math.log(Math.max(1, Math.abs(distance))) / Math.log(60));
@@ -1003,7 +1050,7 @@ interface CounterProps {
  */
 function Counter(props: CounterProps): JSX.Element {
   const direct = signal(untracked(() => counted(props.text)) === undefined);
-  const turning = signal<{ at: AnimatedValue; decimals: number; places: number } | undefined>(undefined);
+  const turning = signal<{ at: AnimatedValue; to: NonNullable<ReturnType<typeof counted>>; places: number } | undefined>(undefined);
   const height = signal(0);
   let shown = untracked(() => props.text);
   let latest = 0;
@@ -1017,35 +1064,31 @@ function Counter(props: CounterProps): JSX.Element {
       direct.set(!counts);
       if (!counts || reduceMotion()) return turning.set(undefined);
       const at = running?.at ?? createAnimatedValue(old.last);
-      const places = Math.max(running?.places ?? 0, String(old.last).length, String(now.last).length, now.decimals + 1);
-      turning.set({ at, decimals: now.decimals, places });
+      const places = Math.max(running?.places ?? 0, old.digits.length, now.digits.length);
+      turning.set({ at, to: now, places });
       void at.timing(now.last, { duration: props.duration ?? countingTime(now.value - old.value), easing: LAND }).then(() => {
         if (turn === latest) turning.set(undefined);
       });
     });
   });
-  const written = () => {
-    const now = counted(props.text)!;
-    return { ...now, digits: String(now.last).padStart(now.decimals + 1, "0") };
-  };
   return (
     <If when={!direct()} else={<Reels text={props.text} places={digitPlaces} duration={320} easing={LAND} class={props.class} />}>
       <If when={turning()} else={<Text onLayout={({ bounds }) => height.set(bounds.size.height)} class={`shrink ${props.class}`}>{props.text}</Text>}>
         {(now) => (
           <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ maskImage: REEL_WINDOW }}>
-            <If when={written().before}>
-              <Text class={props.class}>{unbroken(written().before)}</Text>
+            <If when={now().to.before}>
+              <Text class={props.class}>{unbroken(now().to.before)}</Text>
             </If>
             {Array.from({ length: now().places }, (_, index) => now().places - 1 - index).map((place) => (
               <>
-                <Wheel at={now().at} place={place} leads={place > now().decimals} ends={written().digits.at(-1 - place) ?? ""} height={height()} class={props.class} />
-                <If when={place === now().decimals && place > 0}>
+                <Wheel at={now().at} place={place} leads={place > now().to.decimals} ends={now().to.digits.at(-1 - place) ?? ""} height={height()} class={props.class} />
+                <If when={place === now().to.decimals && place > 0}>
                   <Text class={props.class}>.</Text>
                 </If>
               </>
             ))}
-            <If when={written().after}>
-              <Text class={props.class}>{unbroken(written().after)}</Text>
+            <If when={now().to.after}>
+              <Text class={props.class}>{unbroken(now().to.after)}</Text>
             </If>
           </View>
         )}
@@ -1123,18 +1166,22 @@ export interface TakuMotionProps {
   class?: string;
 }
 
-/** Brings its content in once, when it is first shown. For an effect of your own use `createMotion`. */
+/** Brings its content in once, when a new card is first seen. For an effect of your own use `createMotion`. */
 export function TakuMotion(props: TakuMotionProps): JSX.Element {
-  const enters: Record<TakuMotionEnter, MotionSpec["keyframes"]> = {
-    fadeIn: { opacity: [0, 1] },
-    fadeInUp: { opacity: [0, 1], translateY: [token("space-small"), 0] },
-    scaleIn: { opacity: [0, 1], scale: [0.96, 1] },
+  const enters: Record<TakuMotionEnter, NonNullable<MotionOptions["initial"]>> = {
+    fadeIn: { opacity: 0 },
+    fadeInUp: { opacity: 0, translateY: token("space-small") },
+    scaleIn: { opacity: 0, scale: 0.96 },
   };
-  const motion = createMotion({
-    enter: { keyframes: enters[props.enter ?? "fadeInUp"], easing: SETTLE },
-    duration: props.duration ?? 240,
-    delay: props.delay,
-  });
+  const { opacity, translateY = 0, scale = 1 } = enters[props.enter ?? "fadeInUp"];
+  const plays = isNew();
+  const motion = createMotion({ initial: plays ? { opacity, translateY, scale } : {} });
+  if (plays) {
+    whenSeen(() => void motion.play(
+      { keyframes: { opacity: [0, 1], translateY: [translateY, 0], scale: [scale, 1] }, easing: SETTLE },
+      { duration: props.duration ?? 240, delay: props.delay },
+    ));
+  }
   return <View class={props.class} style={motion.style}>{props.children}</View>;
 }
 
@@ -1319,7 +1366,7 @@ const side = (stop: TakuRouteStop): Side => ({
 });
 
 /** The way is drawn from the first stop to the last, once, when the card is new. */
-const createRouteReveal = () => createEntrance(600, [0.45, 0, 0.2, 1]);
+const createRouteReveal = () => createEntrance(640, [0.45, 0, 0.2, 1]);
 
 function RouteWay(props: TakuRouteProps & { said: string }): JSX.Element {
   const { strong, soft, quiet, fill } = inks();
@@ -1781,23 +1828,25 @@ const DOT_SPREAD_MS = 420;
 
 /**
  * What a drawing in dots shows now and what it showed before, with a clock in milliseconds that runs once from
- * one to the other: when the card is new, from [nothing], and at every later change of [value].
+ * one to the other: when a new card is seen, from [nothing], and at every later change of [value].
  */
 function createChange<T>(value: () => T, nothing: T, duration: number): () => { from: T; to: T; clock: AnimatedValue } {
-  const clock = createAnimatedValue(duration);
+  const plays = isNew();
+  const clock = createAnimatedValue(plays ? 0 : duration);
   const first = untracked(value);
-  const change = signal({ from: isNew() ? nothing : first, to: first, clock });
+  const change = signal({ from: plays ? nothing : first, to: first, clock });
   const run = (delay: number) => {
     clock.set(0);
     void clock.timing(duration, { duration, delay, easing: "linear" });
   };
-  if (change().from !== first) run(UNVEILED_MS);
+  if (plays) whenSeen(() => run(UNVEILED_MS));
   effect(() => {
     const to = value();
     untracked(() => {
       if (to === change().to) return;
-      change.set({ from: reduceMotion() ? to : change().to, to, clock });
-      if (!reduceMotion()) run(0);
+      const waits = plays && !onScreen();
+      change.set({ from: reduceMotion() ? to : waits ? change().from : change().to, to, clock });
+      if (!reduceMotion() && !waits) run(0);
     });
   });
   return change;
@@ -1988,9 +2037,9 @@ function PillContent(props: Pick<TakuPillProps, "title" | "subtitle" | "leading"
           <Text class={`truncate text-sm tabular-nums ${quiet()}`}>{props.subtitle}</Text>
         </If>
       </View>
-      {typeof props.trailing === "string" ? (
-        <TakuRollingNumber value={props.trailing} class={`font-display text-2xl tracking-tight ${strong()}`} />
-      ) : props.trailing}
+      <If when={typeof props.trailing === "string" ? props.trailing : undefined} else={props.trailing || null}>
+        {(value) => <TakuRollingNumber value={value()} class={`font-display text-2xl tracking-tight ${strong()}`} />}
+      </If>
     </>
   );
 }

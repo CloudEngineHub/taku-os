@@ -225,7 +225,7 @@ function App() {
           <TakuButton label="Reset" variant="ghost" compact onPress={reset} />
           <TakuButton
             label="Save Plan"
-           
+
             compact
             onPress={() => {
               void host.call("taku.action", {

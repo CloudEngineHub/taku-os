@@ -36,6 +36,8 @@ internal class RenderHostSession(
     val buildId: String = "",
     /** The color behind the card, which the project has not drawn. */
     ground: Int = 0,
+    /** Whether the user has the card before them; one that is only prepared plays no entrance yet. */
+    private var onScreen: Boolean = true,
     val mountId: String = "mnt-${System.nanoTime()}",
     private val onActionRequest: ((JSONObject, NshHostReply) -> Unit)? = null,
 ) {
@@ -134,6 +136,7 @@ internal class RenderHostSession(
         params.put("projectRevision", projectRevision)
         params.put("surface", surface)
         params.put("entered", RenderSessionRegistry.hasShown(this))
+        params.put("onScreen", onScreen)
         states.restore(presentationRef, projectId, params)?.let { saved ->
             readableState.set(saved.state)
             stateRevision = saved.revision
@@ -223,9 +226,21 @@ internal class RenderHostSession(
         firstFrameRendered = true
         firstFrameMs = SystemClock.elapsedRealtime() - loadStartElapsedMs
         mountOutcome = "mounted"
-        RenderSessionRegistry.shown(this)
+        rememberShown()
         onFirstFrame?.invoke()
         scheduleContentHeightReport()
+    }
+
+    /** The user has turned to the page this card was prepared on: what is new about it is played now. */
+    fun comeOnScreen() {
+        if (destroyed.get() || onScreen) return
+        onScreen = true
+        view.send("taku.onScreen", JSONObject())
+        rememberShown()
+    }
+
+    private fun rememberShown() {
+        if (onScreen && firstFrameRendered) RenderSessionRegistry.shown(this)
     }
 
     fun pushData(dataRevision: Long, data: JSONObject): Boolean {
@@ -363,7 +378,7 @@ internal object RenderSessionRegistry {
     private val sessions = ConcurrentHashMap<String, RenderHostSession>()
 
     /**
-     * Which project each presentation has shown since this process started. A card is mounted again whenever it
+     * Which project each presentation has shown the user since this process started. A card is mounted again whenever it
      * scrolls in, moves to another surface or changes its appearance; it plays its entrance the first time only.
      */
     private val shown = object : LinkedHashMap<String, String>(16, 0.75f, true) {

@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import org.agentos.agent.home.feed.CardSpan
@@ -103,9 +104,19 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
   val context = LocalContext.current.applicationContext
   val paired by remember(context) { StewardComputers.paired(context) }.collectAsState(initial = false)
   val arrivals = remember { FeedArrivals() }
-  val feedRows = remember(state.cards) { rows(state.cards).also(arrivals::update) }
+  val feedRows = remember(state.cards, state.endReached) { rows(state.cards).also { arrivals.update(it, state.endReached) } }
   val overshoot = with(LocalDensity.current) { 2.dp.toPx() }
   val makeRoom = remember(overshoot) { MakeRoom(overshoot) }
+  // Rows close ranks only when one has gone. At any other time they stand where the layout has them: chasing
+  // a place that a card above changes with every frame of its new height, they would run into each other.
+  var closing by remember(feedRows) { mutableStateOf(arrivals.rowsLeft) }
+  LaunchedEffect(feedRows) {
+    delay(MakeRoom.DURATION_MS)
+    closing = false
+    arrivals.settle()
+  }
+  // Above each item but the first, and within it, so that a new row makes room for its own.
+  val gap = Modifier.padding(top = TakuSpacing.lg)
   var pinnedBounds by remember { mutableStateOf(Rect.Zero) }
   LaunchedEffect(listState, feedRows.size, state.loading, state.endReached, state.error) {
     // A page may contain only pinned cards, leaving the visible row count unchanged.
@@ -130,38 +141,38 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
     LazyColumn(
       state = listState,
       contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
-      verticalArrangement = Arrangement.spacedBy(TakuSpacing.lg),
       modifier = Modifier.fillMaxSize(),
     ) {
       item(key = "header", contentType = "header") { Header(Modifier.padding(horizontal = TakuSpacing.gutter)) }
       item(key = "pins", contentType = "pins") {
-        PinnedRow(state.pins, controller, backdrop, Modifier.onGloballyPositioned { pinnedBounds = it.boundsInRoot() })
+        Box(gap) { PinnedRow(state.pins, controller, backdrop, Modifier.onGloballyPositioned { pinnedBounds = it.boundsInRoot() }) }
       }
       // Home's own My projects card (not a published FeedCard): Open Panel slides to its page.
       if (paired) item(key = "my-projects", contentType = "my-projects") {
-        org.agentos.agent.home.steward.MyProjectsFeedCard(controller.pool, backdrop, Modifier.padding(horizontal = TakuSpacing.gutter))
+        org.agentos.agent.home.steward.MyProjectsFeedCard(controller.pool, backdrop, gap.padding(horizontal = TakuSpacing.gutter))
       }
       items(feedRows, key = { it.key }, contentType = { if (it.cards.size == 2) "pair" else it.cards[0].surface.name }) { row ->
         Row(
           horizontalArrangement = Arrangement.spacedBy(TakuSpacing.lg),
           modifier = Modifier
+            .animateItem(fadeInSpec = null, placementSpec = if (closing) makeRoom else null)
+            .openUp(row.key, arrivals, makeRoom)
+            .then(gap)
             .padding(horizontal = TakuSpacing.gutter)
-            .fillMaxWidth()
-            .animateItem(fadeInSpec = null, placementSpec = makeRoom)
-            .dropIn(row.key, arrivals),
+            .fillMaxWidth(),
         ) {
-          for (card in row.cards) FeedCardItem(card, controller, backdrop, leaving = card.id in state.leaving, reported = state.heights[card.id], modifier = Modifier.weight(1f))
+          for (card in row.cards) FeedCardItem(card, controller, backdrop, leaving = card.id in state.leaving, reported = state.heights[card.id], modifier = Modifier.weight(1f).dropIn(card.id, arrivals))
           if (row.cards.size == 1 && row.cards[0].isTile) Spacer(Modifier.weight(1f))
         }
       }
       if (state.emptyState != null) item(key = "welcome", contentType = "welcome") {
-        FeedWelcomeCard(backdrop, Modifier.padding(horizontal = TakuSpacing.gutter)) { controller.feedCardTapped(); controller.openTextInput() }
+        FeedWelcomeCard(backdrop, gap.padding(horizontal = TakuSpacing.gutter)) { controller.feedCardTapped(); controller.openTextInput() }
       }
       // Keep a failed request distinguishable from a successfully loaded, empty Feed.
       if (state.cards.isEmpty() && !state.loading && state.error != null) item(key = "empty", contentType = "empty") {
-        FeedLoadError(Modifier.padding(horizontal = TakuSpacing.gutter)) { controller.repo.loadMore() }
+        FeedLoadError(gap.padding(horizontal = TakuSpacing.gutter)) { controller.repo.loadMore() }
       }
-      if (!state.endReached) item(key = "more", contentType = "more") { Spacer(Modifier.height(1.dp)) }
+      if (!state.endReached) item(key = "more", contentType = "more") { Spacer(gap.height(1.dp)) }
     }
   }
 }
