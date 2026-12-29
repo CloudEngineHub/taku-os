@@ -122,14 +122,17 @@ internal class FeedArrivals {
   fun settle() = opening.clear()
 }
 
-/** A new card drops into its place once the user is there to see it. [card] takes the movement, and what is in it knows of it. */
+/**
+ * A new card drops into its place once the user is there to see it. [card] takes the movement, and what is in it knows of
+ * it, and of the room its row is still making, see [rememberRoom].
+ */
 @Composable
-internal fun DropIn(cardId: String, arrivals: FeedArrivals, card: @Composable (Modifier) -> Unit) {
+internal fun DropIn(cardId: String, arrivals: FeedArrivals, room: Animatable<Float, *>, card: @Composable (Modifier) -> Unit) {
   val landed = remember(cardId) { Animatable(if (arrivals.lands(cardId)) 0f else 1f) }
   val onScreen = LocalPageOnScreen.current
   LaunchedEffect(landed, onScreen) { if (onScreen) landed.animateTo(1f, TakuMotion.arrive()) }
-  val arriving by remember(landed) { derivedStateOf { landed.value < 1f } }
-  CompositionLocalProvider(LocalCardArriving provides arriving) {
+  val arriving by remember(landed, room) { derivedStateOf { landed.value < 1f || room.value < 1f } }
+  CompositionLocalProvider(LocalCardInTransit provides arriving) {
     card(Modifier.graphicsLayer {
       translationY = -DROP.toPx() * (1f - landed.value)
       alpha = landed.value
@@ -137,20 +140,24 @@ internal fun DropIn(cardId: String, arrivals: FeedArrivals, card: @Composable (M
   }
 }
 
-/**
- * A new row opens the list for itself: what is below follows the layout, and keeps its distances on the way. The row
- * is cut off where it has opened to, so it never lies over what is still to move.
- */
+/** How far a new row has opened the list for itself, from 0 to 1, which it does once the user is there to see it. */
 @Composable
-internal fun Modifier.openUp(rowKey: String, arrivals: FeedArrivals, makeRoom: MakeRoom): Modifier {
-  val opened = remember(rowKey) { Animatable(if (arrivals.opens(rowKey)) 0f else 1f) }
+internal fun rememberRoom(rowKey: String, arrivals: FeedArrivals): Animatable<Float, *> {
+  val room = remember(rowKey) { Animatable(if (arrivals.opens(rowKey)) 0f else 1f) }
   val onScreen = LocalPageOnScreen.current
-  LaunchedEffect(opened, onScreen) { if (onScreen) opened.animateTo(1f, tween(MakeRoom.DURATION_MS.toInt(), easing = LinearEasing)) }
-  return graphicsLayer { clip = opened.value < 1f }.layout { measurable, constraints ->
-    val row = measurable.measure(constraints)
-    layout(row.width, makeRoom.along(0, row.height, opened.value)) { row.place(0, 0) }
-  }
+  LaunchedEffect(room, onScreen) { if (onScreen) room.animateTo(1f, tween(MakeRoom.DURATION_MS.toInt(), easing = LinearEasing)) }
+  return room
 }
+
+/**
+ * What is below a new row follows the layout, and keeps its distances on the way. The row is cut off where its [room]
+ * ends, so it never lies over what is still to move.
+ */
+internal fun Modifier.openUp(room: Animatable<Float, *>, makeRoom: MakeRoom): Modifier =
+  graphicsLayer { clip = room.value < 1f }.layout { measurable, constraints ->
+    val row = measurable.measure(constraints)
+    layout(row.width, makeRoom.along(0, row.height, room.value)) { row.place(0, 0) }
+  }
 
 private val DROP = 10.dp
 

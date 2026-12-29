@@ -101,6 +101,39 @@ class UserActivationRootTest {
     assertNull(root.takeActivation())
   }
 
+  /** [steps] from 50, 50; the button claims the gesture after the ones in [claims], or lets go of it. */
+  private fun drag(vararg steps: Pair<Float, Float>, claims: Map<Int, Boolean> = emptyMap()): Int {
+    var given = 0
+    root.onPageScroll = { given++ }
+    button.isClickable = true
+    val at = SystemClock.uptimeMillis()
+    fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(at, at, action, 50f + x, 50f + y, 0).let { root.dispatchTouchEvent(it); it.recycle() }
+    send(MotionEvent.ACTION_DOWN, 0f, 0f)
+    steps.forEachIndexed { step, (x, y) ->
+      claims[step]?.let { claim -> button.setOnTouchListener { view, _ -> view.parent.requestDisallowInterceptTouchEvent(claim); false } }
+      send(MotionEvent.ACTION_MOVE, x, y)
+    }
+    button.setOnTouchListener(null)
+    send(MotionEvent.ACTION_UP, steps.last().first, steps.last().second)
+    return given
+  }
+
+  @Test fun aFingerThatGoesUpOrDownScrollsThePageOnce() {
+    val far = slop + 1f
+    assertEquals(1, drag(0f to far, 0f to 3 * far))
+    assertEquals(1, drag(far / 2 to -far))
+    assertNull("and activates nothing", root.takeActivation())
+    assertEquals("a tap is the card's", 0, drag(0f to slop / 2f))
+    assertEquals("and so is what sets off sideways", 0, drag(far to far / 2, far to 5 * far))
+  }
+
+  @Test fun whatTheCardFollowsItselfScrollsNoPage() {
+    val far = slop + 1f
+    assertEquals("a slider or a list with more to show", 0, drag(0f to far, 0f to 3 * far, claims = mapOf(0 to true)))
+    assertEquals("the list is at its end", 1, drag(0f to far, 0f to 3 * far, claims = mapOf(0 to true, 1 to false)))
+    assertEquals("the next gesture is claimed anew", 1, drag(0f to far))
+  }
+
   @Test fun anActivationIsNumberedAndExpires() {
     touch(MotionEvent.ACTION_DOWN to 50f, MotionEvent.ACTION_UP to 50f)
     assertEquals(1L, root.takeActivation()!!.number)

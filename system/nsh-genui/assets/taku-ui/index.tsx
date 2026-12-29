@@ -6,7 +6,7 @@
  * reader semantics come from `nsh/base`. Everything that moves runs on the UI thread, changes only what
  * the compositor draws, never blocks a touch, and holds still for a user who asks for less motion.
  */
-import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, JSX, MotionOptions, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
@@ -222,7 +222,9 @@ export interface TakuCardProps {
   class?: string;
 }
 
-const CARD_FILL = { default: "border border-separators-card-edge bg-card", accent: "bg-accent", subtle: "bg-muted" };
+/** The edge of a card: one pixel, as Home draws it around a card of the Feed. */
+const cardEdge = () => ({ borderWidth: 1 / pixelRatio(), borderColor: token("separators-card-edge") });
+const CARD_FILL = { default: "bg-card", accent: "bg-accent", subtle: "bg-muted" };
 const CARD_INK = { default: "text-foreground", accent: "text-accent-foreground", subtle: "" };
 
 /** One card. In the Feed, and inside another card, one without a tone keeps its content and draws no second frame. */
@@ -241,6 +243,7 @@ export function TakuCard(props: TakuCardProps): JSX.Element {
           style={{
             padding: props.padding ?? token(framed() ? "space-regular" : "space-none"),
             gap: props.gap ?? token("space-regular"),
+            ...(framed() && tone() === "default" ? cardEdge() : {}),
           }}
         >
           <If when={props.title || props.subtitle || props.icon || props.trailing}>
@@ -1996,13 +1999,15 @@ export function TakuPill(props: TakuPillProps): JSX.Element {
   const brand = () => props.tone === "brand";
   // The Feed's own control has 4 around it.
   const height = shownIn("feed") ? "min-h-(--size-list-row-min-height)" : "min-h-(--space-screen)";
-  const ground = () => (brand() ? "bg-accent" : inside ? "bg-secondary" : shownIn("feed") ? "" : "border border-separators-card-edge bg-card");
+  const edged = () => !brand() && !inside && !shownIn("feed");
+  const ground = () => (brand() ? "bg-accent" : inside ? "bg-secondary" : edged() ? "bg-card" : "");
   const width = shownIn("feed") && !inside ? "max-w-full self-start" : "";
   const look = () => `${height} ${width} flex-row items-center gap-(--space-small) rounded-full ${ground()}`;
   const near = shownIn("feed") ? "space-small" : "space-regular";
   const inset = () => ({
     paddingLeft: token(props.leading ? near : "space-standard"),
     paddingRight: token(props.trailing && typeof props.trailing !== "string" ? near : "space-standard"),
+    ...(edged() ? cardEdge() : {}),
   });
   return (
     <OnAccent.Provider value={() => brand() || groundOnAccent()}>

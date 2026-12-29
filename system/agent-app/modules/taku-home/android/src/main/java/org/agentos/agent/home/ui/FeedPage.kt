@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalContext
 import org.agentos.agent.home.steward.StewardComputers
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -152,16 +153,17 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
         org.agentos.agent.home.steward.MyProjectsFeedCard(controller.pool, backdrop, gap.padding(horizontal = TakuSpacing.gutter))
       }
       items(feedRows, key = { it.key }, contentType = { if (it.cards.size == 2) "pair" else it.cards[0].surface.name }) { row ->
+        val room = rememberRoom(row.key, arrivals)
         Row(
           horizontalArrangement = Arrangement.spacedBy(TakuSpacing.lg),
           modifier = Modifier
             .animateItem(fadeInSpec = null, placementSpec = if (closing) makeRoom else null)
-            .openUp(row.key, arrivals, makeRoom)
+            .openUp(room, makeRoom)
             .then(gap)
             .padding(horizontal = TakuSpacing.gutter)
             .fillMaxWidth(),
         ) {
-          for (card in row.cards) DropIn(card.id, arrivals) { movement ->
+          for (card in row.cards) DropIn(card.id, arrivals, room) { movement ->
             FeedCardItem(card, controller, backdrop, leaving = card.id in state.leaving, reported = state.heights[card.id], width = state.widths[card.id], modifier = Modifier.weight(1f).then(movement))
           }
           if (row.cards.size == 1 && row.cards[0].isTile) Spacer(Modifier.weight(1f))
@@ -298,6 +300,8 @@ fun CardFrame(
       .semantics { contentDescription = "${card.app}: ${card.summary}" }
       .padding(padding),
   ) {
-    CardBody(card, bodyHeight, ground, onBodyHeight, capsule?.body ?: Modifier, onWidth = onBodyWidth)
+    CompositionLocalProvider(LocalCardInTransit provides (leaving || LocalCardInTransit.current)) {
+      CardBody(card, bodyHeight, ground, onBodyHeight, capsule?.body ?: Modifier, onWidth = onBodyWidth)
+    }
   }
 }

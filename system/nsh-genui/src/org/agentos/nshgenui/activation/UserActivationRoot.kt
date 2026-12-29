@@ -20,10 +20,14 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * The root of a card's own window. Only this window sees a whole gesture: the app around it hands
  * the touch over as soon as the finger is down. The root therefore decides here whether the user
- * activated the card, and [takeActivation] gives that out once.
+ * activated the card, and [takeActivation] gives that out once. For the same reason it decides whether the user
+ * scrolls the page the card is on, and tells [onPageScroll], which gives the touch back.
  */
 internal class UserActivationRoot(context: Context) : FrameLayout(context) {
+    var onPageScroll: () -> Unit = {}
     private val taps = TapRecognizer(ViewConfiguration.get(context).scaledTouchSlop)
+    private val pageScroll = PageScroll(ViewConfiguration.get(context).scaledTouchSlop)
+    private var claimed = false
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val latest = AtomicReference<UserActivation?>(null)
     private var activations = 0L
@@ -39,7 +43,15 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     // Recorded before the card gets the event, because its script may act while handling it.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (taps.onTouch(event)) recordActivation()
-        return super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) claimed = false
+        val handled = super.dispatchTouchEvent(event)
+        if (pageScroll.begins(event, claimed)) onPageScroll()
+        return handled
+    }
+
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        claimed = disallowIntercept
+        super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

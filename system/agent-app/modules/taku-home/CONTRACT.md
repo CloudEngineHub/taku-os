@@ -126,8 +126,12 @@ these card-body rules do not add network-image rendering to native pin pills.
   below the project, whose cards stand on it. Width is the surface's inner width (356dp full, 158dp half; control: 372dp,
   of which the shell shows what the content takes).
 * A body is a layer of its own, which no Compose clip reaches. `NshProjectBody` tells the host view what the frames around
-  it leave to be seen (`visiblePart`), and that crops the layer; until the body has drawn and its frame has come in there is
-  no layer at all. Without that it shows through the hole of the card next to it.
+  it leave to be seen (`visiblePart`), and that crops the layer itself with every frame of the window: the clip bounds of a
+  `SurfaceView` reach the layer only where the platform's flag `clip_surfaceviews` is on. Until the body has drawn, and while
+  its frame comes in or goes (`inTransit`), nothing of the layer is left. Without that it shows through the holes of the
+  cards next to it.
+* A touch on a body goes to the body's own window as it begins, with everything that taps or moves sideways. Once it goes up
+  or down and nothing in the body claims it (`PageScroll`), that window gives it back, and the Feed or the Panel scrolls.
 * Light and dark change in place: the mounted project is told and draws itself anew, with nothing over it meanwhile.
 * The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`
   body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.

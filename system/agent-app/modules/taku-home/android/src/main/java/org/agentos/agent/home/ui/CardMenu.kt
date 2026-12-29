@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -30,6 +31,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 import org.agentos.agent.home.feed.CardSurface
 import org.agentos.agent.home.feed.FeedCard
 import kotlin.math.roundToInt
@@ -98,7 +101,7 @@ private fun CardMenu(target: MenuTarget, open: Boolean, onGone: () -> Unit, cont
 
   Scrim(scrim, onDismiss = controller::closeMenu.takeIf { open }) {
     if (target.fromPin) {
-      PinnedCard(card, feed.heights[card.id], feed.widths[card.id], opened, controller, backdrop, topInset) {
+      PinnedCard(card, feed.heights[card.id], feed.widths[card.id], open, opened, controller, backdrop, topInset) {
         TakuButton(primary.label, primary.onClick, Modifier.staggeredAppear(opened.value, 0), primary.style)
         Spacer(Modifier.weight(1f))
         actions.forEachIndexed { i, a -> TakuButton(a.label, a.onClick, Modifier.staggeredAppear(opened.value, i + 1), a.style, icon = a.icon) }
@@ -118,16 +121,27 @@ private fun CardMenu(target: MenuTarget, open: Boolean, onGone: () -> Unit, cont
 /**
  * The card of a pin under the pinned row, [opened] from 0, its pill, to 1. One frame goes from the pill's
  * place, size and corners to the card's. The card in it is laid out once, as it ends, and the frame cuts it off. The
- * pill's face goes before the card is seen, and on the way back the card before the face: never both.
+ * pill's face goes before the card is seen, and on the way back the card before the face: never both. A live card is
+ * only there while [open] and once the frame has come to it: on the way it would lie over the cards of the Feed.
  */
 @Composable
 private fun PinnedCard(
-  card: FeedCard, height: Float?, width: Float?, opened: Animatable<Float, AnimationVector1D>, controller: HomeController, backdrop: Backdrop?, topInset: Float,
+  card: FeedCard, height: Float?, width: Float?, open: Boolean, opened: Animatable<Float, AnimationVector1D>, controller: HomeController,
+  backdrop: Backdrop?, topInset: Float,
   actions: @Composable RowScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
   DisposableEffect(card.id) {
     controller.expandedPin = card.id
     onDispose { if (controller.expandedPin == card.id) controller.expandedPin = null }
+  }
+  // The spring goes past the end and comes back, so this is not asked again until the next time.
+  var arrived by remember { mutableStateOf(false) }
+  LaunchedEffect(open) {
+    arrived = false
+    if (open) {
+      snapshotFlow { opened.value }.first { it >= 1f }
+      arrived = true
+    }
   }
   val density = LocalDensity.current
   val control = card.surface == CardSurface.CONTROL
@@ -164,7 +178,9 @@ private fun PinnedCard(
     // Cut off within the frame's own edge, where its round corners do not reach.
     Box(Modifier.fillMaxSize().padding(pad).clipToBounds()) {
       Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(row - pad * 2, settledHeight - pad * 2)) {
-        CardBody(card, height, ground, { controller.repo.setHeight(card.id, it) }, fixed = true, onWidth = { controller.repo.setWidth(card.id, it) })
+        CompositionLocalProvider(LocalCardInTransit provides !(open && arrived)) {
+          CardBody(card, height, ground, { controller.repo.setHeight(card.id, it) }, fixed = true, onWidth = { controller.repo.setWidth(card.id, it) })
+        }
       }
     }
     val covered by remember { derivedStateOf { opened.value < CARD_SHOWN } }

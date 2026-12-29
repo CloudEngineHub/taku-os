@@ -1,3 +1,4 @@
+import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
 import theme from "./.taku-deps/taku-ui/tokens.json";
@@ -221,6 +222,13 @@ describe("taku-ui", () => {
     const app = await show("feed");
     expect(app.layout("text:Outer")!.x).toBe(0);
     expect(app.layout("text:Gate changed")!.x).toBe(parseFloat(theme.cssVars.theme["space-regular"]));
+  });
+
+  test("where the Feed draws no frame around it a card has an edge of one pixel, as there", async () => {
+    const [panel, feed] = [await show("panels"), await show("feed")];
+    const text = (app: Awaited<ReturnType<typeof show>>) => app.layout("text:Outer")!.x;
+    const padding = parseFloat(theme.cssVars.theme["space-regular"]);
+    expect(Math.round((text(panel) - text(feed) - padding) * pixelRatio() * 10) / 10).toBe(1);
   });
 
   const moving = (options: { entered?: boolean; onScreen?: boolean; reducedMotion?: boolean } = {}) =>

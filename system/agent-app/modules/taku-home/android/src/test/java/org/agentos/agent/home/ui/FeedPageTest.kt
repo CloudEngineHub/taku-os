@@ -117,13 +117,14 @@ class FeedPageTest {
       val host = (hosts() - there).singleOrNull() ?: return@List null
       val frame = controller.bounds("new")!!
       assertTrue("$frame", frame.isEmpty || frame.bottom <= controller.bounds("a")!!.top)
+      assertTrue("its surface waits for all of its room", host.inTransit || gap("new", "a") == 16f && host.visiblePart == null)
       val part = host.visiblePart ?: Rect(0, 0, host.width, host.height)
       assertTrue("$part in $frame", part.isEmpty || part.bottom + padding <= frame.height + 1f)
       part.height()
     }.filterNotNull()
     assertTrue("$seen", seen.first() < 60 * density && seen.zipWithNext().all { (one, next) -> next >= one - 1 })
     assertEquals("and then all of it", 280 * density, seen.last().toFloat(), 1f)
-    assertTrue(hosts().all { it.visiblePart == null && !it.arriving })
+    assertTrue(hosts().all { it.visiblePart == null && !it.inTransit })
   }
 
   @Test fun aCardOnItsWayToAnotherHeightIsSeenAsFarAsItsFrameHasCome() {

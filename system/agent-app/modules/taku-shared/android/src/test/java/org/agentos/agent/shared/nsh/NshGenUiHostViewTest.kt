@@ -21,10 +21,12 @@ import android.os.Message
 import android.os.Messenger
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import android.view.SurfaceControlViewHost.SurfacePackage
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
+import android.window.InputTransferToken
 import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract
 import org.agentos.genui.MountIdentity
@@ -43,9 +45,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowChoreographer
+import org.robolectric.shadows.ShadowSurfaceControl
 import org.robolectric.shadows.ShadowSurfaceView
+import org.robolectric.shadows.ShadowViewRootImpl
+import org.robolectric.shadows.ShadowWindowManagerImpl
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
@@ -55,14 +61,50 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Implements(SurfaceView::class)
 class TokenSurfaceView : ShadowSurfaceView() {
   var child: SurfacePackage? = null
+  private val layer = Shadow.newInstanceOf(SurfaceControl::class.java)
   @Implementation fun getHostToken(): IBinder = Binder()
+  @Implementation fun getSurfaceControl(): SurfaceControl = layer
   @Implementation fun setChildSurfacePackage(child: SurfacePackage) { this.child = child }
+}
+
+@Implements(SurfaceControl::class)
+class ValidLayer : ShadowSurfaceControl() {
+  @Implementation fun isValid() = true
+}
+
+/** What the layers were cut off at, one after the other. */
+@Implements(SurfaceControl.Transaction::class)
+class RecordedCrops {
+  @RealObject private lateinit var transaction: SurfaceControl.Transaction
+  @Implementation fun setCrop(layer: SurfaceControl, crop: Rect?): SurfaceControl.Transaction {
+    crops += layer to crop?.let(::Rect)
+    return transaction
+  }
+  companion object { val crops = mutableListOf<Pair<SurfaceControl, Rect?>>() }
 }
 
 @Implements(SurfacePackage::class)
 class RecordedSurfacePackage {
   var released = false
   @Implementation fun release() { released = true }
+}
+
+/** A window that can be told apart from others by those who hand touches from one to the other, as of Android 15. */
+@Implements(SurfacePackage::class)
+class TouchableSurfacePackage {
+  @Implementation fun release() = Unit
+  @Implementation fun getInputTransferToken(): InputTransferToken = Shadow.newInstanceOf(InputTransferToken::class.java)
+}
+
+@Implements(className = "android.view.ViewRootImpl")
+class TouchableWindow : ShadowViewRootImpl() {
+  @Implementation fun getInputTransferToken(): InputTransferToken = Shadow.newInstanceOf(InputTransferToken::class.java)
+}
+
+@Implements(className = "android.view.WindowManagerImpl")
+class RecordedHandovers : ShadowWindowManagerImpl() {
+  @Implementation fun transferTouchGesture(from: InputTransferToken, to: InputTransferToken): Boolean = true.also { count++ }
+  companion object { var count = 0 }
 }
 
 /** Taku Assistant's gateway, which compiles nothing here but keeps what it is asked. */
@@ -114,7 +156,7 @@ class RecordedRenderHost : ContentProvider() {
 
 /** The host view against a stand-in render service that records what it is sent. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [TokenSurfaceView::class, RecordedSurfacePackage::class])
+@Config(sdk = [34], manifest = Config.NONE, shadows = [TokenSurfaceView::class, RecordedSurfacePackage::class, ValidLayer::class, RecordedCrops::class])
 class NshGenUiHostViewTest {
   private class Sent(val what: Int, val data: Bundle, val replyTo: Messenger?)
 
@@ -423,7 +465,7 @@ class NshGenUiHostViewTest {
       assertEquals(next, CardGround.from(sent.last { it.what == GROUND }.data))
       assertEquals("it stays as it is", listOf(before, ended), listOf(mounts.size, releases.size))
       assertTrue(cardSurface === surface)
-      assertNull("and is seen whole", cardSurface.clipBounds)
+      assertEquals("and is seen whole", whole, cardSurface.clipBounds)
     }
   }
 
@@ -652,44 +694,122 @@ class NshGenUiHostViewTest {
   }
 
   private val nothing = Rect()
+  private val whole = Rect(0, 0, 400, 300)
+  private val surfaceOfCard get() = cardSurface as SurfaceView
 
-  /** On Android 16 a surface is cut off at the clip bounds of its view, and at no frame Compose clips to. */
+  /**
+   * The card's window gives back what scrolls the page, and the platform then starts it here anew, with the time at which
+   * the finger went down.
+   */
+  @Config(sdk = [35], shadows = [TokenSurfaceView::class, TouchableSurfacePackage::class, TouchableWindow::class, RecordedHandovers::class, ValidLayer::class, RecordedCrops::class])
+  @Test fun aTouchTheCardsWindowGaveBackStaysHereAndIsNoTap() {
+    RecordedHandovers.count = 0
+    fun gesture(downAt: Long, vararg actions: Int) = actions.forEach { action ->
+      MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, 50f, 50f, 0).let { host.dispatchTouchEvent(it); it.recycle() }
+    }
+    val first = SystemClock.uptimeMillis()
+    gesture(first, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)
+    assertEquals("the card has it first", 1, RecordedHandovers.count)
+    settle()
+    gesture(first, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertEquals("and does not get it twice", 1, RecordedHandovers.count)
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+    gesture(SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN)
+    assertEquals("the next touch is another", 2, RecordedHandovers.count)
+  }
+
+  /** Whether anything of a layer that is as large as this view is left by its last crop. An empty crop is none. */
+  private fun leftOfTheLayer(): Rect? {
+    val crop = RecordedCrops.crops.last { it.first === surfaceOfCard.surfaceControl }.second!!
+    assertFalse("the compositor would not cut off anything", crop.isEmpty)
+    return Rect(whole).takeIf { it.intersect(crop) }
+  }
+
+  /** The window is about to be drawn, which Robolectric never does, so that it takes no view for one to draw again. */
+  private fun nextFrame() {
+    settle()
+    host.viewTreeObserver.dispatchOnPreDraw()
+  }
+
+  /** The clip bounds of a surface view cut off its layer only where the platform's `clip_surfaceviews` is on. */
   @Test fun theSurfaceTakesNoRoomBeforeItsCardIsLetOutAndThenOnlyWhatItsFrameLeaves() {
-    pass(1)
-    assertNull("all of it is seen", cardSurface.clipBounds)
-    val part = Rect(0, 0, 400, 120)
-    host.visiblePart = part
-    assertEquals(part, cardSurface.clipBounds)
+    fun assertSeen(why: String, part: Rect?) {
+      nextFrame()
+      assertEquals("$why: the hole", part ?: nothing, cardSurface.clipBounds)
+      assertEquals("$why: the layer", part, leftOfTheLayer())
+    }
+    assertSeen("all of it", whole)
+    host.visiblePart = Rect(0, 0, 400, 120)
+    assertSeen("what the frame leaves", Rect(0, 0, 400, 120))
 
     showNext()
-    assertEquals("a new card would show through the hole of the one below", nothing, cardSurface.clipBounds)
+    assertSeen("a new card would show through the hole of the one below", null)
     embed()
     host.visiblePart = Rect(0, 0, 400, 200)
-    assertEquals("also while its frame opens", nothing, cardSurface.clipBounds)
+    assertSeen("also while its frame opens", null)
     firstFrame()
-    assertEquals(Rect(0, 0, 400, 200), cardSurface.clipBounds)
+    assertSeen("let out", Rect(0, 0, 400, 200))
     host.visiblePart = null
-    assertNull(cardSurface.clipBounds)
+    assertSeen("its frame is open", whole)
 
-    val callbacks = shadowOf(cardSurface as SurfaceView).fakeSurfaceHolder.callbacks
-    callbacks.forEach { it.surfaceDestroyed((cardSurface as SurfaceView).holder) }
+    val callbacks = shadowOf(surfaceOfCard).fakeSurfaceHolder.callbacks
+    callbacks.forEach { it.surfaceDestroyed(surfaceOfCard.holder) }
+    nextFrame()
     assertEquals("its session is over", nothing, cardSurface.clipBounds)
+  }
+
+  /** The platform shows a new layer and one of a new size as large as its view, before it tells of either. */
+  @Test fun aLayerIsCutOffAgainAlongWithEverySizeItGets() {
+    val callbacks = shadowOf(surfaceOfCard).fakeSurfaceHolder.callbacks
+    host.visiblePart = Rect(0, 0, 400, 120)
+    nextFrame()
+    RecordedCrops.crops.clear()
+    callbacks.forEach { it.surfaceChanged(surfaceOfCard.holder, 0, 400, 340) }
+    assertEquals("not a frame later", Rect(0, 0, 400, 120), leftOfTheLayer())
+
+    showNext()
+    RecordedCrops.crops.clear()
+    shadowOf(surfaceOfCard).fakeSurfaceHolder.callbacks.forEach { it.surfaceCreated(surfaceOfCard.holder) }
+    assertNull("a card that was not let out", leftOfTheLayer())
+  }
+
+  /** A pin's card goes back into its pill over the cards of the Feed. */
+  @Test fun aCardIsGoneAsSoonAsItsFrameLeavesAndBackWithItWithoutMountingAgain() {
+    pass(1)
+    events.clear()
+    val asked = mounts.size
+    host.inTransit = true
+    assertVeilUp("at once")
+    nextFrame()
+    assertEquals(nothing, cardSurface.clipBounds)
+    assertNull(leftOfTheLayer())
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertEquals("nobody touches what is not seen", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+
+    host.inTransit = false
+    pass(1)
+    nextFrame()
+    assertUnveiled("called back")
+    assertEquals(whole, leftOfTheLayer())
+    assertEquals(asked, mounts.size)
+    assertTrue("nothing new for its owner", events.isEmpty())
   }
 
   /** In a translucent frame the hole would show the card at once, and let it fade while the frame comes in. */
   @Test fun aCardThatHasDrawnWaitsForItsFrameToArrive() {
-    host.arriving = true
+    host.inTransit = true
     showNext()
     attach()
     pass(1)
     assertVeiled("the frame is on its way")
     assertEquals(nothing, cardSurface.clipBounds)
+    assertNull(leftOfTheLayer())
     assertTrue(events.isEmpty())
-    host.arriving = false
+    host.inTransit = false
     assertEquals(listOf("mounted feed:b"), events)
     pass(1)
     assertUnveiled("it is there")
-    host.arriving = false
+    host.inTransit = false
     assertEquals("once", listOf("mounted feed:b"), events)
   }
 
@@ -752,7 +872,7 @@ class NshGenUiHostViewTest {
 
   @Test fun aHiddenCardTakesNoTouchesAndTheVeilLeavesThemToOneThatEnters() {
     keepFrameTime()
-    host.arriving = true
+    host.inTransit = true
     showNext()
     val reached = mutableListOf<Int>()
     cardSurface.setOnTouchListener { _, event -> reached += event.actionMasked; true }
@@ -765,7 +885,7 @@ class NshGenUiHostViewTest {
     tap()
     assertVeiled("it has drawn, and its frame is on its way")
     touch(MotionEvent.ACTION_DOWN)
-    host.arriving = false
+    host.inTransit = false
     touch(MotionEvent.ACTION_UP)
     assertTrue("$reached", reached.isEmpty())
     assertEquals("no tap was on the card", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))

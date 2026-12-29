@@ -2,6 +2,7 @@ package org.agentos.agent.home.ui
 
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
@@ -19,13 +20,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
 import org.agentos.agent.home.design.Backdrop
 import org.agentos.agent.home.design.TakuTheme
@@ -41,8 +45,8 @@ internal enum class NshBodyState { LOADING, SHOWN, FAILED }
 /** False on a page of Home that is composed ahead, before the user turns to it. What plays once waits for that. */
 internal val LocalPageOnScreen = compositionLocalOf { true }
 
-/** Whether the frame of the card is still coming in, see [NshGenUiHostView.arriving]. */
-internal val LocalCardArriving = compositionLocalOf { false }
+/** Whether the frame of the card is still coming in or on its way out, see [NshGenUiHostView.inTransit]. */
+internal val LocalCardInTransit = compositionLocalOf { false }
 
 /**
  * An NSH project in a [modifier] frame, with [standIn] over it until it has drawn, so the space
@@ -78,19 +82,20 @@ internal fun NshProjectBody(
   }
   if (state == NshBodyState.FAILED) return standIn(NshBodyState.FAILED)
   val pageOnScreen = LocalPageOnScreen.current
-  val arriving = LocalCardArriving.current
+  val inTransit = LocalCardInTransit.current
+  val window = LocalView.current
   val ground = CardGround(TakuTheme.colors.isDark, if (wallpaper == null) behind.toArgb() else 0)
   Column(if (height == null) modifier else modifier.shell(height)) {
     Box(Modifier.weight(1f)) {
       key(project.presentationRef, surface) {
-        val place = remember { CardPlace() }
+        val place = remember { CardPlace(window) }
         AndroidView(
           factory = { context -> NshGenUiHostView(context).also { place.host = it } },
           update = { host ->
             host.listener = listener
             host.actions = actions
             host.pageOnScreen = pageOnScreen
-            host.arriving = arriving
+            host.inTransit = inTransit
             place.wallpaper = wallpaper
             host.show(project, surface, ground)
           },
@@ -110,7 +115,7 @@ private fun FadingStandIn(shown: Boolean, content: @Composable () -> Unit) =
   AnimatedVisibility(shown, enter = EnterTransition.None, exit = fadeOut(tween(NshGenUiHostView.STAND_IN_LEAVES_MS.toInt()))) { content() }
 
 /** Tells a card's view where it stands and how much of it the frames around it leave, in the pass that lays those out. */
-private class CardPlace {
+private class CardPlace(private val window: View) {
   lateinit var host: NshGenUiHostView
   private var origin = Offset.Zero
 
@@ -127,17 +132,30 @@ private class CardPlace {
     }
 
   fun follow(card: LayoutCoordinates) {
-    val root = card.findRootCoordinates()
-    val seen = root.localBoundingBoxOf(card)
-    host.visiblePart = if (seen.isEmpty) Rect() else {
-      val (from, to) = card.localPositionOf(root, seen.topLeft) to card.localPositionOf(root, seen.bottomRight)
-      Rect(from.x.roundToInt(), from.y.roundToInt(), to.x.roundToInt(), to.y.roundToInt())
-        .takeIf { it.width() < card.size.width || it.height() < card.size.height }
+    val part = visiblePart(card, card.findRootCoordinates())
+    if (part != host.visiblePart) {
+      host.visiblePart = part
+      // Compose lays out while it draws, which is too late for what the frame before it is to cut off. Asked for a
+      // layout it does so before, and a frame that moves now will most likely move again.
+      window.postOnAnimation(window::requestLayout)
     }
     val at = card.positionInRoot()
     if (at == origin) return
     origin = at
     if (wallpaper != null) host.sceneryMoved()
+  }
+
+  /** Null for all of it. What only the edge of the window cuts off counts as seen: nothing shows beyond that anyway. */
+  private fun visiblePart(card: LayoutCoordinates, root: LayoutCoordinates): Rect? {
+    val whole = root.localBoundingBoxOf(card, clipBounds = false)
+    val seen = root.localBoundingBoxOf(card)
+    if (seen.isEmpty) return if (whole.overlaps(root.size.toSize().toRect())) Rect() else null
+    val from = card.localPositionOf(root, Offset(if (seen.left <= 0f) whole.left else seen.left, if (seen.top <= 0f) whole.top else seen.top))
+    val to = card.localPositionOf(root, Offset(
+      if (seen.right >= root.size.width) whole.right else seen.right, if (seen.bottom >= root.size.height) whole.bottom else seen.bottom,
+    ))
+    return Rect(from.x.roundToInt(), from.y.roundToInt(), to.x.roundToInt(), to.y.roundToInt())
+      .takeIf { it.width() < card.size.width || it.height() < card.size.height }
   }
 }
 

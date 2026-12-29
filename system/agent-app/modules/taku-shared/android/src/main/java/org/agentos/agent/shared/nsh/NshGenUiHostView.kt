@@ -19,11 +19,13 @@ import android.os.Messenger
 import android.util.Log
 import android.view.Display
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import android.view.SurfaceControlViewHost
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -107,6 +109,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     var seen = false
     /** Where the card's own window takes over a gesture, on Android 15 and later. */
     var inputToken: InputTransferToken? = null
+    /** When the finger went down whose gesture that window was given last. */
+    var handedOverAt = -1L
     val touches = NshTouchGate(ViewConfiguration.get(context).scaledTouchSlop)
   }
 
@@ -138,24 +142,28 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private val seen get() = pageOnScreen && isShown
 
   /**
-   * Whether the frame around this view is still on its way in, translucent. A hole in it would show the card
-   * at once and let it fade as the frame comes, so a card that has drawn waits for the end.
+   * Whether the frame around this view is still coming in, or on its way out. The card is hidden for as long: its layer
+   * lies over the holes of the cards around it, and a hole in a translucent frame would show it at once.
    */
-  var arriving = false
+  var inTransit = false
     set(value) {
+      if (field == value) return
       field = value
-      enter()
+      if (!value) enter() else if (mount?.entered == true) conceal()
     }
+  /** The user can see and touch the card. */
+  private val letOut get() = mount?.entered == true && !inTransit
 
   /**
    * The part of this view that its owner's frames leave to be seen, in its own pixels; null for all of it. A surface is
-   * a layer of its own, which the platform cuts off at the bounds of its views and not at a frame Compose clips to: what
-   * reaches out of that shows through the hole of whichever card it lies under.
+   * a layer of its own, which is not cut off at a frame Compose clips to: what reaches out of that shows through the hole
+   * of whichever card it lies over.
    */
   var visiblePart: Rect? = null
     set(value) {
+      if (field == value) return
       field = value
-      cropSurface()
+      postInvalidateOnAnimation()
     }
 
   /** What is behind the shown card; see [sceneryMoved]. */
@@ -173,6 +181,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private var surfaceView: SurfaceView? = null
   private var surfaceCard: Pair<String, NshSurface>? = null
   private var surfaceReady = false
+  /** What the window has a hole for and the card's layer is cut off at. */
+  private var opening = NOTHING
   private var serviceMessenger: Messenger? = null
   private var bound = false
   private var mount: Mount? = null
@@ -222,6 +232,17 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     override fun onServiceDisconnected(name: ComponentName?) = onConnectionLost(retryDelayMs = 180L)
 
     override fun onBindingDied(name: ComponentName?) = onConnectionLost(retryDelayMs = 250L)
+  }
+
+  /** Both in the frame that is about to be drawn, so there is never a hole without the card, or a card beyond its hole. */
+  private val openBeforeDraw = ViewTreeObserver.OnPreDrawListener {
+    val next = if (letOut) visiblePart ?: Rect(0, 0, width, height) else NOTHING
+    if (next != opening) {
+      opening = next
+      surfaceView?.clipBounds = next
+      cropLayer()
+    }
+    true
   }
 
   init {
@@ -279,19 +300,21 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     actions = null
     scenery = null
     visiblePart = null
-    arriving = false
+    inTransit = false
   }
 
   /** A gesture that starts while the card is hidden ends here: neither the card nor what lies behind this view gets it. */
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    val card = mount?.takeIf { it.entered }
+    val card = mount?.takeIf { letOut }
     if (card == null && event.actionMasked == MotionEvent.ACTION_DOWN) return true
-    card?.touches?.onTouch(event)
+    // What the card's window gave back had left the place where it began, and is no tap wherever it ends.
+    if (card != null && card.handedOverAt != event.downTime) card.touches.onTouch(event)
     return super.dispatchTouchEvent(event)
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    viewTreeObserver.addOnPreDrawListener(openBeforeDraw)
     if (mount == null) maybeMount(force = true)
   }
 
@@ -320,6 +343,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     endSession()
     unbind()
     dropSurfacePackage()
+    viewTreeObserver.removeOnPreDrawListener(openBeforeDraw)
     super.onDetachedFromWindow()
   }
 
@@ -403,14 +427,15 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     enter()
   }
 
-  /** Lets the card out once it has drawn and its frame has come in. */
+  /** Lets the card out once it has drawn and its frame has come in, or stays after all. */
   private fun enter() {
-    val current = mount?.takeIf { it.drawn && !it.entered } ?: return
-    if (arriving) return
+    val current = mount?.takeIf { it.drawn } ?: return
+    if (inTransit) return
+    val first = !current.entered
     current.entered = true
     if (scenery != null) groundSurface()
     reveal()
-    listener?.onMounted(current.identity.presentationRef, current.identity.key)
+    if (first) listener?.onMounted(current.identity.presentationRef, current.identity.key)
   }
 
   /** What is behind a transparent ground is to be seen, unless [scenery] stands for it. */
@@ -420,7 +445,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     veil.setBackgroundColor(ground)
     veil.alpha = 1f
     veil.visibility = if (Color.alpha(ground) == 0 && scenery == null) GONE else VISIBLE
-    cropSurface()
+    postInvalidateOnAnimation()
   }
 
   /**
@@ -428,15 +453,22 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
    * user turned animations off, the platform gives this no duration and the card is there at once.
    */
   private fun reveal() {
-    cropSurface()
+    postInvalidateOnAnimation()
     if (veil.visibility != VISIBLE) return
     veil.animate().alpha(0f).setStartDelay(STAND_IN_LEAVES_MS).setDuration(ENTRANCE_MS - STAND_IN_LEAVES_MS).setInterpolator(ENTRANCE_CURVE)
       .withEndAction { veil.visibility = GONE }
   }
 
-  /** Before the card is let out there is nothing to see, so its surface takes no room and cuts no hole. */
-  private fun cropSurface() {
-    surfaceView?.clipBounds = if (mount?.entered == true) visiblePart else NOTHING
+  /**
+   * Cuts off the layer that holds the card's and the ground below it, along with the frame of the window that is drawn next.
+   * The clip bounds of the view alone only cut its hole: the platform applies them to the layer where its flag
+   * `clip_surfaceviews` is on, and otherwise makes the layer as large as the view each time that gets another size.
+   */
+  private fun cropLayer() {
+    val view = surfaceView?.takeIf { surfaceReady } ?: return
+    val layer = view.surfaceControl?.takeIf(SurfaceControl::isValid) ?: return
+    val window = view.rootSurfaceControl ?: return
+    SurfaceControl.Transaction().use { window.applyTransactionOnDraw(it.setCrop(layer, if (opening.isEmpty) OUTSIDE else opening)) }
   }
 
   private fun awaitFirstFrame() {
@@ -601,7 +633,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     surfaceCard = owner
     val placed = newSurface()
     surfaceView = placed
-    cropSurface()
+    opening = NOTHING
+    placed.clipBounds = NOTHING
     addView(placed, 0)
     // React Native lets no layout request through, and the size of this view may never change again.
     if (width > 0 && height > 0) {
@@ -642,7 +675,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     setOnTouchListener { view, event ->
       val card = mount
-      if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null || !handGestureTo(card)) return@setOnTouchListener false
+      if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null) return@setOnTouchListener false
+      // The card's window keeps what is meant for the card and gives back what scrolls the page, which begins here anew.
+      if (card.handedOverAt == event.downTime || !handGestureTo(card)) return@setOnTouchListener false
+      card.handedOverAt = event.downTime
       card.touches.onHandedOver()
       view.parent?.requestDisallowInterceptTouchEvent(true)
       true
@@ -654,6 +690,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     override fun surfaceCreated(holder: SurfaceHolder) {
       if (source !== surfaceView) return
       surfaceReady = true
+      cropLayer()
       groundSurface()
       attempts = Attempts()
       maybeMount(force = true)
@@ -661,6 +698,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
       if (source !== surfaceView || width <= 0 || height <= 0) return
+      cropLayer()
       groundSurface()
       if (mount != null) sendRelayout(width, height) else maybeMount(force = false)
     }
@@ -837,6 +875,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
 
   companion object {
     private val NOTHING = Rect()
+    /** A crop that leaves nothing of a layer: an empty one is none at all to the compositor. */
+    private val OUTSIDE = Rect(-1, -1, 0, 0)
     /** How long a card takes to appear once it has drawn. */
     const val ENTRANCE_MS = 180L
     /** How much of [ENTRANCE_MS] whatever stood in for the card has to leave, before anything of the card is seen. */

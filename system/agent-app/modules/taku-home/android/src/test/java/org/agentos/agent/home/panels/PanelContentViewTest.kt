@@ -3,6 +3,8 @@ package org.agentos.agent.home.panels
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -109,6 +111,32 @@ class PanelContentViewTest {
     assertNotNull(host()!!.scenery)
     val page = 320 * controller.get().resources.displayMetrics.density
     assertEquals("as wide as the page leaves room", page - 32 * controller.get().resources.displayMetrics.density, host()!!.width.toFloat(), 1f)
+  }
+
+  /** The card's window takes a touch and gives it back once it goes up or down; from there it is as any other here. */
+  @Test fun aDragUpFromWithinTheProjectScrollsThePageAndOneToTheSideDoesNot() {
+    show(ready(project()))
+    val density = controller.get().resources.displayMetrics.density
+    fun top() = IntArray(2).also(host()!!::getLocationInWindow)[1]
+    fun drag(x: Float, y: Float) {
+      val at = SystemClock.uptimeMillis()
+      val from = IntArray(2).also(host()!!::getLocationInWindow).let { (left, top) -> left + 100 * density to top + 150 * density }
+      fun send(action: Int, share: Float) = MotionEvent.obtain(at, SystemClock.uptimeMillis(), action, from.first + x * share * density, from.second + y * share * density, 0)
+        .let { controller.get().window.decorView.dispatchTouchEvent(it); it.recycle() }
+      send(MotionEvent.ACTION_DOWN, 0f)
+      for (step in 1..10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)); send(MotionEvent.ACTION_MOVE, step / 10f) }
+      // The finger rests before it is lifted, so nothing goes on moving once the test is over.
+      settle()
+      send(MotionEvent.ACTION_MOVE, 1f)
+      send(MotionEvent.ACTION_UP, 1f)
+      settle()
+      views().filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
+    }
+    val before = top()
+    drag(x = 80f, y = 0f)
+    assertEquals(before, top())
+    drag(x = 0f, y = -80f)
+    assertTrue("${top() - before}", top() < before - 40 * density)
   }
 
   @Test fun aProjectWithoutWordsIsCalledUnavailableOnlyOnceItHasFailed() {

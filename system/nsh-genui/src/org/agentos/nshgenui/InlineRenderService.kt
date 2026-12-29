@@ -14,6 +14,7 @@ import android.util.Log
 import android.view.Display
 import android.view.SurfaceControlViewHost
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.window.InputTransferToken
 import com.longbridge.nsh.NshHostReply
 import org.agentos.genui.CardGround
@@ -209,6 +210,14 @@ class InlineRenderService : Service() {
             end(entry)
             replyError(replyTo, MSG_MOUNT_REPLY, mount, MOUNT_FAILED, session.lastError ?: "SurfacePackage unavailable")
             return
+        }
+
+        val cardInputTransferToken = if (Build.VERSION.SDK_INT >= 35) surfacePkg.inputTransferToken else null
+        if (cardInputTransferToken != null && hostInputTransferToken != null) {
+            // The host window gave the touch away as it began; from here it gets the rest, starting with a new DOWN.
+            root.onPageScroll = {
+                displayContext.getSystemService(WindowManager::class.java).transferTouchGesture(cardInputTransferToken, hostInputTransferToken)
+            }
         }
 
         val replyBundle = Bundle().apply {

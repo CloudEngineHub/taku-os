@@ -130,15 +130,22 @@ class CardMenuTest {
     assertEquals("the pill has become the card", "note", controller.expandedPin)
     val laidOut = host()!!.height
     assertWithinItsFrame(200 * activity.get().resources.displayMetrics.density)
+    assertTrue("its surface would lie over the cards of the Feed", host()!!.inTransit)
     frames(60)
     assertNull("all of it, once it is open", host()!!.visiblePart)
+    assertTrue(!host()!!.inTransit)
     assertEquals("the live card is laid out once", laidOut, host()!!.height)
 
     controller.closeMenu()
-    frames(5)
+    frames(1)
+    assertTrue("gone before its frame has moved", host()!!.inTransit)
+    frames(4)
     controller.openMenu("note", fromPin = true)
+    frames(1)
+    assertTrue("still on its way", host()!!.inTransit)
     frames(60)
     assertNotNull("called out again on its way", host())
+    assertTrue(!host()!!.inTransit)
     assertEquals("note", controller.expandedPin)
     // Compose's dispatcher outlives the test and must not be left waiting for a frame.
     controller.closeMenu()
