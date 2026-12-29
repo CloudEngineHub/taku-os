@@ -120,10 +120,13 @@ as shown above to release automatic ownership.
 
 Without that file, or while its automatic FlClash value is not in use, Codex uses the HTTP proxy
 Android reports for the network in effect (Wi-Fi, VPN or `http_proxy`), as the phone's browser does.
-Any host is accepted there; its bypass list is not applied. Read what Android has with
+Codex receives Android's host and domain exclusions through `NO_PROXY`. Loopback callbacks stay
+direct. Read the global exclusions with `settings get global global_http_proxy_exclusion_list` and
+inspect the active network with
 `su 0 dumpsys connectivity | grep -i proxy` and `settings get global http_proxy`. The broker restarts
 an idle Codex within about 5 seconds of a change, and at once when a ChatGPT sign-in starts. The
-broker's own requests and Magpie use only the file.
+broker's own requests and Magpie use only the file. Cancel a pending sign-in before retrying on
+a changed network.
 
 ## Taku Relay
 

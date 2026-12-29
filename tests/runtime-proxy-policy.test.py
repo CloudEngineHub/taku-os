@@ -46,12 +46,12 @@ class ProxyPolicyTest(unittest.TestCase):
                 self.check_policy(installed, 'http://127.0.0.1:8888', True, 'http://127.0.0.1:8888', False)
 
 class CodexRouteTest(unittest.TestCase):
-    def route(self, setting, resolved=None):
+    def route(self, setting, resolved=None, exclusions=""):
         with tempfile.TemporaryDirectory() as tmp:
             if setting is not None:
                 (Path(tmp) / 'network-proxy').write_text(setting + '\n')
             script = ROUTE.replace('/data/local/agentos', tmp) + 'printf "%s|%s" "${HTTPS_PROXY-}" "${NO_PROXY-}"'
-            env = {'PATH': os.environ['PATH'], **({} if resolved is None else {'TAKU_NETWORK_PROXY': resolved})}
+            env = {'PATH': os.environ['PATH'], 'TAKU_NETWORK_NO_PROXY': exclusions, **({} if resolved is None else {'TAKU_NETWORK_PROXY': resolved})}
             result = subprocess.run(['sh', '-c', script], env=env, capture_output=True, text=True)
             self.assertEqual((result.returncode, result.stderr), (0, ''))
             return result.stdout
@@ -59,6 +59,8 @@ class CodexRouteTest(unittest.TestCase):
     def test_the_route_the_broker_resolved_wins_over_the_file(self):
         self.assertEqual(self.route(DEFAULT, ''), '|')
         self.assertEqual(self.route(None, DEFAULT), DEFAULT + '|127.0.0.1,localhost')
+    def test_android_exclusions_keep_loopback_direct(self):
+        self.assertEqual(self.route(None, DEFAULT, '.example.org,intranet'), DEFAULT + '|127.0.0.1,localhost,.example.org,intranet')
     def test_a_shell_run_reads_the_setting(self):
         self.assertEqual(self.route(DEFAULT), DEFAULT + '|127.0.0.1,localhost')
         self.assertEqual(self.route(None), '|')

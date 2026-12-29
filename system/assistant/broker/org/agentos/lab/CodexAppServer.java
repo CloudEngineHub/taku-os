@@ -61,8 +61,8 @@ public final class CodexAppServer implements AutoCloseable {
     private volatile boolean closed;
     private static final long ROUTE_CHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
     static PhoneNetwork network = PhoneNetwork.SYSTEM;
-    /** The proxy this process was started with; Codex reads it from its environment only once. */
-    private final String proxy;
+    /** Codex reads its proxy and exclusions only at process start. */
+    private final PhoneNetwork.Route route;
     /** When the route is compared next; at once when work that held the process ends. */
     volatile long routeCheckDue = System.nanoTime() + ROUTE_CHECK_NANOS;
     /** A sign-in request this process never answered can still finish and take over the next one. */
@@ -273,8 +273,9 @@ public final class CodexAppServer implements AutoCloseable {
         ProcessBuilder builder = new ProcessBuilder(ModelConnection.command())
                 .redirectError(new File("/dev/null"));
         builder.environment().remove("TAKU_MAGPIE_KEY");
-        proxy = route();
-        builder.environment().put("TAKU_NETWORK_PROXY", proxy);
+        route = currentRoute();
+        builder.environment().put("TAKU_NETWORK_PROXY", route.endpoint());
+        builder.environment().put("TAKU_NETWORK_NO_PROXY", route.exclusions());
         String relayId = null;
         if (magpie) {
             MagpieWorkerRelay relay = MagpieWorkerRelay.shared();
@@ -749,6 +750,9 @@ public final class CodexAppServer implements AutoCloseable {
 
     private void signIn(String type) throws Exception {
         if (signedIn() || !AgentAccount.loginId().isEmpty()) return;
+        // A pending first turn or other active work can pin an obsolete process. Never start
+        // authorization on its stale route, even if the periodic lookup failed.
+        if (!route.equals(currentRoute())) throw new IOException("Assistant network connection failed: proxy changed");
         AgentAccount.starting();
         try {
             AgentAccount.started(call("account/login/start", new JSONObject().put("type", type)));
@@ -762,9 +766,8 @@ public final class CodexAppServer implements AutoCloseable {
         return error instanceof Refused ? ((Refused) error).detail : String.valueOf(error.getMessage());
     }
 
-    private static String route() throws IOException {
-        String endpoint = network.runtimeEndpoint();
-        return endpoint == null ? "" : endpoint;
+    private PhoneNetwork.Route currentRoute() throws IOException {
+        return magpie ? PhoneNetwork.Route.of(network.endpoint()) : network.runtimeRoute();
     }
 
     private boolean outdated() {
@@ -772,7 +775,7 @@ public final class CodexAppServer implements AutoCloseable {
         long now = System.nanoTime();
         if (now - routeCheckDue < 0) return false;
         routeCheckDue = now + ROUTE_CHECK_NANOS;
-        try { return !proxy.equals(route()); }
+        try { return !route.equals(currentRoute()); }
         catch (IOException unreadable) { return false; }
     }
 

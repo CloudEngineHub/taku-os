@@ -25,7 +25,7 @@ public final class CodexSignInTest {
     }
 
     /**
-     * The app-server: a device code only works through a listening proxy, a browser sign-in is refused. A conversation
+     * The app-server: both login types require a listening proxy in this fixture. A conversation
      * without a message is known only to the process that created it, as in Codex.
      */
     private static void runtime() throws Exception {
@@ -60,13 +60,16 @@ public final class CodexSignInTest {
                     result.put("turn", new JSONObject().put("id", "first-turn").put("status", "inProgress"));
                     completed = thread;
                 }
-                if (method.equals("test/proxy")) result.put("proxy", proxy);
-                if (method.equals("account/login/start") && request.getJSONObject("params").getString("type").equals("chatgpt"))
-                    reply.put("error", new JSONObject().put("code", -32603).put("message", "failed to start login server"));
-                else if (method.equals("account/login/start") && !listening(proxy))
+                if (method.equals("test/proxy")) result.put("proxy", proxy).put("bypass", System.getenv("TAKU_NETWORK_NO_PROXY"));
+                if (method.equals("account/login/start") && params.getString("type").equals("chatgpt")) {
+                    if (!listening(proxy))
+                        reply.put("error", new JSONObject().put("code", -32603).put("message", "failed to start login server"));
+                    else reply.put("result", result.put("type", "chatgpt").put("loginId", "browser")
+                            .put("authUrl", "https://auth.openai.com/authorize"));
+                } else if (method.equals("account/login/start") && !listening(proxy))
                     reply.put("error", new JSONObject().put("code", -32603).put("message", "failed to request device code: "
                             + "error sending request for url (https://auth.openai.com/api/accounts/deviceauth/usercode)"));
-                if (!reply.has("error")) reply.put("result", result.put("type", "chatgptDeviceCode").put("loginId", "login-1")
+                if (!reply.has("error") && !reply.has("result")) reply.put("result", result.put("type", "chatgptDeviceCode").put("loginId", "login-1")
                         .put("verificationUrl", "https://auth.openai.com/codex/device").put("userCode", "ABCD-EFGH"));
                 System.out.println(reply);
                 if (completed != null) for (String event : List.of("turn/started", "turn/completed"))
@@ -296,19 +299,42 @@ public final class CodexSignInTest {
 
     /** Without a proxy of its own, Codex leaves by the one Android gives the phone's browser, and follows it. */
     private static void androidsProxyIsFollowed(Path directory) throws Exception {
-        AtomicReference<String> android = new AtomicReference<>();
+        AtomicReference<PhoneNetwork.Route> android = new AtomicReference<>(PhoneNetwork.Route.of(null));
         CodexAppServer.shared.close();
         CodexAppServer.shared = null;
-        CodexAppServer.network = new PhoneNetwork(directory.resolve("no-setting").toFile(), 1, android::get);
+        CodexAppServer.network = new PhoneNetwork(directory.resolve("no-setting").toFile(), 1, () -> {
+            if (android.get() == null) throw new java.io.IOException("Assistant network connection failed");
+            return android.get();
+        });
         refused("chatgptDeviceCode", "network");
         check(proxy().isEmpty(), "No proxy anywhere is a direct route");
         try (ServerSocket system = listen(0)) {
-            android.set("http://127.0.0.1:" + system.getLocalPort());
+            String endpoint = "http://127.0.0.1:" + system.getLocalPort();
+            android.set(new PhoneNetwork.Route(endpoint, ".example.org,intranet"));
             signsIn();
-            check(proxy().equals(android.get()), "A retry starts the runtime on Android's proxy");
+            check(proxy().equals(endpoint), "A retry starts the runtime on Android's proxy");
+            check(CodexAppServer.shared.call("test/proxy", new JSONObject()).getString("bypass").equals(".example.org,intranet"),
+                    "Home forwards the Android exclusions to Codex");
+            AgentAccount.cancelled();
+            CodexAppServer previous = CodexAppServer.shared;
+            android.set(PhoneNetwork.Route.of(endpoint));
+            CodexAppServer.login("chatgpt");
+            check(CodexAppServer.shared != previous && proxy().equals(endpoint), "Changing exclusions alone refreshes Settings");
+            check(account().getString("phase").equals("pending") && account().getString("code").isEmpty()
+                    && account().getString("url").equals("https://auth.openai.com/authorize"), "Settings starts browser login");
+            android.set(PhoneNetwork.Route.of(null));
+            dueTick();
+            check(proxy().equals(endpoint), "An outstanding browser callback keeps its process");
+            AgentAccount.cancelled();
+            android.set(null);
+            refused("chatgpt", "network");
+            check(proxy().equals(endpoint), "An unreadable route cannot start a new login on the previous proxy");
+            android.set(PhoneNetwork.Route.of(endpoint));
+            CodexAppServer.login("chatgpt");
+            check(account().getString("phase").equals("pending"), "Settings can retry after proxy lookup recovers");
             AgentAccount.cancelled();
         }
-        android.set(null);
+        android.set(PhoneNetwork.Route.of(null));
         dueTick();
         check(CodexAppServer.shared == null, "A runtime on a proxy Android dropped is retired");
         CodexAppServer.shared();
