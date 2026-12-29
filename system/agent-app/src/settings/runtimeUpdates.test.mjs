@@ -59,6 +59,7 @@ test('retry transfer failures but never reinstall quarantined, untrusted or inco
   for (const t of [en, zh]) {
     for (const [error, key] of Object.entries({
       RUNTIME_DOWNLOAD_FAILED: 'rtInterrupted', RUNTIME_STORAGE_ERROR: 'rtSpace', RUNTIME_INTEGRITY_FAILED: 'rtIntegrity',
+      RUNTIME_ADDRESS_REFUSED: 'rtAddress',
     })) {
       const view = runtimeUpdateView(runtime('failed', {error}), t);
       assert.equal(view.action, t('retry'));
