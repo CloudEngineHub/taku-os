@@ -1,5 +1,5 @@
 // Generated from index.tsx by system/nsh-genui/tests/check-tsx.py --write. Do not edit.
-import type { JSX } from "nsh";
+import type { ImageAsset, JSX } from "nsh";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 export declare const TAKU_UI_VERSION: string;
 /** Token values for a `style`, a Canvas or a chart. Read them where they are used: they follow light and dark. */
@@ -59,7 +59,7 @@ export interface TakuSurfaceProps {
  * Text inside takes its color, where text outside any surface is black in light and dark alike.
  */
 export declare function TakuSurface(props: TakuSurfaceProps): JSX.Element;
-export type TakuIconName = "plane" | "arrow-right" | "check" | "clock" | "file-attachment" | "home" | "locate" | "lock" | "map" | "photos" | "wifi";
+export type TakuIconName = "plane" | "train" | "car" | "map" | "locate" | "home" | "bed" | "utensils" | "coffee" | "bag" | "wallet" | "coins" | "budget" | "tag" | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell" | "dumbbell" | "heart" | "droplet" | "flame" | "moon" | "sun" | "cloud" | "bolt" | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "close";
 export interface TakuIconProps {
     name: TakuIconName;
     /** By default 16, as beside a card's title. */
@@ -67,13 +67,23 @@ export interface TakuIconProps {
 }
 /** A small line glyph in the ink of the text beside it. */
 export declare function TakuIcon(props: TakuIconProps): JSX.Element;
+export interface TakuBrandMarkProps {
+    /** As people say it: "Air Canada", "国泰航空", "Starbucks". A name that is not known gets its first letters. */
+    name: string;
+    /** By default 16, as beside a card's title. */
+    size?: number;
+}
+/** The round mark of an airline, a shop or a service, for a title row. The name stands beside it in words. */
+export declare function TakuBrandMark(props: TakuBrandMarkProps): JSX.Element;
+/** A picture of the project's own, imported ("./assets/logo.png"), or anything drawn. */
+export type TakuLogo = ImageAsset | JSX.Element;
 export interface TakuCardProps {
     children?: JSX.Element;
     /** What the card is, small and quiet: its content is the headline. */
     title?: string;
     subtitle?: string;
-    /** Before the title, 16 high: a `TakuIcon` or a logo. */
-    icon?: JSX.Element;
+    /** Before the title, 16 high: a `TakuIcon`, a `TakuBrandMark`, or an imported picture of the source's logo. */
+    icon?: TakuLogo;
     /**
      * `accent` fills the card with the brand color, for the one thing that cannot wait; `subtle` sets a part
      * apart. In the Feed publish an `accent` card with `layout.surface: "media"`, so it reaches the frame's edge.
@@ -224,17 +234,23 @@ export interface TakuSwitchProps extends Pick<SwitchProps, "checked" | "disabled
 }
 /** A setting that takes effect at once: `checked`, and `onChange={({ checked }) => ...}`. */
 export declare function TakuSwitch(props: TakuSwitchProps): JSX.Element;
-export interface TakuSliderProps extends Pick<SliderProps, "min" | "max" | "step" | "disabled" | "accessibilityLabel"> {
+export interface TakuSliderProps extends Pick<SliderProps, "min" | "max" | "disabled" | "accessibilityLabel"> {
     value: number;
-    /** Many times during a drag. */
+    /** What the value is a whole number of once the finger is up, counted from `min`; 1 by default, and 0 for any value. The thumb never moves in steps. */
+    step?: number;
+    /** Many times during a drag, with round numbers between the steps too: show them as they are. At the end once more, with the step it comes to rest on. */
     onChange?: (event: {
         value: number;
     }) => void;
-    /** Once, where the user let go: save here. */
+    /** Once, on a step, where the user let go: save here. */
     onChangeEnd?: (event: {
         value: number;
     }) => void;
 }
+/**
+ * A value picked along a track. The thumb is where the finger is at every pixel, whatever the step, and slides to the
+ * nearest one when it is let go; the numbers of the card say each value on the way and turn to the last.
+ */
 export declare function TakuSlider(props: TakuSliderProps): JSX.Element;
 export interface TakuProgressProps extends Pick<ProgressProps, "value" | "accessibilityLabel"> {
     tone?: TakuTone;
@@ -251,6 +267,11 @@ export interface TakuRollingNumberProps {
      * `continuous`, for what is measured, a temperature, a charge, a share: it goes through the values between.
      */
     mode?: "direct" | "continuous";
+    /**
+     * The value follows a finger: it is shown as it comes, and the last one is turned to once this is false. While a
+     * `TakuSlider` of the card is dragged it is so by itself.
+     */
+    live?: boolean;
     /** The text's own classes, by default the display face in the size of a tile's number. */
     class?: string;
 }
@@ -290,20 +311,31 @@ export interface TakuMetricProps {
     tone?: "default" | "brand" | "destructive";
     /** How a new value is reached, see `TakuRollingNumber`: `continuous` for what is measured. */
     mode?: TakuRollingNumberProps["mode"];
+    /** The value follows a finger that is not on a `TakuSlider`, see `TakuRollingNumber`. */
+    live?: boolean;
 }
 /** The number a card is about, which turns to its next value. */
 export declare function TakuMetric(props: TakuMetricProps): JSX.Element;
 export interface TakuRouteStop {
-    /** The short name: "PVG", "上海虹桥". */
-    code: string;
-    /** The city or the place in full. */
+    /** The short name: "PVG", "上海虹桥". Without one the place is the large line. */
+    code?: string;
+    /** The city or the place in full; `city` and `name` say the same. */
     label?: string;
-    /** With a time, it is the large line and the code stands above it. */
+    city?: string;
+    name?: string;
+    /** With a time, it is the large line and the code stands above it. Leave it out until it is known. */
     time?: string;
     /** "Nov 2", "11 月 2 日". */
     date?: string;
     /** Terminal, gate, platform. */
     detail?: string;
+}
+/** A departure to choose from. */
+export interface TakuRouteTime {
+    from: string;
+    to: string;
+    /** "上午", "Morning". */
+    label?: string;
 }
 export interface TakuRouteProps {
     /**
@@ -314,10 +346,13 @@ export interface TakuRouteProps {
     variant?: "card" | "tile" | "pill";
     from: TakuRouteStop;
     to: TakuRouteStop;
-    /** Who runs it: "Air Canada", "JR 东海". */
+    /** Who runs it: "Air Canada", "JR 东海". Its `TakuBrandMark` leads the title row; without a carrier a plane does. */
     carrier?: string;
-    /** Its logo, 16 high and round. By default a plane. */
-    carrierIcon?: JSX.Element;
+    /** The name its mark goes by, where `carrier` says more: "Air Canada" for "加航 · 国航联营". */
+    brand?: string;
+    /** Its logo instead of the mark: an imported picture, or anything drawn 16 high. */
+    logo?: TakuLogo;
+    carrierIcon?: TakuLogo;
     /** "EK 801", "のぞみ 23". */
     number?: string;
     /** "3h 7m". */
@@ -340,6 +375,13 @@ export interface TakuRouteProps {
     };
     /** In the footer of a `card`: one `TakuButton variant="secondary"`. */
     action?: JSX.Element;
+    /** In the footer of a `card`: up to four real departures, behind a button. The one that is chosen gives both ends their times. */
+    times?: TakuRouteTime[];
+    /** Which of `times` it is; without it the card keeps its own. */
+    chosen?: number;
+    onChoose?: (event: {
+        index: number;
+    }) => void;
     scene?: TakuScene;
 }
 /** From one place to another: a flight, a train, a ride. */

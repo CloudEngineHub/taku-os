@@ -7,13 +7,17 @@
  * the compositor draws, never blocks a touch, and holds still for a user who asks for less motion.
  */
 import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, signal, Text, token, untracked, View } from "nsh";
-import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, JSX, MotionOptions, Tokens } from "nsh";
+import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, ImageAsset, JSX, MotionOptions, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
+import brands from "./brands.json";
 import glyphs from "./icons.json";
+import lines from "./lines.json";
 import sky from "./media/flight-sky.jpg";
 import plane from "./media/plane.svg";
 import manifest from "./package.json";
+import { edges, KNOTS, MEASURED, numeral, turnTo } from "./rolling";
+import type { Course, Place, Turn, Widths } from "./rolling";
 
 export const TAKU_UI_VERSION: string = manifest.version;
 
@@ -170,7 +174,12 @@ export function TakuSurface(props: TakuSurfaceProps): JSX.Element {
   );
 }
 
-export type TakuIconName = "plane" | "arrow-right" | "check" | "clock" | "file-attachment" | "home" | "locate" | "lock" | "map" | "photos" | "wifi";
+export type TakuIconName =
+  | "plane" | "train" | "car" | "map" | "locate" | "home" | "bed" | "utensils" | "coffee" | "bag"
+  | "wallet" | "coins" | "budget" | "tag"
+  | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell"
+  | "dumbbell" | "heart" | "droplet" | "flame" | "moon" | "sun" | "cloud" | "bolt"
+  | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "close";
 
 /** A plane seen from above, flying right, around (0, 0). */
 const PLANE = "M8 0C8-1 6.6-1.3 5.4-1.3L2-1.3-1.6-7-3.4-7-1.7-1.3-4.8-1.3-6.2-3.2-7.6-3.2-6.7 0-7.6 3.2-6.2 3.2-4.8 1.3-1.7 1.3-3.4 7-1.6 7 2 1.3 5.4 1.3C6.6 1.3 8 1 8 0Z";
@@ -189,10 +198,16 @@ export function TakuIcon(props: TakuIconProps): JSX.Element {
     <Canvas
       style={{ width: size(), height: size() }}
       draw={(cx, { width }) => {
-        cx.fillStyle = fill("primary");
-        if (props.name !== "plane") {
+        cx.fillStyle = cx.strokeStyle = fill("primary");
+        if (props.name in lines.paths) {
+          cx.scale(width / lines.grid, width / lines.grid);
+          cx.lineWidth = lines.width;
+          cx.lineCap = cx.lineJoin = "round";
+          return cx.stroke(new Path2D(lines.paths[props.name as keyof typeof lines.paths]));
+        }
+        if (props.name in glyphs.paths) {
           cx.scale(width / glyphs.grid, width / glyphs.grid);
-          return cx.fill(new Path2D(glyphs.paths[props.name]));
+          return cx.fill(new Path2D(glyphs.paths[props.name as keyof typeof glyphs.paths]));
         }
         cx.translate(width / 2, width / 2);
         cx.rotate(-Math.PI / 4);
@@ -203,13 +218,81 @@ export function TakuIcon(props: TakuIconProps): JSX.Element {
   );
 }
 
+interface Brand {
+  names: string[];
+  ground: string;
+  shapes: { d: string; color: string; line?: number }[];
+}
+
+const plainName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+/** "Delta" and "Delta Air Lines", and "国泰航空公司", but not a name that only has another in it. */
+const brandOf = (name: string): Brand | undefined => {
+  const said = plainName(name);
+  return (brands.marks as Brand[]).find(({ names }) => names.some((known) => said === known || said.startsWith(`${known} `) || (/[^\x00-\x7f]/.test(known) && said.startsWith(known))));
+};
+/** "HC" of "Harbour Coffee", "JR" of "JR 东海", and the first character of a name that is not Latin. */
+const initials = (name: string) => {
+  const words = name.trim().split(/\s+/).filter((word, index, all) => /^[a-z0-9]/i.test(word) && /^[a-z0-9]/i.test(all[0]!));
+  if (!words.length) return [...name.trim()][0] ?? "";
+  return /^[A-Z0-9]{2}$/.test(words[0]!) ? words[0]! : words.slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
+};
+const groundOf = (name: string) => brands.grounds[[...plainName(name)].reduce((sum, character) => (sum * 31 + character.codePointAt(0)!) % 9973, 7) % brands.grounds.length]!;
+
+export interface TakuBrandMarkProps {
+  /** As people say it: "Air Canada", "国泰航空", "Starbucks". A name that is not known gets its first letters. */
+  name: string;
+  /** By default 16, as beside a card's title. */
+  size?: number;
+}
+
+/** The round mark of an airline, a shop or a service, for a title row. The name stands beside it in words. */
+export function TakuBrandMark(props: TakuBrandMarkProps): JSX.Element {
+  const size = () => props.size ?? token("space-standard");
+  const brand = () => brandOf(props.name);
+  return (
+    <View
+      testID="brand-mark"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      class="items-center justify-center overflow-hidden rounded-full"
+      style={{ width: size(), height: size(), backgroundColor: brand()?.ground ?? groundOf(props.name) }}
+    >
+      <If when={brand()} else={<Text class="font-semibold" style={{ color: brands.ink, fontSize: size() * (initials(props.name).length > 1 ? 0.42 : 0.56), lineHeight: size() }}>{initials(props.name)}</Text>}>
+        {(known) => (
+          <Canvas
+            class="absolute inset-(--space-none)"
+            draw={(cx, { width }) => {
+              cx.scale(width / brands.grid, width / brands.grid);
+              cx.lineCap = cx.lineJoin = "round";
+              for (const { d, color, line } of known().shapes) {
+                cx.fillStyle = cx.strokeStyle = color;
+                cx.lineWidth = line ?? 0;
+                if (line) cx.stroke(new Path2D(d));
+                else cx.fill(new Path2D(d));
+              }
+            }}
+          />
+        )}
+      </If>
+    </View>
+  );
+}
+
+/** A picture of the project's own, imported ("./assets/logo.png"), or anything drawn. */
+export type TakuLogo = ImageAsset | JSX.Element;
+const isPicture = (logo: TakuLogo): logo is ImageAsset => typeof logo === "object" && logo !== null && "url" in logo;
+
+function Logo(props: { logo: TakuLogo }): JSX.Element {
+  return <>{isPicture(props.logo) ? <Image src={props.logo} fadeDuration={0} class="size-(--space-standard) rounded-full object-contain" /> : props.logo}</>;
+}
+
 export interface TakuCardProps {
   children?: JSX.Element;
   /** What the card is, small and quiet: its content is the headline. */
   title?: string;
   subtitle?: string;
-  /** Before the title, 16 high: a `TakuIcon` or a logo. */
-  icon?: JSX.Element;
+  /** Before the title, 16 high: a `TakuIcon`, a `TakuBrandMark`, or an imported picture of the source's logo. */
+  icon?: TakuLogo;
   /**
    * `accent` fills the card with the brand color, for the one thing that cannot wait; `subtle` sets a part
    * apart. In the Feed publish an `accent` card with `layout.surface: "media"`, so it reaches the frame's edge.
@@ -262,7 +345,7 @@ function CardHeader(props: Pick<TakuCardProps, "title" | "subtitle" | "icon" | "
     <View class="flex-row items-center justify-between gap-(--space-regular)">
       <View class="shrink gap-(--space-extra-tight)">
         <View class="flex-row items-center gap-(--space-tight)">
-          {props.icon}
+          <If when={props.icon}><Logo logo={props.icon} /></If>
           <If when={props.title}>
             <Text role="header" class={`shrink truncate text-sm ${soft()}`}>{props.title}</Text>
           </If>
@@ -801,31 +884,101 @@ export function TakuSwitch(props: TakuSwitchProps): JSX.Element {
   );
 }
 
-export interface TakuSliderProps extends Pick<SliderProps, "min" | "max" | "step" | "disabled" | "accessibilityLabel"> {
+export interface TakuSliderProps extends Pick<SliderProps, "min" | "max" | "disabled" | "accessibilityLabel"> {
   value: number;
-  /** Many times during a drag. */
+  /** What the value is a whole number of once the finger is up, counted from `min`; 1 by default, and 0 for any value. The thumb never moves in steps. */
+  step?: number;
+  /** Many times during a drag, with round numbers between the steps too: show them as they are. At the end once more, with the step it comes to rest on. */
   onChange?: (event: { value: number }) => void;
-  /** Once, where the user let go: save here. */
+  /** Once, on a step, where the user let go: save here. */
   onChangeEnd?: (event: { value: number }) => void;
 }
 
+const decimals = (value: number) => (/\.(\d+)/.exec(String(value))?.[1] ?? "").length;
+/** The value nearest [value] that a range takes, which counts in [step] from [min] and ends at [max] whatever that is. */
+const onStep = (value: number, min: number, max: number, step: number) => {
+  if (step <= 0) return value;
+  const below = min + Math.floor((value - min) / step) * step;
+  const above = Math.min(max, below + step);
+  return Number((value - below < above - value ? below : above).toFixed(Math.max(decimals(min), decimals(max), decimals(step))));
+};
+/** [value] in a power of ten well below [step], and in no more decimals: a price that is dragged has no cents. */
+const betweenSteps = (value: number, min: number, max: number, step: number) => {
+  if (step <= 0) return value;
+  const power = Math.max(-decimals(step), Math.ceil(Math.log10(step)) - 2);
+  return Math.min(max, Math.max(min, Number((Math.round(value / 10 ** power) * 10 ** power).toFixed(Math.max(0, -power)))));
+};
+/** How long the thumb takes from where it was let go to its step. */
+const SNAP_MS = 190;
+
+/**
+ * A value picked along a track. The thumb is where the finger is at every pixel, whatever the step, and slides to the
+ * nearest one when it is let go; the numbers of the card say each value on the way and turn to the last.
+ */
 export function TakuSlider(props: TakuSliderProps): JSX.Element {
+  const [min, max, step] = [() => props.min ?? 0, () => props.max ?? 100, () => props.step ?? 1];
+  /** Between touch and release NSH takes any value. A key or a screen reader has no finger down and goes by steps. */
+  const touched = signal(false);
+  const sliding = signal<number | undefined>(undefined);
+  let changes = 0;
+  let said: number | undefined;
+  const say = (value: number) => {
+    if (value === said) return;
+    said = value;
+    props.onChange?.({ value });
+  };
+  const letGo = () => {
+    changes = 0;
+    touched.set(false);
+    dragging.set(false);
+  };
+  const slide = (from: number, to: number) => {
+    const began = performance.now();
+    const frame = () => {
+      if (touched()) return;
+      const left = Math.max(0, 1 - (performance.now() - began) / SNAP_MS);
+      sliding.set(left > 0 ? to + (from - to) * left ** 3 : undefined);
+      if (left > 0) requestAnimationFrame(frame);
+    };
+    frame();
+  };
   return (
-    <Slider
-      value={props.value}
-      min={props.min}
-      max={props.max}
-      step={props.step}
-      disabled={props.disabled}
-      accessibilityLabel={props.accessibilityLabel}
-      onChange={({ value }) => props.onChange?.({ value: Number(value) })}
-      onChangeEnd={({ value }) => props.onChangeEnd?.({ value: Number(value) })}
-      disabledStyle={{ opacity: token("opacity-disabled") }}
-      trackClass="h-(--size-touch-target) justify-center"
-      indicatorClass="h-(--space-tight) rounded-full bg-secondary"
-      rangeClass="rounded-full bg-primary"
-      thumbClass={`size-(--space-relaxed) rounded-full bg-primary ${FOCUS_RING}`}
-    />
+    <View
+      onTouchStartCapture={() => {
+        said = undefined;
+        sliding.set(undefined);
+        touched.set(true);
+      }}
+      onTouchEndCapture={() => touched.set(false)}
+      onTouchCancelCapture={letGo}
+    >
+      <Slider
+        value={sliding() ?? props.value}
+        min={min()}
+        max={max()}
+        step={touched() ? 0 : step()}
+        disabled={props.disabled}
+        accessibilityLabel={props.accessibilityLabel}
+        onChange={({ value }) => {
+          // The first change may be a press on the track, which is a jump the numbers turn to.
+          if (++changes > 1) dragging.set(true);
+          say(betweenSteps(Number(value), min(), max(), step()));
+        }}
+        onChangeEnd={({ value }) => {
+          const [from, to] = [Number(value), onStep(Number(value), min(), max(), step())];
+          letGo();
+          say(to);
+          said = undefined;
+          if (from !== to && !reduceMotion()) slide(from, to);
+          props.onChangeEnd?.({ value: to });
+        }}
+        disabledStyle={{ opacity: token("opacity-disabled") }}
+        trackClass="h-(--size-touch-target) justify-center"
+        indicatorClass="h-(--space-tight) rounded-full bg-secondary"
+        rangeClass="rounded-full bg-primary"
+        thumbClass={`size-(--space-section) rounded-full bg-primary transition-transform duration-[190ms] ease-out data-dragging:scale-115 motion-reduce:transition-none ${FOCUS_RING}`}
+      />
+    </View>
   );
 }
 
@@ -871,44 +1024,18 @@ function sentOn(reel: Reel, at: number, now: string): Reel {
   return { strip: arrives ? strip : [...strip, now], first: reel.first + start, at: reel.at };
 }
 
-/** The characters of the next text, each with what was in its place. A character that is the same stands still. */
-type Places = (from: string, to: string) => { was: string; now: string }[];
-
-const isDigit = (character: string | undefined) => character !== undefined && /\d/.test(character);
-/** A number and what stands around it: "$", "1,234", " GB". */
-const numeral = (text: string) => {
-  const [, before = "", number = "", after = ""] = /^(\D*)([^]*?)(\D*)$/.exec(text) ?? [];
-  return { before, number, after };
-};
-
-/** Digits are paired from the last one on. A currency, a separator or a unit is printed beside the reels and never turns. */
-const digitPlaces: Places = (from, to) => {
-  const [old, next] = [numeral(from), numeral(to)];
-  const still = (text: string) => [...text].map((now) => ({ was: now, now }));
-  const digits = [...next.number].map((now, index) => {
-    const was = old.number[index - next.number.length + old.number.length];
-    return { was: isDigit(now) ? (isDigit(was) ? was! : "") : now, now };
-  });
-  return [...still(next.before), ...digits, ...still(next.after)];
-};
-
 /** A code turns character by character; a text of another length is another word and turns as one. */
-const characterPlaces: Places = (from, to) => {
+const characterPlaces = (from: string, to: string) => {
   const [old, next] = [[...from], [...to]];
   return old.length === next.length ? next.map((now, index) => ({ was: old[index]!, now })) : [{ was: from, now: to }];
 };
 
-interface ReelsProps {
+const TEXT_TURN = { duration: 280, easing: [0.25, 0.1, 0.2, 1] as Easing, stagger: 28 };
+
+interface CodeReelsProps {
   text: string;
   /** What stood here before the component did. */
   from?: string;
-  places: Places;
-  duration: number;
-  easing: Easing;
-  /** Milliseconds between one changed place and the next. */
-  stagger?: number;
-  /** Whether the change is less than what was: it turns the other way. */
-  falls?: (from: string, to: string) => boolean;
   class: string;
   /** At rest the text is made smaller where it does not fit; one that long is not turned. */
   fit?: boolean;
@@ -918,8 +1045,8 @@ interface ReelsProps {
  * A text whose places turn from what they were to what they are, and pass nothing in between. At rest it is
  * plain text. A change while it turns sends the reels on from where they are, so nothing jumps.
  */
-function Reels(props: ReelsProps): JSX.Element {
-  const turning = signal<{ reels: Reel[]; falls: boolean } | undefined>(undefined);
+function CodeReels(props: CodeReelsProps): JSX.Element {
+  const turning = signal<Reel[] | undefined>(undefined);
   const height = signal(0);
   const resting = signal(untracked(() => (props.from && isNew() ? props.from : props.text)));
   let shown = untracked(resting);
@@ -938,22 +1065,22 @@ function Reels(props: ReelsProps): JSX.Element {
   const turn = (next: string, stops: number[]) => {
     const [from, running, started] = [shown, turning(), ++latest];
     shown = next;
-    const places = props.places(from, next);
+    const places = characterPlaces(from, next);
     const moves: Promise<unknown>[] = [];
     const reels = places.map(({ was, now }, index): Reel => {
       const slot = index - places.length;
-      const before = running?.reels.at(slot);
+      const before = running?.at(slot);
       const reel = before && before.strip.at(-1) === was
         ? sentOn(before, stops.at(slot)!, now)
         : { strip: now === was ? [now] : [was, now], first: 0, at: createAnimatedValue(0) };
       if (reel.strip.length > 1) {
-        moves.push(reel.at.timing(lastSlot(reel), { duration: props.duration, easing: props.easing, delay: delay + (props.stagger ?? 0) * moves.length }));
+        moves.push(reel.at.timing(lastSlot(reel), { duration: TEXT_TURN.duration, easing: TEXT_TURN.easing, delay: delay + TEXT_TURN.stagger * moves.length }));
       }
       return reel;
     });
     delay = 0;
     if (moves.length === 0) return rest(next);
-    turning.set({ reels, falls: running?.falls ?? props.falls?.(from, next) ?? false });
+    turning.set(reels);
     void Promise.all(moves).then(() => {
       if (started === latest) rest(next);
     });
@@ -970,7 +1097,7 @@ function Reels(props: ReelsProps): JSX.Element {
       if (!running) return turn(next, []);
       stopping = true;
       const stopped = ++latest;
-      void Promise.all(running.reels.map((reel) => reel.at.stop())).then((stops) => {
+      void Promise.all(running.map((reel) => reel.at.stop())).then((stops) => {
         if (stopped !== latest) return;
         stopping = false;
         turn(untracked(() => props.text), stops.map(({ value }) => value));
@@ -993,7 +1120,7 @@ function Reels(props: ReelsProps): JSX.Element {
     >
       {(now) => (
         <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ height: height() || undefined, maskImage: REEL_WINDOW }}>
-          {now().reels.map((reel) => <ReelWindow {...reel} height={height()} falls={now().falls} class={props.class} />)}
+          {now().map((reel) => <ReelWindow {...reel} height={height()} class={props.class} />)}
         </View>
       )}
     </If>
@@ -1008,9 +1135,8 @@ const REEL_WINDOW = "linear-gradient(transparent, black 12%, black 88%, transpar
 /** A space at the edge of a text has no width, and here each character is a text. */
 const unbroken = (text: string) => text.replaceAll(" ", "\u00a0");
 
-function ReelWindow(props: Reel & { height: number; falls: boolean; class: string }): JSX.Element {
+function ReelWindow(props: Reel & { height: number; class: string }): JSX.Element {
   const last = lastSlot(props);
-  const away = props.falls ? -props.height : props.height;
   return (
     <View>
       {props.strip.map((text, index) => {
@@ -1019,7 +1145,7 @@ function ReelWindow(props: Reel & { height: number; falls: boolean; class: strin
         return (
           <View
             class={slot === last ? "" : "absolute top-(--space-none) left-(--space-none)"}
-            style={props.strip.length === 1 ? undefined : { transform: [{ translateY: props.at.interpolate({ inputRange: [slot - 1, slot, slot + 1], outputRange: [away, 0, -away] }) }] }}
+            style={props.strip.length === 1 ? undefined : { transform: [{ translateY: props.at.interpolate({ inputRange: [slot - 1, slot, slot + 1], outputRange: [props.height, 0, -props.height] }) }] }}
           >
             <Text class={props.class}>{unbroken(text)}</Text>
           </View>
@@ -1029,87 +1155,155 @@ function ReelWindow(props: Reel & { height: number; falls: boolean; class: strin
   );
 }
 
-/** A number that can be counted through: no sign, no thousands. */
-const COUNTED = /^(\D*?)(\d+)(?:\.(\d+))?([^\d.,]*)$/;
-const counted = (text: string) => {
-  const [, before = "", whole, fraction = "", after = ""] = COUNTED.exec(text) ?? [];
-  if (whole === undefined || /[-−]$/.test(before)) return undefined;
-  const last = Number(whole + fraction);
-  return { before, after, decimals: fraction.length, digits: String(last).padStart(fraction.length + 1, "0"), last, value: Number(`${whole}.${fraction}`) };
-};
 /** A step of one takes 280 ms, one of sixty or more 620. */
 const countingTime = (distance: number) => 280 + 340 * Math.min(1, Math.log(Math.max(1, Math.abs(distance))) / Math.log(60));
+/** A turn straight to what the digits are now. */
+const TURN_MS = 320;
+/** Changes that come closer together than this follow something, a finger or a clock, and are shown as they come. */
+const FOLLOWS_MS = 80;
 
-interface CounterProps {
-  text: string;
-  class: string;
-  /** How long a change takes, where something else moves with the number. */
-  duration?: number;
-}
+/** A `TakuSlider` of the card is being dragged. No number turns meanwhile: each says where the finger is. */
+const dragging = signal(false);
 
-/**
- * A measurement, which goes through every value on its way as the thing it measures did. All places are turned
- * by one value and carry as a counter's do. One that cannot be counted through turns digit by digit.
- */
-function Counter(props: CounterProps): JSX.Element {
-  const direct = signal(untracked(() => counted(props.text)) === undefined);
-  const turning = signal<{ at: AnimatedValue; to: NonNullable<ReturnType<typeof counted>>; places: number } | undefined>(undefined);
-  const height = signal(0);
-  let shown = untracked(() => props.text);
-  let latest = 0;
-  effect(() => {
-    const next = props.text;
-    untracked(() => {
-      if (next === shown) return;
-      const [old, now, running, turn] = [counted(shown), counted(next), turning(), ++latest];
-      const counts = old && now && old.decimals === now.decimals;
-      shown = next;
-      direct.set(!counts);
-      if (!counts || reduceMotion()) return turning.set(undefined);
-      const at = running?.at ?? createAnimatedValue(old.last);
-      const places = Math.max(running?.places ?? 0, old.digits.length, now.digits.length);
-      turning.set({ at, to: now, places });
-      void at.timing(now.last, { duration: props.duration ?? countingTime(now.value - old.value), easing: LAND }).then(() => {
-        if (turn === latest) turning.set(undefined);
-      });
-    });
-  });
+/** The characters of a number in each class one has been set in: how high the line is, and what each takes of it. */
+const measures = signal<Record<string, { height: number; widths: Widths }>>({});
+
+/** Lays the characters out once, unseen, for the first number that is set in [class]. */
+function Measure(props: { class: string }): JSX.Element {
+  const widths: Record<string, number> = {};
+  const note = (character: string, { width, height }: { width: number; height: number }) => {
+    widths[character] = width;
+    if (Object.keys(widths).length === MEASURED.length) measures.update((all) => ({ ...all, [props.class]: { height, widths } }));
+  };
   return (
-    <If when={!direct()} else={<Reels text={props.text} places={digitPlaces} duration={320} easing={LAND} class={props.class} />}>
-      <If when={turning()} else={<Text onLayout={({ bounds }) => height.set(bounds.size.height)} class={`shrink ${props.class}`}>{props.text}</Text>}>
-        {(now) => (
-          <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ height: height() || undefined, maskImage: REEL_WINDOW }}>
-            <If when={now().to.before}>
-              <Text class={props.class}>{unbroken(now().to.before)}</Text>
-            </If>
-            {Array.from({ length: now().places }, (_, index) => now().places - 1 - index).map((place) => (
-              <>
-                <Wheel at={now().at} place={place} leads={place > now().to.decimals} ends={now().to.digits.at(-1 - place) ?? ""} height={height()} class={props.class} />
-                <If when={place === now().to.decimals && place > 0}>
-                  <Text class={props.class}>.</Text>
-                </If>
-              </>
-            ))}
-            <If when={now().to.after}>
-              <Text class={props.class}>{unbroken(now().to.after)}</Text>
-            </If>
-          </View>
-        )}
-      </If>
-    </If>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" class="absolute flex-row opacity-0" style={{ pointerEvents: "none" }}>
+      {MEASURED.map((character) => <Text class={props.class} onLayout={({ bounds }) => note(character, bounds.size)}>{character}</Text>)}
+    </View>
   );
 }
 
-/** The digits of one place. It turns with the last place, and any other only while the one below it carries. */
-function Wheel(props: { at: AnimatedValue; place: number; leads: boolean; ends: string; height: number; class: string }): JSX.Element {
-  const worth = 10 ** props.place;
-  const below = props.at.mod(worth);
-  const turned: AnimatedNode = props.place === 0 ? props.at : props.at.sub(below).div(worth).add(below.interpolate({ inputRange: [worth - 1, worth], outputRange: [0, 1] }));
+interface RollingProps {
+  /** Aligned to the end or the center by its class, it grows away from there. */
+  class: string;
+  text: string;
+  mode?: "direct" | "continuous";
+  live?: boolean;
+  /** How long a change takes, where something else moves with the number. */
+  duration?: number;
+  /** Behind the number, on its line, and moved by it. */
+  unit?: string;
+  unitClass?: string;
+}
+
+/**
+ * A number that turns to its next value, see `rolling.ts`. At rest it is plain text. One value moves all of it, the
+ * unit too, and only sideways: what stands in the line never changes its height.
+ */
+function Rolling(props: RollingProps): JSX.Element {
+  const turning = signal<{ turn: Turn; at: AnimatedValue } | undefined>(undefined);
+  const resting = signal(untracked(() => props.text));
+  const measure = () => measures()[props.class];
+  let shown = untracked(resting);
+  let asked = shown;
+  let changed = -FOLLOWS_MS;
+  let latest = 0;
+  /** The turn has been stopped to be sent on, and where it stands is not known yet. */
+  let stopping = false;
+  const rest = (text: string) => {
+    latest++;
+    stopping = false;
+    shown = text;
+    resting.set(text);
+    turning.set(undefined);
+  };
+  const go = (next: string, running?: { turn: Turn; progress: number }) => {
+    const [old, now] = [numeral(shown)?.value, numeral(next)?.value];
+    const turn = turnTo(shown, next, untracked(measure)!.widths, props.mode === "continuous", running);
+    if (!turn) return rest(next);
+    const [at, started] = [createAnimatedValue(0), ++latest];
+    shown = next;
+    turning.set({ turn, at });
+    const duration = props.duration ?? (props.mode === "continuous" && old !== undefined && now !== undefined ? countingTime(now - old) : TURN_MS);
+    void at.timing(1, { duration, easing: LAND }).then(() => {
+      if (started === latest) rest(next);
+    });
+  };
+  effect(() => {
+    const [next, ready] = [props.text, measure() !== undefined && (props.duration !== undefined || onScreen())];
+    untracked(() => {
+      const time = performance.now();
+      const follows = props.live ?? (dragging() || (next !== asked && time - changed < FOLLOWS_MS));
+      if (next !== asked) [asked, changed] = [next, time];
+      if (next === shown && !stopping) return;
+      if (follows || reduceMotion()) return rest(next);
+      // Whatever comes while the turn is being stopped is read once it has.
+      if (!ready || stopping) return;
+      const running = turning();
+      if (!running) return go(next);
+      stopping = true;
+      const stopped = ++latest;
+      void running.at.stop().then(({ value }) => {
+        if (stopped !== latest) return;
+        stopping = false;
+        go(untracked(() => props.text), { turn: running.turn, progress: value });
+      });
+    });
+  });
+  const hold = () => (/\btext-right\b/.test(props.class) ? 1 : /\btext-center\b/.test(props.class) ? 0.5 : 0);
+  /** How far the first character is from where it ends: the number is laid out as it ends. */
+  const start = (turn: Turn) => turn.width.map((width) => hold() * (turn.width.at(-1)! - width));
+  const end = (turn: Turn) => start(turn).map((left, knot) => left + turn.width[knot]! - turn.width.at(-1)!);
+  const moved = (course: (turn: Turn) => Course) => {
+    const now = turning();
+    return now ? { transform: [{ translateX: follow(now.at, course(now.turn)) }] } : undefined;
+  };
   return (
-    <View style={{ opacity: props.leads ? props.at.interpolate({ inputRange: [worth - 1, worth], outputRange: [0, 1] }) : 1 }}>
-      <Text class={`${props.class} opacity-0`}>{props.ends}</Text>
-      <View class="absolute top-(--space-none) -inset-x-(--space-standard) items-center" style={{ transform: [{ translateY: turned.mod(10).mul(-props.height) }] }}>
-        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((digit) => <Text class={props.class}>{String(digit)}</Text>)}
+    <View class={`shrink flex-row items-baseline ${hold() === 1 ? "justify-end" : hold() ? "justify-center" : ""}`}>
+      <If when={turning()} else={<Text class={`shrink ${props.class}`}>{resting()}</Text>}>
+        {(now) => {
+          const { before, after } = numeral(shown)!;
+          const lefts = edges(now().turn);
+          return (
+            <View accessible accessibilityLabel={props.text} class="flex-row">
+              <If when={before}><Text class={props.class} style={moved(start)}>{unbroken(before)}</Text></If>
+              {now().turn.places.map((place, index) => (
+                <PlaceReel {...place} at={now().at} class={props.class} height={measure()?.height ?? 0}
+                  left={lefts[index]!.map((left, knot) => left - lefts[index]!.at(-1)! + start(now().turn)[knot]!)} />
+              ))}
+              <If when={after}><Text class={props.class} style={moved(end)}>{unbroken(after)}</Text></If>
+            </View>
+          );
+        }}
+      </If>
+      <If when={props.unit}><View style={moved(end)}><Text class={props.unitClass}>{props.unit}</Text></View></If>
+      <If when={!measure()}><Measure class={props.class} /></If>
+    </View>
+  );
+}
+
+const follow = (at: AnimatedValue, course: Course) => at.interpolate({ inputRange: [...KNOTS], outputRange: [...course] });
+
+/** One place of a number that turns. An unseen digit holds its line open, also where the place is on its way out. */
+function PlaceReel(props: Place & { at: AnimatedValue; left: Course; height: number; class: string }): JSX.Element {
+  const width = props.width.at(-1)!;
+  const moves = { transform: [{ translateX: follow(props.at, props.left) }], opacity: follow(props.at, props.alpha) };
+  if (props.from === props.to && props.glyphs.length === 1 && width > 0) {
+    return <View style={{ width, ...moves }}><Text class={props.class}>{props.glyphs[0]!.text}</Text></View>;
+  }
+  // The window is wider than the place, since a digit set tight reaches out of its own room.
+  const reach = token("space-tight");
+  return (
+    <View style={{ width, ...moves }}>
+      <Text class={`${props.class} opacity-0`}>0</Text>
+      <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
+        {props.glyphs.map(({ slot, text }) => (
+          <View
+            class="absolute top-(--space-none)"
+            style={{ left: reach, transform: [{ translateY: props.at.interpolate({ inputRange: [0, 1], outputRange: [(slot - props.from) * props.height, (slot - props.to) * props.height] }) }] }}
+          >
+            <Text class={props.class}>{text}</Text>
+          </View>
+        ))}
       </View>
     </View>
   );
@@ -1123,6 +1317,11 @@ export interface TakuRollingNumberProps {
    * `continuous`, for what is measured, a temperature, a charge, a share: it goes through the values between.
    */
   mode?: "direct" | "continuous";
+  /**
+   * The value follows a finger: it is shown as it comes, and the last one is turned to once this is false. While a
+   * `TakuSlider` of the card is dragged it is so by itself.
+   */
+  live?: boolean;
   /** The text's own classes, by default the display face in the size of a tile's number. */
   class?: string;
 }
@@ -1130,14 +1329,8 @@ export interface TakuRollingNumberProps {
 /** A number that turns to its next value. At rest it is plain text. */
 export function TakuRollingNumber(props: TakuRollingNumberProps): JSX.Element {
   const { strong } = inks();
-  const look = () => props.class ?? `font-display text-3xl tracking-tight ${strong()}`;
-  const text = () => String(props.value);
-  // What a number is does not change while it is shown.
-  if (untracked(() => props.mode) === "continuous") return <Counter text={text()} class={look()} />;
-  return <Reels text={text()} places={digitPlaces} duration={320} easing={LAND} falls={isLess} class={look()} />;
+  return <Rolling text={String(props.value)} mode={props.mode} live={props.live} class={props.class ?? `font-display text-3xl tracking-tight ${strong()}`} />;
 }
-
-const isLess = (from: string, to: string) => Number(to.replace(/[^\d.]/g, "")) < Number(from.replace(/[^\d.]/g, ""));
 
 export interface TakuTextRollProps {
   /** A code, a time or a word or two: "C48", "18:40", "Boarding". */
@@ -1152,10 +1345,6 @@ export interface TakuTextRollProps {
 export function TakuTextRoll(props: TakuTextRollProps): JSX.Element {
   const { strong } = inks();
   return <CodeReels text={props.text} from={props.from} class={props.class ?? `text-base ${strong()}`} />;
-}
-
-function CodeReels(props: Pick<ReelsProps, "text" | "from" | "class" | "fit">): JSX.Element {
-  return <Reels text={props.text} from={props.from} places={characterPlaces} duration={280} easing={[0.25, 0.1, 0.2, 1]} stagger={28} fit={props.fit} class={props.class} />;
 }
 
 export type TakuMotionEnter = "fadeIn" | "fadeInUp" | "scaleIn";
@@ -1204,6 +1393,8 @@ export interface TakuMetricProps {
   tone?: "default" | "brand" | "destructive";
   /** How a new value is reached, see `TakuRollingNumber`: `continuous` for what is measured. */
   mode?: TakuRollingNumberProps["mode"];
+  /** The value follows a finger that is not on a `TakuSlider`, see `TakuRollingNumber`. */
+  live?: boolean;
 }
 
 /** The number a card is about, which turns to its next value. */
@@ -1215,11 +1406,9 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
       <If when={props.label}>
         <Text class={`text-sm ${quiet()}`}>{props.label}</Text>
       </If>
-      <View class="flex-row items-baseline gap-(--space-extra-tight)">
-        <TakuRollingNumber value={props.value} mode={props.mode} class={`font-display tracking-tighter ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`} />
-        <If when={props.unit}>
-          <Text class={`text-base ${strong()}`}>{props.unit}</Text>
-        </If>
+      <View class="flex-row">
+        <Rolling text={String(props.value)} mode={props.mode} live={props.live} class={`font-display tracking-tighter ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`}
+          unit={props.unit} unitClass={`ml-(--space-extra-tight) text-base ${strong()}`} />
       </View>
       <If when={props.detail}>
         <Text class={`text-sm tabular-nums ${quiet()}`}>{props.detail}</Text>
@@ -1232,6 +1421,8 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
 interface Side {
   above?: string;
   value: string;
+  /** Keeps the room of [above] while there is none, so that the card stays as high when it comes. */
+  roomAbove?: boolean;
   /** What [value] was, where the card says that it changed: it turns from that and is brought out. */
   before?: string;
   below: (string | undefined)[];
@@ -1260,30 +1451,42 @@ function SideColumn(props: Side): JSX.Element {
   });
   return (
     <View class="flex-1 items-center gap-(--space-tight)">
-      <If when={props.above}>
-        <Text class={`truncate text-base ${quiet()}`}>{props.above}</Text>
+      <If when={props.above || props.roomAbove}>
+        <Text class={`truncate text-base ${quiet()}`}>{props.above ?? " "}</Text>
       </If>
-      <View class="items-center self-stretch" style={{ transform: emphasis.transform }}>
-        <CodeReels text={props.value} from={props.before} fit class={`font-display text-4xl ${soft()}`} />
+      <View class={`items-center gap-(--space-tight) self-stretch transition-transform duration-[280ms] ease-out motion-reduce:transition-none ${props.roomAbove && !props.above ? "-translate-y-(--space-regular)" : ""}`}>
+        <View class="items-center self-stretch" style={{ transform: emphasis.transform }}>
+          <CodeReels text={props.value} from={props.before} fit class={`font-display text-4xl ${soft()}`} />
+        </View>
+        {props.below.filter(Boolean).map((line) => (
+          <Text class={`text-center text-xs tabular-nums ${soft()}`}>{line}</Text>
+        ))}
       </View>
-      {props.below.filter(Boolean).map((line) => (
-        <Text class={`text-center text-xs tabular-nums ${soft()}`}>{line}</Text>
-      ))}
     </View>
   );
 }
 
 export interface TakuRouteStop {
-  /** The short name: "PVG", "上海虹桥". */
-  code: string;
-  /** The city or the place in full. */
+  /** The short name: "PVG", "上海虹桥". Without one the place is the large line. */
+  code?: string;
+  /** The city or the place in full; `city` and `name` say the same. */
   label?: string;
-  /** With a time, it is the large line and the code stands above it. */
+  city?: string;
+  name?: string;
+  /** With a time, it is the large line and the code stands above it. Leave it out until it is known. */
   time?: string;
   /** "Nov 2", "11 月 2 日". */
   date?: string;
   /** Terminal, gate, platform. */
   detail?: string;
+}
+
+/** A departure to choose from. */
+export interface TakuRouteTime {
+  from: string;
+  to: string;
+  /** "上午", "Morning". */
+  label?: string;
 }
 
 export interface TakuRouteProps {
@@ -1295,10 +1498,13 @@ export interface TakuRouteProps {
   variant?: "card" | "tile" | "pill";
   from: TakuRouteStop;
   to: TakuRouteStop;
-  /** Who runs it: "Air Canada", "JR 东海". */
+  /** Who runs it: "Air Canada", "JR 东海". Its `TakuBrandMark` leads the title row; without a carrier a plane does. */
   carrier?: string;
-  /** Its logo, 16 high and round. By default a plane. */
-  carrierIcon?: JSX.Element;
+  /** The name its mark goes by, where `carrier` says more: "Air Canada" for "加航 · 国航联营". */
+  brand?: string;
+  /** Its logo instead of the mark: an imported picture, or anything drawn 16 high. */
+  logo?: TakuLogo;
+  carrierIcon?: TakuLogo;
   /** "EK 801", "のぞみ 23". */
   number?: string;
   /** "3h 7m". */
@@ -1318,53 +1524,87 @@ export interface TakuRouteProps {
   fact?: { value: string; label?: string };
   /** In the footer of a `card`: one `TakuButton variant="secondary"`. */
   action?: JSX.Element;
+  /** In the footer of a `card`: up to four real departures, behind a button. The one that is chosen gives both ends their times. */
+  times?: TakuRouteTime[];
+  /** Which of `times` it is; without it the card keeps its own. */
+  chosen?: number;
+  onChoose?: (event: { index: number }) => void;
   scene?: TakuScene;
 }
 
+const given = (text: string | undefined) => text?.trim() || undefined;
+/** What a card is handed is often an empty string where nothing is known, which takes no room here. */
+const knownStop = (stop: TakuRouteStop, time?: string): TakuRouteStop & { code: string } => {
+  const [code, place] = [given(stop.code), given(stop.label) ?? given(stop.city) ?? given(stop.name)];
+  return { code: code ?? place ?? "", label: code && place !== code ? place : undefined, time: given(time) ?? given(stop.time), date: given(stop.date), detail: given(stop.detail) };
+};
+const inChinese = () => locale().startsWith("zh");
+
 /** From one place to another: a flight, a train, a ride. */
 export function TakuRoute(props: TakuRouteProps): JSX.Element {
-  const said = () => [`${stopSaid(props.from)} → ${stopSaid(props.to)}`, props.carrier, props.number, props.duration, props.booked, props.status, props.meta].filter(Boolean).join(", ");
-  const mark = () => props.carrierIcon ?? <TakuIcon name="plane" />;
-  const booked = () => (
-    <If when={props.booked}>
+  const own = signal<number | undefined>(undefined);
+  const chosen = () => props.chosen ?? own();
+  const time = () => props.times?.[chosen() ?? -1];
+  const from = () => knownStop(props.from, time()?.from);
+  const to = () => knownStop(props.to, time()?.to);
+  const [carrier, number, booked, status, meta] = [() => given(props.carrier), () => given(props.number), () => given(props.booked), () => given(props.status), () => given(props.meta)];
+  const known = () => ({ ...props, from: from(), to: to(), carrier: carrier(), number: number(), duration: given(props.duration), status: status(), meta: meta() });
+  const said = () => [`${stopSaid(from())} → ${stopSaid(to())}`, carrier(), number(), given(props.duration), booked(), status(), meta()].filter(Boolean).join(", ");
+  const mark = () => {
+    const name = given(props.brand) ?? carrier();
+    return props.logo ?? props.carrierIcon ?? (name ? <TakuBrandMark name={name} /> : <TakuIcon name="plane" />);
+  };
+  const settled = () => (
+    <If when={booked()}>
       <View class="flex-row items-center gap-(--space-tight)">
         <TakuIcon name="check" />
-        <Text class="text-sm text-labels-secondary">{props.booked}</Text>
+        <Text class="text-sm text-labels-secondary">{booked()}</Text>
       </View>
     </If>
   );
+  const fact = () => props.fact ?? (props.times?.length ? timesFact(props.times.length, time()) : undefined);
+  const choose = (index: number) => {
+    own.set(index);
+    props.onChoose?.({ index });
+  };
   return (
     <>
       {props.variant === "pill" ? (
         <TakuPill
           leading={props.leading ?? <TakuPlane />}
-          title={[props.from.code, locale().startsWith("en") ? "to" : "→", props.to.code].join(" ")}
-          subtitle={[[props.from.date ?? props.from.time, props.duration].filter(Boolean).join(" "), props.status, props.meta].filter(Boolean).join(", ")}
+          title={[from().code, locale().startsWith("en") ? "to" : "→", to().code].join(" ")}
+          subtitle={[[from().date ?? from().time, given(props.duration)].filter(Boolean).join(" "), status(), meta()].filter(Boolean).join(", ")}
         />
       ) : props.variant === "tile" ? (
-        <TakuSceneCard class="aspect-square" scene={props.scene} title={props.carrier ?? props.number} icon={mark()} trailing={props.carrier ? props.number : undefined}>
+        <TakuSceneCard class="aspect-square" scene={props.scene} title={carrier() ?? number()} icon={mark()} trailing={carrier() ? number() : undefined}>
           <TakuGlassFrame class="flex-1">
-            <RouteTimeline {...props} said={said()} />
+            <RouteTimeline {...known()} said={said()} />
           </TakuGlassFrame>
         </TakuSceneCard>
       ) : props.variant === "card" ? (
-        <TakuSceneCard scene={props.scene} title={props.carrier ?? props.number} icon={mark()} trailing={booked()}>
-          <TakuGlassFrame footer={props.fact || props.action ? <RouteFooter fact={props.fact} action={props.action} /> : undefined}>
-            <RouteWay {...props} number={props.carrier ? props.number : undefined} said={said()} />
+        <TakuSceneCard scene={props.scene} title={carrier() ?? number()} icon={mark()} trailing={settled()}>
+          <TakuGlassFrame footer={fact() || props.action ? <RouteFooter fact={fact()} action={props.action} times={props.times} chosen={chosen()} icon={props.icon} onChoose={choose} /> : undefined}>
+            <RouteWay {...known()} number={carrier() ? number() : undefined} said={said()} />
           </TakuGlassFrame>
         </TakuSceneCard>
       ) : (
-        <RouteWay {...props} said={said()} />
+        <RouteWay {...known()} said={said()} />
       )}
     </>
   );
 }
 
+const timesFact = (count: number, chosen?: TakuRouteTime) => {
+  const part = given(chosen?.label);
+  if (inChinese()) return chosen ? { value: part ? `${part}出发` : chosen.from, label: "已选时刻" } : { value: "时刻待定", label: `${count} 个时刻可选` };
+  return chosen ? { value: part ?? chosen.from, label: "Departure chosen" } : { value: "Time open", label: count === 1 ? "1 departure" : `${count} departures` };
+};
 const stopSaid = (stop: TakuRouteStop) => [stop.code, stop.label, stop.date, stop.time, stop.detail].filter(Boolean).join(" ");
 const dayAndPlace = (stop: TakuRouteStop) => [stop.date, stop.label].filter(Boolean).join(" · ");
-const side = (stop: TakuRouteStop): Side => ({
+const side = (stop: TakuRouteStop, roomAbove: boolean): Side => ({
   above: stop.time ? stop.code : undefined,
-  value: stop.time ?? stop.code,
+  roomAbove,
+  value: stop.time ?? stop.code ?? "",
   below: [dayAndPlace(stop), stop.detail],
 });
 
@@ -1376,7 +1616,7 @@ function RouteWay(props: TakuRouteProps & { said: string }): JSX.Element {
   const reveal = createRouteReveal();
   return (
     <View accessible accessibilityLabel={props.said} class="gap-(--space-small)">
-      <Sides from={side(props.from)} to={side(props.to)}>
+      <Sides from={side(props.from, !!props.times?.length)} to={side(props.to, !!props.times?.length)}>
         <TakuTextRoll text={props.number ?? ""} class={`truncate text-sm ${quiet()}`} />
         <Canvas
           class="h-(--space-relaxed) w-full"
@@ -1446,17 +1686,64 @@ function RouteTimeline(props: TakuRouteProps & { said: string }): JSX.Element {
   );
 }
 
-function RouteFooter(props: Pick<TakuRouteProps, "fact" | "action">): JSX.Element {
+function RouteFooter(props: Pick<TakuRouteProps, "fact" | "action" | "times" | "chosen" | "icon"> & { onChoose: (index: number) => void }): JSX.Element {
+  const open = signal(false);
+  const label = () => {
+    if (inChinese()) return `${props.chosen === undefined ? "查看" : "更换"}${props.icon === "dot" ? "" : "航班"}时刻`;
+    return props.chosen === undefined ? "See times" : "Change time";
+  };
   return (
-    <>
-      <View class="shrink">
-        <TakuRollingNumber value={props.fact?.value ?? ""} class="font-display text-2xl tracking-tight text-foreground" />
-        <If when={props.fact?.label}>
-          <Text class="truncate text-sm text-muted-foreground">{props.fact?.label}</Text>
-        </If>
-      </View>
-      {props.action}
-    </>
+    <View class="flex-1">
+      <Layer shown={!open()} away="-translate-y-(--space-tight)" class="justify-between gap-(--space-regular)">
+        <View class="shrink">
+          <TakuRollingNumber value={props.fact?.value ?? ""} class="font-display text-2xl tracking-tight text-foreground" />
+          <If when={props.fact?.label}>
+            <Text class="truncate text-sm text-muted-foreground">{props.fact?.label}</Text>
+          </If>
+        </View>
+        <View class="shrink-0 flex-row items-center gap-(--space-tight)">
+          {props.action}
+          <If when={props.times?.length}><TakuButton variant="secondary" label={label()} onPress={() => open.set(true)} /></If>
+        </View>
+      </Layer>
+      <If when={props.times?.length}>
+        <Layer shown={open()} away="translate-y-(--space-tight)" class="absolute inset-(--space-none) gap-(--space-tight)">
+          <Each of={props.times ?? []}>
+            {(time, index) => (
+              <TakuPressable
+                class={`h-full flex-1 items-center justify-center rounded-(--radius-medium-elements) ${index() === props.chosen ? "bg-primary" : "bg-secondary"}`}
+                selected={index() === props.chosen}
+                accessibilityLabel={`${time().from} → ${time().to}`}
+                onPress={() => {
+                  props.onChoose(index());
+                  open.set(false);
+                }}
+              >
+                <Text class={`truncate text-base font-medium tabular-nums ${index() === props.chosen ? "text-primary-foreground" : "text-foreground"}`}>{time().from}</Text>
+                <Text class={`truncate text-xs tabular-nums ${index() === props.chosen ? "text-primary-foreground" : "text-muted-foreground"}`}>{inChinese() ? `${time().to} 抵达` : `to ${time().to}`}</Text>
+              </TakuPressable>
+            )}
+          </Each>
+          <TakuPressable class="h-full items-center justify-center px-(--space-tight)" accessibilityLabel={inChinese() ? "收起" : "Close"} onPress={() => open.set(false)}>
+            <TakuIcon name="close" />
+          </TakuPressable>
+        </Layer>
+      </If>
+    </View>
+  );
+}
+
+/** One of two rows that share a place: it leaves at once and comes when the other is gone. Unseen it takes no presses. */
+function Layer(props: { shown: boolean; away: string; class: string; children: JSX.Element }): JSX.Element {
+  return (
+    <View
+      accessibilityElementsHidden={!props.shown}
+      importantForAccessibility={props.shown ? "auto" : "no-hide-descendants"}
+      class={`flex-row items-center ease-out transition-[opacity,transform] motion-reduce:transition-none ${props.class} ${props.shown ? "duration-[180ms] delay-[110ms]" : `opacity-0 duration-[90ms] ${props.away}`}`}
+      style={{ pointerEvents: props.shown ? "auto" : "none" }}
+    >
+      {props.children}
+    </View>
   );
 }
 
@@ -1799,11 +2086,9 @@ export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
           }
         }}
       />
-      <View class="flex-row items-baseline gap-(--space-micro)">
-        <Counter text={shown()} duration={time()} class={`font-display tracking-tight ${roomy() ? "text-4xl" : "text-xl"} ${strong()}`} />
-        <If when={unit()}>
-          <Text class={`${roomy() ? "text-sm" : "text-xs"} ${soft()}`}>{unit()}</Text>
-        </If>
+      <View class="flex-row">
+        <Rolling text={shown()} mode="continuous" duration={time()} class={`text-center font-display tracking-tight ${roomy() ? "text-4xl" : "text-xl"} ${strong()}`}
+          unit={unit()} unitClass={`ml-(--space-micro) ${roomy() ? "text-sm" : "text-xs"} ${soft()}`} />
       </View>
       <If when={props.label && roomy()}>
         <Text class={`text-sm ${soft()}`}>{props.label}</Text>
@@ -2044,7 +2329,7 @@ function PillContent(props: Pick<TakuPillProps, "title" | "subtitle" | "leading"
         </If>
       </View>
       <If when={typeof props.trailing === "string" ? props.trailing : undefined} else={props.trailing || null}>
-        {(value) => <TakuRollingNumber value={value()} class={`font-display text-2xl tracking-tight ${strong()}`} />}
+        {(value) => <TakuRollingNumber value={value()} class={`text-right font-display text-2xl tracking-tight ${strong()}`} />}
       </If>
     </>
   );

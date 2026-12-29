@@ -200,7 +200,7 @@ class LibraryTest(unittest.TestCase):
 
     def test_the_compiler_gives_a_project_what_the_library_imports(self):
         given = set(re.findall(r'"([^"]+)"', re.search(r'TAKU_UI_FILES = listOf\((.*?)\)', read(KOTLIN / 'CompilerProvider.kt')).group(1)))
-        self.assertEqual(given, {'index.tsx', 'tokens.json', *re.findall(r'from "\./([^"]+)"', self.source)})
+        self.assertEqual(given, {'index.tsx', 'tokens.json', *(name if '.' in name else name + '.ts' for name in re.findall(r'from "\./([^"]+)"', self.source))})
 
     def test_no_color_or_length_is_written_in_the_library(self):
         self.assertNotRegex(self.source, r'#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(')

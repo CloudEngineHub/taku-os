@@ -1,6 +1,6 @@
 import { host, mount, signal, Text, token, View } from "nsh";
 import {
-  TAKU_UI_VERSION, TakuBadge, TakuButton, TakuCard, TakuChange, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput,
+  TAKU_UI_VERSION, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput,
   TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuPressable, TakuProgress, TakuRingGauge, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens,
 } from "taku-ui";
 
@@ -39,6 +39,41 @@ function Moving() {
       <View testID="sky" class="flex-row"><TakuDotGlyph name={then("sun", "rain")} size={80} /></View>
       <View testID="way"><TakuRoute variant="card" from={{ code: "YHZ", time: "23:00" }} to={{ code: "KIX", time: "09:12" }} number="EK 801" duration="13h 48m" /></View>
       <TakuRingGauge value={then(20, 80)} label="Charge" />
+    </TakuSurface>
+  );
+}
+
+/** Numbers that follow a finger or turn on a press, trips that are not all known, and the marks of who runs them. */
+function Following() {
+  const stored = signal(168);
+  const budget = signal(45000);
+  const live = signal(3);
+  const said = signal<number[]>([]);
+  const kept = signal<number[]>([]);
+  const chosen = signal<number[]>([]);
+  const soon = (change: () => void) => () => setTimeout(change, 1500);
+  return (
+    <TakuSurface>
+      <TakuButton label="To 80" onPress={soon(() => stored.set(80))} />
+      <TakuButton label="To 125" onPress={soon(() => stored.set(125))} />
+      <TakuButton label="To 46,500" onPress={soon(() => budget.set(46500))} />
+      <TakuButton label="Live" onPress={soon(() => live.set(12))} />
+      <TakuMetric value={stored()} unit="/200 GB" />
+      <TakuMetric value={budget().toLocaleString("en-US")} unit="/80,000" />
+      <View class="flex-row"><TakuRollingNumber live value={`${live()} days`} /></View>
+      <TakuSlider accessibilityLabel="Storage" value={stored()} max={200} step={25}
+        onChange={({ value }) => { stored.set(value); said.update((all) => [...all, value]); }} onChangeEnd={({ value }) => kept.update((all) => [...all, value])} />
+      <Text>{`said ${said().join(" ")}`}</Text>
+      <Text>{`kept ${kept().join(" ")}`}</Text>
+      <View testID="open"><TakuRoute variant="card" carrier=" " number="12月30日 周三" from={{ code: "HND", city: "东京羽田", name: "东京羽田", time: "" }} to={{ code: "KIX", label: "大阪关西", time: " " }}
+        times={[{ from: "08:10", to: "09:25", label: "Morning" }, { from: "13:30", to: "14:45" }]} onChoose={({ index }) => chosen.update((all) => [...all, index])} /></View>
+      <Text>{`chosen ${chosen().join(" ")}`}</Text>
+      <View testID="placed"><TakuRoute from={{ name: "Kyoto" }} to={{ code: "", city: "Nara", time: "09:12" }} /></View>
+      <View testID="carried"><TakuRoute variant="card" carrier="Air Canada" from={{ code: "YHZ" }} to={{ code: "KIX" }} action={<TakuButton label="Details" variant="secondary" />} /></View>
+      <View testID="drawn"><TakuRoute variant="card" carrier="Air Canada" logo={<Text>own logo</Text>} from={{ code: "YYZ" }} to={{ code: "HNL" }} /></View>
+      <TakuBrandMark name="Harbour Coffee Roasters" size={40} />
+      <TakuBrandMark name="JR 东海" size={40} />
+      <TakuBrandMark name="小城面馆" size={40} />
     </TakuSurface>
   );
 }
@@ -145,4 +180,4 @@ function App() {
   );
 }
 
-mount(host.params.moving ? Moving : host.params.changing ? Changing : App);
+mount(host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);

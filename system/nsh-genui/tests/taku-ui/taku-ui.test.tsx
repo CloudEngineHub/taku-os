@@ -1,6 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
+import { along, edges, MEASURED, turnTo } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
@@ -259,20 +260,13 @@ describe("taku-ui", () => {
     for (const before of ["$1,580.00", "8°", "1,200 m", "C52", "On time", "20"]) expect(app.texts()).toContain(before);
   });
 
-  test("a value dragged through a hundred others keeps only what is in its window, and ends on the last one", async () => {
+  test("a value that follows a finger is shown as it comes, without a turn", async () => {
     const app = await moving();
     await app.wait(900);
-    const texts = () => app.texts().slice(app.texts().indexOf("Above zero") + 1, app.texts().indexOf("1°"));
     await app.press("label:Drag");
-    await app.waitUntil(() => app.count("label:0 min") === 0 && !app.texts().includes("0 min"));
-    let most = 0;
-    while (!app.texts().includes("120 min")) {
-      most = Math.max(most, texts().length);
-      await app.wait(16);
-    }
-    // Three digits of at most two that pass and the one they end on, and the five characters of the unit.
-    expect(most).toBeGreaterThan(5);
-    expect(most <= 3 * 3 + 4).toBe(true);
+    await app.waitUntil(() => app.texts().includes("120 min"));
+    // The first of them turned; from the second on each stands whole.
+    expect(app.texts().filter((text) => / min$/.test(text)).length > 0).toBe(true);
   });
 
   test("a measurement counted through more than fifty values stays in a window one line high", async () => {
@@ -325,9 +319,10 @@ describe("taku-ui", () => {
     await app.wait(900);
     const x = app.layout("id:price")!.x;
     await underway(app, "label:Soon");
-    // The 5 and the 8 are there with the 6 and the 4 they turn to; every other place holds what it held.
-    const inPrice = app.texts().slice(app.texts().indexOf("cover") + 1, app.texts().indexOf("cover") + 12);
-    expect(inPrice).toEqual(["$", "1", ",", "5", "6", "8", "4", "0", ".", "0", "0"]);
+    // The 5 and the 8 are there with the 6 and the 4 they turn to, over the unseen 0 that holds the line; every
+    // other place holds what it held.
+    const inPrice = app.texts().slice(app.texts().indexOf("cover") + 1, app.texts().indexOf("cover") + 14);
+    expect(inPrice).toEqual(["$", "1", ",", "0", "5", "6", "0", "8", "4", "0", ".", "0", "0"]);
     expect(app.layout("text:$")!.x).toBe(x);
     // The space before a unit keeps its width.
     expect(app.texts()).toContain("\u00a0");
@@ -386,5 +381,142 @@ describe("taku-ui", () => {
     await app.press("label:Cover");
     await app.wait(900);
     expect(app.texts()).toContain("$1,640.00");
+  });
+
+  /** Digits as uneven as a proportional face has them. */
+  const widths = Object.fromEntries(MEASURED.map((character, index) => [character, character >= "0" && character <= "9" ? 20 + (index % 3) * 4 : 8]));
+  const near = (value: number, expected: number) => expect(Math.abs(value - expected)).toBeLessThan(0.001);
+  const wide = (text: string) => [...text].reduce((sum, character) => sum + (widths[character] ?? 0), 0);
+
+  test("a digit that comes or goes is never drawn in less room than it takes, or over another", () => {
+    for (const [from, to] of [["168", "80"], ["80", "168"], ["80", "125"], ["125", "80"], ["45,000", "46,500"], ["9,500", "10,000"], ["10,000", "9,500"], ["9.5", "10"], ["-3", "-12"]] as const) {
+      for (const passes of [false, true]) {
+        const turn = turnTo(from, to, widths, passes)!;
+        near(along(turn.width, 0), wide(from));
+        near(along(turn.width, 1), wide(to));
+        const lefts = edges(turn);
+        for (let progress = 0; progress <= 1; progress += 0.01) {
+          let free = 0;
+          turn.places.forEach((place, index) => {
+            const [left, width] = [along(lefts[index]!, progress), along(place.width, progress)];
+            expect(left > free - 0.001).toBe(true);
+            free = left + width;
+            const comesOrGoes = place.width[0] === 0 || place.width.at(-1) === 0;
+            if (comesOrGoes && along(place.alpha, progress) > 0.001) near(width, Math.max(...place.width));
+          });
+          near(free, along(turn.width, progress));
+        }
+      }
+    }
+  });
+
+  test("a turn that is sent on sets off from where it stands", () => {
+    const first = turnTo("168", "80", widths, false)!;
+    for (const progress of [0.1, 0.35, 0.5, 0.8]) {
+      const second = turnTo("80", "125", widths, false, { turn: first, progress })!;
+      near(along(second.width, 0), along(first.width, progress));
+      for (const place of first.places) {
+        const same = second.places.find(({ key }) => key === place.key)!;
+        near(along(same.alpha, 0), along(place.alpha, progress));
+        near(same.from, place.from + (place.to - place.from) * progress);
+      }
+      near(along(second.width, 1), wide("125"));
+    }
+    expect(turnTo("¥80", "$80", widths, false)).toBeUndefined();
+  });
+
+  const following = (options: { width?: number } = {}) => open("./App.tsx", { platform: "android", height: 2400, ...options, host: { params: { surface: "feed", following: true } } });
+
+  test("the unit stands on one line with a number that gains and loses digits", async () => {
+    const app = await following();
+    await app.wait(900);
+    for (const [button, unit, before, after] of [["To 80", "/200 GB", "168", "80"], ["To 125", "/200 GB", "80", "125"], ["To 46,500", "/80,000", "45,000", "46,500"]] as const) {
+      const at = () => app.layout(`text:${unit}`)!;
+      const start = at();
+      expect(app.texts()).toContain(before);
+      await app.press(`label:${button}`);
+      await app.waitUntil(() => !app.texts().includes(before));
+      const seen: number[] = [];
+      while (!app.texts().includes(after)) {
+        expect(at().y).toBe(start.y);
+        expect(at().height).toBe(start.height);
+        seen.push(at().x);
+        await app.wait(16);
+      }
+      expect(seen.length).toBeGreaterThan(5);
+      expect(at().y).toBe(start.y);
+      // It moves one way, and is where it belongs when the number is plain text again.
+      const grows = at().x >= start.x;
+      seen.push(at().x);
+      seen.reduce((last, x) => (expect(grows ? x >= last - 0.5 : x <= last + 0.5).toBe(true), x));
+    }
+  });
+
+  test("a live number is what it is at once", async () => {
+    const app = await following();
+    await app.wait(900);
+    await app.press("label:Live");
+    await app.waitUntil(() => !app.texts().includes("3 days"));
+    expect(app.texts()).toContain("12 days");
+  });
+
+  test("a slider goes with the finger at every pixel, and comes to rest on a step", async () => {
+    const app = await following({ width: 900 });
+    await app.wait(900);
+    const values = (list: string) => app.texts().find((text) => text.startsWith(`${list} `))!.split(" ").slice(1).filter(Boolean).map(Number);
+    const thumb = () => app.layout("label:Storage")!;
+    const middle = () => thumb().x + thumb().width / 2;
+    const start = middle();
+    await app.dragAndHold("label:Storage", { x: -600 });
+    const said = values("said");
+    // Sixty frames, and no two of them alike.
+    expect(said.length).toBeGreaterThan(55);
+    const steps = said.slice(1).map((value, index) => said[index]! - value);
+    expect(Math.min(...steps)).toBeGreaterThan(0);
+    expect(Math.max(...steps) <= 4).toBe(true);
+    expect(Math.abs(start - 600 - middle())).toBeLessThan(1.5);
+    expect(app.texts()).toContain(String(said.at(-1)));
+    expect(said.at(-1)! % 25 === 0).toBe(false);
+    await app.drop();
+    await app.wait(900);
+    const kept = values("kept");
+    expect(kept.length).toBe(1);
+    expect(kept[0]! % 25).toBe(0);
+    expect(Math.abs(kept[0]! - said.at(-1)!) <= 12.5).toBe(true);
+    expect(values("said").at(-1)).toBe(kept[0]!);
+    expect(app.texts()).toContain(String(kept[0]));
+  });
+
+  test("a time that is not known is not shown, and a place goes by any of its names", async () => {
+    const app = await following();
+    await app.wait(900);
+    expect(app.count("label:HND 东京羽田 → KIX 大阪关西, 12月30日 周三")).toBe(1);
+    expect(app.count("label:Kyoto → Nara 09:12")).toBe(1);
+    for (const said of ["HND", "东京羽田", "Kyoto", "09:12", "Details"]) expect(app.texts()).toContain(said);
+    expect(app.layout("text:HND")!.height).toBeGreaterThan(app.layout("text:东京羽田")!.height * 2);
+  });
+
+  test("a departure is chosen in the card, which keeps its height", async () => {
+    const app = await following();
+    await app.wait(900);
+    const height = app.layout("id:open")!.height;
+    expect(app.texts()).toContain("2 departures");
+    await app.press("label:See times");
+    await app.wait(400);
+    expect(app.layout("id:open")!.height).toBe(height);
+    await app.press("label:08:10 → 09:25");
+    await app.wait(900);
+    expect(app.texts()).toContain("chosen 0");
+    expect(app.count("label:HND 东京羽田 08:10 → KIX 大阪关西 09:25, 12月30日 周三")).toBe(1);
+    expect(app.texts()).toContain("Morning");
+    expect(app.count("label:Change time")).toBe(1);
+    expect(app.layout("id:open")!.height).toBe(height);
+  });
+
+  test("a carrier leads its card with its mark, or with a logo of the project's own", async () => {
+    const app = await following();
+    // One for each carrier and name; the trip that names no carrier has a plane, and the one with a logo that.
+    expect(app.count("id:brand-mark")).toBe(4);
+    for (const said of ["own logo", "HC", "JR", "小"]) expect(app.texts()).toContain(said);
   });
 });

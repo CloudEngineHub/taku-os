@@ -6,19 +6,20 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | Component | Use it for |
 |---|---|
 | `TakuSurface` | The root. Its inset and background fit the surface that shows the project, and text inside takes its color. |
-| `TakuCard` | The plain card. `title`, `icon` and `trailing` are one small quiet row; the content is the headline. `title` and `icon` can name the source the data is from. In the Feed the host draws the frame, and inside another card there is none, so cards are never nested. `tone="accent"` fills it with the brand color for the one thing that cannot wait. |
+| `TakuCard` | The plain card. `title`, `icon` and `trailing` are one small quiet row; the content is the headline. `title` and `icon` can name the source the data is from; `icon` takes a picture you import, too. In the Feed the host draws the frame, and inside another card there is none, so cards are never nested. `tone="accent"` fills it with the brand color for the one thing that cannot wait. |
 | `TakuSceneCard` | A card that shows a place: `scene="sky"` (a photograph, day in light and a starry night in dark), `"sunset"`, `"emerald"`, `"aurora"`. Its `title`, `icon` and `trailing` stand on the scene. |
 | `TakuGlassFrame` | The frosted frame in a scene card, for its facts. `footer` is the brighter band along the bottom: a price or gate and one `secondary` button. |
-| `TakuRoute` | A flight, train or ride: `from` and `to` with `code`, `time`, `date`, `label`; `carrier`, `number`, `duration`, `booked`, `status`, `meta` for a seat or a booking, and `progress` once it is under way. `variant="card"` is the whole scene card with `fact` and `action`, `"tile"` a square for half the width, `"pill"` one line, led by a plane or your `leading`; without one, only the two ends and the arc. |
+| `TakuRoute` | A flight, train or ride: `from` and `to` with `code`, `label` (or `city`, `name`), `time`, `date`; `carrier`, whose mark leads the title row, or a `logo` of your own; `number`, `duration`, `booked`, `status`, `meta` for a seat or a booking, and `progress` once it is under way. Leave out a time that is not known: the code is the large line then. `variant="card"` is the whole scene card with `fact` and `action`, or `times` to choose a departure in it, `"tile"` a square for half the width, `"pill"` one line, led by a plane or your `leading`; without one, only the two ends and the arc. |
 | `TakuChange` | Something that is now something else, `from` and `to`: a gate, a price, a time. The first time it is shown, the new value turns from the old one. |
 | `TakuMetric` | The number the card is about: `value`, a small `unit` on its baseline ("/200 GB"), `size="xl"` for a card that is only this. A new value turns digit by digit; `mode="continuous"` counts through for what is measured. |
-| `TakuRollingNumber`, `TakuTextRoll` | The same turn for a number and for a short code or word (`C52` to `C48`) in text of your own; `class` sets the text. |
+| `TakuRollingNumber`, `TakuTextRoll` | The same turn for a number and for a short code or word (`C52` to `C48`) in text of your own; `class` sets the text. A number follows a `TakuSlider` by itself, without a turn; set `live` while a gesture of your own changes it. |
 | `TakuSegmentedBar` | How a whole divides, as blocks in a tray: `segments`, `total` (what is left is hatched), `legend`. `variant="ticks"` is a fine scale for one share. |
 | `TakuRingGauge` | One share of a whole as a ring with its number inside, colored by how much there is; `variant="half"` is an arch, above a button. |
 | `TakuDotGrid` | Progress as dots, `value` of `total`: days, sessions, pages. The last one done takes the brand color. |
 | `TakuMatrixCell` | One dot of a grid the user fills in: habits by day, seats, slots. `tone="brand"` marks today, checked or not. Never a grid of buttons. |
 | `TakuDotGlyph` | A sign made of dots: `sun`, `partly-cloudy`, `cloud`, `rain`, `wind`, `moon`, `bolt` (with `level`), `leaf`. Leads a pill, or stands beside a large number. |
-| `TakuIcon`, `TakuPlane` | A 16 high line glyph for a title row; the airliner that leads a pill about a flight. |
+| `TakuIcon`, `TakuPlane` | A 16 high line glyph for a title row, the one that means the subject: a trip (`plane`, `train`, `car`, `map`, `locate`, `home`, `bed`), food and shops (`utensils`, `coffee`, `bag`), money (`wallet`, `coins`, `budget`, `tag`), time and tasks (`check`, `checklist`, `calendar`, `clock`, `hourglass`, `bell`), health (`dumbbell`, `heart`, `droplet`, `flame`), weather (`sun`, `moon`, `cloud`, `bolt`), media (`book`, `music`, `photos`), the rest (`sliders`, `sparkles`, `file-attachment`, `lock`, `wifi`, `arrow-right`, `close`). `TakuPlane` is the airliner that leads a pill about a flight. |
+| `TakuBrandMark` | The round mark of an airline, a shop or a service by its `name`, for a card's `icon`; one that is not known gets its first letters. `size` is 16 unless you say so. |
 | `TakuStatRow` | A list of amounts: names on the left edge, values on the right, with an optional thin `progress`. |
 | `TakuPill` | One line of state, 64 high, with a `leading` sign and a `trailing` value ("23°") or control. A Feed card published as a control closes around it. |
 | `TakuMotion` | Brings its content in once. Give groups a `delay` of 0, 40, 80 to arrive in order. |
@@ -28,7 +29,7 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | `TakuTabs`, `TakuSegmented` | Two to four views of the same thing over the full width; two to five short options, each as wide as its word. One fill slides to the chosen one. |
 | `TakuInput` | A line of text, with `label` and `error`. |
 | `TakuSwitch` | A setting that takes effect at once: `checked`, `onChange={({ checked }) => ...}`, `label`. |
-| `TakuSlider`, `TakuProgress` | A value in a range; how far something is, from 0 to 100, with `tone` and `height`. |
+| `TakuSlider`, `TakuProgress` | A value in a range the user sets: `value`, `min`, `max`, `step`, `onChange={({ value }) => ...}`. It goes with the finger at every pixel and comes to rest on a step; save in `onChangeEnd`. How far something is, from 0 to 100, with `tone` and `height`. |
 | `TakuBadge` | An exceptional state: `tone="warning"`, `"destructive"`, ... |
 | `TakuKeyValue`, `TakuSectionHeader`, `TakuDivider`, `TakuEmptyState` | Facts, a group's title, a separation space cannot make, nothing to show. |
 | `TakuDialog` | A decision that cannot be undone. |
@@ -74,43 +75,51 @@ back as `host.params.state`: read it once at the start, and report after every c
 
 ## Example
 
+A Panel about something with several sides: a card for each, all from the same signal.
+
 ```tsx
 import { host, mount, signal, Text, View } from "nsh";
-import { TakuCard, TakuIcon, TakuMatrixCell, TakuMetric, TakuSegmentedBar, TakuSurface } from "taku-ui";
+import { TakuCard, TakuDotGrid, TakuIcon, TakuMatrixCell, TakuMetric, TakuRingGauge, TakuSurface } from "taku-ui";
 
-const HABITS = ["Run", "Read"];
+const HABITS = ["Run", "Read", "Sleep early"];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const TODAY = 3;
 
 function App() {
   const saved = host.params?.state as { done?: string[] } | undefined;
   const done = signal(saved?.done ?? []);
+  const isDone = (habit: string, day: string) => done().includes(`${habit} ${day}`);
   const toggle = (cell: string) => {
     done.update((all) => (all.includes(cell) ? all.filter((other) => other !== cell) : [...all, cell]));
     void host.call("taku.state", { state: { done: done() }, operations: [] });
   };
-  const share = () => Math.round((done().length * 100) / (HABITS.length * DAYS.length));
+  const today = () => HABITS.filter((habit) => isDone(habit, DAYS[TODAY]!)).length;
   return (
-    <TakuSurface>
-      <TakuCard title="Habits" icon={<TakuIcon name="check" />} trailing="This week">
-        <TakuMetric value={share()} unit="%" size="xl" />
-        <TakuSegmentedBar variant="ticks" total={100} segments={[{ value: share() }]} accessibilityLabel={`${share()} % done`} />
-        <View class="gap-2">
-          {HABITS.map((habit) => (
-            <View class="gap-1">
-              <Text class="text-sm text-muted-foreground">{habit}</Text>
-              <View class="flex-row justify-between">
-                {DAYS.map((day) => (
-                  <TakuMatrixCell
-                    label={day.slice(0, 2)}
-                    checked={done().includes(`${habit} ${day}`)}
-                    accessibilityLabel={`${habit} ${day}`}
-                    onPress={() => toggle(`${habit} ${day}`)}
-                  />
-                ))}
-              </View>
+    <TakuSurface class="gap-3">
+      <TakuCard title="This week" icon={<TakuIcon name="calendar" />}>
+        <TakuMetric value={done().length} unit={`/${HABITS.length * DAYS.length} times`} />
+        <TakuDotGrid value={done().length} total={HABITS.length * DAYS.length} columns={7} accessibilityLabel="Times this week" />
+      </TakuCard>
+      <TakuCard title="Habits" icon={<TakuIcon name="checklist" />}>
+        {HABITS.map((habit) => (
+          <View class="gap-1">
+            <Text class="text-sm text-muted-foreground">{habit}</Text>
+            <View class="flex-row justify-between">
+              {DAYS.map((day, index) => (
+                <TakuMatrixCell
+                  label={day.slice(0, 2)}
+                  tone={index === TODAY ? "brand" : "primary"}
+                  checked={isDone(habit, day)}
+                  accessibilityLabel={`${habit} ${day}`}
+                  onPress={() => toggle(`${habit} ${day}`)}
+                />
+              ))}
             </View>
-          ))}
-        </View>
+          </View>
+        ))}
+      </TakuCard>
+      <TakuCard title="Today" icon={<TakuIcon name="flame" />}>
+        <TakuRingGauge value={(today() * 100) / HABITS.length} label={`${today()} of ${HABITS.length}`} />
       </TakuCard>
     </TakuSurface>
   );
