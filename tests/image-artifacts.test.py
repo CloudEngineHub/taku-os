@@ -11,6 +11,11 @@ WIZARD_APK = 'SYSTEM_EXT/priv-app/TakuSetupWizard/TakuSetupWizard.apk'
 WIZARD_POLICY = 'SYSTEM_EXT/etc/permissions/TakuSetupWizard.xml'
 BOOT_ANIMATION = 'PRODUCT/media/bootanimation.zip'
 BOOT_SOURCE = 'image/bootanimation/bootanimation.zip'
+ACP_HOST = 'SYSTEM_EXT/priv-app/TakuAcpHost/TakuAcpHost.apk'
+AGY_PIN = 'SYSTEM_EXT/etc/taku-acp/agy.txt'
+AGY_LAUNCHER = 'SYSTEM_EXT/bin/agy-acp'
+AGY_ROW = runpy.run_path(str(ROOT / 'adapters/multi-runtime/prepare-rom.py'))['agy_pin'](
+    json.loads((ROOT / 'adapters/multi-runtime/agy.lock.json').read_bytes())).encode()
 RUNTIME_SOURCE = 'adapters/multi-runtime/runtime-channel.json'
 RUNTIME_ENTRY = 'SYSTEM_EXT/etc/taku-acp/runtime-channel.json'
 # Pixel products retain a stock fingerprint independently of our build number.
@@ -115,6 +120,9 @@ class ArtifactBoundary(unittest.TestCase):
                 if omit == 'preinstalled-acp' and name in ('bin/taku-node', 'bin/taku-claude', 'etc/taku-acp/modules.tar.gz'):
                     continue
                 z.writestr('SYSTEM_EXT/'+name, b'2'*64 if name == 'etc/taku-acp/modules.sha256' else b'contract fixture only')
+            for entry, contents in ((AGY_PIN, AGY_ROW), (AGY_LAUNCHER, b'launcher'), (ACP_HOST, b'host fixture')):
+                if omit != entry and entry not in (extra_entries or {}):
+                    z.writestr(entry, contents)
             if omit != RUNTIME_ENTRY and RUNTIME_ENTRY not in (extra_entries or {}):
                 z.writestr(RUNTIME_ENTRY, (ROOT / RUNTIME_SOURCE).read_bytes())
             for entry_path,entry_data in (extra_entries or {}).items():
@@ -139,6 +147,7 @@ class ArtifactBoundary(unittest.TestCase):
             if google:z.writestr('PRODUCT/priv-app/NexusLauncher/NexusLauncher.apk',b'forbidden package fixture')
         # Core platform modules share the image platform key (image/core/core-artifacts.json).
         platform_signers={name:AOSP_TEST_CERTIFICATE for name in PLATFORM_APKS}
+        platform_signers['TakuAcpHost'] = apk_signing_fixture.OTHER_CERTIFICATE
         platform_signers.update(signers or {})
         apk_signing_fixture.sign_archive_apks(folder/'target.zip',platform_signers)
         with zipfile.ZipFile(product/'test-ota.zip','w') as z:
@@ -156,6 +165,26 @@ class ArtifactBoundary(unittest.TestCase):
         product,results=self.fixture(**kw)
         p=subprocess.run([sys.executable,str(ROOT/'image/verify-artifacts.py'),str(product),str(results)],capture_output=True,text=True)
         return p,results
+    def test_only_vendor_pin_ships_for_agy_on_both_layouts(self):
+        for options in ({}, self.on_demand_options()):
+            for extra in ({AGY_PIN: AGY_ROW.replace(b'googleapis.com', b'example.test')},
+                          {'SYSTEM_EXT/bin/agy': b'payload'}):
+                entries = {**options.get('extra_entries', {}), **extra}
+                result, _ = self.invoke(**{**options, 'extra_entries': entries})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Antigravity', result.stderr)
+        for required in (AGY_PIN, AGY_LAUNCHER):
+            result, _ = self.invoke(omit=required)
+            self.assertIn(required, result.stderr)
+
+    def test_preinstalled_image_requires_separately_signed_acp_host(self):
+        result, _ = self.invoke(omit=ACP_HOST)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(ACP_HOST, result.stderr)
+        result, _ = self.invoke(signers={'TakuAcpHost': AOSP_TEST_CERTIFICATE})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ACP host must be signed separately', result.stderr)
+
     def test_emulator_opencode_pin(self):
         pins = 'SYSTEM_EXT/etc/taku-acp/opencode.txt'
         row = f"opencode {'4'*64} 40 https://nightly.taku.ai/runtimes/sha256/{'4'*64}/opencode"
@@ -261,8 +290,7 @@ class ArtifactBoundary(unittest.TestCase):
                          f"modules.tar.gz {'2'*64} 20 https://nightly.taku.ai/runtimes/sha256/{'2'*64}/modules.tar.gz\n"
                          f"claude {'3'*64} 30 https://downloads.claude.ai/fixture\n"
                          f"opencode {'4'*64} 40 https://nightly.taku.ai/runtimes/sha256/{'4'*64}/opencode\n").encode()
-        return dict(omit='preinstalled-acp', extra_entries=entries,
-                    signers={'TakuAcpHost': apk_signing_fixture.OTHER_CERTIFICATE})
+        return dict(omit='preinstalled-acp', extra_entries=entries)
 
     def test_on_demand_acp(self):
         options = self.on_demand_options()
