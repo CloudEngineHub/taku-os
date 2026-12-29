@@ -96,7 +96,6 @@ function inks() {
     strong: () => (onAccent() ? "text-accent-foreground" : "text-foreground"),
     soft: () => (onAccent() ? "text-accent-foreground" : "text-labels-secondary"),
     quiet: () => (onAccent() ? "text-accent-foreground/80" : "text-muted-foreground"),
-    faint: () => (onAccent() ? "text-accent-foreground/80" : "text-labels-quaternary"),
     /** The fill of [tone]: on the brand color itself only its ink stands out. */
     fill: (tone: TakuTone): string => token(onAccent() && (tone === "primary" || tone === "brand") ? "accent-foreground" : TONE[tone]),
   };
@@ -824,7 +823,7 @@ function Sides(props: { from: Side; to: Side; children: JSX.Element }): JSX.Elem
 }
 
 function SideColumn(props: Side): JSX.Element {
-  const { onAccent, strong, soft, quiet, faint } = inks();
+  const { soft, quiet } = inks();
   return (
     <View class="flex-1 items-center gap-(--space-tight)">
       <If when={props.above}>
@@ -832,7 +831,7 @@ function SideColumn(props: Side): JSX.Element {
       </If>
       <Text adjustsFontSizeToFit minimumFontScale={0.5} class={`self-stretch truncate text-center font-display text-4xl ${soft()}`}>{props.value}</Text>
       {props.below.filter(Boolean).map((line) => (
-        <Text class={`text-center text-xs tabular-nums ${onAccent() ? strong() : faint()}`}>{line}</Text>
+        <Text class={`text-center text-xs tabular-nums ${soft()}`}>{line}</Text>
       ))}
     </View>
   );
@@ -875,6 +874,10 @@ export interface TakuRouteProps {
   /** How much of the way is done, from 0 to 100; leave it out for a trip that is not under way. */
   progress?: number;
   icon?: "plane" | "dot";
+  /** What else is worth a few words, on a line of its own where there is room: "Seat 32A · Booking X7K2P". */
+  meta?: string;
+  /** What leads a `pill`, up to 40 high: a `TakuIcon`, an image. By default a `TakuPlane`. */
+  leading?: JSX.Element;
   /** In the footer of a `card`: the price, the gate or the seat, and a few words about it. */
   fact?: { value: string; label?: string };
   /** In the footer of a `card`: one `TakuButton variant="secondary"`. */
@@ -884,7 +887,7 @@ export interface TakuRouteProps {
 
 /** From one place to another: a flight, a train, a ride. */
 export function TakuRoute(props: TakuRouteProps): JSX.Element {
-  const said = () => [`${stopSaid(props.from)} → ${stopSaid(props.to)}`, props.carrier, props.number, props.duration, props.booked, props.status].filter(Boolean).join(", ");
+  const said = () => [`${stopSaid(props.from)} → ${stopSaid(props.to)}`, props.carrier, props.number, props.duration, props.booked, props.status, props.meta].filter(Boolean).join(", ");
   const mark = () => props.carrierIcon ?? <TakuIcon name="plane" />;
   const booked = () => (
     <If when={props.booked}>
@@ -898,9 +901,9 @@ export function TakuRoute(props: TakuRouteProps): JSX.Element {
     <>
       {props.variant === "pill" ? (
         <TakuPill
-          leading={<TakuPlane />}
+          leading={props.leading ?? <TakuPlane />}
           title={[props.from.code, locale().startsWith("en") ? "to" : "→", props.to.code].join(" ")}
-          subtitle={[props.from.date ?? props.from.time, props.duration, props.status].filter(Boolean).join(" · ")}
+          subtitle={[props.from.date ?? props.from.time, props.duration, props.status, props.meta].filter(Boolean).join(" · ")}
         />
       ) : props.variant === "tile" ? (
         <TakuSceneCard class="aspect-square" scene={props.scene} title={props.carrier ?? props.number} icon={mark()} trailing={props.carrier ? props.number : undefined}>
@@ -930,9 +933,9 @@ const side = (stop: TakuRouteStop): Side => ({
 });
 
 function RouteWay(props: TakuRouteProps & { said: string }): JSX.Element {
-  const { strong, quiet, faint, fill } = inks();
+  const { strong, soft, quiet, fill } = inks();
   return (
-    <View accessible accessibilityLabel={props.said}>
+    <View accessible accessibilityLabel={props.said} class="gap-(--space-small)">
       <Sides from={side(props.from)} to={side(props.to)}>
         <Text class={`truncate text-sm ${quiet()}`}>{props.number ?? ""}</Text>
         <Canvas
@@ -940,12 +943,15 @@ function RouteWay(props: TakuRouteProps & { said: string }): JSX.Element {
           draw={(cx, { width, height }) => drawArc(cx, width, height, props.progress, props.icon ?? "plane", fill("primary"), fill("brand"))}
         />
         <View class="items-center">
-          <Text class={`text-center text-xs tabular-nums ${faint()}`}>{props.duration ?? ""}</Text>
+          <Text class={`text-center text-xs tabular-nums ${soft()}`}>{props.duration ?? ""}</Text>
           <If when={props.status}>
             <Text class={`text-center text-xs font-medium ${strong()}`}>{props.status}</Text>
           </If>
         </View>
       </Sides>
+      <If when={props.meta}>
+        <Text class={`text-center text-xs tabular-nums ${soft()}`}>{props.meta}</Text>
+      </If>
     </View>
   );
 }
@@ -955,7 +961,7 @@ function RouteTimeline(props: TakuRouteProps & { said: string }): JSX.Element {
   const stop = (at: TakuRouteStop) => (
     <View class="gap-(--space-extra-tight)">
       <Text class="truncate text-base font-medium tabular-nums text-foreground">{[at.time, at.code].filter(Boolean).join(" ")}</Text>
-      <Text class="truncate text-xs text-labels-quaternary">{dayAndPlace(at) || (at.detail ?? "")}</Text>
+      <Text class="truncate text-xs text-labels-secondary">{dayAndPlace(at) || (at.detail ?? "")}</Text>
     </View>
   );
   return (
@@ -984,7 +990,7 @@ function RouteTimeline(props: TakuRouteProps & { said: string }): JSX.Element {
       />
       <View class="flex-1 justify-between">
         {stop(props.from)}
-        <Text class="truncate text-sm tabular-nums text-muted-foreground">{[props.duration, props.status].filter(Boolean).join(" · ")}</Text>
+        <Text class="truncate text-sm tabular-nums text-labels-secondary">{[props.duration, props.status, props.meta].filter(Boolean).join(" · ")}</Text>
         {stop(props.to)}
       </View>
     </View>
@@ -1097,6 +1103,8 @@ export function TakuChange(props: TakuChangeProps): JSX.Element {
 }
 
 const CELL_CHECKED = { brand: "checked:bg-accent", positive: "checked:bg-status-positive", primary: "checked:bg-primary" };
+/** Before it is checked, the one that is now has only the edge of what it will be. */
+const CELL_OPEN = { brand: "border-(length:--space-extra-tight) border-accent/60", positive: "", primary: "" };
 const CELL_INK = { brand: "accent-foreground", positive: "labels-on-attention", primary: "primary-foreground" } as const;
 
 export interface TakuMatrixCellProps {
@@ -1124,9 +1132,9 @@ export function TakuMatrixCell(props: TakuMatrixCellProps): JSX.Element {
       class={`group items-center justify-center rounded-full ${TRANSITION} ${FOCUS_RING}`}
       activeStyle={{ transform: [{ scale: PRESSED_CELL }] }}
       disabledStyle={{ opacity: token("opacity-disabled") }}
-      indicatorClass={`size-(--size-button-default) items-center justify-center rounded-full bg-secondary ${CELL_CHECKED[tone()]} ${TRANSITION}`}
+      indicatorClass={`size-(--size-button-default) items-center justify-center rounded-full bg-secondary ${CELL_OPEN[tone()]} ${CELL_CHECKED[tone()]} ${TRANSITION}`}
       indicator={props.label !== undefined ? (
-        <Text class="text-sm font-medium tabular-nums" style={{ color: token(props.checked ? CELL_INK[tone()] : "muted-foreground") }}>{props.label}</Text>
+        <Text class="text-sm font-medium tabular-nums" style={{ color: token(props.checked ? CELL_INK[tone()] : tone() === "brand" ? "foreground" : "muted-foreground") }}>{props.label}</Text>
       ) : (
         <Canvas
           class={`size-(--space-standard) scale-50 opacity-0 group-checked:scale-100 group-checked:opacity-100 ${TRANSITION}`}
@@ -1352,27 +1360,33 @@ export interface TakuDotGridProps {
   accessibilityLabel: string;
 }
 
+/** How wide a dot is, as a share of the way from one to the next. */
+const DOT_SHARE = 0.44;
+
 /** Each part of a whole as a dot: the days of a plan, the sessions of a course, 41 of 100. */
 export function TakuDotGrid(props: TakuDotGridProps): JSX.Element {
   const { fill } = inks();
   const total = () => Math.max(1, Math.round(props.total ?? 100));
   const columns = () => Math.max(1, Math.round(props.columns ?? 20));
   const rows = () => Math.ceil(total() / columns());
+  /** The length of a line of [count] dots from edge to edge, in steps from one dot to the next. */
+  const steps = (count: number) => count - 1 + DOT_SHARE;
   return (
     <Canvas
       accessible
       role="image"
       accessibilityLabel={props.accessibilityLabel}
       class="w-full"
-      style={{ aspectRatio: columns() / rows() }}
-      draw={(cx, { width }) => {
-        const dot = (width / columns()) * 0.44;
-        const pitch = (width - dot) / Math.max(1, columns() - 1);
+      style={{ aspectRatio: steps(columns()) / steps(rows()) }}
+      draw={(cx, { width, height }) => {
+        const dot = Math.min(width / steps(columns()), height / steps(rows())) * DOT_SHARE;
+        const across = (width - dot) / Math.max(1, columns() - 1);
+        const down = (height - dot) / Math.max(1, rows() - 1);
         const now = Math.round(props.value) - 1;
         for (let index = 0; index < total(); index++) {
           cx.fillStyle = index < now ? fill("primary") : index === now ? fill("brand") : token("secondary");
           cx.beginPath();
-          cx.arc((index % columns()) * pitch + dot / 2, (Math.floor(index / columns()) + 0.5) * pitch, dot / 2, 0, Math.PI * 2);
+          cx.arc((index % columns()) * across + dot / 2, Math.floor(index / columns()) * down + dot / 2, dot / 2, 0, Math.PI * 2);
           cx.fill();
         }
       }}

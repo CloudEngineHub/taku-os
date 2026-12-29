@@ -19,6 +19,9 @@ internal object CompilerQuotas {
     const val COMPILE_TIMEOUT_MS = 30_000L
     const val MIN_PRUNE_AGE_MS = 3_600_000L
 
+    /** Where a compile workspace has the library; no path of a project can name it. */
+    const val TAKU_UI_DIRECTORY = ".taku-deps/taku-ui"
+
     private val ALLOWED_SOURCE_EXT = setOf(
         ".ts", ".tsx", ".js", ".jsx", ".json", ".css", ".yml", ".yaml",
     )
@@ -62,10 +65,19 @@ internal object CompilerQuotas {
         return normalized
     }
 
+    /**
+     * The path of an asset the bundler ships, under which the bundle asks for it: a project's own, or one
+     * of the library's, which is the only name below [TAKU_UI_DIRECTORY] that leaves the workspace.
+     */
+    fun sanitizeBundledAssetPath(raw: String): String {
+        val library = "$TAKU_UI_DIRECTORY/"
+        val path = if (raw.startsWith(library)) library + sanitizeRelativePath(raw.removePrefix(library)) else sanitizeRelativePath(raw)
+        requireAssetExtension(path)
+        return path
+    }
+
     fun validateSourceFile(relPath: String, content: String) {
-        val lower = relPath.lowercase(Locale.ROOT)
-        val dot = lower.lastIndexOf('.')
-        val ext = if (dot >= 0) lower.substring(dot) else ""
+        val ext = extension(relPath)
         if (ext !in ALLOWED_SOURCE_EXT) {
             throw CompilerQuotaException("INVALID_PROJECT", "Unsupported source file extension: $relPath")
         }
@@ -92,15 +104,23 @@ internal object CompilerQuotas {
     private val ENTRY_MOUNT_RE = Regex("""\bmount\s*\(""")
 
     fun validateAssetFile(relPath: String, byteCount: Int) {
-        val lower = relPath.lowercase(Locale.ROOT)
-        val dot = lower.lastIndexOf('.')
-        val ext = if (dot >= 0) lower.substring(dot) else ""
-        if (ext !in ALLOWED_ASSET_EXT) {
-            throw CompilerQuotaException("INVALID_ASSET", "Unsupported asset file extension: $relPath")
-        }
+        requireAssetExtension(relPath)
         if (byteCount <= 0 || byteCount > MAX_SINGLE_ASSET_BYTES) {
             throw CompilerQuotaException("ASSET_TOO_LARGE", "Asset $relPath exceeds ${MAX_SINGLE_ASSET_BYTES} bytes")
         }
+    }
+
+    private fun requireAssetExtension(relPath: String) {
+        if (extension(relPath) !in ALLOWED_ASSET_EXT) {
+            throw CompilerQuotaException("INVALID_ASSET", "Unsupported asset file extension: $relPath")
+        }
+    }
+
+    /** With its dot and in lower case; empty for a name without one. */
+    private fun extension(relPath: String): String {
+        val name = relPath.substringAfterLast('/').lowercase(Locale.ROOT)
+        val dot = name.lastIndexOf('.')
+        return if (dot >= 0) name.substring(dot) else ""
     }
 
     /**

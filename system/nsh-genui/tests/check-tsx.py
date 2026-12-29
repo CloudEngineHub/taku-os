@@ -20,6 +20,8 @@ import tempfile
 import textwrap
 from pathlib import Path
 
+from examples import EXAMPLES, project_files
+
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / 'system/nsh-genui'
 LIBRARY = MODULE / 'assets/taku-ui'
@@ -52,7 +54,7 @@ def guide_examples():
 
 
 def projects():
-    for app in sorted(MODULE.glob('examples/*/App.tsx')):
+    for app in sorted(EXAMPLES.glob('*/App.tsx')):
         yield app.parent.name, app.parent, None
     yield 'feed-agent-example', None, java_text_block(BROKER / 'broker/org/agentos/lab/FeedAgent.java', 'EXAMPLE_SOURCE = """')
     yield 'connector-feed-test', None, java_text_block(BROKER / 'tests/org/agentos/lab/ConnectorFeedTest.java', 'String source = """')
@@ -71,10 +73,10 @@ class Toolchain:
     def project(self, name, source=None, files=None):
         """A project as the phone compiles it: taku-ui by its alias, Taku's theme, only Taku's host channel."""
         directory = self.work / name
-        if source:
-            shutil.copytree(source, directory)
-        else:
-            directory.mkdir()
+        directory.mkdir()
+        for path, file in (project_files(source) if source else {}).items():
+            (directory / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(file, directory / path)
         for path, text in (files or {}).items():
             (directory / path).write_text(text, encoding='utf-8')
         shutil.copytree(LIBRARY, directory / '.taku-deps/taku-ui')

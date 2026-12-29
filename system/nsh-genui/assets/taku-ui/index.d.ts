@@ -280,6 +280,10 @@ export interface TakuRouteProps {
     /** How much of the way is done, from 0 to 100; leave it out for a trip that is not under way. */
     progress?: number;
     icon?: "plane" | "dot";
+    /** What else is worth a few words, on a line of its own where there is room: "Seat 32A · Booking X7K2P". */
+    meta?: string;
+    /** What leads a `pill`, up to 40 high: a `TakuIcon`, an image. By default a `TakuPlane`. */
+    leading?: JSX.Element;
     /** In the footer of a `card`: the price, the gate or the seat, and a few words about it. */
     fact?: {
         value: string;

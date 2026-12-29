@@ -43,8 +43,9 @@ function App() {
           duration="2h 7m"
           status="12 min late"
           progress={share()}
+          meta="Seat 32A"
         />
-        <TakuMatrixCell checked={run()} accessibilityLabel="Mon run" onPress={() => { run.set(!run()); did(`run ${run()}`); }} />
+        <TakuMatrixCell checked={run()} tone="brand" label="Mon" accessibilityLabel="Mon run" onPress={() => { run.set(!run()); did(`run ${run()}`); }} />
         <TakuMatrixCell checked={false} disabled label="4" accessibilityLabel="Seat 4" onPress={() => did("seat")} />
         <TakuSegmentedBar legend total={100} segments={[{ value: 36, label: "Food", detail: "¥18,000" }, { value: 13, label: "Rides", tone: "warning" }]} />
         <TakuSegmentedBar variant="ticks" total={100} segments={[{ value: 43 }]} accessibilityLabel="Week" />
@@ -79,9 +80,10 @@ function App() {
           fact={{ value: "$580", label: "Premium Economic" }} action={<TakuButton label="View detail" variant="secondary" onPress={() => did("detail")} />} />
       </View>
       <View testID="tile" style={{ width: 182 }}>
-        <TakuRoute variant="tile" carrier="KLM" number="KL 862" duration="14h" from={{ code: "AMS", time: "14:40" }} to={{ code: "TPE", time: "10:35" }} />
+        <TakuRoute variant="tile" carrier="KLM" number="KL 862" duration="14h" from={{ code: "AMS", time: "14:40" }} to={{ code: "TPE", time: "10:35", date: "Nov 4", label: "Taipei" }} />
       </View>
       <TakuRoute variant="pill" from={{ code: "SFO", date: "Nov 9" }} to={{ code: "JFK" }} duration="5h 30m" />
+      <TakuRoute variant="pill" from={{ code: "TYO" }} to={{ code: "KYO" }} duration="2h 14m" meta="Car 7" leading={<Text>N700</Text>} />
       <TakuSceneCard scene="sunset" title="Sunset" icon={<TakuIcon name="locate" />} trailing="Today">
         <TakuGlassFrame><TakuDotGlyph name="sun" level={50} /><Text>on a scene</Text></TakuGlassFrame>
       </TakuSceneCard>

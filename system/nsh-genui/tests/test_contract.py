@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """taku-ui is one thing in several files: its package, source, declarations, guide, theme, and the
 versions the compiler and the cache keys use. These tests fail when one of them moves alone."""
+import base64
 import json
 import re
 import struct
@@ -129,6 +130,12 @@ class FontTest(unittest.TestCase):
         fonts = {key: re.findall(r"'([^']+)'", value) for key, value in theme.items() if key.startswith('font-')}
         self.assertEqual(set(fonts), {'font-sans', 'font-display', 'font-mono'})
         self.assertEqual({family for families in fonts.values() for family in families}, {self.family(path) for path in self.faces} | {self.system_family})
+
+    def test_an_example_gets_the_font_it_imports_from_the_design_system(self):
+        _, assets = stage_render.load_example('stage-b-expressiveness')
+        face = next(path for path in self.faces if path.name == 'space_grotesk_regular.ttf')
+        self.assertEqual(base64.b64decode(assets['fonts/' + face.name]), face.read_bytes())
+        self.assertEqual(list((MODULE / 'examples').rglob('*.ttf')), [], 'the design system keeps the only copy')
 
     def test_both_builds_ship_the_files_the_host_reads(self):
         directory = re.search(r'DIRECTORY = "([^"]+)"', read(KOTLIN / 'CardFonts.kt')).group(1)

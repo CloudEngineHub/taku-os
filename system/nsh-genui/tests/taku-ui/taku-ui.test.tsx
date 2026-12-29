@@ -137,11 +137,14 @@ describe("taku-ui", () => {
   test("a route mirrors its two ends", async () => {
     const app = await show("chat");
     const [from, to] = [app.layout("text:PVG")!, app.layout("text:NRT")!];
-    const card = app.layout("label:PVG Shanghai Pudong 18:20 T2 · D85 → NRT Tokyo Narita 21:27, 2h 7m, 12 min late")!;
+    const card = app.layout("label:PVG Shanghai Pudong 18:20 T2 · D85 → NRT Tokyo Narita 21:27, 2h 7m, 12 min late, Seat 32A")!;
     const before = from.x + from.width / 2 - card.x;
     const after = card.x + card.width - (to.x + to.width / 2);
     expect(Math.abs(before - after)).toBeLessThan(1);
     expect(from.y).toBe(to.y);
+    const meta = app.layout("text:Seat 32A")!;
+    expect(meta.y).toBeGreaterThan(app.layout("text:T2 · D85")!.y);
+    expect(meta.y + meta.height <= card.y + card.height).toBe(true);
   });
 
   test("a flight is a card, a square and a line, each with all it says", async () => {
@@ -150,7 +153,7 @@ describe("taku-ui", () => {
     // The height Figma draws it with, give or take the leading of the text.
     expect(Math.abs(card.height - 233)).toBeLessThan(8);
     expect(Math.abs(tile.height - tile.width)).toBeLessThan(1);
-    for (const said of ["Flight booked", "$580", "Premium Economic", "14:40 AMS", "SFO to JFK", "Nov 9 · 5h 30m"]) expect(app.texts()).toContain(said);
+    for (const said of ["Flight booked", "$580", "Premium Economic", "14:40 AMS", "SFO to JFK", "Nov 9 · 5h 30m", "N700", "2h 14m · Car 7"]) expect(app.texts()).toContain(said);
     expect(app.count("label:YHZ Halifax Nov 2 23:00 → KIX Kyoto Nov 3 09:12, Air Canada, EK 801, 13h 48m, Flight booked")).toBe(1);
     await app.press("label:View detail");
     expect(app.texts()).toContain("did detail");
@@ -162,7 +165,7 @@ describe("taku-ui", () => {
     for (const mode of ["light", "dark"] as const) {
       const app = await show("chat", mode);
       expect(app.spanStyle("text:on a scene").color).toBe(color("foreground", mode));
-      for (const said of ["Sunset", "Today", "Air Canada", "23:00"]) expect(app.spanStyle(`text:${said}`).color).toBe(color("labels-secondary", mode));
+      for (const said of ["Sunset", "Today", "Air Canada", "23:00", "Nov 2 · Halifax", "13h 48m", "Nov 4 · Taipei", "14h"]) expect(app.spanStyle(`text:${said}`).color).toBe(color("labels-secondary", mode));
     }
   });
 
@@ -174,6 +177,13 @@ describe("taku-ui", () => {
     await app.press("label:Mon run");
     expect(app.enabled("label:Seat 4")).toBe(false);
     expect(app.texts()).toContain("did run true, run false");
+  });
+
+  test("the cell that is now is told apart before it is checked", async () => {
+    const app = await show("chat");
+    expect(app.spanStyle("text:Mon").color).toBe(color("foreground"));
+    await app.press("label:Mon run");
+    expect(app.spanStyle("text:Mon").color).toBe(color("accent-foreground"));
   });
 
   test("bars, rings and rows say their values", async () => {

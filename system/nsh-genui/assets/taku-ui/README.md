@@ -9,13 +9,13 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | `TakuCard` | The plain card. `title`, `icon` and `trailing` are one small quiet row; the content is the headline. In the Feed the host draws the frame, and inside another card there is none, so it never makes a box in a box. `tone="accent"` fills it with the brand color for the one thing that cannot wait. |
 | `TakuSceneCard` | A card that shows a place: `scene="sky"` (a photograph, day in light and a starry night in dark), `"sunset"`, `"emerald"`, `"aurora"`. Its `title`, `icon` and `trailing` stand on the scene. |
 | `TakuGlassFrame` | The frosted frame in a scene card, for its facts. `footer` is the brighter band along the bottom: a price or gate and one `secondary` button. |
-| `TakuRoute` | A flight, train or ride: `from` and `to` with `code`, `time`, `date`, `label`; `carrier`, `number`, `duration`, `booked`, `status`, and `progress` once it is under way. `variant="card"` is the whole scene card with `fact` and `action`, `"tile"` a square for half the width, `"pill"` one line; without one, only the two ends and the arc. |
+| `TakuRoute` | A flight, train or ride: `from` and `to` with `code`, `time`, `date`, `label`; `carrier`, `number`, `duration`, `booked`, `status`, `meta` for a seat or a booking, and `progress` once it is under way. `variant="card"` is the whole scene card with `fact` and `action`, `"tile"` a square for half the width, `"pill"` one line, led by a plane or your `leading`; without one, only the two ends and the arc. |
 | `TakuChange` | Something that is now something else, `from` and `to`: a gate, a price, a time. |
 | `TakuMetric` | The number the card is about: `value`, a small `unit` on its baseline ("/200 GB"), `size="xl"` for a card that is only this. |
 | `TakuSegmentedBar` | How a whole divides, as blocks in a tray: `segments`, `total` (what is left is hatched), `legend`. `variant="ticks"` is a fine scale for one share. |
 | `TakuRingGauge` | One share of a whole as a ring with its number inside, colored by how much there is; `variant="half"` is an arch, above a button. |
 | `TakuDotGrid` | Progress as dots, `value` of `total`: days, sessions, pages. The last one done takes the brand color. |
-| `TakuMatrixCell` | One dot of a grid the user fills in: habits by day, seats, slots. `tone="brand"` marks today. Never a grid of buttons. |
+| `TakuMatrixCell` | One dot of a grid the user fills in: habits by day, seats, slots. `tone="brand"` marks today, checked or not. Never a grid of buttons. |
 | `TakuDotGlyph` | A sign made of dots: `sun`, `partly-cloudy`, `cloud`, `rain`, `wind`, `moon`, `bolt` (with `level`), `leaf`. Leads a pill, or stands beside a large number. |
 | `TakuIcon`, `TakuPlane` | A 16 high line glyph for a title row; the airliner that leads a pill about a flight. |
 | `TakuStatRow` | A list of amounts: names on the left edge, values on the right, with an optional thin `progress`. |

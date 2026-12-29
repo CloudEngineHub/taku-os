@@ -3,16 +3,15 @@
 import base64
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import time
 import uuid
 
+from examples import EXAMPLES, REPO, project_files
+
 ADB = os.environ.get("ADB", "adb")
 SERIAL = os.environ.get("ANDROID_SERIAL", "emulator-5680")
-REPO = Path(__file__).resolve().parents[3]
-EXAMPLES = REPO / "system/nsh-genui/examples"
 ASSISTANT = "org.agentos.assistant.open-access"
 HOST = "org.agentos.nshgenui.host"
 
@@ -39,13 +38,9 @@ def call_provider(authority, method, payload=None):
 
 
 def load_example(name):
-    root = EXAMPLES / name
     files = {}
     assets = {}
-    for p in sorted(root.rglob("*")):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(root).as_posix()
+    for rel, p in project_files(EXAMPLES / name).items():
         if p.suffix.lower() in {".svg", ".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf", ".woff2"}:
             assets[rel] = base64.b64encode(p.read_bytes()).decode("ascii")
         else:

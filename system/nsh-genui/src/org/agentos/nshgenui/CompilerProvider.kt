@@ -240,8 +240,8 @@ class CompilerProvider : ContentProvider() {
             throw CompilerQuotaException("STORAGE_UNAVAILABLE", "Cannot create compile workspace")
         }
         try {
-            // Unpack fixed on-device `taku-ui` dependency into `.taku-deps/taku-ui/`.
-            val takuDepsDir = File(workRoot, ".taku-deps/taku-ui")
+            // Unpack fixed on-device `taku-ui` dependency.
+            val takuDepsDir = File(workRoot, CompilerQuotas.TAKU_UI_DIRECTORY)
             takuDepsDir.mkdirs()
             for (name in TAKU_UI_FILES) {
                 val content = readAsset(ctx, "taku-ui/$name")
@@ -313,7 +313,7 @@ class CompilerProvider : ContentProvider() {
                 rawProjectNshJson = rawNshJson,
                 projectId = projectId,
                 entryPath = entryPath,
-                takuUiDir = "./.taku-deps/taku-ui",
+                takuUiDir = "./${CompilerQuotas.TAKU_UI_DIRECTORY}",
             )
             File(workRoot, "nsh.json").writeText(controlledNsh.toString(2), StandardCharsets.UTF_8)
 
@@ -367,7 +367,7 @@ class CompilerProvider : ContentProvider() {
                 val outAssets = File(staging, "assets")
                 val copiedAssets = JSONArray()
                 for (i in 0 until assetsArr.length()) {
-                    val rel = CompilerQuotas.sanitizeRelativePath(assetsArr.getString(i))
+                    val rel = CompilerQuotas.sanitizeBundledAssetPath(assetsArr.getString(i))
                     val srcFile = File(assetRoot, rel)
                     if (!srcFile.isFile) continue
                     val dstFile = File(outAssets, rel)
