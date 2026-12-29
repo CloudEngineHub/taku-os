@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Package contract tests, not simulated phone acceptance."""
-import hashlib,io,json,pathlib,runpy,struct,subprocess,sys,tempfile,unittest,warnings,zipfile
+import base64,hashlib,io,json,pathlib,runpy,struct,subprocess,sys,tempfile,unittest,warnings,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tests'))
 import apk_signing_fixture
@@ -11,6 +11,8 @@ WIZARD_APK = 'SYSTEM_EXT/priv-app/TakuSetupWizard/TakuSetupWizard.apk'
 WIZARD_POLICY = 'SYSTEM_EXT/etc/permissions/TakuSetupWizard.xml'
 BOOT_ANIMATION = 'PRODUCT/media/bootanimation.zip'
 BOOT_SOURCE = 'image/bootanimation/bootanimation.zip'
+RUNTIME_SOURCE = 'adapters/multi-runtime/runtime-channel.json'
+RUNTIME_ENTRY = 'SYSTEM_EXT/etc/taku-acp/runtime-channel.json'
 # Pixel products retain a stock fingerprint independently of our build number.
 BUILD_FINGERPRINT='google/tokay/tokay:17/CP2A.260805.005/stock-id:user/release-keys'
 # Public AOSP test certificate, not a private key. Its DER fingerprint is fixed.
@@ -109,10 +111,12 @@ class ArtifactBoundary(unittest.TestCase):
                          'bin/taku-node', 'bin/ld-musl', 'bin/taku-prepare-acp', 'etc/taku-acp/modules.tar.gz',
                          'etc/taku-acp/modules.sha256', 'etc/taku-acp/lib/libgcc_s.so.1',
                          'etc/taku-acp/lib/libstdc++.so.6','lib64/libtaku_acp_compat.so','bin/taku-acp-run',
-                         'bin/taku-acp-verify-tree','etc/taku-acp/exec-path.cjs','etc/taku-acp/runtime-channel.json'):
+                         'bin/taku-acp-verify-tree','etc/taku-acp/exec-path.cjs'):
                 if omit == 'preinstalled-acp' and name in ('bin/taku-node', 'bin/taku-claude', 'etc/taku-acp/modules.tar.gz'):
                     continue
                 z.writestr('SYSTEM_EXT/'+name, b'2'*64 if name == 'etc/taku-acp/modules.sha256' else b'contract fixture only')
+            if omit != RUNTIME_ENTRY and RUNTIME_ENTRY not in (extra_entries or {}):
+                z.writestr(RUNTIME_ENTRY, (ROOT / RUNTIME_SOURCE).read_bytes())
             for entry_path,entry_data in (extra_entries or {}).items():
                 z.writestr(entry_path,entry_data)
             if omit != WIZARD_APK:
@@ -182,7 +186,74 @@ class ArtifactBoundary(unittest.TestCase):
             if tag != 7:
                 self.assertIn('incompatible with musl', report['violations'][0])
 
-    def test_on_demand_acp(self):
+    def test_runtime_channel_matches_frozen_input_in_both_layouts(self):
+        raw = (ROOT / RUNTIME_SOURCE).read_bytes()
+        for options in ({}, self.on_demand_options()):
+            with self.subTest(layout=options.get('omit', 'preinstalled')):
+                result, results = self.invoke(**options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads((results / 'baseline-receipt.json').read_text())
+                proof = receipt['coreVerification']['runtimeChannel']
+                pin = base64.b64decode(json.loads(raw)['publicKey'])
+                self.assertEqual(proof, {'configSha256': hashlib.sha256(raw).hexdigest(),
+                                         'configured': bool(pin),
+                                         'publicKeySha256': hashlib.sha256(pin).hexdigest() if pin else None})
+                stale = {**options.get('extra_entries', {}), RUNTIME_ENTRY: raw + b'\n'}
+                result, results = self.invoke(**{**options, 'extra_entries': stale})
+                self.assertIn('Runtime channel differs', result.stderr)
+                self.assertFalse((results / 'baseline-receipt.json').exists())
+        result, _ = self.invoke(omit=RUNTIME_ENTRY)
+        self.assertIn(RUNTIME_ENTRY, result.stderr)
+        product, results = self.fixture()
+        with warnings.catch_warnings(), zipfile.ZipFile(next(product.rglob('target.zip')), 'a') as z:
+            warnings.simplefilter('ignore', UserWarning)
+            z.writestr(RUNTIME_ENTRY, raw)
+        result = subprocess.run([sys.executable, str(ROOT / 'image/verify-artifacts.py'), str(product), str(results)],
+                                capture_output=True, text=True)
+        self.assertIn('Ambiguous runtime channel', result.stderr)
+        self.assertFalse((results / 'baseline-receipt.json').exists())
+
+    def test_runtime_channel_snapshot_and_product_tree(self):
+        core = runpy.run_path(str(ROOT / 'image/core/verify-core-artifacts.py'))
+        # Only public fixture material. The protected builder validates the signer.
+        public = subprocess.check_output(['openssl', 'x509', '-pubkey', '-noout'],
+                                         input=apk_signing_fixture.OTHER_CERTIFICATE.encode())
+        der = subprocess.check_output(['openssl', 'pkey', '-pubin', '-outform', 'DER'], input=public)
+        config = json.loads((ROOT / RUNTIME_SOURCE).read_bytes())
+        config['publicKey'] = base64.b64encode(der).decode()
+        raw = json.dumps(config).encode()
+        for manifest, merged in [('input-manifest.json', False), ('emulator-input.json', True)]:
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as work:
+                root = pathlib.Path(work)
+                source = root / RUNTIME_SOURCE
+                product = root / 'product'
+                target = product / ('system' if merged else '') / 'system_ext/etc/taku-acp/runtime-channel.json'
+                for path in (source, target):
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(raw)
+                tree = core['ProductTree'](product, merged_system=merged)
+                record = {'path': RUNTIME_SOURCE, 'sha256': hashlib.sha256(raw).hexdigest()}
+                def verify(records):
+                    (root / manifest).write_text(json.dumps({'files': records}))
+                    return core['verify_runtime_channel'](tree, root)
+                proof = verify([record])
+                self.assertTrue(proof['configured'])
+                self.assertEqual(proof['publicKeySha256'], hashlib.sha256(der).hexdigest())
+                swapped = dict(config, publicKey=base64.b64encode(der[::-1]).decode())
+                target.write_bytes(json.dumps(swapped).encode())
+                with self.assertRaisesRegex(core['CoreViolation'], 'Runtime channel differs'):
+                    verify([record])
+                target.write_bytes(raw)
+                for records in ([], [record, record], [{**record, 'sha256': '0' * 64}]):
+                    with self.assertRaisesRegex(core['CoreViolation'], 'frozen'):
+                        verify(records)
+                duplicate = b'{"publicKey":"",' + raw[1:]
+                source.write_bytes(duplicate)
+                target.write_bytes(duplicate)
+                with self.assertRaisesRegex(core['CoreViolation'], 'Duplicate'):
+                    verify([{**record, 'sha256': hashlib.sha256(duplicate).hexdigest()}])
+
+    def on_demand_options(self):
         paths = json.loads((ROOT/'image/core/core-artifacts.json').read_text())['onDemandAcp']
         entries = {path: b'fixture' for path in paths}
         pins = 'SYSTEM_EXT/etc/taku-acp/downloads.txt'
@@ -190,8 +261,13 @@ class ArtifactBoundary(unittest.TestCase):
                          f"modules.tar.gz {'2'*64} 20 https://nightly.taku.ai/runtimes/sha256/{'2'*64}/modules.tar.gz\n"
                          f"claude {'3'*64} 30 https://downloads.claude.ai/fixture\n"
                          f"opencode {'4'*64} 40 https://nightly.taku.ai/runtimes/sha256/{'4'*64}/opencode\n").encode()
-        options = dict(omit='preinstalled-acp', extra_entries=entries,
-                       signers={'TakuAcpHost': apk_signing_fixture.OTHER_CERTIFICATE})
+        return dict(omit='preinstalled-acp', extra_entries=entries,
+                    signers={'TakuAcpHost': apk_signing_fixture.OTHER_CERTIFICATE})
+
+    def test_on_demand_acp(self):
+        options = self.on_demand_options()
+        entries = options['extra_entries']
+        pins = 'SYSTEM_EXT/etc/taku-acp/downloads.txt'
         p, _ = self.invoke(**options)
         self.assertEqual(p.returncode, 0, p.stderr)
         p, _ = self.invoke(**{**options, 'extra_entries': {**entries, 'SYSTEM_EXT/bin/opencode': b'payload'}})

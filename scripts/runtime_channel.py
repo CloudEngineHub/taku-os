@@ -24,7 +24,7 @@ ERRORS = (ValueError, TypeError, LookupError, AttributeError, RecursionError, Ov
           http.client.HTTPException, subprocess.SubprocessError)
 
 
-class Blocked(Exception):
+class Blocked(ValueError):
     """Only locally authored diagnostics are safe to emit into a job summary."""
 
 
@@ -37,7 +37,13 @@ def configuration(root):
     path = root / CONFIG
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= LIMIT,
             'Missing or invalid ROM channel configuration')
-    data = json.loads(path.read_bytes())
+
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), 'Ambiguous ROM configuration')
+        return obj
+
+    data = json.loads(path.read_bytes(), object_pairs_hook=unique)
     require(isinstance(data, dict) and set(data) == {'publicKey', 'versions'}
             and isinstance(data['publicKey'], str) and isinstance(data['versions'], dict)
             and data['versions'].keys() == release.PROFILE_FILES.keys(), 'Invalid ROM configuration')
@@ -51,6 +57,16 @@ def public_spki(raw):
     der = release.openssl('rsa', '-pubin', '-inform', 'DER', '-pubout', '-outform', 'DER', data=raw)
     require(der == raw, 'Expected a canonical RSA public SPKI')
     return der
+
+
+def config_bytes(config):
+    return json.dumps(config, indent=2).encode() + b'\n'
+
+
+def receipt(config, data):
+    pin = base64.b64decode(config['publicKey'], validate=True)
+    return dict(configured=bool(pin), configSha256=hashlib.sha256(data).hexdigest(),
+                publicKeySha256=hashlib.sha256(pin).hexdigest() if pin else None)
 
 
 def bind(key, fingerprint, overlay):
@@ -68,7 +84,7 @@ def bind(key, fingerprint, overlay):
     raw = key.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == fingerprint, 'Public key fingerprint mismatch')
     data = dict(publicKey=base64.b64encode(public_spki(raw)).decode(), versions=baseline['versions'])
-    encoded = json.dumps(data, indent=2).encode() + b'\n'
+    encoded = config_bytes(data)
     with tempfile.TemporaryDirectory() as scratch:
         temp = Path(scratch)
         (temp / CONFIG).parent.mkdir(parents=True)
@@ -98,30 +114,44 @@ def download_catalog():
         return raw
 
 
-def check(overlay, fingerprint, min_serial, report):
-    report['stage'] = 'configuration'
-    baseline = configuration(ROOT)
+def trusted_configuration(root, overlay, fingerprint):
+    # The builder, publisher and monitor must agree on the exact same public
+    # input. A detached configuration never supplies its own approval digest.
+    baseline = configuration(root)
     config = baseline
-    root = ROOT
     if overlay is not None:
         require(fingerprint, 'A detached overlay requires its independently approved fingerprint')
-        root = overlay
-        config = configuration(root)
+        parent = overlay.resolve(strict=True)
+        require(not any(path.samefile(root) for path in (parent, *parent.parents))
+                and (overlay / CONFIG).resolve() == parent / CONFIG,
+                'Use an approved overlay outside the checkout')
+        config = configuration(overlay)
         require(config['versions'] == baseline['versions'], 'Overlay targets a different ROM baseline')
         require(not baseline['publicKey'] or baseline['publicKey'] == config['publicKey'],
                 'Overlay cannot replace the pinned ROM key')
+    if overlay is not None or fingerprint is not None:
+        require(config['publicKey'], 'Expected a configured ROM channel')
+    if config['publicKey']:
+        pin = base64.b64decode(config['publicKey'], validate=True)
+        require(fingerprint is None or hashlib.sha256(pin).hexdigest() == fingerprint,
+                'ROM key fingerprint mismatch')
+        release.validate_channel_key(pin)
+    return config
+
+
+def check(overlay, fingerprint, min_serial, report):
+    report['stage'] = 'configuration'
+    config = trusted_configuration(ROOT, overlay, fingerprint)
     report['romVersions'] = config['versions']
     if not config['publicKey']:
         report.update(status='unconfigured', message='No ROM public key. Signed updates are disabled.')
         return
     pin = base64.b64decode(config['publicKey'], validate=True)
     digest = hashlib.sha256(pin).hexdigest()
-    require(fingerprint is None or digest == fingerprint, 'ROM key fingerprint mismatch')
     require(upstream.positive(min_serial), 'Expected a positive serial floor')
     with tempfile.TemporaryDirectory() as scratch:
         public = Path(scratch) / 'public.der'
-        public.write_bytes(public_spki(pin))
-        release.check_channel(root, public)
+        public.write_bytes(pin)
         report.update(fingerprint=digest, stage='catalog')
         envelope = download_catalog()
         report['stage'] = 'signature'

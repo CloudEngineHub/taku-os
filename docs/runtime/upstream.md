@@ -33,12 +33,19 @@ use the ROM pin. For Claude Code and DSH, the signed package graph includes
 the adapter, SDK and Node versions. Node appears twice when the two profiles
 have different baselines.
 
-The default check reads the [ROM public key](../../adapters/multi-runtime/runtime-channel.json).
-An empty key displays **unconfigured** and permits ROM-only checks. Once
-pinned, the job reads only the [stable v2 catalog](https://nightly.taku.ai/runtimes/stable-v2.json)
-without following redirects. It verifies the signature, schema, expiry and
-release layout. A rejected catalog blocks the check. Diagnostic ROM comparisons
-still run and never count the rejected versions as published.
+Both the daily job and the default command run the [live audit](channel.md)
+using the [ROM public key](../../adapters/multi-runtime/runtime-channel.json).
+An empty key displays **unconfigured**. Signed updates are disabled and only
+ROM comparisons run. When the key is provisioned, the job verifies the
+[stable v2 catalog](https://nightly.taku.ai/runtimes/stable-v2.json) and
+streams each distinct published file over HTTPS once to verify its byte
+count and SHA-256. This can download more than a gigabyte per run. Neither
+catalog nor asset requests follow redirects. The report shows the verified
+artifact count. A failed check discards the entire signed baseline and
+reports the failed stage. A catalog with seven days or less remaining
+requires renewal. Use `--check-channel` to pass an approved public overlay,
+expected key fingerprint or minimum serial as described in the
+[monitor setup](monitor.md).
 
 To inspect a local QA channel, provide both a signed catalog and its matching
 DER public key. The report labels these results **local QA**. The command
@@ -57,6 +64,24 @@ archive verification. Its version remains visible for triage. A successful
 check means the preliminary checks passed. The job never approves, publishes
 or installs a release. JSON consumers must check `preflightComplete` along
 with each archive's `verified` result. `releaseAuthorized` is always false.
+
+## Codex build records
+
+A maintainer can record a reviewed local ARM64 build in the candidate
+directory. See the [0.180.0 record](../../adapters/codex-runtime/candidates/0.180.0/build-record.json).
+Before recording it, check both archives, both extracted executables and
+the build logs against the [candidate procedure](../../adapters/codex-runtime/candidates/0.180.0/README.md).
+Only public digests, byte counts and build identifiers belong in this file.
+
+When a new version is available, `evidence.codexCandidate.reviewedBuild`
+appears only if the source archive digest and commit, both patches, shared
+transaction code, preparation, build and smoke scripts and the verified
+upstream companion archive still match the record. The reported main
+executable and archive digests identify the earlier local build. The job
+does not download or execute that build. It keeps `buildVerified`,
+`deviceVerified` and `signedReleaseVerified` false until independent
+qualification. A stale record blocks the check. A matching record still
+leaves production artifact verification, device acceptance and signing open.
 
 ## Respond to drift
 

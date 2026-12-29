@@ -5,15 +5,20 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import nightly_pipeline as nightly
 import runtime_channel as channel
 
 release = channel.release
@@ -106,6 +111,64 @@ class ChannelTest(unittest.TestCase):
         self.bind()
         self.source.write_bytes((self.overlay / channel.CONFIG).read_bytes())
         self.sign()
+
+    def test_detached_channel_survives_freeze_and_signing_without_mutating_overlay(self):
+        self.bind()
+        raw = (self.overlay / channel.CONFIG).read_bytes()
+        env = dict(PATH=os.environ['PATH'], HOME=str(self.work), GIT_CONFIG_NOSYSTEM='1',
+                   TAKU_RUNTIME_CHANNEL_OVERLAY=str(self.overlay), TAKU_RUNTIME_SPKI_SHA256=self.digest)
+        verifier = Path('image/core/verify-core-artifacts.py')
+        (self.root / verifier).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / verifier, self.root / verifier)
+        subprocess.run(['git', 'init', '--quiet'], cwd=self.root, env=env, check=True)
+        with nightly.python310_subprocess_env(env) as clean:
+            approved = nightly._stage_runtime_channel(self.root, clean)
+            self.assertEqual(nightly._stage_runtime_channel(self.root, clean), approved)
+        self.assertEqual(subprocess.check_output(['git', 'show', 'HEAD:' + str(channel.CONFIG)],
+                                                 cwd=self.root, env=env), raw)
+        self.assertEqual((self.overlay / channel.CONFIG).read_bytes(), raw)
+        self.assertEqual(approved, dict(configured=True, publicKeySha256=self.digest, configSha256=sha(raw)))
+        manifest = dict(files=[dict(path=str(channel.CONFIG), sha256=sha(raw))])
+        (self.root / 'input-manifest.json').write_bytes(release.canonical(manifest))
+        package = self.work / 'signed-target_files.zip'
+        for packed in (raw, raw + b' '):
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr('SYSTEM_EXT/etc/taku-acp/runtime-channel.json', packed)
+            if packed != raw:
+                with self.assertRaises(nightly.NightlyError):
+                    nightly._signed_runtime_channel(package, self.root)
+                continue
+            actual = nightly._signed_runtime_channel(package, self.root)
+            self.assertEqual(actual, approved)
+            release.publication_trust(self.root, self.pub, None, None, dict(runtimeChannel=actual))
+            self.source.write_bytes(release.canonical(self.baseline))
+            release.publication_trust(self.root, self.pub, self.overlay, self.digest, dict(runtimeChannel=actual))
+            for bad in (None, {}, dict(actual, configured=1), dict(actual, configSha256='f' * 64),
+                        dict(actual, publicKeySha256='0' * 64)):
+                with self.assertRaisesRegex(ValueError, 'image runtime channel'):
+                    release.publication_trust(self.root, self.pub, self.overlay, self.digest, dict(runtimeChannel=bad))
+            self.source.write_bytes(raw)
+        self.assertFalse(self.calls)
+
+    def test_incomplete_or_mismatched_build_inputs_do_not_change_checkout(self):
+        self.bind()
+        before = self.source.read_bytes()
+        self.assertEqual(nightly._stage_runtime_channel(self.root, {}),
+                         dict(configured=False, configSha256=sha(before), publicKeySha256=None))
+        path = dict(TAKU_RUNTIME_CHANNEL_OVERLAY=str(self.overlay))
+        pin = dict(TAKU_RUNTIME_SPKI_SHA256=self.digest)
+        for env in (path, pin, dict(path, TAKU_RUNTIME_SPKI_SHA256='0' * 64),
+                    dict(pin, TAKU_RUNTIME_CHANNEL_OVERLAY='relative'), dict(pin, TAKU_RUNTIME_CHANNEL_OVERLAY='')):
+            with self.assertRaises(nightly.NightlyError):
+                nightly._stage_runtime_channel(self.root, env)
+        overlay = self.overlay / channel.CONFIG
+        original = overlay.read_bytes()
+        for invalid in (b'{"publicKey":"",' + original[1:], original.replace(b'"codex": "', b'"codex": "2')):
+            overlay.write_bytes(invalid)
+            with self.assertRaises(nightly.NightlyError):
+                nightly._stage_runtime_channel(self.root, {**path, **pin})
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertFalse(self.calls)
 
     def test_bind_preserves_source_and_never_overwrites(self):
         self.assertEqual(self.cli(2, 'check')['status'], 'unconfigured')

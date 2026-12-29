@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import runtime_channel as channel
 import runtime_release as r
 
 ELF = b'\x7fELF\x02\x01' + bytes(12) + b'\xb7\x00'  # Header only. Nothing is executed.
@@ -225,13 +226,26 @@ class RuntimeReleaseTest(unittest.TestCase):
                 plan = json.loads(out.getvalue())
                 self.assertEqual(plan['release']['version'], lock['version'])
                 evidence = root / 'qa.json'
-                write(evidence, r.canonical(dict(candidateSha256=plan['candidateSha256'],
-                                                 checks=dict.fromkeys(r.CHECKS, True))))
+                qa = dict(candidateSha256=plan['candidateSha256'], checks=dict.fromkeys(plan['requiredChecks'], True))
+                write(evidence, r.canonical(qa))
+                public = channel.configuration(self.root)
+                proof = channel.receipt(public, config.read_bytes())
                 argv = ['publisher', 'publish', *args, '--serial', str(serial), '--evidence', str(evidence),
                         '--private-key', str(self.key), '--public-key', str(self.pub)]
+                if name == 'opencode':
+                    overlay = root / 'overlay'
+                    packed = channel.config_bytes(public)
+                    write(overlay / channel.CONFIG, packed)
+                    proof = channel.receipt(public, packed)
+                    argv += ['--overlay', str(overlay), '--expected-sha256', proof['publicKeySha256']]
                 with patch.object(r, 'ROOT', self.root), patch.object(sys, 'argv', argv), \
                         patch.object(r.R2Client, 'from_env', return_value=self.store), \
                         patch.object(r, 'readback', self.store.readback), redirect_stdout(io.StringIO()):
+                    with patch.object(r.R2Client, 'from_env') as connect:
+                        with self.assertRaisesRegex(ValueError, 'image runtime channel'):
+                            r.main()
+                        connect.assert_not_called()
+                    write(evidence, r.canonical(dict(qa, runtimeChannel=proof)))
                     r.main()
                 entries[name] = plan['release']
                 current = r.verify(self.store.objects[r.CHANNEL], self.pub)
@@ -371,8 +385,13 @@ class RuntimeReleaseTest(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.send(2, 'dsh')
         release, _ = self.plan()
-        evidence = dict(candidateSha256=r.evidence_id(release), checks=dict.fromkeys(r.CHECKS, True))
+        evidence = dict(candidateSha256=r.evidence_id(release), checks=dict.fromkeys(r.required_checks(release), True))
         r.check_evidence(release, evidence)
+        for key in ('codeMode', 'sandboxRead', 'sandboxWriteDenied'):
+            self.assertIn(key, evidence['checks'])
+            with self.assertRaisesRegex(ValueError, key):
+                r.check_evidence(release, dict(evidence, checks={**evidence['checks'], key: False}))
+            self.assertNotIn(key, r.required_checks(self.plan('dsh')[0]))
         with self.assertRaises(ValueError):
             r.check_evidence(self.plan('dsh')[0], evidence)
         evidence['checks']['rollback'] = 'pending'

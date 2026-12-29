@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Offline exercises for the read-only upstream job."""
 import base64
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
 import sys
 import tarfile
@@ -57,7 +59,7 @@ class RuntimeUpstream(unittest.TestCase):
 
     def audit_rom(self):
         # Keep offline fixtures independent of future production key rollout.
-        with patch.object(rt, 'load_channel', return_value=({}, {'source': 'unconfigured'})):
+        with patch.object(rt, 'audited_channel', return_value=({}, {'source': 'unconfigured'}, [], False)):
             return rt.audit(ROOT)
 
     def fetch(self, url, **options):
@@ -140,11 +142,65 @@ class RuntimeUpstream(unittest.TestCase):
                     patch.object(rt, 'codex_patches', return_value=(tag, patches)):
                 report = self.audit_rom()
         self.assertEqual(dict(version=tag, patchVersion=tag, patchesApplied=True, buildVerified=False,
-                              signedReleaseVerified=False), report['evidence']['codexCandidate'])
+                              deviceVerified=False, signedReleaseVerified=False), report['evidence']['codexCandidate'])
         self.assertTrue(report['evidence']['codeModeHost']['verified'])
         self.assertFalse(report['preflightComplete'])
         self.assertFalse(report['releaseAuthorized'])
         self.assertIn('build', report['blockers'][0])
+
+    def test_local_build_is_bound_to_inputs_and_verified_host_without_release_authority(self):
+        directory = Path('adapters/codex-runtime/candidates/0.180.0')
+        public = json.loads((ROOT / directory / 'build-record.json').read_bytes())
+        source = io.BytesIO()
+        with tarfile.open(fileobj=source, mode='w:gz', pax_headers={'comment': public['upstreamCommit']}) as tar:
+            tar.addfile(tarfile.TarInfo('fixture'))
+        source = source.getvalue()
+        host = dict(public['files']['code-mode-host.tar.gz'], verified=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name in public['sourceInputs']:
+                self.assertTrue(name.startswith('adapters/codex-runtime/') and '..' not in Path(name).parts)
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            path = root / directory / 'build-record.json'
+            # Stand in only for the large upstream source archive.
+            data = dict(public, sourceSha256=hashlib.sha256(source).hexdigest())
+
+            def check():
+                path.write_text(json.dumps(data))
+                return rt.reviewed_codex_build(root, '0.180.0', source, host)
+
+            result = check()
+            self.assertEqual('local-build-only', result['scope'])
+            self.assertEqual(public['files'], result['files'])
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), result['recordSha256'])
+            for obj, key, value in (
+                    (data, 'version', '99.0.0'), (data, 'upstreamCommit', 'a' * 40),
+                    (data, 'sourceSha256', 'b' * 64), (data, 'releaseAuthorized', True),
+                    (data, 'sourceInputs', {}), (data, 'target', 'x86_64-unknown-linux-musl'),
+                    (data['files']['codex.tar.gz'], 'bytes', False),
+                    (host, 'sha256', 'e' * 64), (host, 'verified', False)):
+                with self.subTest(key=key), patch.dict(obj, {key: value}), self.assertRaises(rt.Rejected):
+                    check()
+            for name in public['sourceInputs']:
+                with self.subTest(name=name), self.assertRaises(rt.Rejected):
+                    (root / name).write_bytes(b'changed')
+                    check()
+                shutil.copyfile(ROOT / name, root / name)
+
+    def test_build_record_never_unblocks_an_unpublished_candidate(self):
+        self.pkgs['@openai/codex']['version'] = '99.0.0'
+        build = dict(scope='local-build-only', upstreamCommit='a' * 40)
+        with patch.object(rt, 'fetch', self.fetch), patch.object(rt, 'compare_patches', return_value=[]), \
+                patch.object(rt, 'reviewed_codex_build', return_value=build):
+            report = self.audit_rom()
+        candidate = report['evidence']['codexCandidate']
+        self.assertEqual(build, candidate['reviewedBuild'])
+        for field in ('buildVerified', 'deviceVerified', 'signedReleaseVerified'):
+            self.assertFalse(candidate[field])
+        self.assertFalse(report['releaseAuthorized'])
+        self.assertFalse(report['preflightComplete'])
+        self.assertIn('signing', report['blockers'][0])
 
     def test_companion_from_another_release_is_rejected(self):
         tag = 'rust-v99.0.0'
@@ -289,18 +345,24 @@ class RuntimeUpstream(unittest.TestCase):
 
             config = Path(tmp, 'adapters/multi-runtime/runtime-channel.json')
             config.parent.mkdir(parents=True)
-            config.write_text(json.dumps(dict(publicKey='')))
-            self.assertEqual(({}, {'source': 'unconfigured'}), rt.load_channel(Path(tmp)))
-            config.write_text(json.dumps(dict(publicKey=base64.b64encode(pub.read_bytes()).decode())))
-            with patch.object(rt, 'fetch', return_value=envelope) as probe:
-                versions, meta = rt.load_channel(Path(tmp))
-                probe.assert_called_once_with(f'{release.DEFAULT_PUBLIC_URL}/{release.CHANNEL}',
-                                              direct=True, limit=128 * 1024)
-                self.assertEqual('99.0.0', versions['codex']['Codex'])
-                self.assertEqual(1, meta['serial'])
+            original = json.loads((ROOT / 'adapters/multi-runtime/runtime-channel.json').read_bytes())
+            config.write_text(json.dumps(dict(original, publicKey='')))
+            with patch('runtime_channel.ROOT', Path(tmp)), patch('runtime_channel.download_catalog') as get:
+                self.assertEqual('unconfigured', rt.audit(ROOT)['channel']['source'])
+                get.assert_not_called()
+            config.write_text(json.dumps(dict(original, publicKey=base64.b64encode(pub.read_bytes()).decode())))
+            with patch('runtime_channel.ROOT', Path(tmp)), patch('runtime_channel.download_catalog', return_value=envelope) as get, \
+                    patch.object(release, 'readback') as readback:
+                report = rt.audit(ROOT)
+                get.assert_called_once()
+                self.assertEqual(2, readback.call_count)
+                self.assertEqual('99.0.0', report['components'][0]['published'])
+                self.assertEqual(1, report['channel']['serial'])
+                self.assertEqual(2, report['channel']['verifiedArtifacts'])
+                self.assertIn('renew', report['blockers'][0])
 
             with self.assertRaises(rt.Rejected):
-                rt.load_channel(ROOT, channel)
+                rt.local_channel(channel, None)
             tampered = json.loads(envelope)
             tampered['payload'] = base64.b64encode(release.canonical(dict(catalog, serial=2))).decode()
             for raw in (release.canonical(tampered), release.sign(dict(catalog, expires=1), key, pub)):
@@ -310,6 +372,19 @@ class RuntimeUpstream(unittest.TestCase):
                 self.assertTrue(report['blockers'])
                 self.assertTrue(report['changed'])
                 self.assertTrue(all(row['published'] is None for row in report['components']))
+
+    def test_default_workflow_invocation_discloses_missing_rom_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp, 'report.json')
+            summary = io.StringIO()
+            with patch.object(sys, 'argv', ['runtime_upstream.py', '--output', str(out)]), \
+                    patch('runtime_channel.check', side_effect=lambda *args: args[-1].update(status='unconfigured')) as check, \
+                    patch.object(rt, 'fetch', self.fetch), redirect_stdout(summary):
+                self.assertEqual(0, rt.main())
+            check.assert_called_once()
+            self.assertEqual((None, None, 1), check.call_args.args[:3])
+            self.assertIn('Signed updates are disabled', summary.getvalue())
+            self.assertFalse(json.loads(out.read_text())['releaseAuthorized'])
 
     def test_checked_live_channel_supplies_the_signed_baseline_once(self):
         approved = (Path('/etc/approved'), 'f' * 64, 7)
@@ -330,7 +405,7 @@ class RuntimeUpstream(unittest.TestCase):
             info.update(stage='artifacts', runtimes={'codex': dict(published='99.0.0')})
             raise TimeoutError('never print this diagnostic')
         with patch('runtime_channel.check', side_effect=failed), patch.object(rt, 'fetch', self.fetch):
-            report = rt.audit(ROOT, check_channel=(None, None, 1))
+            report = rt.audit(ROOT)
         self.assertEqual({'source': 'rejected', 'stage': 'artifacts'}, report['channel'])
         self.assertTrue(all(row['published'] is None for row in report['components']))
         self.assertTrue(report['retryable'])
@@ -385,7 +460,7 @@ class RuntimeUpstream(unittest.TestCase):
             with patch.dict(cli['romFiles'], {path: 'e' * 64}), self.assertRaises(rt.Rejected):
                 rt.signed_versions(dict(self.catalog(), releases=[cli]))
         versions = rt.signed_versions(dict(self.catalog(), releases=[cli]))
-        with patch.object(rt, 'fetch', self.fetch), patch.object(rt, 'load_channel', return_value=(versions, {})):
+        with patch.object(rt, 'fetch', self.fetch), patch.object(rt, 'audited_channel', return_value=(versions, {}, [], False)):
             report = rt.audit(ROOT)
         self.assertEqual([], report['blockers'])
         rows = {c['component']: c for c in report['components']}

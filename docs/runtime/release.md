@@ -10,7 +10,7 @@ Publish each additional profile separately. A missing entry leaves the
 corresponding runtime on its existing installation.
 
 Promotion requires no ROM rebuild or device credentials. The publisher reads
-only the public trust anchor from the ROM configuration. Never change the
+the public configuration and checks it against the target image receipt. Never change the
 factory versions or the ROM asset or npm locks to ship a channel candidate.
 
 ## Configure the first compatible ROM
@@ -20,8 +20,8 @@ prepare a build overlay. Set up the [daily monitor](monitor.md) to audit
 the published catalog, its expiry and upstream drift after promotion.
 
 Before building an image that accepts updates, provision a dedicated RSA signing
-key of at least 2048 bits in the protected release environment. Set `publicKey`
-in [runtime-channel.json](../../adapters/multi-runtime/runtime-channel.json) to
+key of at least 2048 bits in the protected release environment. Use the protected
+build overlay described above or pin `publicKey` in [runtime-channel.json](../../adapters/multi-runtime/runtime-channel.json) to
 the single-line Base64 encoding of the **public** SubjectPublicKeyInfo DER.
 Retain that DER as a release input. Keep the private key outside source control,
 build inputs, devices and CI logs. An empty pin disables downloads through this
@@ -167,6 +167,24 @@ of the following boolean fields. Mark each true only after verification.
 | `dataCompatible` | The previous release can read the resulting configuration and history |
 | `licenses` | Reviewed redistribution rights, dependency notices and required source offers |
 
+For Codex, the plan also requires the three checks below on the target
+system service with its production identity and security policy.
+
+| Field | Evidence |
+|---|---|
+| `codeMode` | The matching companion starts, evaluates an expression and closes the session |
+| `sandboxRead` | A command under the read-only policy runs and returns the expected result |
+| `sandboxWriteDenied` | A command under the same policy emits a start marker, then receives an explicit write denial for a disposable file. Confirm the file is absent |
+
+A missing helper or failure before command execution fails the sandbox checks.
+Never accept a nonzero exit or an absent file alone as evidence of isolation.
+
+Include `runtimeChannel` alongside `candidateSha256` and `checks`. Copy the
+[verified target receipt](channel.md#nightly-integration) from the protected
+build record. The publisher checks the configured flag, public key fingerprint
+and exact configuration digest before accessing storage. The receipt identifies
+the configuration. It does not attest to the origin of the report.
+
 The release operator is responsible for provenance of this report. Keep it
 with the protected QA artifacts. The tool rejects unchecked fields and reports
 for different candidate bytes. Automated discovery cannot grant approval.
@@ -184,6 +202,11 @@ python3 -B scripts/runtime_release.py publish --id opencode --revision 12 \
   --candidate-dir "$CANDIDATE" --required-rom "$TESTED_ROM" --serial "$CHANNEL_SERIAL" \
   --evidence "$QA/report.json" --private-key "$SIGNING_FILE" --public-key "$ROM_PUBLIC_DER"
 ```
+
+For a detached configuration add both `--overlay "$APPROVED_OVERLAY"` and
+`--expected-sha256 "$APPROVED_SPKI_SHA256"` to the command. Use the approved
+public inputs for the target image. The same receipt requirement applies when
+the key is pinned in the repository.
 
 The publisher verifies the previous signed catalog, reuses or publishes
 content-addressed files and reads back the full bytes over public HTTPS,

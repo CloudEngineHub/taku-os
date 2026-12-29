@@ -257,6 +257,47 @@ def codex_patches(directory, pinned, target):
     return tag, patches
 
 
+def reviewed_codex_build(root, tag, source, companion):
+    """Match a recorded QA build to this exact candidate. No build or release authorization."""
+    base = Path('adapters/codex-runtime')
+    candidate = base / 'candidates' / tag
+    record = root / candidate / 'build-record.json'
+    if not record.exists():
+        return None
+    if record.resolve() != record or not record.is_file() or record.stat().st_size > 16 * 1024:
+        raise Rejected('invalid Codex build record')
+    raw = record.read_bytes()
+    data = json.loads(raw)
+    # Only hash known local paths. Never use filenames supplied by the record.
+    inputs = [candidate / name for name in (
+        f'plugin-transaction/codex-{tag}.patch', 'retire-panel-tools.patch',
+        'build-source-experiment.sh', 'source-build-container-experiment.sh', 'prepare.py', 'smoke.py',
+    )] + [base / 'plugin-transaction/transaction.rs']
+    if any((root / name).resolve() != root / name for name in inputs):
+        raise Rejected('unexpected Codex build input path')
+    pins = {str(name): hashlib.sha256((root / name).read_bytes()).hexdigest() for name in inputs}
+    with tarfile.open(fileobj=io.BytesIO(source), mode='r|gz') as archive:
+        revision = archive.pax_headers.get('comment', '')
+    target = 'aarch64-unknown-linux-musl'
+    files = data.get('files')
+    if (not re.fullmatch('[0-9a-f]{40}', revision)
+            or data != dict(scope='local-build-only', version=tag, target=target, upstreamCommit=revision,
+                            sourceSha256=hashlib.sha256(source).hexdigest(), sourceInputs=pins, files=files)):
+        raise Rejected('Codex build record differs from candidate inputs')
+    outputs = {'codex.tar.gz', f'codex-{target}', 'code-mode-host.tar.gz', 'codex-code-mode-host'}
+    if not isinstance(files, dict) or set(files) != outputs:
+        raise Rejected('incomplete Codex build record')
+    for item in files.values():
+        if (not isinstance(item, dict) or set(item) != {'bytes', 'sha256'}
+                or not positive(item['bytes']) or not re.fullmatch('[a-f0-9]{64}', item['sha256'])):
+            raise Rejected('invalid Codex output pin')
+    if (companion['verified'] is not True
+            or files['code-mode-host.tar.gz'] != {key: companion[key] for key in ('sha256', 'bytes')}):
+        raise Rejected('Codex build record differs from verified companion')
+    return dict(scope=data['scope'], recordSha256=hashlib.sha256(raw).hexdigest(),
+                upstreamCommit=revision, files=files)
+
+
 def signed_versions(catalog):
     """Trust only bounded, current v2 release versions and known component names."""
     from runtime_release import LIBS, PROFILE_FILES, SCHEMA, artifact_url
@@ -308,29 +349,14 @@ def signed_versions(catalog):
     return published
 
 
-def load_channel(root, channel=None, public_key=None):
-    # The release module imports version helpers from this file. Import its
-    # verifier lazily and never touch the publisher's credentials.
-    from runtime_release import CHANNEL, DEFAULT_PUBLIC_URL, verify
-    if (channel is None) != (public_key is None):
+def local_channel(channel, public_key):
+    from runtime_release import verify
+    if channel is None or public_key is None:
         raise Rejected('local QA requires both a catalog and public key')
-    if channel is not None:
-        with channel.open('rb') as stream:
-            envelope = stream.read(128 * 1024 + 1)
-        catalog = verify(envelope, public_key)
-        source = 'local QA'
-    else:
-        config = json.loads((root / 'adapters/multi-runtime/runtime-channel.json').read_bytes())
-        if config['publicKey'] == '':
-            return {}, {'source': 'unconfigured'}
-        key = base64.b64decode(config['publicKey'], validate=True)
-        envelope = fetch(f'{DEFAULT_PUBLIC_URL}/{CHANNEL}', direct=True, limit=128 * 1024)
-        with tempfile.TemporaryDirectory() as temp:
-            key_path = Path(temp, 'public.der')
-            key_path.write_bytes(key)
-            catalog = verify(envelope, key_path)
-        source = 'stable-v2'
-    return signed_versions(catalog), dict(source=source, serial=catalog['serial'], expires=catalog['expires'])
+    with channel.open('rb') as stream:
+        envelope = stream.read(128 * 1024 + 1)
+    catalog = verify(envelope, public_key)
+    return signed_versions(catalog), dict(source='local QA', serial=catalog['serial'], expires=catalog['expires'])
 
 
 def audited_channel(overlay, fingerprint, min_serial):
@@ -361,12 +387,12 @@ def audit(root, channel=None, public_key=None, *, check_channel=None):
     pins = json.loads((base / 'package.json').read_bytes())['dependencies']
     rows, errors, evidence = [], [], {}
 
-    if check_channel is not None:
-        published, channel_info, errors, retry = audited_channel(*check_channel)
+    if channel is None and public_key is None:
+        published, channel_info, errors, retry = audited_channel(*(check_channel or (None, None, 1)))
     else:
         retry = False
         try:
-            published, channel_info = load_channel(root, channel, public_key)
+            published, channel_info = local_channel(channel, public_key)
         except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError,
                 http.client.HTTPException, subprocess.SubprocessError) as exc:
             # A rejected catalog is never reported as absent or up to date.
@@ -409,7 +435,7 @@ def audit(root, channel=None, public_key=None, *, check_channel=None):
         directory = root / 'adapters/codex-runtime'
         patch_tag, patches = codex_patches(directory, pinned, latest)
         candidate = dict(version=latest, patchVersion=patch_tag, patchesApplied=False,
-                         buildVerified=False, signedReleaseVerified=False)
+                         buildVerified=False, deviceVerified=False, signedReleaseVerified=False)
         evidence['codexCandidate'] = candidate
         source = fetch('https://codeload.github.com/openai/codex/tar.gz/refs/tags/rust-v' + latest,
                        limit=64 << 20)
@@ -417,13 +443,15 @@ def audit(root, channel=None, public_key=None, *, check_channel=None):
         failures = compare_patches(source, latest, patches)
         candidate['patchesApplied'] = not failures
         errors.extend(failures)
-        if not failures:
-            errors.append('Codex patches apply; ARM64 build, device tests and signed release still required')
         tag = 'rust-v' + latest
         release = json.loads(fetch(f'{CODEX_API}/tags/{tag}', direct=True))
         companion = github_asset(release, CODEX_REPO, tag, CODEX_COMPANION)
         verify_archive('codeModeHost', companion)
         evidence['codeModeHostBytes'] = companion['bytes']
+        if not failures:
+            record = reviewed_codex_build(root, latest, source, evidence['codeModeHost'])
+            if record:
+                candidate['reviewedBuild'] = record
 
     def claude():
         pinned = assets['claude-bin']['url'].split('/')[-3]
@@ -515,12 +543,19 @@ def audit(root, channel=None, public_key=None, *, check_channel=None):
         except urllib.error.HTTPError as exc:
             retry |= retryable(exc)
             errors.append(f'{probe.__name__} HTTP {exc.code}')
-        except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration,
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration, RecursionError,
                 http.client.HTTPException, subprocess.SubprocessError, tarfile.TarError) as exc:
             # Never copy upstream-controlled text, URLs or credentials into workflow output.
             retry |= retryable(exc)
             reason = str(exc) if isinstance(exc, Rejected) else type(exc).__name__
             errors.append(f'{probe.__name__} preflight failed ({reason})')
+    # A partial probe must not hide the remaining qualification gates.
+    candidate = evidence.get('codexCandidate')
+    if candidate and candidate['patchesApplied']:
+        if 'reviewedBuild' in candidate:
+            errors.append('Codex local build inputs match. Production artifacts, device qualification and signing remain pending')
+        else:
+            errors.append('Codex patches apply. ARM64 build verification, device tests and signed release still required')
     # A network failure before version discovery must not hide a managed runtime.
     # Display its local baseline, never an unchecked value from the remote response.
     missing = set(CLI.values()) - {row['component'] for row in rows}
@@ -542,7 +577,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--channel', type=Path, help='local QA signed v2 catalog')
     parser.add_argument('--public-key', type=Path, help='matching QA DER public key')
-    parser.add_argument('--check-channel', action='store_true', help='audit the live channel and verify every artifact')
+    parser.add_argument('--check-channel', action='store_true',
+                        help='explicit live audit (default), required for overlay and serial options')
     parser.add_argument('--overlay', type=Path, help='approved public channel configuration outside the checkout')
     parser.add_argument('--expected-sha256', help='independently approved public key fingerprint')
     parser.add_argument('--min-serial', type=int, default=1)
@@ -563,6 +599,12 @@ def main():
     if 'serial' in channel:
         channel_label += f" (serial {channel['serial']})"
     print(f'Signed channel **{channel_label}**\n')
+    if channel['source'] == 'unconfigured':
+        print('No trusted ROM key. Signed updates are disabled. Comparing against ROM pins only.\n')
+    elif channel['source'] == 'stable-v2':
+        print(f"Read back {channel['verifiedArtifacts']} distinct artifacts over HTTPS.\n")
+    elif channel['source'] == 'local QA':
+        print('Local catalog signature verified. Public delivery was not tested.\n')
     print('Compare upstream with the signed version where available, otherwise the ROM pin.\n')
     print('| Component | ROM pin | Signed | Upstream | Status |\n|---|---|---|---|---|')
     for row in report['components']:
@@ -573,6 +615,10 @@ def main():
         print('| {component} | {pinned} | {signed} | {observed} | {result} |'.format(
             **row, result=status, signed=row['published'] or '—', observed=row['upstream'] or '—'))
     print('\nNo release authorized. Review the candidate, build, test and verify immutable assets before promotion.')
+    build = report['evidence'].get('codexCandidate', {}).get('reviewedBuild')
+    if build:
+        print(f"- Local ARM64 build record matched upstream `{build['upstreamCommit']}`, "
+              "the Taku patches, build inputs and companion. The job did not rebuild or execute it.")
     for reason in report['blockers']:
         print('- Blocked:', reason)
     if report['changed']:

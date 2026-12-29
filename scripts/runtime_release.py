@@ -271,9 +271,15 @@ def evidence_id(release):
     return hashlib.sha256(canonical(release)).hexdigest()
 
 
+def required_checks(release):
+    if release['id'] == 'codex':
+        return CHECKS + ('codeMode', 'sandboxRead', 'sandboxWriteDenied')
+    return CHECKS
+
+
 def check_evidence(release, report):
     require(report.get('candidateSha256') == evidence_id(release), 'QA report belongs to another candidate')
-    for key in CHECKS:
+    for key in required_checks(release):
         require(report.get('checks', {}).get(key) is True, f'Missing or failed QA check: {key}')
 
 
@@ -292,18 +298,37 @@ def check_rom_versions(root):
     require(config['versions'] == expected, 'ROM runtime versions differ from locked inputs')
 
 
+def validate_channel_key(pin):
+    normalized = openssl('rsa', '-pubin', '-inform', 'DER', '-pubout', '-outform', 'DER', data=pin)
+    description = openssl('rsa', '-pubin', '-inform', 'DER', '-noout', '-text', data=pin)
+    bits = re.search(rb'\(([0-9]+) bit\)', description)
+    require(normalized == pin and bits and int(bits[1]) >= 2048, 'Expected an RSA SPKI (2048 bits or larger)')
+
+
 def check_channel(root, public_der=None):
     # Only the release trust anchor is shared with the target system. The
     # publisher deliberately does not need an image checkout or its asset locks.
     config = json.loads((root / ACP['ADAPTER'] / 'runtime-channel.json').read_text())
     pin = base64.b64decode(config['publicKey'], validate=True)
     if pin:
-        normalized = openssl('rsa', '-pubin', '-inform', 'DER', '-pubout', '-outform', 'DER', data=pin)
-        description = openssl('rsa', '-pubin', '-inform', 'DER', '-noout', '-text', data=pin)
-        bits = re.search(rb'\(([0-9]+) bit\)', description)
-        require(normalized == pin and bits and int(bits[1]) >= 2048, 'Expected an RSA SPKI (2048 bits or larger)')
+        validate_channel_key(pin)
     if public_der is not None:
         require(pin and pin == public_der.read_bytes(), 'Release key does not match the ROM channel')
+
+
+def publication_trust(root, public_der, overlay, fingerprint, report):
+    # Only the approved public config goes to the build. An independent
+    # publisher can use the same overlay without editing its checkout.
+    import runtime_channel as channel
+    require((overlay is None) == (fingerprint is None), 'Provide both the approved overlay and fingerprint')
+    config = channel.trusted_configuration(root, overlay, fingerprint)
+    pin = base64.b64decode(config['publicKey'], validate=True)
+    require(pin and pin == public_der.read_bytes(), 'Release key does not match the ROM channel')
+    raw = channel.config_bytes(config) if overlay is not None else (root / channel.CONFIG).read_bytes()
+    image = report.get('runtimeChannel', {})
+    require(isinstance(image, dict) and image.get('configured') is True
+            and image == channel.receipt(config, raw),
+            'Missing or mismatched image runtime channel verification')
 
 
 def verify(envelope, public_der):
@@ -433,25 +458,30 @@ def main():
     parser.add_argument('--evidence', type=Path)
     parser.add_argument('--private-key', type=Path)
     parser.add_argument('--public-key', type=Path)
+    parser.add_argument('--overlay', type=Path, help='Approved public channel overlay used by the image builder')
+    parser.add_argument('--expected-sha256', help='Independently approved public key fingerprint')
     parser.add_argument('--serial', type=int)
     args = parser.parse_args()
+    if args.command != 'publish' and (args.overlay is not None or args.expected_sha256 is not None):
+        parser.error('Channel configuration is only used for publication')
     if args.command == 'publish':
         require(args.candidate_dir, 'Publish requires a reviewed --candidate-dir')
     release, files = candidate(ROOT, args.id, args.revision, args.required_rom, args.min_api, args.candidate_dir)
     if args.command != 'publish':
         if args.command == 'preview':
             preview(release, files, args.directory)
-        print(json.dumps(dict(release=release, candidateSha256=evidence_id(release), requiredChecks=CHECKS), indent=2))
+        print(json.dumps(dict(release=release, candidateSha256=evidence_id(release), requiredChecks=required_checks(release)), indent=2))
         return
     require(args.serial and 0 < args.serial < 2**53, 'A positive --serial is required')
     require(args.evidence and args.private_key and args.public_key, 'QA evidence and signing keys required')
     key = args.private_key
     require(key.is_file() and not key.is_symlink() and not key.resolve().is_relative_to(ROOT) and
             key.stat().st_mode & 0o077 == 0, 'Use a private signing file outside the repository (mode 0600)')
-    check_channel(ROOT, args.public_key)
+    evidence = json.loads(args.evidence.read_text())
+    publication_trust(ROOT, args.public_key, args.overlay, args.expected_sha256, evidence)
     require(openssl('rsa', '-in', key, '-pubout', '-outform', 'DER') == args.public_key.read_bytes(),
             'Private key does not match the ROM channel')
-    check_evidence(release, json.loads(args.evidence.read_text()))
+    check_evidence(release, evidence)
     store = R2Client.from_env()
     require(store.use_tls, 'R2 requires HTTPS')
     publish(store, release, files, key, args.public_key, args.serial)

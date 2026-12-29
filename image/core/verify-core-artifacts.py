@@ -13,13 +13,16 @@ block; they establish *which* key signed a component, not that the signature
 is cryptographically valid (apksigner / verify-signatures.py own that).
 """
 import argparse
+import base64
 import fnmatch
 import gzip
 import hashlib
 import io
 import json
 import pathlib
+import posixpath
 import re
+import stat
 import struct
 import sys
 import tarfile
@@ -417,6 +420,54 @@ def verify_bootanimation(archive, names, root):
         raise CoreViolation('Boot animation differs from build input: ' + entry)
 
 
+def verify_runtime_channel(archive, root):
+    """Bind both ACP layouts to the public configuration frozen for this build."""
+    source = 'adapters/multi-runtime/runtime-channel.json'
+    entry = 'SYSTEM_EXT/etc/taku-acp/runtime-channel.json'
+    # ZipFile.read(name) would silently choose the last of several entries.
+    matches = [name for name in archive.namelist() if name.endswith('runtime-channel.json')
+               and posixpath.normpath(name).lstrip('/') == entry]
+    if matches != [entry]:
+        raise CoreViolation('Ambiguous runtime channel: ' + entry)
+    info = archive.getinfo(entry)
+    if stat.S_IFMT(getattr(info, 'external_attr', 0) >> 16) not in (0, stat.S_IFREG):
+        raise CoreViolation('Expected a regular runtime channel file: ' + entry)
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise CoreViolation('Duplicate field in runtime channel or input manifest')
+        return result
+
+    path = root / source
+    try:
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 128 * 1024:
+            raise CoreViolation('Missing or invalid frozen runtime channel: ' + source)
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        for snapshot in ('input-manifest.json', 'emulator-input.json'):
+            manifest = root / snapshot
+            if manifest.is_file():
+                records = json.loads(manifest.read_bytes(), object_pairs_hook=unique)['files']
+                if [r['sha256'] for r in records if r['path'] == source] != [digest]:
+                    raise CoreViolation('Runtime channel differs from frozen manifest: ' + snapshot)
+        if info.file_size != len(raw) or archive.read(entry) != raw:
+            raise CoreViolation('Runtime channel differs from frozen build input: ' + entry)
+        # The protected builder checks signer identity and the ROM version locks.
+        # The receipt identifies the exact bytes shipped, including an unbound image.
+        config = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+        if (not isinstance(config, dict) or set(config) != {'publicKey', 'versions'}
+                or not isinstance(config['versions'], dict)
+                or set(config['versions']) != {'codex', 'claude', 'dsh', 'opencode'}
+                or not all(isinstance(v, str) and v for v in config['versions'].values())):
+            raise CoreViolation('Invalid runtime channel configuration')
+        pin = base64.b64decode(config['publicKey'], validate=True)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        raise CoreViolation('Invalid runtime channel or frozen input manifest') from error
+    return {'configSha256': digest, 'configured': bool(pin),
+            'publicKeySha256': hashlib.sha256(pin).hexdigest() if pin else None}
+
+
 def _active_nameservers(raw_bytes):
     servers = []
     for line in raw_bytes.decode('utf-8', errors='strict').splitlines():
@@ -467,6 +518,7 @@ def verify_archive(archive, config=None, expected_platform_sha256=None, root=ROO
     for entry in config['requiredEntries'] + config[acp]:
         if entry not in names:
             raise CoreViolation('Missing Taku integration: ' + entry)
+    runtime_channel = verify_runtime_channel(archive, root)
     verify_bootanimation(archive, names, root)
     if tryon_preinstall:
         tryon_entry = 'SYSTEM_EXT/app/TakuTryOn/TakuTryOn.apk'
@@ -503,6 +555,7 @@ def verify_archive(archive, config=None, expected_platform_sha256=None, root=ROO
     signatures = verify_signatures(archive, names, config, expected_platform_sha256)
     core_bytes = sum(archive.getinfo(entry).file_size for entry in core_entries)
     return {'schema': 'taku.core-verification/1', 'coreEntries': len(core_entries), 'coreBytes': core_bytes,
+            'runtimeChannel': runtime_channel,
             'pageAlignment': {'pageSize': PAGE, 'scannedFiles': native['files'], 'arm64Elf': native['elf']},
             'signatures': signatures, 'sizes': image_sizes(archive, names), 'sourceLeakGate': 'passed'}
 

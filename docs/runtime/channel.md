@@ -26,13 +26,39 @@ validates the public key and writes only
 destinations and already pinned configurations. Review the returned fingerprint
 and version map. Retain the reviewed public configuration with the release record.
 
-Apply that single file at the same relative path in the isolated ROM build copy
-before packaging and signing the image. Verify the copy packaged at
-`/system_ext/etc/taku-acp/runtime-channel.json` against the approved configuration.
-Use the same public configuration in the protected publisher copy so its key check
-agrees with the ROM. Keep the source checkout unchanged. A device with an empty
-or different key needs a compatible signed system image. After this initial
-provisioning, follow the [release procedure](release.md) to promote each tested
+### Nightly integration
+
+On the protected build VM, configure the service that runs
+`scripts/nightly_pipeline.py run` with **both** public inputs.
+
+| Builder variable | Source |
+| --- | --- |
+| `TAKU_RUNTIME_CHANNEL_OVERLAY` | Absolute path to the approved overlay root outside the checkout |
+| `TAKU_RUNTIME_SPKI_SHA256` | Independently approved lowercase SHA-256 of the DER key |
+
+The GitHub trigger only queues the job. It does not forward these variables.
+Use a forced build when provisioning a previously built source commit. A normal
+trigger can skip the commit as already built. The build VM needs no runtime
+signing key. With neither input supplied, the builder retains the checked-in
+configuration. An empty key keeps the channel disabled. A partial pair, a
+mismatch with the factory locks or a change to an existing key stops the build.
+
+Nightly stages just the reviewed public configuration in its disposable checkout
+before freezing build inputs. Both preinstalled and on-demand builds check
+`SYSTEM_EXT/etc/taku-acp/runtime-channel.json` against the frozen configuration.
+For Pixel 9, Nightly repeats this check on signed target-files and compares the
+receipt to the approved build input before uploading. Retain the
+`targets.tokay.runtimeChannel` object from that build's manifest and verify
+its `configured`, `publicKeySha256` and `configSha256` fields against the
+protected build record. Include it in the [publisher evidence](release.md).
+
+The protected publisher and [monitor](monitor.md) can consume the same public
+overlay. The main-only workflow sees only the configuration committed to main.
+If provisioning stays external, run the protected monitor with the overlay
+for live delivery checks. The GitHub job will continue comparing ROM pins.
+
+A device with an empty or different key needs a compatible signed system
+image. After this initial provisioning, follow the [release procedure](release.md) to promote each tested
 runtime independently. The channel cannot rotate its own key.
 
 ## Audit after promotion and daily
