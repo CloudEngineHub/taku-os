@@ -17,17 +17,19 @@ mkdir -p "$task_out/classes"
  system/assistant/tests/files/org/agentos/assistant/FilesSnapshotBudgetTest.java \
  system/assistant/tests/files/org/agentos/assistant/FilesLogicTest.java \
  system/assistant/tests/files/org/agentos/assistant/FilesStoreTest.java \
+ system/assistant/tests/files/org/agentos/assistant/FilesOperationsTest.java \
  system/assistant/broker/org/agentos/lab/FilesBridge.java \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/tests/files/org/agentos/lab/FilesBridgeTest.java
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.assistant.FilesLogicTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.assistant.FilesSnapshotBudgetTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.assistant.FilesStoreTest
+"$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.assistant.FilesOperationsTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.lab.FilesBridgeTest
 # Replace only Android resolver value types at runtime, after the real-SDK compilation above.
 "$JDK/bin/javac" --release 17 -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" -d "$task_out/classes" \
  system/assistant/tests/photos/framework/android/content/{ContentUris,ContentValues}.java \
  system/assistant/tests/photos/framework/android/{net/Uri,os/Bundle}.java \
- system/assistant/tests/files/framework/android/{content/ContentResolver,provider/MediaStore}.java \
+ system/assistant/tests/files/framework/android/{content/ContentResolver,provider/MediaStore,webkit/MimeTypeMap}.java \
  system/assistant/tests/files/org/agentos/assistant/FilesDeviceTest.java
 "$JDK/bin/java" -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" org.agentos.assistant.FilesDeviceTest

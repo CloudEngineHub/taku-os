@@ -6,6 +6,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
@@ -321,6 +322,43 @@ public final class RecorderStoreTest {
         call(context,"trash",new JSONObject().put("recordingId",2));call(context,"trash",new JSONObject().put("recordingId",2));
         check(resolver.writes==2,"Idempotent trash");
         resolver.ignoreWrite=true;fails("RECORDER_UPDATE_NOT_VERIFIED",()->call(context,"restore",new JSONObject().put("recordingId",2)));resolver.ignoreWrite=false;
+        check(call(context,"playback_status").getString("state").equals("idle")
+                && call(context,"status").getJSONObject("playback").isNull("recordingId"), "Idle observable in both status methods");
+        for (String action : new String[]{"play", "pause", "stop_playback"}) fails("NO_ACTIVE_PLAYBACK", () -> call(context, action));
+        for (int invalid : new int[]{3,4,5,999}) fails("RECORDING_NOT_FOUND", () -> call(context,"play",new JSONObject().put("recordingId",invalid)));
+        fails("RECORDING_IS_TRASHED", () -> call(context,"play",new JSONObject().put("recordingId",2)));
+        for (Object position : new Object[]{-1,1.5,"1",JSONObject.NULL}) fails("INVALID_POSITION", () -> call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",position)));
+        JSONObject playing=call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",400));
+        check(playing.getBoolean("playing") && playing.getString("state").equals("playing") && playing.getLong("recordingId")==1
+                && playing.getLong("positionMs")==400 && playing.getLong("durationMs")==1234, "Actual player position/duration exposed");
+        MediaPlayer first=MediaPlayer.last;
+        var oldCompletion=first.completion;
+        check(call(context,"pause").getString("state").equals("paused"), "Pause retains playback");
+        fails("NO_ACTIVE_PLAYBACK", () -> call(context,"pause"));
+        check(call(context,"play").getLong("positionMs")==400 && MediaPlayer.last==first, "Omitted ID resumes existing paused memo");
+        call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",100));
+        check(first.released && MediaPlayer.live==1, "New memo releases previous player");
+        oldCompletion.onCompletion(first);
+        check(call(context,"playback_status").getBoolean("playing"), "Stale completion cannot stop new player");
+        MediaPlayer.last.completion.onCompletion(MediaPlayer.last);
+        check(call(context,"playback_status").getString("state").equals("idle") && MediaPlayer.live==0, "Completion releases and resets idle");
+        call(context,"play",new JSONObject().put("recordingId",1));
+        MediaPlayer.last.error.onError(MediaPlayer.last,1,2);
+        check(call(context,"playback_status").getString("state").equals("idle") && MediaPlayer.live==0, "Error releases and resets idle");
+        for (boolean prepare : new boolean[]{true,false}) {
+            MediaPlayer.failPrepare=prepare; MediaPlayer.failStart=!prepare;
+            fails("RECORDER_PLAYBACK_FAILED", () -> call(context,"play",new JSONObject().put("recordingId",1)));
+            check(MediaPlayer.live==0, "Failed prepare/start releases resources");
+        }
+        MediaPlayer.failPrepare=false;MediaPlayer.failStart=false;
+        fails("INVALID_POSITION", () -> call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",1235)));
+        check(MediaPlayer.live==0,"Invalid seek cleans up new player");
+        call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",1234));
+        check(call(context,"stop_playback").getBoolean("stopped") && MediaPlayer.live==0,"Stop releases including end-position playback");
+        call(context,"play",new JSONObject().put("recordingId",1));call(context,"pause");
+        resolver.rows.get(0)[9]=1;
+        fails("RECORDING_IS_TRASHED", () -> call(context,"play"));
+        check(MediaPlayer.live==0,"Resume re-verifies non-trashed memo");resolver.rows.get(0)[9]=0;
         resolver.failReadback=true;fails("RECORDER_UPDATE_NOT_VERIFIED",()->call(context,"restore",new JSONObject().put("recordingId",2)));
         resolver.failReadback=false;resolver.nullCursor=false;
         resolver.nullCursor=true;fails("RECORDER_SOURCE_UNAVAILABLE",()->call(context,"list"));resolver.nullCursor=false;
@@ -340,8 +378,11 @@ public final class RecorderStoreTest {
         check(!VoiceRecorderService.visible&&cache.toFile().list().length==0,"No capture resource before permission");
         VoiceRecorderService.failAcquire=true;fails("RECORDER_SERVICE_UNAVAILABLE",()->call(context,"start",startArgs("No service",300)));VoiceRecorderService.failAcquire=false;stopped(context);
         RecorderCapture.failStart=true;fails("RECORDING_NOT_STARTED",()->call(context,"start",startArgs("No capture",300)));RecorderCapture.failStart=false;stopped(context);
+        call(context,"play",new JSONObject().put("recordingId",1));
         JSONObject validStart=startArgs("../../Voice / memo",300);
         JSONObject started=call(context,"start",validStart);
+        check(MediaPlayer.live==0,"Starting mic capture stops playback under shared monitor");
+        fails("RECORDING_ALREADY_ACTIVE", () -> call(context,"play",new JSONObject().put("recordingId",1)));
         check(started.getString("title").equals("Voice memo")&&started.getInt("maxDurationSeconds")==300,"Sanitized title/default duration");
         fails("RECORDER_CONFIRMATION_REQUIRED",()->call(context,"start",validStart)); // Voucher cannot be replayed.
         fails("RECORDING_ALREADY_ACTIVE",()->call(context,"start",startArgs("Second",300)));

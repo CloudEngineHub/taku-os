@@ -16,7 +16,7 @@ public final class FilesBridgeTest {
 
     public static void main(String[] args) throws Exception {
         MemoryBridge.result = new JSONObject().put("ok", true).put("result", new JSONObject().put("marker", "authoritative"));
-        for (String action : new String[]{"list", "get", "read_text", "trash", "restore"}) {
+        for (String action : new String[]{"list", "get", "read_text", "trash", "restore", "rename", "move", "copy"}) {
             JSONObject input = new JSONObject().put("action", action).put("fileId", 42);
             check(FilesBridge.observation(input) == Set.of("list", "get", "read_text").contains(action), "Observation " + action);
             check(FilesBridge.requiresApproval(input) == action.equals("trash"), "Mandatory approval " + action);
@@ -36,7 +36,7 @@ public final class FilesBridgeTest {
         check(!OffDevicePolicy.contained("files_fake"), "No prefix trust");
         JSONObject definition = FilesBridge.definition(), schema = definition.getJSONObject("inputSchema"), fields = schema.getJSONObject("properties");
         check(definition.getString("name").equals("files") && !schema.getBoolean("additionalProperties"), "Definition");
-        check(fields.getJSONObject("action").getJSONArray("enum").length() == 5, "Five actions");
+        check(fields.getJSONObject("action").getJSONArray("enum").length() == 8, "Eight actions");
         check(fields.getJSONObject("limit").getInt("maximum") == 50 && fields.getJSONObject("maxBytes").getInt("maximum") == 131072, "Bounds advertised");
         check(definition.getString("description").contains("NEVER open the Files app") && definition.getString("description").contains("1..32 MiB"), "CLI-first route and bounded binary access");
         JSONObject current = new JSONObject().put("fileId", 42).put("revision", "external_primary:42:17:0").put("displayName", "Invoice\n\u202e.PDF")
@@ -58,6 +58,20 @@ public final class FilesBridgeTest {
             check(mutation.getString("expectedRevision").equals("forged"), "Do not mutate model arguments");
             fails("FILE_CHANGED", () -> FilesBridge.control(approval.arguments().put("approvedUser", 11)));
         }
+        JSONObject target = new JSONObject().put("fileId", 99).put("displayName", "Target.pdf").put("relativePath", "Documents/")
+                .put("mimeType", "application/pdf").put("sizeBytes", 77);
+        for (String action : new String[]{"rename", "move", "copy"}) {
+            JSONObject request = new JSONObject().put("action", action).put("fileId", 42).put("overwrite", true).put("expectedState", "forged");
+            MemoryBridge.result.put("result", new JSONObject().put("source", current).put("collisions", new org.json.JSONArray().put(target))
+                    .put("targetPath", "Documents/").put("newName", "Target.pdf").put("state", "provider-snapshot"));
+            FilesBridge.Approval approval = FilesBridge.prepareApproval(request);
+            check(FilesBridge.requiresApproval(request), "Overwrite always asks: " + action);
+            check(approval.details().toString().contains("Invoice") && approval.details().toString().contains("Target.pdf")
+                    && approval.details().toString().contains("77"), "Exact source AND collision details");
+            check(approval.arguments().getString("expectedState").equals("provider-snapshot") && request.getString("expectedState").equals("forged"), "Provider snapshot replaces untrusted state without mutating input");
+            check(MemoryBridge.command[7].equals("prepare") && new JSONObject(MemoryBridge.command[9]).getString("operation").equals(action), "Provider prepares exact operation");
+        }
+        MemoryBridge.result.put("result", current);
         fails("INVALID_FILE_ID", () -> FilesBridge.prepareApproval(new JSONObject().put("action", "trash").put("fileId", "42")));
         current.put("displayName", "x".repeat(16000));
         fails("TOO_LARGE_TO_CONFIRM", () -> FilesBridge.prepareApproval(new JSONObject().put("action", "trash").put("fileId", 42)));

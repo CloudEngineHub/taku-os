@@ -7,6 +7,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Log;
 import java.io.OutputStream;
@@ -44,6 +45,8 @@ final class PhotosStore {
                 case "media/list" -> list(resolver, input);
                 case "media/get" -> item(get(resolver, mediaId(input), itemType(input), flag(input, "includeTrashed", true)));
                 case "albums/list" -> albums(resolver, input);
+                case "albums/create" -> createAlbum(input);
+                case "media/move" -> move(resolver, input);
                 case "media/favorite", "media/trash", "media/restore" -> update(resolver, method, input);
                 case "media/save" -> save(resolver, input);
                 default -> throw new IllegalArgumentException("PHOTO_ACTION_UNSUPPORTED");
@@ -320,6 +323,43 @@ final class PhotosStore {
         if ((favorite ? after.isFavorite() : after.isTrashed()) != desired || favorite && after.isTrashed())
             throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED");
         return item(after);
+    }
+
+    private static JSONObject createAlbum(JSONObject input) throws Exception {
+        return createAlbum(input, root -> Environment.getExternalStoragePublicDirectory(root).toPath(), new PhotosSource.AlbumIo() {});
+    }
+
+    static JSONObject createAlbum(JSONObject input, java.util.function.Function<String, java.nio.file.Path> roots,
+            PhotosSource.AlbumIo io) throws Exception {
+        String album = PhotosLogic.album(text(input, "album", null, 64, "INVALID_ALBUM"));
+        String root = PhotosLogic.albumRoot(text(input, "root", null, 16, "INVALID_ALBUM_ROOT"), null);
+        boolean created = PhotosSource.createAlbum(roots.apply(root), album, io);
+        return new JSONObject().put("album", album).put("relativePath", root + "/" + album + "/")
+                .put("created", created).put("alreadyExisted", !created);
+    }
+
+    private static JSONObject move(ContentResolver resolver, JSONObject input) throws Exception {
+        String album = PhotosLogic.album(text(input, "album", null, 64, "INVALID_ALBUM"));
+        PhotosLogic.Media before = get(resolver, mediaId(input), itemType(input), false);
+        String root = PhotosLogic.albumRoot(text(input, "root", null, 16, "INVALID_ALBUM_ROOT"), before.mediaType());
+        String path = root + "/" + album + "/";
+        if (input.has("expectedMedia") && (!(input.opt("expectedMedia") instanceof String expected)
+                || !expected.equals(identity(before)))) throw new IllegalStateException("PHOTO_CHANGED_SINCE_APPROVAL");
+        ContentValues values = new ContentValues(); values.put(MediaStore.MediaColumns.RELATIVE_PATH, path);
+        if (resolver.update(ContentUris.withAppendedId(collection(before.mediaType()), before.mediaId()), values, null, null) != 1)
+            throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED");
+        PhotosLogic.Media after;
+        try { after = get(resolver, before.mediaId(), before.mediaType(), true); }
+        catch (IllegalArgumentException missing) { throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED"); }
+        if (!after.relativePath().equals(path) || !after.album().equals(album) || after.isTrashed()
+                || !after.displayName().equals(before.displayName()) || after.sizeBytes() != before.sizeBytes())
+            throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED");
+        return item(after).put("previousRelativePath", before.relativePath());
+    }
+
+    private static String identity(PhotosLogic.Media row) {
+        return new JSONArray().put(row.mediaId()).put(row.mediaType()).put(row.displayName()).put(row.relativePath())
+                .put(row.sizeBytes()).put(row.mimeType()).put(row.isTrashed()).toString();
     }
 
     private static JSONObject save(ContentResolver resolver, JSONObject input) throws Exception {

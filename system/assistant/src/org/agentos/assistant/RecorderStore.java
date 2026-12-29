@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
@@ -18,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.agentos.lab.SensitiveActionConfirmation;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,10 +30,16 @@ final class RecorderStore {
     private static final Uri COLLECTION = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
     private static final String[] COLUMNS = {"_id", "title", "_display_name", "relative_path", "mime_type",
             "duration", "_size", "date_added", "date_modified", "is_trashed", "is_pending"};
-    private static final Map<String, Set<String>> FIELDS = Map.of("status", Set.of(),
-            "list", Set.of("query", "includeTrashed", "limit", "offset"), "get", Set.of("recordingId"),
-            "resolve_item", Set.of("recordingId"), "start", Set.of("title", "maxDurationSeconds", "confirmation"),
-            "stop", Set.of("sessionId"), "trash", Set.of("recordingId"), "restore", Set.of("recordingId"));
+    private static final Map<String, Set<String>> FIELDS = Map.ofEntries(
+            Map.entry("status", Set.of()), Map.entry("playback_status", Set.of()),
+            Map.entry("play", Set.of("recordingId", "positionMs")), Map.entry("pause", Set.of()), Map.entry("stop_playback", Set.of()),
+            Map.entry("list", Set.of("query", "includeTrashed", "limit", "offset")), Map.entry("get", Set.of("recordingId")),
+            Map.entry("resolve_item", Set.of("recordingId")), Map.entry("start", Set.of("title", "maxDurationSeconds", "confirmation")),
+            Map.entry("stop", Set.of("sessionId")), Map.entry("trash", Set.of("recordingId")), Map.entry("restore", Set.of("recordingId")));
+    private static MediaPlayer player;
+    private static RecorderLogic.Recording playingMemo;
+    private static boolean paused;
+    private static boolean startingCapture;
 
     static JSONObject call(Context context, String method, JSONObject input, int uid) throws Exception {
         if (method == null || !FIELDS.containsKey(method)) throw new IllegalArgumentException("RECORDER_ACTION_UNSUPPORTED");
@@ -39,6 +48,10 @@ final class RecorderStore {
         return switch (method) {
             case "status" -> status(context, uid);
             case "list" -> MediaPlaybackQuery.read(uid, cancel -> list(context.getContentResolver(), input, cancel));
+            case "playback_status" -> playbackStatus();
+            case "play" -> play(context, input);
+            case "pause" -> pause();
+            case "stop_playback" -> stopPlayback();
             case "get", "resolve_item" -> item(get(context.getContentResolver(), recordingId(input)));
             case "start" -> start(context.getApplicationContext(), input);
             case "stop" -> RecorderSessions.stop(context.getApplicationContext(), text(input, "sessionId", null, 128, "INVALID_SESSION_ID"));
@@ -48,7 +61,7 @@ final class RecorderStore {
     }
 
     private static JSONObject status(Context context, int uid) throws Exception {
-        JSONObject state = RecorderSessions.status(context).put("micPermissionGranted", micGranted(context));
+        JSONObject state = RecorderSessions.status(context).put("playback", playbackStatus()).put("micPermissionGranted", micGranted(context));
         // Status and cancellation must remain available during service startup or a stalled save.
         if (!state.isNull("activeSession") || !state.isNull("pendingSave")) return state.put("recordingsCount", JSONObject.NULL);
         return MediaPlaybackQuery.read(uid, cancel -> state.put("recordingsCount",
@@ -59,6 +72,86 @@ final class RecorderStore {
         MediaPlaybackQuery query = new MediaPlaybackQuery(resolver, cancel, includeTrashed, "RECORDER_SOURCE_UNAVAILABLE");
         query.recordings();
         return query;
+    }
+
+    private static synchronized JSONObject playbackStatus() throws Exception {
+        try {
+            if (player != null && !paused && !player.isPlaying()) releasePlayback();
+            return new JSONObject().put("playing", player != null && !paused && player.isPlaying())
+                    .put("paused", player != null && paused).put("state", player == null ? "idle" : paused ? "paused" : "playing")
+                    .put("recordingId", playingMemo == null ? JSONObject.NULL : playingMemo.id())
+                    .put("title", playingMemo == null ? JSONObject.NULL : playingMemo.title())
+                    .put("displayName", playingMemo == null ? JSONObject.NULL : playingMemo.displayName())
+                    .put("positionMs", player == null ? 0L : (long) player.getCurrentPosition())
+                    .put("durationMs", player == null ? 0L : (long) player.getDuration());
+        } catch (IllegalStateException invalid) { releasePlayback(); throw new IOException("RECORDER_PLAYBACK_FAILED", invalid); }
+    }
+
+    private static synchronized JSONObject play(Context context, JSONObject input) throws Exception {
+        if (startingCapture || !RecorderSessions.status(context).isNull("activeSession")) throw new IllegalStateException("RECORDING_ALREADY_ACTIVE");
+        long position = input.has("positionMs") ? NativeAppAccess.integer(input.opt("positionMs"), "INVALID_POSITION") : -1;
+        if (input.has("positionMs") && position < 0) throw new IllegalArgumentException("INVALID_POSITION");
+        if (!input.has("recordingId") && (player == null || !paused)) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+        RecorderLogic.Recording memo = get(context.getContentResolver(), input.has("recordingId") ? recordingId(input) : playingMemo.id());
+        if (memo.isTrashed()) {
+            if (playingMemo != null && playingMemo.id() == memo.id()) releasePlayback();
+            throw new IllegalArgumentException("RECORDING_IS_TRASHED");
+        }
+        if (input.has("recordingId")) {
+            releasePlayback();
+            MediaPlayer pending = new MediaPlayer();
+            player = pending; playingMemo = memo; paused = true;
+            pending.setOnCompletionListener(done -> finishPlayback(done));
+            pending.setOnErrorListener((broken, what, extra) -> { finishPlayback(broken); return true; });
+            try {
+                pending.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                pending.setDataSource(context, ContentUris.withAppendedId(COLLECTION, memo.id()));
+                pending.prepare();
+            } catch (Exception failure) { releasePlayback(); throw new IOException("RECORDER_PLAYBACK_FAILED", failure); }
+        }
+        try {
+            long duration = player.getDuration();
+            if (duration <= 0) throw new IOException("RECORDER_PLAYBACK_FAILED");
+            if (position > duration) throw new IllegalArgumentException("INVALID_POSITION");
+            if (position >= 0) {
+                java.util.concurrent.CompletableFuture<Void> sought = new java.util.concurrent.CompletableFuture<>();
+                player.setOnSeekCompleteListener(done -> sought.complete(null));
+                player.seekTo(position, MediaPlayer.SEEK_CLOSEST);
+                try { sought.get(3, TimeUnit.SECONDS); }
+                catch (java.util.concurrent.TimeoutException timeout) { throw new IOException("RECORDER_PLAYBACK_FAILED", timeout); }
+                finally { if (player != null) player.setOnSeekCompleteListener(null); }
+            }
+            player.start(); paused = false;
+            return playbackStatus();
+        } catch (Exception failure) {
+            releasePlayback();
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (failure instanceof IllegalStateException) throw new IOException("RECORDER_PLAYBACK_FAILED", failure);
+            throw failure;
+        }
+    }
+    private static synchronized JSONObject pause() throws Exception {
+        if (player == null || paused || !player.isPlaying()) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+        try { player.pause(); paused = true; return playbackStatus(); }
+        catch (RuntimeException failure) { releasePlayback(); throw new IOException("RECORDER_PLAYBACK_FAILED", failure); }
+    }
+    private static synchronized JSONObject stopPlayback() throws Exception {
+        if (player == null) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+        releasePlayback();
+        return playbackStatus().put("stopped", true);
+    }
+    private static synchronized void finishPlayback(MediaPlayer expected) {
+        if (player == expected) releasePlayback();
+    }
+    private static void releasePlayback() {
+        MediaPlayer previous = player;
+        player = null; playingMemo = null; paused = false;
+        if (previous != null) {
+            try { previous.setOnCompletionListener(null); previous.setOnErrorListener(null); previous.setOnSeekCompleteListener(null); }
+            catch (RuntimeException ignored) { }
+            try { previous.release(); } catch (RuntimeException ignored) { Log.w("TakuRecorder", "Could not release playback"); }
+        }
     }
 
     private static JSONObject list(ContentResolver resolver, JSONObject input, CancellationSignal cancel) throws Exception {
@@ -115,7 +208,13 @@ final class RecorderStore {
         consumeConfirmation(input, rawTitle, (int) seconds);
         String title = RecorderLogic.sanitizeTitle(rawTitle);
         if (!micGranted(context)) throw new SecurityException("MICROPHONE_PERMISSION_DENIED");
-        return RecorderSessions.start(context, title, (int) seconds);
+        synchronized (RecorderStore.class) {
+            if (startingCapture) throw new IllegalStateException("RECORDING_ALREADY_ACTIVE");
+            startingCapture = true;
+            releasePlayback();
+        }
+        try { return RecorderSessions.start(context, title, (int) seconds); }
+        finally { synchronized (RecorderStore.class) { startingCapture = false; } }
     }
 
     static JSONObject publish(Context context, RecorderSessions.Session pending) throws Exception {

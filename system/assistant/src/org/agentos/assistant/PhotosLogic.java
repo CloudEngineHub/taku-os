@@ -137,10 +137,23 @@ public final class PhotosLogic {
     }
 
     public static String saveAlbum(String value) {
-        if (value == null) return "Taku";
+        return value == null ? "Taku" : album(value);
+    }
+
+    public static String album(String value) {
+        if (value == null) throw new IllegalArgumentException("INVALID_ALBUM");
         if (value.length() < 1 || value.length() > 64 || !value.matches("[A-Za-z0-9 \\-_\\p{IsHan}]+")
                 || value.isBlank()) throw new IllegalArgumentException("INVALID_ALBUM");
         return value.trim();
+    }
+
+    /** MediaProvider permits images in Pictures/DCIM, videos in Movies/DCIM. */
+    public static String albumRoot(String value, String mediaType) {
+        String root = value == null ? ("video".equals(mediaType) ? "Movies" : "Pictures") : value;
+        if (!List.of("Pictures", "Movies", "DCIM").contains(root)
+                || "image".equals(mediaType) && root.equals("Movies")
+                || "video".equals(mediaType) && root.equals("Pictures")) throw new IllegalArgumentException("INVALID_ALBUM_ROOT");
+        return root;
     }
 
     public static String displayName(String value) {

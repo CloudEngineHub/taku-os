@@ -11,6 +11,8 @@ import android.provider.MediaStore;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import android.webkit.MimeTypeMap;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +29,15 @@ final class FilesStore {
         List<FilesLogic.FileItem> read(Long id, boolean includeTrashed);
         InputStream open(long id) throws IOException;
         int setTrashed(FilesLogic.FileItem selected, boolean trashed, Long expiresSeconds);
+        default int relocate(FilesLogic.FileItem selected, String path, String name, String mime) { throw new UnsupportedOperationException(); }
+        default long insertPending(String path, String name, String mime) { throw new UnsupportedOperationException(); }
+        default OutputStream output(long id) throws IOException { throw new UnsupportedOperationException(); }
+        default int publish(long id) { throw new UnsupportedOperationException(); }
+        default int delete(long id) { throw new UnsupportedOperationException(); }
+        default String mimeType(String name) {
+            String mime = java.net.URLConnection.guessContentTypeFromName(name);
+            return mime == null ? "application/octet-stream" : mime;
+        }
         default ZoneId zone() { return ZoneId.systemDefault(); }
         default long nowMs() { return System.currentTimeMillis(); }
     }
@@ -35,13 +46,15 @@ final class FilesStore {
         return call(new Device(context.getContentResolver()), method, input);
     }
 
-    static JSONObject call(Source source, String method, JSONObject input) throws Exception {
+    static synchronized JSONObject call(Source source, String method, JSONObject input) throws Exception {
         try {
             return switch (method == null ? "" : method) {
                 case "list" -> list(source, input);
                 case "get" -> item(get(source, fileId(input), flag(input, "includeTrashed", true)));
                 case "read_text" -> readText(source, input);
                 case "trash", "restore" -> update(source, fileId(input), method.equals("trash"), input.opt("expectedRevision"));
+                case "prepare" -> prepare(source, text(input, "operation", "", 16, "FILES_ACTION_UNSUPPORTED"), input).details();
+                case "rename", "move", "copy" -> relocate(source, method, input);
                 default -> throw new IllegalArgumentException("FILES_ACTION_UNSUPPORTED");
             };
         } catch (SecurityException denied) { throw new SecurityException("FILES_PERMISSION_DENIED"); }
@@ -121,6 +134,93 @@ final class FilesStore {
         return item(after);
     }
 
+    private record Destination(FilesLogic.FileItem source, String path, String name, String mime,
+            List<FilesLogic.FileItem> collisions, JSONObject details) {}
+
+    private static JSONArray identity(FilesLogic.FileItem row) {
+        return new JSONArray().put(row.revision()).put(row.fileId()).put(row.displayName()).put(row.relativePath()).put(row.mimeType())
+                .put(row.sizeBytes()).put(row.dateAddedMs()).put(row.dateModifiedMs()).put(row.isTrashed());
+    }
+
+    private static Destination prepare(Source source, String method, JSONObject input) throws Exception {
+        if (!List.of("rename", "move", "copy").contains(method)) throw new IllegalArgumentException("FILES_ACTION_UNSUPPORTED");
+        FilesLogic.FileItem before = get(source, fileId(input), false);
+        String path = FilesLogic.targetPath(method.equals("rename") ? before.relativePath()
+                : text(input, "targetPath", null, 240, "INVALID_TARGET_PATH"));
+        String name = FilesLogic.newName(text(input, "newName", method.equals("rename") ? null : before.displayName(), 200, "INVALID_NEW_NAME"));
+        boolean overwrite = flag(input, "overwrite", false);
+        if (method.equals("copy")) {
+            if (before.sizeBytes() > FilesLogic.MAX_COPY_BYTES) throw new IllegalArgumentException("FILE_SIZE_LIMIT");
+            if (FilesLogic.sameDestination(before, path, name)) throw new IllegalArgumentException("INVALID_DESTINATION");
+        }
+        List<FilesLogic.FileItem> collisions = new ArrayList<>();
+        for (FilesLogic.FileItem row : source.read(null, false))
+            if (!row.isTrashed() && row.fileId() != before.fileId() && FilesLogic.sameDestination(row, path, name)) collisions.add(row);
+        collisions.sort(java.util.Comparator.comparingLong(FilesLogic.FileItem::fileId));
+        if (!collisions.isEmpty() && !overwrite) throw new IllegalArgumentException("FILE_ALREADY_EXISTS");
+        JSONArray targets = new JSONArray(), identities = new JSONArray();
+        for (FilesLogic.FileItem row : collisions) { targets.put(item(row)); identities.put(identity(row)); }
+        String state = new JSONArray().put(method).put(identity(before)).put(path).put(name).put(overwrite).put(identities).toString();
+        JSONObject details = new JSONObject().put("source", item(before)).put("targetPath", path).put("newName", name)
+                .put("overwrite", overwrite).put("collisions", targets).put("state", state);
+        String mime = before.extension().equals(FilesLogic.extractExtension(name)) && !before.mimeType().isEmpty()
+                ? before.mimeType() : source.mimeType(name);
+        return new Destination(before, path, name, mime, collisions, details);
+    }
+
+    private static JSONObject relocate(Source source, String method, JSONObject input) throws Exception {
+        Destination destination = prepare(source, method, input);
+        if (input.has("expectedState") && (!(input.opt("expectedState") instanceof String state)
+                || !state.equals(destination.details().getString("state")))) throw new IllegalStateException("FILE_CHANGED_SINCE_APPROVAL");
+        FilesLogic.FileItem before = destination.source();
+        if (!method.equals("copy") && before.relativePath().equals(destination.path()) && before.displayName().equals(destination.name()))
+            return item(verify(source, before.fileId(), destination));
+        // Keep overwritten items recoverable in MediaStore Trash, including on a later failure.
+        for (FilesLogic.FileItem target : destination.collisions()) update(source, target.fileId(), true, target.revision());
+        if (method.equals("copy")) return copy(source, destination);
+        if (source.relocate(before, destination.path(), destination.name(), destination.mime()) != 1)
+            throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
+        return item(verify(source, before.fileId(), destination));
+    }
+
+    private static FilesLogic.FileItem verify(Source source, long id, Destination destination) {
+        FilesLogic.FileItem after;
+        try { after = get(source, id, true); }
+        catch (IllegalArgumentException missing) { throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED"); }
+        if (!after.relativePath().equals(destination.path()) || !after.displayName().equals(destination.name())
+                || after.sizeBytes() != destination.source().sizeBytes() || after.isTrashed())
+            throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
+        return after;
+    }
+
+    private static JSONObject copy(Source source, Destination destination) throws Exception {
+        long id = source.insertPending(destination.path(), destination.name(), destination.mime());
+        if (id <= 0) throw new IllegalStateException("FILE_COPY_FAILED");
+        if (id == destination.source().fileId()) throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
+        boolean verified = false;
+        try {
+            try (InputStream input = source.open(destination.source().fileId()); OutputStream output = source.output(id)) {
+                if (input == null || output == null) throw new IOException("FILE_COPY_FAILED");
+                byte[] buffer = new byte[32768];
+                long total = 0;
+                for (int count; (count = input.read(buffer)) != -1;) {
+                    total += count;
+                    if (total > FilesLogic.MAX_COPY_BYTES) throw new IOException("FILE_SIZE_LIMIT");
+                    if (total > destination.source().sizeBytes()) throw new IOException("FILE_CHANGED_DURING_COPY");
+                    output.write(buffer, 0, count);
+                }
+                if (total != destination.source().sizeBytes() || !get(source, destination.source().fileId(), false).equals(destination.source()))
+                    throw new IOException("FILE_CHANGED_DURING_COPY");
+            }
+            if (source.publish(id) != 1) throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
+            JSONObject result = item(verify(source, id, destination)).put("sourceFileId", destination.source().fileId());
+            verified = true;
+            return result;
+        } finally {
+            if (!verified && source.delete(id) != 1) throw new IllegalStateException("FILE_COPY_CLEANUP_FAILED");
+        }
+    }
+
     static final class Device implements Source {
         private static final String[] COLUMNS = {"_id", "_display_name", "relative_path", "mime_type", "_size",
                 "date_added", "date_modified", "is_trashed", "is_pending", "volume_name", "generation_modified"};
@@ -168,11 +268,43 @@ final class FilesStore {
             return rows;
         }
         @Override public InputStream open(long id) throws IOException { return resolver.openInputStream(ContentUris.withAppendedId(collection(), id)); }
+        @Override public String mimeType(String name) {
+            String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(FilesLogic.extractExtension(name));
+            return mime == null ? "application/octet-stream" : mime;
+        }
+        private static ContentValues destination(String path, String name, String mime) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, path);
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            return values;
+        }
+        @Override public int relocate(FilesLogic.FileItem selected, String path, String name, String mime) {
+            return updateSelected(selected, destination(path, name, mime));
+        }
+        @Override public long insertPending(String path, String name, String mime) {
+            ContentValues values = destination(path, name, mime); values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri uri = resolver.insert(MediaStore.Files.getContentUri("external_primary"), values);
+            return uri == null ? 0 : ContentUris.parseId(uri);
+        }
+        @Override public OutputStream output(long id) throws IOException {
+            return resolver.openOutputStream(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external_primary"), id));
+        }
+        @Override public int publish(long id) {
+            ContentValues values = new ContentValues(); values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            return resolver.update(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external_primary"), id), values, null, null);
+        }
+        @Override public int delete(long id) {
+            return resolver.delete(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external_primary"), id), null, null);
+        }
         @Override public int setTrashed(FilesLogic.FileItem selected, boolean trashed, Long expiresSeconds) {
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.IS_TRASHED, trashed ? 1 : 0);
             if (expiresSeconds == null) values.putNull(MediaStore.MediaColumns.DATE_EXPIRES);
             else values.put(MediaStore.MediaColumns.DATE_EXPIRES, expiresSeconds);
+            return updateSelected(selected, values);
+        }
+        private int updateSelected(FilesLogic.FileItem selected, ContentValues values) {
             // MediaProvider also applies its default trash exclusion to updates.
             Bundle args = new Bundle(); args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE);
             // Qualify the item by volume as well as ID. A move, edit or concurrent trash operation

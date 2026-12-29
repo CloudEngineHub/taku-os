@@ -60,6 +60,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/PhotosBridge.java \
  system/assistant/broker/org/agentos/lab/ClockBridge.java \
  system/assistant/broker/org/agentos/lab/DeviceSettingsBridge.java \
+ system/assistant/broker/org/agentos/lab/{P3CapabilityBridge,CalculatorBridge,UpdaterBridge,BackupBridge}.java \
  system/assistant/broker/org/agentos/lab/FilesBridge.java \
  system/assistant/broker/org/agentos/lab/ContactsBridge.java \
  system/assistant/broker/org/agentos/lab/SmsBridge.java \
@@ -68,6 +69,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/WeatherBridge.java \
  system/assistant/broker/org/agentos/lab/RecorderBridge.java \
  system/assistant/broker/org/agentos/lab/CameraBridge.java \
+ system/assistant/broker/org/agentos/lab/AppsBridge.java \
  system/assistant/broker/org/agentos/lab/SmsConfirmation.java \
  system/assistant/broker/org/agentos/lab/SensitiveActionConfirmation.java \
  system/assistant/broker/org/agentos/lab/TurnStep.java \
@@ -171,6 +173,7 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/PhotosBridge.java \
  system/assistant/broker/org/agentos/lab/ClockBridge.java \
  system/assistant/broker/org/agentos/lab/DeviceSettingsBridge.java \
+ system/assistant/broker/org/agentos/lab/{P3CapabilityBridge,CalculatorBridge,UpdaterBridge,BackupBridge}.java \
  system/assistant/broker/org/agentos/lab/FilesBridge.java \
  system/assistant/broker/org/agentos/lab/ContactsBridge.java \
  system/assistant/broker/org/agentos/lab/SmsBridge.java \
@@ -179,6 +182,7 @@ compile_jvm "$task_out/task-ownership" "$task_json:$ANDROID_JAR" \
  system/assistant/broker/org/agentos/lab/WeatherBridge.java \
  system/assistant/broker/org/agentos/lab/RecorderBridge.java \
  system/assistant/broker/org/agentos/lab/CameraBridge.java \
+ system/assistant/broker/org/agentos/lab/AppsBridge.java \
  system/assistant/broker/org/agentos/lab/SmsConfirmation.java \
  system/assistant/broker/org/agentos/lab/SensitiveActionConfirmation.java \
  system/assistant/broker/org/agentos/lab/TurnStep.java \
@@ -235,9 +239,12 @@ compile_jvm "$task_out/dining" "$task_json:$ANDROID_JAR:$TASK_BROKER_LIBRARIES" 
  system/assistant/src/org/agentos/assistant/DiningPollBookingFlow.java \
  system/assistant/src/org/agentos/assistant/DiningRestaurantIdentity.java \
  system/assistant/tests/native-routing/org/agentos/assistant/DiningWatchFixture.java \
- system/assistant/tests/native-routing/org/agentos/lab/DiningBrokerTest.java
+ system/assistant/tests/native-routing/org/agentos/lab/DiningBrokerTest.java \
+ system/assistant/tests/native-routing/org/agentos/lab/P3PhoneDispatchTest.java
 "$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/dining:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar:$TASK_BROKER_LIBRARIES" \
  org.agentos.lab.DiningBrokerTest | tee "$task_out/dining-result.txt"
+"$JDK/bin/java" -Djava.io.tmpdir="$task_out" -cp "$task_out/dining:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar:$TASK_BROKER_LIBRARIES" \
+ org.agentos.lab.P3PhoneDispatchTest
 
 mkdir -p "$task_out/observed-action"
 
