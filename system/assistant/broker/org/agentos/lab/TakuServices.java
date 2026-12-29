@@ -3442,9 +3442,7 @@ final class TakuServices {
     }
 
     private HttpURLConnection openGatewayConnection(String rawUrl, int connectMs, int readMs) throws IOException {
-        URI uri = URI.create(rawUrl);
-        Proxy proxy = isLoopbackHost(uri.getHost()) ? Proxy.NO_PROXY : network.proxy();
-        HttpURLConnection conn = PhoneNetwork.openConnection(uri.toURL(), proxy);
+        HttpURLConnection conn = network.open(URI.create(rawUrl).toURL());
         conn.setConnectTimeout(connectMs);
         conn.setReadTimeout(readMs);
         conn.setInstanceFollowRedirects(false);
