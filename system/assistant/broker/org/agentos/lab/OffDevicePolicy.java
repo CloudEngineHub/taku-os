@@ -34,7 +34,7 @@ final class OffDevicePolicy {
      * food delivery app. Their approval card shows every argument in full.
      */
     private static final Set<String> SENDS_ARGUMENTS = Set.of("understand_video", "fetch_card_image",
-            "public_discussion", "shopping_compare", "food_delivery");
+            "public_discussion", "shopping_compare", "food_delivery", "dining_place", "dining_nearby");
     /** The approval card shows at most this many detail blocks of at most this many characters. */
     static final int DETAILS = 8, DETAIL_CHARS = 2000;
     private static final int PART_CHARS = 1900, KEY_CHARS = 80;

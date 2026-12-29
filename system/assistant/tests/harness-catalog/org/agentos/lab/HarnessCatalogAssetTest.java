@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -33,10 +34,11 @@ public final class HarnessCatalogAssetTest {
             sources = Stream.concat(paths.filter(path -> path.toString().matches(".*\\.(java|kt)") && !path.endsWith("GenUiGuide.java")),
                     Stream.of(Path.of("system/agent-app/src/feed/feedGeneration.ts"))).toList();
         }
+        Pattern hook = Pattern.compile("\\buseState\\b");
         for (Path source : sources) {
             String code = Files.readString(source);
             for (String rule : rules) if (code.contains(rule.substring(2))) throw new AssertionError(source + " copies a rule of GenUiGuide: " + rule);
-            if (code.contains("useState") || code.contains("nsh/base/plot")) throw new AssertionError(source + " writes NSH syntax rules of its own; use GenUiGuide");
+            if (hook.matcher(code).find() || code.contains("nsh/base/plot")) throw new AssertionError(source + " writes NSH syntax rules of its own; use GenUiGuide");
         }
         System.out.println("PASS: one source for the " + rules.size() + " card rules, " + layout.size() + " of them layout");
     }

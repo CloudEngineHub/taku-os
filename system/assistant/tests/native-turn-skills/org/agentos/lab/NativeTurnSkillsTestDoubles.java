@@ -139,10 +139,12 @@ final class HarnessEnvironment {
 }
 final class MemoryBridge {
     static JSONObject context;
-    static String prompt;
-    static JSONObject provider(String method, JSONObject params) {
+    static JSONObject query;
+    static JSONObject provider(String method, JSONObject params) throws Exception {
         if (!method.equals("context")) throw new AssertionError(method);
-        prompt = params.optString("text");
+        query = params;
+        if (params.optBoolean("skipMemory"))
+            return new JSONObject().put("state","disabled").put("items",new JSONArray());
         return context;
     }
 }
@@ -228,5 +230,12 @@ final class RuntimeManager {
     }
     static void runAcpTask(File directory, JSONObject request) throws Exception {
         throw new AssertionError("ACP runtime is outside this fixture");
+    }
+}
+
+final class NativePollTask {
+    static void run(File dir, JSONObject request) throws Exception {
+        if (!"registered-id".equals(request.getString("pollSendIntentId"))) throw new AssertionError();
+        TaskBroker.finish(dir, "native-poll");
     }
 }

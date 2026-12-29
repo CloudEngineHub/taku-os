@@ -38,6 +38,7 @@ fi
   system/assistant/broker/org/agentos/lab/AgyAcpPolicy.java \
   system/assistant/broker/org/agentos/lab/TakuCreditsCatalog.java \
   system/assistant/broker/org/agentos/lab/TakuProxyRelay.java \
+  system/assistant/broker/org/agentos/lab/PhoneNetwork.java \
   system/assistant/broker/org/agentos/lab/Connectors.java \
   system/assistant/broker/org/agentos/lab/ConnectorSafety.java \
   system/assistant/broker/org/agentos/lab/ConnectorFeed.java \

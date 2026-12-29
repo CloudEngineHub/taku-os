@@ -59,7 +59,21 @@ public final class ClockStoreTest {
         @Override public void requireAlarmHandler() { if (unavailable) throw new IllegalStateException("CLOCK_APP_UNAVAILABLE"); }
         @Override public void schedule(ClockLogic.Settings settings) { operations.add("ACTION_SET_ALARM"); pending = settings; due = elapsed + 150; }
         @Override public void setTimer(ClockLogic.Timer timer) { this.timer = timer; operations.add("ACTION_SET_TIMER"); }
-        @Override public void dismissTimer() { operations.add("ACTION_DISMISS_TIMER"); }
+        final List<ClockStore.ActiveTimer> active = new ArrayList<>();
+        Runnable beforeDismiss;
+        @Override public List<ClockStore.ActiveTimer> timers() { return active; }
+        @Override public void dismissTimer(ClockStore.ActiveTimer timer) {
+            if (beforeDismiss != null) {
+                Runnable hook = beforeDismiss;
+                beforeDismiss = null;
+                hook.run();
+            }
+            ClockStore.ActiveTimer current = active.stream().filter(item -> item.id() == timer.id()).findFirst().orElse(null);
+            if (current == null) throw new IllegalArgumentException("TIMER_NOT_FOUND");
+            if (current.anchor() != timer.anchor()) throw new IllegalStateException("TIMER_CHANGED");
+            if (!active.remove(current)) throw new IllegalStateException("TIMER_DISMISS_NOT_VERIFIED");
+            operations.add("dismiss:" + timer.id());
+        }
         @Override public ClockStore.NextAlarm nextAlarm() { return next; }
         @Override public ZoneId zone() { return ZoneId.of("Asia/Shanghai"); }
         @Override public long elapsedMs() { return elapsed; }
@@ -177,10 +191,43 @@ public final class ClockStoreTest {
         reads.operations.clear();
         JSONObject timer = call(reads, "timer/set", "{\"durationSeconds\":90,\"label\":\"Tea\"}");
         check(timer.getBoolean("started") && reads.timer.equals(new ClockLogic.Timer(90, "Tea")), "Timer fields forwarded");
+        fails("TIMER_NOT_FOUND", () -> call(reads, "timer/dismiss", "{}"));
+        reads.active.add(new ClockStore.ActiveTimer(0, "running", "Tea", 90000, 80000, 1));
+        check(call(reads, "timer/get", "{}").getInt("timerId") == 0, "First timer id can be zero");
+        fails("INVALID_ARGUMENT", () -> call(reads, "timer/dismiss", "{\"timerID\":7}"));
+        fails("INVALID_ARGUMENT", () -> call(reads, "timer/dismiss", "{\"timerId\":0,\"anchor\":0}"));
+        fails("TIMER_CHANGED", () -> call(reads, "timer/dismiss", "{\"timerId\":0,\"anchor\":2}"));
+        reads.active.add(new ClockStore.ActiveTimer(1, "paused", "", 5000, 3000, 2));
+        check(call(reads, "timer/list", "{}").getInt("total") == 2, "All active timers");
+        fails("TIMER_AMBIGUOUS", () -> call(reads, "timer/dismiss", "{}"));
+        fails("INVALID_TIMER_ID", () -> call(reads, "timer/dismiss", "{\"timerId\":-1}"));
+        fails("TIMER_NOT_FOUND", () -> call(reads, "timer/dismiss", "{\"timerId\":7}"));
+        JSONObject target = call(reads, "timer/dismiss", "{\"timerId\":0}");
+        check(target.getBoolean("dismissed") && reads.active.size() == 1 && reads.active.get(0).id() == 1, "Only selected running timer cancelled");
         JSONObject dismiss = call(reads, "timer/dismiss", "{}");
-        check(dismiss.getBoolean("requested") && !dismiss.has("dismissed") && reads.operations.equals(List.of("ACTION_SET_TIMER", "ACTION_DISMISS_TIMER")), "Honest timer request semantics");
+        check(dismiss.getBoolean("requested") && dismiss.getBoolean("dismissed") && reads.operations.equals(List.of("ACTION_SET_TIMER", "dismiss:0", "dismiss:1")), "Single timer verified");
+        // Replacing a paused timer with a new paused timer reusing the same ID and remaining time must fail without mutation.
+        reads.active.add(new ClockStore.ActiveTimer(0, "paused", "Steep", 60000, 30000, 3));
+        JSONObject approvedPaused = call(reads, "timer/get", "{\"timerId\":0}");
+        check(approvedPaused.getLong("anchor") == 3, "Approval reads per-instance token");
+        reads.active.clear();
+        ClockStore.ActiveTimer replacement = new ClockStore.ActiveTimer(0, "paused", "Laundry", 120000, 30000, 4);
+        reads.active.add(replacement);
+        fails("TIMER_CHANGED", () -> call(reads, "timer/dismiss",
+                new JSONObject().put("timerId", 0).put("anchor", approvedPaused.getLong("anchor")).toString()));
+        check(reads.active.size() == 1 && reads.active.get(0).equals(replacement)
+                && reads.operations.equals(List.of("ACTION_SET_TIMER", "dismiss:0", "dismiss:1")),
+                "Replaced paused timer with same ID and remaining time is never cancelled");
+        // Same protection when replacement happens between list read and DeskClock main-thread dismissal.
+        ClockStore.ActiveTimer racer = new ClockStore.ActiveTimer(0, "paused", "Oven", 180000, 30000, 5);
+        reads.beforeDismiss = () -> { reads.active.clear(); reads.active.add(racer); };
+        fails("TIMER_CHANGED", () -> call(reads, "timer/dismiss", "{\"timerId\":0,\"anchor\":4}"));
+        check(reads.active.size() == 1 && reads.active.get(0).equals(racer)
+                && reads.operations.equals(List.of("ACTION_SET_TIMER", "dismiss:0", "dismiss:1")),
+                "DeskClock main-thread token check rejects replaced timer without mutation");
+        reads.active.clear();
         fails("INVALID_DURATION", () -> call(reads, "timer/set", "{\"durationSeconds\":86401}"));
-        fails("CLOCK_ACTION_UNSUPPORTED", () -> call(reads, "timer/list", "{}"));
+        fails("CLOCK_ACTION_UNSUPPORTED", () -> call(reads, "timer/pause", "{}"));
         System.out.println("ClockStoreTest: " + checks + " checks passed (DeskClock boundary double; no device actions)");
     }
 }

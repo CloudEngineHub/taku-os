@@ -102,14 +102,16 @@ taku_call "$D" taku_service/call '{"service":"hyper3d","method":"POST","path":"/
 
 ## Network proxy for root runtimes
 
-The broker, Codex and Magpie send their traffic through the HTTP proxy in
-`/data/local/agentos/network-proxy` (one line, `http://HOST:PORT`, root-only, mode 0600)
-when the file exists. The broker accepts only a proxy on this phone: `HOST` must be `127.0.0.1`,
+The broker (including the Taku Credits relay and connectors), Taku account requests, Codex and
+Magpie send their traffic through the HTTP proxy in
+`/data/local/agentos/network-proxy` (one line, `http://HOST:PORT`, owner `system:system`, mode 0640)
+when the file exists. They run as the system user, so a file that only root can read breaks their
+network calls. The broker accepts only a proxy on this phone: `HOST` must be `127.0.0.1`,
 `[::1]` or `localhost`, which it maps to a fixed address without a DNS lookup; any other host
 fails its network calls with a configuration error. Read it with `su 0 cat /data/local/agentos/network-proxy`; set it with
-`su 0 sh -c 'umask 077; printf "%s\n" http://127.0.0.1:7890 > /data/local/agentos/network-proxy; rm -f /data/local/agentos/network-proxy.auto'`
+`su 0 sh -c 'printf "%s\n" http://127.0.0.1:7890 > /data/local/agentos/network-proxy && chown system:system /data/local/agentos/network-proxy && chmod 0640 /data/local/agentos/network-proxy && rm -f /data/local/agentos/network-proxy.auto'`
 and remove it with `su 0 rm -f /data/local/agentos/network-proxy /data/local/agentos/network-proxy.auto`. Codex and Magpie read it when
-they start; the broker reads it for every request. It is written automatically only for the
+they start; the broker and the assistant read it for every request. It is written automatically only for the
 ROM's preinstalled FlClash (marker `network-proxy.auto`), and that automatic value is removed
 when no preinstalled FlClash is present. An explicit setting is never changed. Unmarked
 values from older images are preserved because their origin is unknown; inspect and remove
@@ -137,6 +139,21 @@ to the account. Access to shared projects still requires the computer’s existi
 | `taku_relay/client-keys` | None | `taku.control` | Public key IDs, fingerprints and status |
 | `taku_relay/client-keys/revoke` | `clientKeyId` | `taku.root` | `revoked` |
 
+`taku_relay/status` answers at once. Every other method contacts the Relay service on a bounded
+worker and returns `{"pending":true,"operationId":"..."}` in `result`; invalid arguments and a
+signed-out account still fail in the first call. From the same UID and Android user, replace `ID`
+below with that value and poll until the final result or error:
+
+```sh
+content call --user "$(am get-current-user)" --uri content://org.agentos.assistant.open-access --method operation/status --arg '{"operationId":"ID"}'
+```
+
+Polling needs `taku.control` or `taku.root`. At most two requests per UID and four in total can be
+in flight; excess work returns `OPERATION_BUSY`. A submitted request can't be cancelled
+(`OPERATION_NOT_CANCELLABLE`). Up to 16 completed results are kept for up to two minutes in memory;
+a missing, expired or foreign ticket returns `OPERATION_NOT_FOUND`. If the account signs out or is
+replaced before its result is read, the poll returns `ERR_SESSION_REPLACED`.
+
 Machine and client key IDs are UUIDs. Review the name, fingerprint and quota with the user
 before approving. Errors include `ERR_NOT_SIGNED_IN`, `ERR_RELAY_SIGN_IN`, `ERR_SESSION_REPLACED`,
 `ERR_INVALID_REQUEST`, `PAIRING_NOT_FOUND`, `MACHINE_LIMIT_REACHED`, `MACHINE_NOT_FOUND`,
@@ -153,13 +170,35 @@ With the group chat visible, use the existing bottom Assistant entry. Enable
 the Assistant's screenshot option and Android's assist screenshot access
 when the request relies on chat context that the user has not typed.
 
-When asked to find restaurants, verify the query and area in Yelp and return
-the observed restaurant names and branch addresses in the completed reply.
-Use the actual Yelp listing or observed facts as the source for each candidate.
-If the native form cannot settle, `taku_phone.open_yelp_search` accepts
-`{query,location}` after the task holds Yelp on its own execution display. The
-result carries `requiresObservation:true` and `resultVerified:false`. Inspect
-the resulting app screen and listing before reporting facts.
+For WhatsApp group meals, resolve the area in this order:
+1. Use the explicit destination in the request or group chat. Do not silently
+   substitute a different city even if Yelp does not cover that destination.
+2. Otherwise call `taku_phone.location({"action":"dining_area"})` once. Android
+   may use a network geocoder for rounded coordinates. Use the `device_area`
+   city and countryCode. Never infer location from language, IP or time zone.
+3. If location is unavailable or times out (`LOCATION_GEOCODER_TIMEOUT`),
+   ask for the city directly. On `unsupported_region`, explain coverage and ask
+   for a supported destination. Never open Yelp to check a default area.
+
+For diagnostics the trusted owner-user provider call is
+`content call --uri content://org.agentos.assistant.device-settings --method location/dining_area --arg '{}'`.
+It accepts no fields and returns a ticket with `pending:true` and `operationId`.
+Use the same UID and URI with `--method operation/status --arg '{"operationId":"<id>"}'`
+until the result is final, or `operation/cancel` with the same argument to stop.
+Do not resubmit the lookup while pending. The broker handles polling for the tool.
+The final result contains only available city/region (`area`) and country
+(`countryCode`), never coordinates. The tool applies coverage checks. Errors
+include `LOCATION_DISABLED`, `LOCATION_PERMISSION_REQUIRED`, `LOCATION_FIX_STALE`,
+`LOCATION_FIX_UNAVAILABLE`, `LOCATION_AREA_UNAVAILABLE` and `LOCATION_GEOCODER_TIMEOUT`.
+
+State the search area and source. Search with `taku_phone.dining_nearby` first
+using `groupMeal:true`, `area`, optional `countryCode`, `cuisines` and `prices`.
+Never send chat text, participants, GPS coordinates or street numbers.
+Use `recommendations` cards directly when at least two distinct matching names
+and full branch addresses are available (more if requested). Use `yelpBusinessId`
+as the stable ID and each card's own address. Group meals are API-only.
+Never request Yelp on a background screen, even on failure. Report missing
+results and ask to adjust the search. Respect denials and cancellations.
 
 On Home, read `options` and `share` with `taku_call "$A" assistant/get '{}'`.
 Pass the current `replyId` to `options/open`, `options/dismiss` and
@@ -187,14 +226,14 @@ and use the same send journal as the share UI.
 | `dining/poll/send` | `{intentId,executionThreadId?}` | Makes the one authorized send attempt in the prepared editor. |
 | `dining/poll/send-inspect` | `{intentId,executionThreadId?}` | Reconciles the original message in the owning task after an uncertain attempt. |
 
-On the owning execution task, acquire WhatsApp with `taku_phone.request_apps`,
-open it if needed and navigate to the confirmed group. Keep any existing
-unrelated draft and stop if the group or editor cannot be verified. Bind,
-send and inspection require the same `pollSendIntentId` on the current task
-and its `full` phone permission.
-The share UI submits that task through the native composer using
-`action:"sendMessage"`, `includeInvocationScreenshot:false` and
-`attachmentIds:[]`.
+The share UI submits an already registered `pollSendIntentId` through the
+native composer with `action:"sendMessage"`, `includeInvocationScreenshot:false`
+and `attachmentIds:[]`. The broker owns this task, including screen allocation,
+exact group verification, editor preparation, a single send and receipt readback.
+Do not start a parallel model turn, navigate the screen or replay the send.
+Binding, sending and inspection require the original task and full phone permission.
+A draft or changed target stops the task. A delivery check can only inspect the
+original attempt, never prepare a new poll.
 
 Check `send-status` before resuming a prior intent. Report success only when
 `status:"sent"`, `sent:true` and an observed message `anchor` are present. If

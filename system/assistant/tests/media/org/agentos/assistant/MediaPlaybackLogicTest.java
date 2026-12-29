@@ -67,6 +67,16 @@ public final class MediaPlaybackLogicTest {
         check(MediaPlaybackLogic.pickSession(List.of(stopped,paused),"")==paused,"Paused beats stopped");
         check(MediaPlaybackLogic.pickSession(List.of(stopped,playing),"stopped")==stopped,"Exact package wins");
         check(MediaPlaybackLogic.pickSession(List.of(playing),"PLAYING")==null,"Package match exact");
+        var song = track(8,"Song","artist","album",1,1,0,true);
+        String uri = "content://media/external/audio/media/8";
+        var current = new MediaPlaybackLogic.Session("player","Player",3,"playing",100,1,0,
+                "Song","artist","album",8000,List.of("pause"));
+        check(MediaPlaybackLogic.playingTrack(song,current,uri,uri),"MediaStore ID confirms playback");
+        check(!MediaPlaybackLogic.playingTrack(song,current,uri,uri+"1"),"An existing different ID cannot match by title");
+        check(!MediaPlaybackLogic.playingTrack(song,paused,uri,uri),"Paused session is not a launch");
+        check(!MediaPlaybackLogic.playingTrack(song,null,uri,""),"No session cannot prove playback");
+        check(MediaPlaybackLogic.playingTrack(song,current,uri,""),"Legacy title and duration");
+        check(!MediaPlaybackLogic.playingTrack(song,playing,uri,""),"No metadata cannot prove playback");
         check(MediaPlaybackLogic.pickSession(List.of(stopped),"")==stopped && MediaPlaybackLogic.pickSession(List.of(),"")==null,"Fallback/empty selection");
         String[] names={"none","stopped","paused","playing","fast_forwarding","rewinding","buffering","error","connecting","skipping_to_previous","skipping_to_next","skipping_to_queue_item"};
         for(int i=0;i<names.length;i++)check(names[i].equals(MediaPlaybackLogic.stateName(i)),"State " + i);

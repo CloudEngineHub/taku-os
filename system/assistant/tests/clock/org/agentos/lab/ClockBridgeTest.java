@@ -26,11 +26,11 @@ public final class ClockBridgeTest {
         check(complete.getLong("alarmId") == 42 && polls[0] == 2, "Broker only exposes verified result");
         Map<String, String> methods = Map.of("list_alarms", "alarms/list", "get_alarm", "alarms/get", "next_alarm", "alarms/next",
                 "create_alarm", "alarms/create", "update_alarm", "alarms/update", "toggle_alarm", "alarms/toggle",
-                "delete_alarm", "alarms/delete", "set_timer", "timer/set", "dismiss_timer", "timer/dismiss");
+                "delete_alarm", "alarms/delete", "list_timers", "timer/list", "set_timer", "timer/set", "dismiss_timer", "timer/dismiss");
         MemoryBridge.result = new JSONObject().put("ok", true).put("result", new JSONObject().put("marker", "real result"));
         for (var entry : methods.entrySet()) {
             JSONObject input = new JSONObject().put("action", entry.getKey()).put("alarmId", 42);
-            check(ClockBridge.observation(input) == Arrays.asList("list_alarms", "get_alarm", "next_alarm").contains(entry.getKey()), "Observation " + entry.getKey());
+            check(ClockBridge.observation(input) == Arrays.asList("list_alarms", "get_alarm", "next_alarm", "list_timers").contains(entry.getKey()), "Observation " + entry.getKey());
             check(ClockBridge.requiresApproval(input) == entry.getKey().equals("delete_alarm"), "Mandatory approval " + entry.getKey());
             check(ClockBridge.control(input).getString("marker").equals("real result"), "Provider result preserved");
             check(input.has("action"), "Arguments remain untouched");
@@ -46,10 +46,10 @@ public final class ClockBridgeTest {
         check(!OffDevicePolicy.contained("clock_fake"), "No prefix trust");
         JSONObject definition = ClockBridge.definition(), schema = definition.getJSONObject("inputSchema"), fields = schema.getJSONObject("properties");
         check(definition.getString("name").equals("clock") && !schema.getBoolean("additionalProperties"), "Definition");
-        check(fields.getJSONObject("action").getJSONArray("enum").length() == 9, "Nine actions");
+        check(fields.getJSONObject("action").getJSONArray("enum").length() == 10, "Ten actions");
         check(fields.getJSONObject("hour").getInt("maximum") == 23 && fields.getJSONObject("minutes").getInt("maximum") == 59
                 && fields.getJSONObject("durationSeconds").getInt("maximum") == 86400 && fields.getJSONObject("label").getInt("maxLength") == 200, "Bounded schema");
-        check(definition.getString("description").contains("NEVER open the Clock UI") && definition.getString("description").contains("no active timer list"), "Required routing and honest timer limitation");
+        check(definition.getString("description").contains("NEVER open the Clock UI") && definition.getString("description").contains("list_timers"), "Required routing and timer list");
         JSONObject current = new JSONObject().put("alarmId", 42).put("time", "07:30").put("days", new JSONArray().put("mon").put("fri"))
                 .put("label", "Wake\n\u202eup").put("enabled", true).put("vibrate", false);
         MemoryBridge.result.put("result", current);
@@ -66,7 +66,12 @@ public final class ClockBridgeTest {
         check(create.contains("hour") && create.contains("days") && MemoryBridge.command == null, "Create preview contains exact proposed fields");
         String timer = ClockBridge.approvalDetails(new JSONObject().put("action", "set_timer").put("durationSeconds", 90).put("label", "Tea")).toString();
         check(timer.contains("90") && timer.contains("Tea"), "Timer preview");
-        check(ClockBridge.approvalDetails(new JSONObject().put("action", "dismiss_timer")).toString().contains("does not verify dismissal"), "Dismissal preview");
+        MemoryBridge.result.put("result", new JSONObject().put("timerId", 0).put("label", "Tea").put("anchor", 12345));
+        JSONObject dismiss = new JSONObject().put("action", "dismiss_timer");
+        ClockBridge.Approval approval = ClockBridge.prepareApproval(dismiss);
+        check(!dismiss.has("timerId") && approval.arguments().getInt("timerId") == 0
+                && approval.arguments().getLong("anchor") == 12345 && approval.details().toString().contains("Tea")
+                && !approval.details().toString().contains("anchor"), "Pin dismissal to the timer shown in the approval");
         fails("INVALID_ARGUMENT", () -> ClockBridge.approvalDetails(new JSONObject().put("action", "create_alarm")));
         fails("INVALID_ALARM_ID", () -> ClockBridge.approvalDetails(new JSONObject().put("action", "delete_alarm").put("alarmId", "42")));
         fails("TOO_LARGE_TO_CONFIRM", () -> ClockBridge.approvalDetails(new JSONObject().put("action", "create_alarm").put("label", "x".repeat(16000))));
@@ -75,7 +80,7 @@ public final class ClockBridgeTest {
         fails("CLOCK_PERMISSION_DENIED", () -> ClockBridge.approvalDetails(new JSONObject().put("action", "delete_alarm").put("alarmId", 42)));
         MemoryBridge.result = null;
         fails("CLOCK_SOURCE_UNAVAILABLE", () -> ClockBridge.control(new JSONObject().put("action", "list_alarms")));
-        fails("CLOCK_ACTION_UNSUPPORTED", () -> ClockBridge.control(new JSONObject().put("action", "list_timers")));
+        fails("CLOCK_ACTION_UNSUPPORTED", () -> ClockBridge.control(new JSONObject().put("action", "pause_timer")));
         fails("CLOCK_ACTION_UNSUPPORTED", () -> ClockBridge.control(null));
         System.out.println("ClockBridgeTest: " + checks + " checks passed");
     }
