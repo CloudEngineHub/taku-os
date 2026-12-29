@@ -65,10 +65,11 @@ internal object AddressPolicy {
 }
 
 /**
- * HTTPS to an address this class checked. The host is resolved once and every answer must be
- * public ([AddressPolicy]); a mixed answer is refused before connecting. The socket connects to
+ * HTTPS to an address this class checked. All destination addresses must be public.
+ * Only an entirely synthetic answer for a known runtime host can trigger a separate
+ * HTTPS lookup. A mixed answer is refused before connecting. The socket connects to
  * one of those checked addresses, and TLS still verifies the certificate against the host name
- * (SNI, HTTPS endpoint identification and the platform hostname verifier), so no second lookup
+ * (SNI, HTTPS endpoint identification and the platform hostname verifier), so no later lookup
  * can move the connection elsewhere.
  */
 internal class CheckedTransport(
@@ -77,12 +78,19 @@ internal class CheckedTransport(
         Socket().apply { connect(InetSocketAddress(address, port), 15000) }
     },
     private val secure: (Socket, String, Int) -> Socket = ::tls,
+    private val dnsFallback: (String) -> List<InetAddress> = RuntimeDns::lookup,
 ) : Transport {
     override fun get(url: URL, offset: Long): Response {
         if (url.protocol != "https" || url.userInfo != null || url.host.isNullOrEmpty()) throw IOException("RUNTIME_DOWNLOAD_FAILED")
         val host = url.host
         val port = if (url.port == -1) 443 else url.port
-        val addresses = try { resolve(host) } catch (_: IOException) { throw IOException("RUNTIME_DOWNLOAD_FAILED") }
+        val addresses = try {
+            val system = resolve(host)
+            if (RuntimeDns.needsLookup(host, port, system)) dnsFallback(host) else system
+        } catch (e: IOException) {
+            if (e.message == "RUNTIME_ADDRESS_REFUSED") throw e
+            throw IOException("RUNTIME_DOWNLOAD_FAILED")
+        }
         if (addresses.isEmpty() || addresses.any { !AddressPolicy.isPublic(it) }) throw IOException("RUNTIME_ADDRESS_REFUSED")
         var raw: Socket? = null
         for (address in addresses) {

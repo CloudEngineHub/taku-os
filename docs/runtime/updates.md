@@ -95,6 +95,25 @@ without waiting for the next ROM. Phones never install a raw upstream release.
 An unconfigured channel requires initial provisioning before either update
 mode can deliver packages.
 
+## Download address checks
+
+First install, manual and scheduled checks, and update transfers share
+`CheckedTransport`. Public system DNS results work as before. If every answer
+is in 198.18.0.0/15, a range used for virtual addresses by FlClash, the
+downloader can request IPv4 records once via [Cloudflare DNS over HTTPS](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/).
+This applies only to HTTPS on port 443 for `nightly.taku.ai`,
+`downloads.claude.ai` and `storage.googleapis.com`. The request goes to
+`https://1.1.1.1/dns-query` over the current network and contains just the
+fixed host name and record type. It carries no download path, runtime version
+or account data. The device's VPN and DNS settings do not change.
+
+Empty, mixed, private or other reserved system answers cannot trigger this
+lookup. The response must match the question and contain a complete alias
+chain to public addresses. The connection uses a checked IP and authenticates
+the original hostname over TLS. Redirects remain disabled. Signature, digest,
+length and range checks still apply. If verification fails, keep partial
+files and retry after checking VPN and DNS settings.
+
 ## Device lifecycle
 
 - Manual check only refreshes offers. Automatic updates are off by default.

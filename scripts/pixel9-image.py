@@ -200,6 +200,7 @@ UPDATER_OVERLAYS = (
 UPDATER_ADDITIONS = frozenset(UPDATER_OVERLAYS[3:])
 BRANDING_OVERLAYS = (
     'image/build.sh', 'image/taku.mk', 'image/verify-artifacts.py', 'image/apply-updater-patches.py',
+    'image/branding/updater-v13.patch', 'image/branding/previous-v12-manifest.json',
     'image/branding/updater-v12.patch', 'image/branding/previous-v11-manifest.json',
     'image/branding/updater-v11.patch', 'image/branding/previous-v10-manifest.json',
     'image/branding/updater-v10.patch', 'image/branding/previous-v9-manifest.json',
@@ -215,6 +216,7 @@ BRANDING_OVERLAYS = (
 )
 BRANDING_ADDITIONS = frozenset(BRANDING_OVERLAYS[4:])
 BRANDING_VERSION_OVERLAYS = (
+    'image/branding/updater-v13.patch', 'image/branding/previous-v12-manifest.json',
     'image/branding/updater-v12.patch', 'image/branding/previous-v11-manifest.json',
     'image/branding/updater-v11.patch', 'image/branding/previous-v10-manifest.json',
     'image/branding/updater-v10.patch', 'image/branding/previous-v9-manifest.json',

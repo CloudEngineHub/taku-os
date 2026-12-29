@@ -450,6 +450,7 @@ object MultiRuntimeHostTest {
         testDownloadCost()
         testPinRotation()
         testCheckedTransport()
+        RuntimeDnsTest.run()
         testHostAccess()
     }
 
