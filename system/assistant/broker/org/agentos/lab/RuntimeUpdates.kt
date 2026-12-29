@@ -109,7 +109,8 @@ internal class RuntimeUpdates(
             else release.revision == row.optLong("rejected")
         return when {
             rejected -> view("failed", release, "RUNTIME_UPDATE_HEALTH")
-            release == null || release.revision == row.optLong("bad") ->
+            release == null || release.revision == row.optLong("bad") ||
+                release.revision == row.optLong("lastRollback") ->
                 view("rolled_back", release, "RUNTIME_UPDATE_ROLLED_BACK")
             else -> view("failed", release, "RUNTIME_UPDATE_CHANGED")
         }
@@ -386,7 +387,11 @@ internal class RuntimeUpdates(
         }
         val previous = restore(id, "previous")
         val rollback = { row: JSONObject ->
+            // Preflight can only reject a revision above the quarantine floor,
+            // but a restored previous slot can fail below it. Record the exact
+            // rollback without lowering the floor or attributing skipped revisions.
             row.put("bad", maxOf(row.optLong("bad"), bad.revision))
+            row.put("lastRollback", bad.revision)
             row.remove("lastRejected")
             row.put("active", previous?.envelope)
             row.remove("previous")

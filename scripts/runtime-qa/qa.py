@@ -2,10 +2,13 @@
 """Build an isolated, short-lived runtime catalog and serve it only on IPv4 loopback."""
 import argparse
 import base64
+import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -147,13 +150,18 @@ def prepare(out, candidates, revision, port):
         raise
 
 
+def pinned_public_key(session):
+    public = regular(session, 'public.der')
+    config = json.loads(regular(session, Path('overlay') / CONFIG).read_bytes())
+    require(base64.b64decode(config['publicKey'], validate=True) == public.read_bytes(), 'Unexpected QA pin')
+    return public
+
+
 def verified_routes(session):
     require(session.stat().st_mode & 0o077 == 0, 'Expected a private QA directory')
     key = regular(session, 'tls.key')
     require(stat.S_IMODE(key.stat().st_mode) == 0o600, 'Expected a private TLS key (0600)')
-    public = regular(session, 'public.der')
-    config = json.loads(regular(session, Path('overlay') / CONFIG).read_bytes())
-    require(base64.b64decode(config['publicKey'], validate=True) == public.read_bytes(), 'Unexpected QA pin')
+    public = pinned_public_key(session)
     envelope = regular(session, release.CHANNEL)
     require(envelope.stat().st_size <= 128 * 1024, 'Oversized catalog')
     catalog = release.verify(envelope.read_bytes(), public)
@@ -170,6 +178,58 @@ def verified_routes(session):
     return routes
 
 
+def readback(session, port):
+    """Read the exact prepared release through the pinned loopback transport."""
+    public = pinned_public_key(session)
+    cert = regular(session, 'tls.crt')
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cafile=str(cert))
+    der = ssl.PEM_cert_to_DER_cert(cert.read_text())
+
+    def fetch(path, size, digest=None):
+        connection = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=30)
+        try:
+            connection.connect()
+            require(connection.sock.getpeercert(binary_form=True) == der, 'Unexpected QA certificate')
+            connection.request('GET', path, headers={'Accept-Encoding': 'identity'})
+            response = connection.getresponse()
+            require(response.status == 200 and not response.getheader('Transfer-Encoding')
+                    and response.getheader('Content-Length') == str(size), 'Invalid QA response')
+            if digest is None:
+                return response.read()
+            actual = hashlib.sha256()
+            count = 0
+            while block := response.read(1 << 20):
+                actual.update(block)
+                count += len(block)
+            require(count == size and actual.hexdigest() == digest, 'QA artifact readback failed')
+        finally:
+            connection.close()
+
+    prepared = regular(session, release.CHANNEL)
+    size = prepared.stat().st_size
+    require(0 < size <= 128 * 1024, 'Invalid catalog size')
+    raw = fetch('/' + release.CHANNEL, size)
+    require(raw == prepared.read_bytes(), 'Served catalog differs from the prepared release')
+    catalog = release.verify(raw, public)
+    release.upstream.signed_versions(catalog)
+    checked = {}
+    for entry in catalog['releases']:
+        for item in entry['files']:
+            path = urlsplit(item['url']).path
+            pin = item['bytes'], item['sha256']
+            if path in checked:
+                require(checked[path] == pin, 'Conflicting QA asset pins')
+                continue
+            fetch(path, *pin)
+            checked[path] = pin
+    require(catalog['expires'] > time.time(), 'Catalog expired during readback')
+    return dict(scope='loopback-qa', releaseAuthorized=False, serial=catalog['serial'],
+                catalogSha256=hashlib.sha256(raw).hexdigest(), checkedAt=int(time.time()),
+                runtimes={r['id']: dict(version=r['version'], revision=r['revision']) for r in catalog['releases']},
+                verifiedArtifacts=len(checked), verifiedBytes=sum(size for size, _ in checked.values()))
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -183,16 +243,20 @@ def main():
     start.add_argument('session', type=Path)
     start.add_argument('--mode', choices=['normal', 'slow', 'drop', 'corrupt', 'bad-signature', 'unavailable'],
                        default='normal')
+    verify = sub.add_parser('readback', help='verify the served catalog and all artifacts over local HTTPS')
+    verify.add_argument('session', type=Path)
     args = parser.parse_args()
     if args.action == 'prepare':
         prepare(args.out, args.candidate, args.revision, args.port)
         print('QA session ready. Build from the isolated source overlay only.')
     else:
         session = external(args.session)
-        routes = verified_routes(session)
         port = int(regular(session, 'port').read_text())
         require(1024 <= port <= 65535, 'Invalid QA port')
-        serve(port, routes, regular(session, 'tls.crt'), regular(session, 'tls.key'), args.mode)
+        if args.action == 'readback':
+            print(json.dumps(readback(session, port), indent=2, sort_keys=True))
+            return
+        serve(port, verified_routes(session), regular(session, 'tls.crt'), regular(session, 'tls.key'), args.mode)
 
 
 if __name__ == '__main__':
@@ -201,5 +265,5 @@ if __name__ == '__main__':
     except FileExistsError:
         raise SystemExit('Use a new directory outside the checkout and candidate inputs.') from None
     except (ValueError, KeyError, IndexError, TypeError, StopIteration, OSError,
-            tarfile.TarError, subprocess.SubprocessError) as error:
+            http.client.HTTPException, tarfile.TarError, subprocess.SubprocessError) as error:
         raise SystemExit(f'{type(error).__name__}: check locked inputs, QA session, expiry and port.') from None

@@ -39,12 +39,15 @@ The catalog expires after 24 hours. Keep the entire session private.
 
 ## Verify transport and installation
 
-With the server running, use a second shell with the same `QA` path to check the
-manifest. The HTTP client must trust only the generated certificate for this test.
+While serving in normal mode, run a full readback from a second shell.
+The command checks the pinned loopback certificate, exact prepared catalog,
+signature, expiry and the size and digest of every distinct served object.
+It streams downloads without installing them. Only a complete pass prints
+a QA report. Keep this report with the device evidence. It grants no release
+approval and says nothing about public availability.
 
 ```sh
-curl --noproxy '*' --cacert "$QA/tls.crt" -fsSI \
-  "https://127.0.0.1:$(cat "$QA/port")/runtimes/stable-v2.json"
+python3 -B scripts/runtime-qa/qa.py readback "$QA"
 ```
 
 For a device test, build from a **disposable copy** of the same source revision.

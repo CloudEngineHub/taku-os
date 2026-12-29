@@ -162,6 +162,27 @@ class QaTest(unittest.TestCase):
         for invalid in ['bytes=9999-', 'bytes=1-2,7-8', 'bytes=9-6']:
             self.assertEqual(self.request(self.asset, headers={'Range': invalid})[0], 416)
 
+    def test_readback_checks_served_assets_before_reporting_success(self):
+        port = self.server.server_address[1]
+        result = qa.readback(self.session, port)
+        self.assertFalse(result['releaseAuthorized'])
+        self.assertEqual(result['runtimes'], {'opencode': {'version': '2.6.7', 'revision': 7}})
+        self.assertEqual((result['verifiedArtifacts'], result['verifiedBytes']), (1, len(ELF)))
+        for mode in ['bad-signature', 'unavailable', 'corrupt', 'drop']:
+            self.server.mode = mode
+            with self.subTest(mode=mode), self.assertRaises((ValueError, http.client.IncompleteRead)):
+                qa.readback(self.session, port)
+
+    def test_readback_requires_the_key_pinned_in_the_device_overlay(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            session = Path(scratch).resolve()
+            config = session / 'overlay' / qa.CONFIG
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps(dict(publicKey='AAAA')))
+            (session / 'public.der').write_bytes((self.session / 'public.der').read_bytes())
+            with self.assertRaisesRegex(ValueError, 'Unexpected QA pin'):
+                qa.readback(session, self.server.server_address[1])
+
     def test_failures_leave_originals_intact(self):
         self.server.mode = 'bad-signature'
         with self.assertRaises(subprocess.CalledProcessError):

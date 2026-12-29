@@ -273,6 +273,27 @@ internal object RuntimeUpdatesTest {
         check(state() == "rolled_back")
         failure("RUNTIME_UPDATE_ROLLED_BACK")
         check(runCatching { store.request("codex") }.exceptionOrNull()?.message == "RUNTIME_UPDATE_CHANGED")
+        // Pixel: a second pair of crashes rolls back the restored, older slot.
+        // Keep the high-water mark and both actual rollback revisions. Revision 4
+        // was rejected before activation, and revision 3 has never been tried.
+        val twice = File(root, "two-rollbacks")
+        File(root, "state/state.json").copyTo(File(twice, "state.json"))
+        val fallback = open(twice)
+        check(!fallback.unhealthy("codex", first.slot, crash = true))
+        check(open(twice).unhealthy("codex", first.slot, crash = true))
+        val rollback = "RUNTIME_UPDATE_ROLLED_BACK"
+        val results = listOf(1 to rollback, 5 to rollback, 4 to "RUNTIME_UPDATE_HEALTH", 3 to "RUNTIME_UPDATE_CHANGED")
+        results.forEachIndexed { index, (revision, expected) ->
+            val recovered = open(twice)
+            check(recovered.active("codex") == null && recovered.status("codex").getString("error") == rollback)
+            raw = feed(6 + index, rev = revision)
+            recovered.check()
+            jobs.drain()
+            val result = recovered.status("codex")
+            check(result.optString("error") == expected) { result }
+            check(result.getString("state") == if (expected == rollback) "rolled_back" else "failed")
+            check(runCatching { recovered.request("codex") }.isFailure && jobs.queue.isEmpty())
+        }
         raw = feed(6)
         checkAll()
         request()

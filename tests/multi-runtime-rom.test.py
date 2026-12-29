@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -49,6 +50,35 @@ def write_bytes(path: Path, data: bytes) -> None:
 def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding='utf-8')
+
+
+class BrokerSourceTests(unittest.TestCase):
+    def test_soong_and_host_include_recall_and_updates(self):
+        # The broker's two shared filegroups have collided during main merges.
+        bp = re.sub(r'//.*', '', (ROOT / 'Android.bp').read_text())
+        match = re.search(r'name:\s*"agentos-task-broker"[^{}]*?srcs:\s*\[([^]]*)\]', bp)
+        self.assertIsNotNone(match)
+        refs = re.findall(r'"([^"]+)"', match[1])
+        self.assertIn(':taku-memory-recall-request', refs)
+        self.assertIn(':taku-runtime-updates', refs)
+
+        # Resolve the real shell arrays without downloading the unrelated Markdown jars.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for folder in ('adapters', 'system', 'tooling'):
+                (root / folder).symlink_to(ROOT / folder, target_is_directory=True)
+            write_text(root / 'scripts/task-broker.sh', (ROOT / 'scripts/task-broker.sh').read_text())
+            write_text(root / 'scripts/prepare-markdown.py', "print('unused.jar')\n")
+            paths = subprocess.check_output([
+                'bash', '-euc', 'source scripts/task-broker.sh; printf "%s\\n" "${TASK_BROKER_SOURCES[@]}"',
+            ], cwd=root, text=True).splitlines()
+            sources = [Path(path).resolve() for path in paths]
+
+        updates = list((ROOT / 'adapters/multi-runtime/updates').glob('*.kt'))
+        self.assertTrue(updates)
+        for file in [ROOT / 'system/memory/src/org/agentos/memory/RecallRequest.java', *updates]:
+            self.assertTrue(file.is_file())
+            self.assertEqual(sources.count(file), 1, str(file))
 
 
 class PrepareRomTests(unittest.TestCase):
