@@ -17,7 +17,7 @@ import lines from "./lines.json";
 import sky from "./media/flight-sky.jpg";
 import plane from "./media/plane.svg";
 import manifest from "./package.json";
-import { alike, along, eased, extents, numeral, SOFT_EDGE, turnTo } from "./rolling";
+import { alike, along, countingTime, eased, extents, inset, LAND, numeral, SOFT_EDGE, TURN_MS, turnTo } from "./rolling";
 import type { Place } from "./rolling";
 
 export const TAKU_UI_VERSION: string = manifest.version;
@@ -68,8 +68,6 @@ const FOCUS_RING = "focus-visible:ring-(length:--space-extra-tight) focus-visibl
 
 /** Settles without overshoot. */
 const SETTLE: Easing = [0.22, 1, 0.36, 1];
-/** Sets off fast and lands slowly, so a number can be read before it rests. */
-const LAND: [number, number, number, number] = [0.4, 0.28, 0.23, 1];
 const TRANSITION = "transition-all duration-[190ms] ease-out motion-reduce:transition-none";
 /** What gives under the finger, by how much of the card it is: the smaller, the further, for the eye to see it. */
 export type TakuPressSize = "card" | "tile" | "control";
@@ -1157,10 +1155,6 @@ function ReelWindow(props: Reel & { height: number; class: string }): JSX.Elemen
   );
 }
 
-/** A step of one takes 280 ms, one of sixty or more 620. */
-const countingTime = (distance: number) => 280 + 340 * Math.min(1, Math.log(Math.max(1, Math.abs(distance))) / Math.log(60));
-/** A turn straight to what the digits are now. */
-const TURN_MS = 320;
 /** Changes that come closer together than this follow something, a finger or a clock, and are shown as they come. */
 const FOLLOWS_MS = 80;
 
@@ -1282,17 +1276,19 @@ const standing = ({ places, progress }: { places: Place[]; progress: Signal<numb
 /** One place of a number that turns. An unseen digit holds its line open, also where the place is on its way out. */
 function PlaceReel(props: Place & { progress: Signal<number>; height: number; class: string; testID: string }): JSX.Element {
   const still = props.from === props.to && props.glyphs.length === 1;
-  // The window is wider than the place, since a digit set tight reaches out of its own room.
-  const reach = token("space-tight");
+  // The window is as wide as its widest character, and wider, since a digit set tight reaches out of its own room. It
+  // stays on the middle of the place, and each character on that of the window: what is wider than the place comes and
+  // goes over both its sides alike, not over what is beside the number.
+  const wide = Math.max(...props.glyphs.map(({ width }) => width)) + 2 * token("space-tight");
   return (
-    <View testID={props.testID} class="shrink-0 items-start" style={{ width: along(props.width, props.progress()), opacity: along(props.alpha, props.progress()) }}>
+    <View testID={props.testID} class="shrink-0 items-start" style={{ width: props.room(props.progress()), opacity: along(props.alpha, props.progress()) }}>
       <Text class={`shrink-0 whitespace-nowrap ${props.class} ${still ? "" : "opacity-0"}`}>{still ? unbroken(props.glyphs[0]!.text) : "0"}</Text>
       <If when={!still}>
-        <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width.map(([, room]) => room)) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
-          {props.glyphs.map(({ slot, text }) => (
+        <View class="absolute top-(--space-none) overflow-hidden" style={{ left: inset(props, wide, props.progress()), width: wide, height: props.height, maskImage: REEL_WINDOW }}>
+          {props.glyphs.map(({ slot, text, width }) => (
             <View
               class="absolute top-(--space-none)"
-              style={{ left: reach, transform: [{ translateY: (slot - props.from - (props.to - props.from) * props.progress()) * props.height }] }}
+              style={{ left: (wide - width) / 2, transform: [{ translateY: (slot - props.from - (props.to - props.from) * props.progress()) * props.height }] }}
             >
               <Text class={props.class}>{text}</Text>
             </View>
