@@ -23,7 +23,7 @@ activity stays. `Backdrop` is the wallpaper by day and a near-black gradient by 
 
 | Role group | Roles |
 |---|---|
-| Text / icons | `textPrimary` (Content/900), `textSecondary` (/800), `textTertiary` (/700), `textPlaceholder` (/600), `textOnInverse`, `icon`, `iconOnInverse`, `iconDisabled`, `iconFaint` |
+| Text / icons | `textPrimary` (Content/900), `textSecondary` (/800), `textTertiary` (/700), `textPlaceholder` (/600), `textOnInverse`, `icon`, `iconOnInverse`, `iconDisabled`, `iconFaint`, `iconOnMiniature` (app glyphs in a folder) |
 | Surfaces | `canvas`, `surfaceCard` (Surface/900), `surfaceRaised` (/800), `surfaceGlass` (/600), `surfaceFrosted` (/500), `surfaceInverse` (Main/Foreground), `surfaceMuted` (Main/Surface/Secondary), `surfaceIcon`, `surfaceMenu`, `fillSubtle` (Content/50), `fillPlaceholder` (/100), `fillControl` (/200) |
 | Lines | `strokeHairline`, `strokeFrosted`, `strokeDropTarget`, `strokeDropTargetActive` |
 | Effects | `scrim`, `scrimLight`, `shadowMenu`, `shadowBadge`, `textGlow`, `edgeFade`, `glassRim`, `cardRim`, `dataInk` |

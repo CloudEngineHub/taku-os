@@ -121,6 +121,7 @@ export interface TakuButtonProps {
     /** What happens, in one to three words: "Reply", "Pay $12". */
     label: string;
     onPress?: () => void;
+    /** By default `primary`, also where a card names one that does not exist. */
     variant?: TakuButtonVariant;
     disabled?: boolean;
     /** Its action is running: it takes no presses and screen readers say it is busy. Say so in `label` ("Sending…"). */
@@ -268,7 +269,7 @@ export interface TakuRollingNumberProps {
      */
     mode?: "direct" | "continuous";
     /**
-     * The value follows a finger: it is shown as it comes, and the last one is turned to once this is false. While a
+     * The value follows a finger: it is shown as it comes, with the same room for every digit, and the last one is turned to once this is false. While a
      * `TakuSlider` of the card is dragged it is so by itself.
      */
     live?: boolean;
@@ -346,7 +347,7 @@ export interface TakuRouteProps {
     variant?: "card" | "tile" | "pill";
     from: TakuRouteStop;
     to: TakuRouteStop;
-    /** Who runs it: "Air Canada", "JR 东海". Its `TakuBrandMark` leads the title row; without a carrier a plane does. */
+    /** Who runs it: "Air Canada", "JR 东海". Its `TakuBrandMark` leads the title row; without a carrier, or with one that only says "航班", a plane does. */
     carrier?: string;
     /** The name its mark goes by, where `carrier` says more: "Air Canada" for "加航 · 国航联营". */
     brand?: string;
@@ -357,8 +358,8 @@ export interface TakuRouteProps {
     number?: string;
     /** "3h 7m". */
     duration?: string;
-    /** What is settled, at the end of the title row with a check: "Flight booked", "已值机". */
-    booked?: string;
+    /** What is settled, at the end of the title row with a check: "Flight booked", "已值机". `true` says "Flight booked". */
+    booked?: string | boolean;
     /** What is not as planned: "晚 12 分钟". */
     status?: string;
     /** How much of the way is done, from 0 to 100; leave it out for a trip that is not under way. */

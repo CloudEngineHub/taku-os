@@ -17,7 +17,7 @@ import lines from "./lines.json";
 import sky from "./media/flight-sky.jpg";
 import plane from "./media/plane.svg";
 import manifest from "./package.json";
-import { alike, along, countingTime, eased, extents, inset, LAND, numeral, SOFT_EDGE, TURN_MS, turnTo } from "./rolling";
+import { alike, along, countingTime, eased, evenly, evens, extents, inset, LAND, numeral, SOFT_EDGE, TURN_MS, turnTo } from "./rolling";
 import type { Place } from "./rolling";
 
 export const TAKU_UI_VERSION: string = manifest.version;
@@ -223,7 +223,12 @@ interface Brand {
   shapes: { d: string; color: string; line?: number }[];
 }
 
-const plainName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+/** A card is not type checked, so a text can arrive as anything: a number is read as it is written, and what is no text is none. */
+const wording = (value: unknown): string => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
+/** What a card is handed is often an empty string where nothing is known, which takes no room here. */
+const given = (value: unknown) => wording(value).trim() || undefined;
+
+const plainName = (name: string) => wording(name).trim().toLowerCase().replace(/\s+/g, " ");
 /** "Delta" and "Delta Air Lines", and "国泰航空公司", but not a name that only has another in it. */
 const brandOf = (name: string): Brand | undefined => {
   const said = plainName(name);
@@ -231,8 +236,9 @@ const brandOf = (name: string): Brand | undefined => {
 };
 /** "HC" of "Harbour Coffee", "JR" of "JR 东海", and the first character of a name that is not Latin. */
 const initials = (name: string) => {
-  const words = name.trim().split(/\s+/).filter((word, index, all) => /^[a-z0-9]/i.test(word) && /^[a-z0-9]/i.test(all[0]!));
-  if (!words.length) return [...name.trim()][0] ?? "";
+  const said = wording(name).trim();
+  const words = said.split(/\s+/).filter((word, index, all) => /^[a-z0-9]/i.test(word) && /^[a-z0-9]/i.test(all[0]!));
+  if (!words.length) return [...said][0] ?? "";
   return /^[A-Z0-9]{2}$/.test(words[0]!) ? words[0]! : words.slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
 };
 const groundOf = (name: string) => brands.grounds[[...plainName(name)].reduce((sum, character) => (sum * 31 + character.codePointAt(0)!) % 9973, 7) % brands.grounds.length]!;
@@ -497,6 +503,7 @@ export interface TakuButtonProps {
   /** What happens, in one to three words: "Reply", "Pay $12". */
   label: string;
   onPress?: () => void;
+  /** By default `primary`, also where a card names one that does not exist. */
   variant?: TakuButtonVariant;
   disabled?: boolean;
   /** Its action is running: it takes no presses and screen readers say it is busy. Say so in `label` ("Sending…"). */
@@ -508,8 +515,11 @@ export interface TakuButtonProps {
 
 export function TakuButton(props: TakuButtonProps): JSX.Element {
   const { onAccent, strong } = inks();
-  // The brand color does not show on itself.
-  const variant = () => (onAccent() && props.variant === "brand" ? "primary" : props.variant ?? "primary");
+  const variant = (): TakuButtonVariant => {
+    const asked = props.variant;
+    // The brand color does not show on itself.
+    return asked === undefined || !Object.hasOwn(BUTTON_FILL, asked) || (onAccent() && asked === "brand") ? "primary" : asked;
+  };
   const inked = () => onAccent() && variant() === "primary";
   const ink = () => (inked() ? "text-labels-on-ink" : onAccent() && (variant() === "secondary" || variant() === "ghost") ? strong() : BUTTON_LABEL[variant()]);
   const height = () => token(props.compact ? "size-button-compact" : "size-button-default");
@@ -929,6 +939,7 @@ export function TakuSlider(props: TakuSliderProps): JSX.Element {
   const letGo = () => {
     changes = 0;
     touched.set(false);
+    touching.set(false);
     letGoAt = performance.now();
     dragging.set(false);
   };
@@ -948,8 +959,12 @@ export function TakuSlider(props: TakuSliderProps): JSX.Element {
         said = undefined;
         sliding.set(undefined);
         touched.set(true);
+        touching.set(true);
       }}
-      onTouchEndCapture={() => touched.set(false)}
+      onTouchEndCapture={() => {
+        touched.set(false);
+        touching.set(false);
+      }}
       onTouchCancelCapture={letGo}
     >
       <Slider
@@ -1160,6 +1175,8 @@ const FOLLOWS_MS = 80;
 
 /** A `TakuSlider` of the card is being dragged. No number turns meanwhile: each says where the finger is. */
 const dragging = signal(false);
+/** A finger is on one: its next change is the first that numbers follow, so they learn before it how wide digits are. */
+const touching = signal(false);
 /** When a finger last let go of one. The change it leaves behind is the last of nothing that follows it, however soon it comes. */
 let letGoAt = -Infinity;
 
@@ -1190,7 +1207,8 @@ interface RollingProps {
 }
 
 /**
- * A number that turns to its next value, see `rolling.ts`. At rest it is plain text. What it takes in its line is laid
+ * A number that turns to its next value, see `rolling.ts`. At rest it is plain text, and while it follows a finger all
+ * its digits have the same room, so that nothing beside it moves as they change. What it takes in its line is laid
  * out with every frame, so the unit, and whatever a card has beside the number, moves with it, and only sideways: what
  * stands in the line never changes its height.
  */
@@ -1205,6 +1223,13 @@ function Rolling(props: RollingProps): JSX.Element {
   let asked = shown;
   let changed = -FOLLOWS_MS;
   let coming: number | undefined;
+  /** It shows each value as it comes, and is not back at rest since. */
+  const following = signal(false);
+  /** How wide the characters are that a number is made of while it follows. */
+  const even: Record<string, number> = {};
+  /** Nothing tells the last of the changes that come close together, but that no other follows. */
+  const calm = signal(0);
+  let calming: ReturnType<typeof setTimeout> | undefined;
   const passes = () => props.mode === "continuous";
   const needed = (next: string) => untracked(() => [...new Set([...(turning() ? [] : extents(shown, passes())), ...extents(next, passes())])]);
   const measured = (text: string, { width, height }: { width: number; height: number }) => {
@@ -1220,8 +1245,22 @@ function Rolling(props: RollingProps): JSX.Element {
     resting.set(text);
     turning.set(undefined);
   };
+  const follow = (next: string) => {
+    clearTimeout(calming);
+    calming = setTimeout(() => calm.update((times) => times + 1), FOLLOWS_MS);
+    const places = evenly(next, even);
+    if (places) {
+      cancelAnimationFrame(coming);
+      shown = next;
+      widths = {};
+      awaited.set(undefined);
+      turning.set({ places, progress: signal(0) });
+    } else rest(next);
+    following.set(true);
+  };
   const go = (next: string) => {
     const running = turning();
+    following.set(false);
     const [old, now] = [numeral(shown)!.value, numeral(next)!.value];
     const places = turnTo(shown, next, widths, passes(), running && { places: running.places, progress: running.progress() });
     if (!places) return rest(next);
@@ -1239,15 +1278,26 @@ function Rolling(props: RollingProps): JSX.Element {
     cancelAnimationFrame(coming);
     coming = requestAnimationFrame(frame);
   };
-  cleanup(() => cancelAnimationFrame(coming));
+  cleanup(() => {
+    cancelAnimationFrame(coming);
+    clearTimeout(calming);
+  });
   effect(() => {
-    const [next, seen] = [props.text, props.duration !== undefined || onScreen(), awaited()];
+    const [next, seen, live, dragged] = [props.text, props.duration !== undefined || onScreen(), props.live, dragging(), awaited(), calm()];
     untracked(() => {
       const time = performance.now();
-      const follows = props.live ?? (dragging() || (next !== asked && changed > letGoAt && time - changed < FOLLOWS_MS));
+      const follows = live ?? (dragged || (next !== asked && changed > letGoAt && time - changed < FOLLOWS_MS));
       if (next !== asked) [asked, changed] = [next, time];
-      if (next === shown) return awaited.set(undefined);
-      if (follows || reduceMotion() || !alike(shown, next)) return rest(next);
+      if (follows) return next === shown ? undefined : follow(next);
+      // Once it no longer follows, its digits go from the room they had in common to their own.
+      if (next === shown && !(following() && turning())) {
+        following.set(false);
+        return awaited.set(undefined);
+      }
+      if (reduceMotion() || !alike(shown, next)) {
+        following.set(false);
+        return rest(next);
+      }
       if (!seen) return;
       if (needed(next).every((text) => text in widths)) go(next);
       else awaited.set(next);
@@ -1265,6 +1315,9 @@ function Rolling(props: RollingProps): JSX.Element {
       </If>
       <If when={props.unit}><Text class={props.unitClass}>{props.unit}</Text></If>
       <If when={awaited()}>{(next) => <Measure class={props.class} texts={needed(next())} onMeasured={measured} />}</If>
+      <If when={touching() || props.live !== undefined || following()}>
+        <Measure class={props.class} texts={evens(props.text)} onMeasured={(text, { width }) => { even[text] = width; }} />
+      </If>
     </View>
   );
 }
@@ -1282,7 +1335,12 @@ function PlaceReel(props: Place & { progress: Signal<number>; height: number; cl
   const wide = Math.max(...props.glyphs.map(({ width }) => width)) + 2 * token("space-tight");
   return (
     <View testID={props.testID} class="shrink-0 items-start" style={{ width: props.room(props.progress()), opacity: along(props.alpha, props.progress()) }}>
-      <Text class={`shrink-0 whitespace-nowrap ${props.class} ${still ? "" : "opacity-0"}`}>{still ? unbroken(props.glyphs[0]!.text) : "0"}</Text>
+      <Text
+        class={`shrink-0 whitespace-nowrap ${props.class} ${still ? "" : "opacity-0"}`}
+        style={still ? { transform: [{ translateX: inset(props, props.glyphs[0]!.width, props.progress()) }] } : undefined}
+      >
+        {still ? unbroken(props.glyphs[0]!.text) : "0"}
+      </Text>
       <If when={!still}>
         <View class="absolute top-(--space-none) overflow-hidden" style={{ left: inset(props, wide, props.progress()), width: wide, height: props.height, maskImage: REEL_WINDOW }}>
           {props.glyphs.map(({ slot, text, width }) => (
@@ -1308,7 +1366,7 @@ export interface TakuRollingNumberProps {
    */
   mode?: "direct" | "continuous";
   /**
-   * The value follows a finger: it is shown as it comes, and the last one is turned to once this is false. While a
+   * The value follows a finger: it is shown as it comes, with the same room for every digit, and the last one is turned to once this is false. While a
    * `TakuSlider` of the card is dragged it is so by itself.
    */
   live?: boolean;
@@ -1319,7 +1377,7 @@ export interface TakuRollingNumberProps {
 /** A number that turns to its next value. At rest it is plain text. */
 export function TakuRollingNumber(props: TakuRollingNumberProps): JSX.Element {
   const { strong } = inks();
-  return <Rolling text={String(props.value)} mode={props.mode} live={props.live} class={props.class ?? `font-display text-3xl tracking-tight ${strong()}`} />;
+  return <Rolling text={wording(props.value)} mode={props.mode} live={props.live} class={props.class ?? `font-display text-3xl tracking-tight ${strong()}`} />;
 }
 
 export interface TakuTextRollProps {
@@ -1334,7 +1392,7 @@ export interface TakuTextRollProps {
 /** A short text whose characters turn, one after the other, to what they are now. The ones that stay stand still. */
 export function TakuTextRoll(props: TakuTextRollProps): JSX.Element {
   const { strong } = inks();
-  return <CodeReels text={props.text} from={props.from} class={props.class ?? `text-base ${strong()}`} />;
+  return <CodeReels text={wording(props.text)} from={wording(props.from)} class={props.class ?? `text-base ${strong()}`} />;
 }
 
 export type TakuMotionEnter = "fadeIn" | "fadeInUp" | "scaleIn";
@@ -1397,7 +1455,7 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
         <Text class={`text-sm ${quiet()}`}>{props.label}</Text>
       </If>
       <View class="flex-row">
-        <Rolling text={String(props.value)} mode={props.mode} live={props.live} class={`font-display tracking-tighter ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`}
+        <Rolling text={wording(props.value)} mode={props.mode} live={props.live} class={`font-display tracking-tighter ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`}
           unit={props.unit} unitClass={`ml-(--space-extra-tight) text-base ${strong()}`} />
       </View>
       <If when={props.detail}>
@@ -1488,7 +1546,7 @@ export interface TakuRouteProps {
   variant?: "card" | "tile" | "pill";
   from: TakuRouteStop;
   to: TakuRouteStop;
-  /** Who runs it: "Air Canada", "JR 东海". Its `TakuBrandMark` leads the title row; without a carrier a plane does. */
+  /** Who runs it: "Air Canada", "JR 东海". Its `TakuBrandMark` leads the title row; without a carrier, or with one that only says "航班", a plane does. */
   carrier?: string;
   /** The name its mark goes by, where `carrier` says more: "Air Canada" for "加航 · 国航联营". */
   brand?: string;
@@ -1499,8 +1557,8 @@ export interface TakuRouteProps {
   number?: string;
   /** "3h 7m". */
   duration?: string;
-  /** What is settled, at the end of the title row with a check: "Flight booked", "已值机". */
-  booked?: string;
+  /** What is settled, at the end of the title row with a check: "Flight booked", "已值机". `true` says "Flight booked". */
+  booked?: string | boolean;
   /** What is not as planned: "晚 12 分钟". */
   status?: string;
   /** How much of the way is done, from 0 to 100; leave it out for a trip that is not under way. */
@@ -1522,8 +1580,8 @@ export interface TakuRouteProps {
   scene?: TakuScene;
 }
 
-const given = (text: string | undefined) => text?.trim() || undefined;
-/** What a card is handed is often an empty string where nothing is known, which takes no room here. */
+/** Names that say what the card is and not who runs the trip: "航线示意", "Flight details". They have no mark of their own. */
+const NO_CARRIER = /^(?:(?:我的)?(?:航班|航线|航程|行程|机票|飞行|航空公司)(?:信息|详情|示意图?|路线|安排|动态|计划|概览)?|(?:my |your )?(?:flights?|airlines?|routes?|trips?)(?: (?:info|information|details?|overview|plan|status|route))?)$/;
 const knownStop = (stop: TakuRouteStop, time?: string): TakuRouteStop & { code: string } => {
   const [code, place] = [given(stop.code), given(stop.label) ?? given(stop.city) ?? given(stop.name)];
   return { code: code ?? place ?? "", label: code && place !== code ? place : undefined, time: given(time) ?? given(stop.time), date: given(stop.date), detail: given(stop.detail) };
@@ -1537,11 +1595,11 @@ export function TakuRoute(props: TakuRouteProps): JSX.Element {
   const time = () => props.times?.[chosen() ?? -1];
   const from = () => knownStop(props.from, time()?.from);
   const to = () => knownStop(props.to, time()?.to);
-  const [carrier, number, booked, status, meta] = [() => given(props.carrier), () => given(props.number), () => given(props.booked), () => given(props.status), () => given(props.meta)];
+  const [carrier, number, booked, status, meta] = [() => given(props.carrier), () => given(props.number), () => (props.booked === true ? "Flight booked" : given(props.booked)), () => given(props.status), () => given(props.meta)];
   const known = () => ({ ...props, from: from(), to: to(), carrier: carrier(), number: number(), duration: given(props.duration), status: status(), meta: meta() });
   const said = () => [`${stopSaid(from())} → ${stopSaid(to())}`, carrier(), number(), given(props.duration), booked(), status(), meta()].filter(Boolean).join(", ");
   const mark = () => {
-    const name = given(props.brand) ?? carrier();
+    const name = [given(props.brand), carrier()].find((each) => each && !NO_CARRIER.test(plainName(each)));
     return props.logo ?? props.carrierIcon ?? (name ? <TakuBrandMark name={name} /> : <TakuIcon name="plane" />);
   };
   const settled = () => (
@@ -1815,11 +1873,11 @@ export interface TakuChangeProps {
 /** Something that is now something else: a gate, a price, a time. On a `TakuCard tone="accent"` when it cannot wait. */
 export function TakuChange(props: TakuChangeProps): JSX.Element {
   const { quiet } = inks();
-  const part = (change: TakuChangeSide, before?: string): Side => ({ above: change.label, value: change.value, before, below: [change.detail] });
+  const part = (change: TakuChangeSide, before?: string): Side => ({ above: change.label, value: wording(change.value), before, below: [change.detail] });
   const said = (change: TakuChangeSide) => [change.label, change.value, change.detail].filter(Boolean).join(" ");
   return (
     <View accessible accessibilityLabel={[`${said(props.from)} → ${said(props.to)}`, props.title, props.note].filter(Boolean).join(", ")}>
-      <Sides from={part(props.from)} to={part(props.to, props.from.value)}>
+      <Sides from={part(props.from)} to={part(props.to, wording(props.from.value))}>
         <Text class={`truncate text-sm ${quiet()}`}>{props.title ?? ""}</Text>
         <TakuIcon name="arrow-right" />
         <Text class={`truncate text-xs tabular-nums ${quiet()}`}>{props.note ?? ""}</Text>

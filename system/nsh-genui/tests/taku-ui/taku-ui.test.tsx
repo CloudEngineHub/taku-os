@@ -1,7 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
-import { alike, along, countingTime, eased, extents, inset, LAND, numeral, type Place, turnTo, TURN_MS } from "./.taku-deps/taku-ui/rolling";
+import { alike, along, countingTime, eased, evenly, evens, extents, inset, LAND, numeral, type Place, turnTo, TURN_MS } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
@@ -643,7 +643,8 @@ describe("taku-ui", () => {
     await app.wait(900);
     await app.press("label:Live");
     await app.waitUntil(() => !app.texts().includes("3 days"));
-    expect(app.texts()).toContain("12 days");
+    expect(app.count("label:12 days")).toBe(1);
+    expect(app.count("label:3 days")).toBe(0);
   });
 
   test("a slider goes with the finger at every pixel, and comes to rest on a step", async () => {
@@ -661,7 +662,8 @@ describe("taku-ui", () => {
     expect(Math.min(...steps)).toBeGreaterThan(0);
     expect(Math.max(...steps) <= 4).toBe(true);
     expect(Math.abs(start - 600 - middle())).toBeLessThan(1.5);
-    expect(app.texts()).toContain(String(said.at(-1)));
+    // The metric, and a number of each mode.
+    expect(app.count(`label:${said.at(-1)}`)).toBe(3);
     expect(said.at(-1)! % 25 === 0).toBe(false);
     await app.drop();
     await app.wait(900);
@@ -702,24 +704,129 @@ describe("taku-ui", () => {
       await app.wait(900);
       const { width, height } = app.layout("label:Budget")!;
       const at = (part: number) => ({ x: width * part, y: height / 2 });
-      const number = () => app.texts().find((text) => /^\d\d,\d{3}$/.test(text));
+      // Its places say it as a whole; at rest it is plain text.
+      const said = () => /"label":"(\d\d,\d{3})"/.exec(JSON.stringify(app.accessibility()))?.[1];
+      const plain = () => app.texts().find((text) => /^\d\d,\d{3}$/.test(text));
       await app.touch([{ id: 1, actions: [
         { type: "down", target: "label:Budget", position: at(0.42) },
         ...Array.from({ length: 12 }, (_, index) => ({ type: "move" as const, position: at(0.42 + index * 0.003) })),
       ] }]);
-      const dragged = number()!;
+      const dragged = said()!;
       expect(dragged).toBeDefined();
       expect(dragged.endsWith(",000")).toBe(false);
-      expect(app.count("id:place-1")).toBe(0);
       // The finger's own time passes, and then a frame at a time.
       app.clock!.pause();
       await app.touch([{ id: 1, actions: [{ type: "pause", duration: still }, { type: "up" }] }]);
       await app.clock!.runFor(50);
-      expect(app.count("id:place-1")).toBe(1);
+      expect(said()!.endsWith(",000")).toBe(true);
+      expect(plain()).toBeUndefined();
       await app.clock!.runFor(400);
       expect(app.count("id:place-1")).toBe(0);
-      expect(number()!.endsWith(",000")).toBe(true);
+      expect(plain()!.endsWith(",000")).toBe(true);
     }
+  });
+
+  const follows = ["33,710", "43,820", "51,300", "61,610"];
+  const even = (text: string) => evenly(text, Object.fromEntries(evens(text).map((each) => [each, set(each)])))!;
+
+  test("a number that follows a finger is as wide whatever its digits are, each in the middle of the same room", () => {
+    const [first, ...others] = follows.map(even);
+    for (const places of others) lefts(places, 0).forEach((left, index) => near(left, lefts(first!, 0)[index]!));
+    for (const text of follows) {
+      even(text).forEach((place, index) => {
+        const own = face[text[index]!]!;
+        near(inset(place, own, 0), text[index] === "," ? 0 : (face["0"]! - own) / 2);
+        // A comma keeps to its own width.
+        if (text[index] === ",") near(place.room(0), face[","]! - 2);
+      });
+    }
+    expect(evenly("33,710", {})).toBeUndefined();
+    expect(evenly("soon", Object.fromEntries(evens("soon").map((text) => [text, set("0")])))).toBeUndefined();
+  });
+
+  test("a number that is let go sets off from the room it followed in and ends as plain text", () => {
+    for (const [from, to] of [["61,610", "62,000"], ["61,610", "61,610"], ["9,870", "10,000"]] as const) {
+      const places = turned(from, to, false, { places: even(from), progress: 0 })!;
+      near(wide(places, 0), wide(even(from), 0));
+      near(wide(places, 1), set(to));
+      places.filter((place) => place.room(1) > 0.001).forEach((place, index) => near(inset(place, face[to[index]!]!, 1), 0));
+      for (let frame = 1; frame <= 144; frame++) {
+        const [before, now] = [lefts(places, (frame - 1) / 144), lefts(places, frame / 144)];
+        now.forEach((left, index) => expect(Math.abs(left - before[index]!)).toBeLessThan(1));
+      }
+    }
+  });
+
+  test("what is beside a number stands still while it follows and as it is let go", async () => {
+    for (const [button, last] of [["Let go", "61,610"], ["Let go on 62,000", "62,000"]] as const) {
+      const app = await open("./App.tsx", { platform: "android", height: 2400, clock: {}, host: { params: { surface: "feed", priced: true } } });
+      await app.wait(300);
+      await app.press("label:To 43,820");
+      const unit = () => app.layout("text:日元")!;
+      const start = unit();
+      for (const next of ["51,300", "61,610", "43,820", "61,610"]) {
+        await app.press(`label:To ${next}`);
+        expect(app.count("id:place-1")).toBe(1);
+        expect(unit()).toEqual(start);
+      }
+      const seen = [start.x];
+      await app.press(`label:${button}`);
+      for (let frame = 0; frame < 45; frame++) {
+        seen.push(unit().x);
+        expect(unit().y).toBe(start.y);
+        await app.wait(16);
+      }
+      expect(app.count("id:place-1")).toBe(0);
+      expect(app.texts()).toContain(last);
+      // Here every character is as wide, so all that could move it is a place that is left out or counted twice.
+      for (const x of seen) expect(Math.abs(x - start.x) <= 1).toBe(true);
+    }
+  });
+
+  test("what is beside a number stands still while a slider is dragged", async () => {
+    const app = await following({ width: 900 });
+    await app.wait(900);
+    const unit = () => app.layout("text:/200 GB")!.x;
+    await app.dragAndHold("label:Storage", { x: -60 });
+    const start = unit();
+    expect(app.count("id:place-1")).toBe(3);
+    await app.wait(500);
+    // The finger rests, and is still down.
+    expect(app.count("id:place-1")).toBe(3);
+    expect(unit()).toBe(start);
+    await app.drop();
+    await app.wait(900);
+    expect(app.count("id:place-1")).toBe(0);
+  });
+
+  const handed = (params: object) => open("./App.tsx", { platform: "android", height: 3200, host: { params: { surface: "feed", ...params } } });
+
+  test("what a model hands over that is no text does not break a card", async () => {
+    const app = await handed({ handed: true });
+    for (const [number, booked] of [["NH 21", ""], ["NH 23", ", Flight booked"], ["NH 25", ""], ["NH 27", ", 已值机"]]) expect(app.count(`label:HND → KIX, ANA, ${number}${booked}`)).toBe(1);
+    for (const text of ["Flight booked", "已值机"]) expect(app.count(`text:${text}`)).toBe(1);
+    for (const text of ["false", "true"]) expect(app.count(`text:${text}`)).toBe(0);
+    expect(app.count("label:HND → KIX, 12, 801, 7")).toBe(1);
+    for (const text of ["12", "801", "42"]) expect(app.texts()).toContain(text);
+  });
+
+  test("a button of a variant that does not exist looks like the main one", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { platform: "android", colorScheme: mode, height: 3200, host: { params: { surface: "feed", handed: true } } });
+      expect(app.viewStyle("label:Plain")?.backgroundColor).toBe(color("primary", mode));
+      for (const label of ["Default", "Inherited"]) {
+        expect(app.viewStyle(`label:${label}`)).toEqual(app.viewStyle("label:Plain"));
+        expect(app.spanStyle(`text:${label}`)).toEqual(app.spanStyle("text:Plain"));
+      }
+    }
+  });
+
+  test("a trip whose carrier only says what it is has a plane before it, and any other its mark", async () => {
+    const marks = async (params: object) => (await handed(params)).count("id:brand-mark");
+    for (const carrier of ["航线示意", "航班", "航班信息", "Flight", "flight  details"]) expect(await marks({ carrier })).toBe(0);
+    for (const carrier of ["ANA", "春秋航空", "航旅纵横", "Flight Centre", "Harbour Air"]) expect(await marks({ carrier })).toBe(1);
+    expect(await marks({ carrier: "航线示意", brand: "Air Canada" })).toBe(1);
+    expect(await marks({ carrier: "Air Canada", brand: "航班" })).toBe(1);
   });
 
   test("a time that is not known is not shown, and a place goes by any of its names", async () => {

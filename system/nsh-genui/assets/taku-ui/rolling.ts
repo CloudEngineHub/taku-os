@@ -90,6 +90,7 @@ export function numeral(text: string) {
   return { before, number, after, value, decimals: plain?.[1]?.length ?? 0 };
 }
 
+const DIGITS = "0123456789";
 const isDigit = (character: string | undefined) => character !== undefined && /^\d$/.test(character);
 
 /** The places [text] is made of, from its first to its last. */
@@ -117,7 +118,7 @@ export function alike(shown: string, next: string): boolean {
  */
 export function extents(text: string, passes: boolean): string[] {
   let led = "";
-  return [...pieces(text).flatMap((piece) => [piece.text, (led += piece.text)]), ...(passes ? "0123456789" : "")];
+  return [...pieces(text).flatMap((piece) => [piece.text, (led += piece.text)]), ...(passes ? DIGITS : "")];
 }
 
 /** The places of [text] with the room each has in it: up to where the next one begins. */
@@ -131,6 +132,27 @@ function placed(text: string, widths: Widths) {
 function still(key: number, text: string, room: number, width: number): Place {
   const gap = room - width;
   return { key, glyphs: [{ slot: 0, text, width }], from: 0, to: 0, gap: [gap, gap], room: () => room, alpha: [[0, 1], [1, 1]] };
+}
+
+/** The texts to lay out to know how wide [text], and any number like it, is with its digits `evenly` set. */
+export function evens(text: string): string[] {
+  const { before = "", after = "" } = numeral(text) ?? {};
+  return [...DIGITS, "00", ...",.:/", before, after].filter(Boolean);
+}
+
+/**
+ * [text] as it stands while it follows a finger: every digit in the middle of a place as wide as the widest of them, so
+ * that numbers with as many digits are all as wide, and the rest in the room it takes by itself. Nothing where [widths]
+ * does not have its `evens` yet, or where it is no number that turns.
+ */
+export function evenly(text: string, widths: Widths): Place[] | undefined {
+  if (!alike(text, text) || !evens(text).every((each) => each in widths)) return undefined;
+  const widest = Math.max(...[...DIGITS].map((digit) => widths[digit]!));
+  const spacing = widths["00"]! - 2 * widths["0"]!;
+  return pieces(text).map(({ key, text: piece }, index, all) => {
+    const gap = index < all.length - 1 ? spacing : 0;
+    return { ...still(key, piece, (isDigit(piece) ? widest : widths[piece]!) + gap, widths[piece]!), gap: [gap, gap] };
+  });
 }
 
 /**

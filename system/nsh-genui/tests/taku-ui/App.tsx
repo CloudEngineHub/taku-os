@@ -203,4 +203,43 @@ function Interrupted() {
   );
 }
 
-mount(host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
+/** A price that a gesture of the card's own changes, with its unit beside it. */
+function Priced() {
+  const held = signal(true);
+  const price = signal("33,710");
+  return (
+    <TakuSurface>
+      {["43,820", "51,300", "61,610"].map((next) => <TakuButton label={`To ${next}`} onPress={() => price.set(next)} />)}
+      <TakuButton label="Let go" onPress={() => held.set(false)} />
+      <TakuButton label="Let go on 62,000" onPress={() => { held.set(false); price.set("62,000"); }} />
+      <TakuMetric live={held()} value={price()} unit="日元" />
+    </TakuSurface>
+  );
+}
+
+/** Attributes as a model writes them, which nothing on the phone checks. */
+function Handed() {
+  const loose = (attributes: object) => attributes;
+  const ends = { from: { code: "HND" }, to: { code: "KIX" } };
+  return (
+    <TakuSurface>
+      <TakuButton label="Plain" />
+      <TakuButton label="Default" {...loose({ variant: "default" })} />
+      <TakuButton label="Inherited" {...loose({ variant: "toString" })} />
+      <View testID="open"><TakuRoute variant="card" {...ends} carrier="ANA" number="NH 21" booked={false} /></View>
+      <View testID="settled"><TakuRoute variant="card" {...ends} carrier="ANA" number="NH 23" booked={true} /></View>
+      <View testID="blank"><TakuRoute variant="card" {...ends} carrier="ANA" number="NH 25" booked=" " /></View>
+      <View testID="said"><TakuRoute variant="card" {...ends} carrier="ANA" number="NH 27" booked=" 已值机 " /></View>
+      <View testID="numbers"><TakuRoute variant="card" {...ends} {...loose({ carrier: 12, number: 801, status: false, meta: 7, brand: true })} /></View>
+      <TakuBrandMark {...loose({ name: 7 }) as { name: string }} />
+      <TakuTextRoll {...loose({ text: 42 }) as { text: string }} />
+    </TakuSurface>
+  );
+}
+
+/** One trip, by whoever [host] says runs it. */
+function Carried() {
+  return <TakuRoute variant="card" from={{ code: "HND" }} to={{ code: "KIX" }} carrier={String(host.params.carrier)} brand={host.params.brand as string | undefined} />;
+}
+
+mount(host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);

@@ -62,6 +62,8 @@ data class TakuColors(
   val iconOnInverse: Color,
   val iconDisabled: Color,
   val iconFaint: Color,
+  /** Glyphs on [surfaceIcon], which is as light in the dark. */
+  val iconOnMiniature: Color,
   // Surfaces
   val canvas: Color,
   /** Cards, widgets, pills, glass buttons (Surface/900). */
@@ -152,7 +154,7 @@ data class TakuColors(
       TakuColors(
         isDark = false,
         textPrimary = content900, textSecondary = content800, textTertiary = content700, textPlaceholder = content600,
-        textOnInverse = surfaceDefault, icon = foreground, iconOnInverse = surfaceDefault, iconDisabled = content300, iconFaint = content300,
+        textOnInverse = surfaceDefault, icon = foreground, iconOnInverse = surfaceDefault, iconDisabled = content300, iconFaint = content300, iconOnMiniature = foreground,
         canvas = canvas, surfaceCard = surface900, surfaceRaised = surface800, surfaceGlass = surface600, surfaceFrosted = surface500,
         surfaceInverse = foreground, surfaceMuted = surfaceSecondary, surfaceIcon = surfaceDefault, surfaceMenu = Color(0.97f, 0.98f, 1f),
         fillSubtle = content50, fillPlaceholder = content100, fillControl = content200,
@@ -177,7 +179,7 @@ data class TakuColors(
       TakuColors(
         isDark = true,
         textPrimary = surface900, textSecondary = surface800, textTertiary = surface700, textPlaceholder = surface600,
-        textOnInverse = darkCanvas, icon = darkForeground, iconOnInverse = darkCanvas, iconDisabled = surface(0.16f), iconFaint = surface(0.16f),
+        textOnInverse = darkCanvas, icon = darkForeground, iconOnInverse = darkCanvas, iconDisabled = surface(0.16f), iconFaint = surface(0.16f), iconOnMiniature = foreground,
         canvas = darkCanvas, surfaceCard = ink(0.64f), surfaceRaised = darkSurfaceSecondary.copy(alpha = 0.8f), surfaceGlass = surface50, surfaceFrosted = surface200,
         surfaceInverse = darkForeground, surfaceMuted = darkSurfaceSecondary, surfaceIcon = surfaceDefault, surfaceMenu = darkSurfaceSecondary,
         fillSubtle = surface50, fillPlaceholder = surface(0.06f), fillControl = surface200,

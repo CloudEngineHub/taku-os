@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,16 @@ import org.agentos.agent.home.feed.FeedCard
 import org.agentos.agent.home.feed.PinIcon
 import org.agentos.agent.home.ui.effects.Shaders
 
+/** Which pins the row had last. */
+private class ShownPins(private var ids: List<String>) {
+  /** Takes over [next] and says whether it begins with a pin that was not there. */
+  fun leadsAnew(next: List<String>): Boolean {
+    val before = ids
+    ids = next
+    return next.isNotEmpty() && next.first() !in before
+  }
+}
+
 /**
  * The pinned row (Figma pill row): snapping horizontal list of pills over the wallpaper,
  * bleeding to both screen edges where the edge-refraction lens and a progressive blur
@@ -82,6 +93,12 @@ fun PinnedRow(pins: List<FeedCard>, controller: HomeController, backdrop: Backdr
   val fling = rememberSnapFlingBehavior(state, SnapPosition.Start)
   val density = LocalDensity.current.density
   val haptics = LocalHapticFeedback.current
+  val ids = pins.map { it.id }
+  val shown = remember { ShownPins(ids) }
+  // The list keeps the pill it began with where it is, so one that comes before it would be out of sight.
+  SideEffect {
+    if (shown.leadsAnew(ids)) state.requestScrollToItem(0)
+  }
   if (pins.isEmpty()) return
   LazyRow(
     state = state,
