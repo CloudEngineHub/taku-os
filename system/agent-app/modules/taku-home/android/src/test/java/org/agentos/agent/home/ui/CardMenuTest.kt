@@ -92,7 +92,17 @@ class CardMenuTest {
   }
 
   /** Frames in the time they take; otherwise an animation is over within one turn of the looper. */
-  private fun frames(count: Int) = repeat(count) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+  private fun frames(count: Int) = repeat(count) {
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+    views().filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
+  }
+
+  /** What is seen of the live card and the edge around it are never more than the frame [place]d for it. */
+  private fun assertWithinItsFrame(width: Float) {
+    val density = activity.get().resources.displayMetrics.density
+    val part = host()!!.visiblePart!!
+    assertTrue("$part", part.width() < host()!!.width && part.width() + 24 * density <= width + 1f)
+  }
 
   @Test fun theCardComesOutOfItsPillAndGoesBackIntoIt() {
     ShadowChoreographer.setPaused(true)
@@ -109,7 +119,9 @@ class CardMenuTest {
     frames(3)
     assertEquals("the pill has become the card", "note", controller.expandedPin)
     val laidOut = host()!!.height
+    assertWithinItsFrame(200 * activity.get().resources.displayMetrics.density)
     frames(60)
+    assertNull("all of it, once it is open", host()!!.visiblePart)
     assertEquals("the live card is laid out once", laidOut, host()!!.height)
 
     controller.closeMenu()

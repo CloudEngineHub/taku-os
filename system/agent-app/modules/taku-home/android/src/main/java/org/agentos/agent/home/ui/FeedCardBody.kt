@@ -48,12 +48,13 @@ import org.agentos.agent.shared.nsh.NshSurface
  * to [onHeight], which sizes the frame around it. [height] is what it last reported, also before it
  * scrolled away or was published again, so the card keeps its place in the list. [ground] is what the
  * frame draws behind the body, opaque for a project: see [projectGround]. In a frame of a [fixed] size the body
- * fills it; otherwise the frame is as high as the body, which goes to a new height as a [shell] does.
+ * fills it; otherwise the frame is as high as the body, which goes to a new height as a [shell] does. [onWidth] gets
+ * how much of its width in dp the body of a control fills, whose frame closes around it, see [Capsule].
  */
 @Composable
 internal fun CardBody(
   card: FeedCard, height: Float?, ground: Color, onHeight: (Float) -> Unit, modifier: Modifier = Modifier,
-  fixed: Boolean = card.surface == CardSurface.CONTROL || card.span == CardSpan.HALF,
+  fixed: Boolean = card.surface == CardSurface.CONTROL || card.span == CardSpan.HALF, onWidth: (Float) -> Unit = {},
 ) {
   val project = remember(card) { card.project }
   if (project == null) return CardSummary(card, settled = true, onHeight, modifier)
@@ -69,6 +70,7 @@ internal fun CardBody(
     onContentHeight = { measured -> NshBodyHeight.FEED.next(body, measured)?.let { onHeight(it + buttons) } },
     modifier = if (fixed) modifier.fillMaxSize() else modifier.fillMaxWidth(),
     height = if (fixed) null else (height ?: card.initialBodyHeight()).dp,
+    onContentWidth = { if (card.surface == CardSurface.CONTROL) onWidth(it.toFloat()) },
     footer = {
       if (designed) {
         val density = LocalDensity.current

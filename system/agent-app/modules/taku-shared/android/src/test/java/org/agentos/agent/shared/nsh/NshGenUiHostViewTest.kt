@@ -6,7 +6,10 @@ import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Binder
@@ -171,6 +174,7 @@ class NshGenUiHostViewTest {
       override fun onRolledBack(code: String, project: NshProject) { events += "rolled back ${project.artifactKey}" }
       override fun onWaiting(presentationRef: String) { events += "waiting $presentationRef" }
       override fun onContentHeight(presentationRef: String, heightDp: Int) { events += "height $presentationRef $heightDp" }
+      override fun onContentWidth(presentationRef: String, widthDp: Int) { events += "width $presentationRef $widthDp" }
     }
   }
 
@@ -407,14 +411,31 @@ class NshGenUiHostViewTest {
     assertEquals(listOf("mounted feed:a"), events)
   }
 
-  @Test fun theRenderServiceIsToldWhatTheCardIsShownOnAndAnotherAppearanceMountsAgain() {
+  @Test fun aCardGoesFromLightToDarkAndBackWithoutEverBeingGone() {
+    pass(1)
     assertEquals(ground, CardGround.from(mounts.last().data))
-    val before = mounts.size
+    val (before, ended, surface) = Triple(mounts.size, releases.size, cardSurface)
     val night = CardGround(dark = true, argb = 0xE0000000.toInt())
-    host.show(card, NshSurface.FEED, night)
-    settle()
-    assertEquals(before + 1, mounts.size)
-    assertEquals(night, CardGround.from(mounts.last().data))
+    for (next in listOf(night, ground)) {
+      host.show(card, NshSurface.FEED, next)
+      assertUnveiled("nothing covers it, not for a moment")
+      settle()
+      assertEquals(next, CardGround.from(sent.last { it.what == GROUND }.data))
+      assertEquals("it stays as it is", listOf(before, ended), listOf(mounts.size, releases.size))
+      assertTrue(cardSurface === surface)
+      assertNull("and is seen whole", cardSurface.clipBounds)
+    }
+  }
+
+  @Test fun aCardIsToldTheAppearanceThatChangedWhileItIsMounted() {
+    showNext()
+    val night = CardGround(dark = true, argb = 0xFF1B1B1B.toInt())
+    host.show(next, NshSurface.FEED, night)
+    assertVeiled("in the color of the night", night.argb)
+    embed()
+    assertEquals(night, CardGround.from(sent.last { it.what == GROUND }.data))
+    firstFrame()
+    assertEquals(listOf("mounted feed:b"), events)
   }
 
   @Test fun aChatCardFollowsTheWindowsColorWhileItStaysMounted() {
@@ -615,6 +636,8 @@ class NshGenUiHostViewTest {
     assertVeiled("not a frame before it has drawn")
 
     firstFrame()
+    drawFrames(2)
+    assertVeilUp("what stood in for it leaves first")
     drawFrames(4)
     assertTrue("on its way: ${veil.alpha}", veil.alpha > 0f && veil.alpha < 1f)
     assertSurfaceUntouched()
@@ -626,6 +649,65 @@ class NshGenUiHostViewTest {
 
     host.clear()
     assertVeilUp("the next card in this view enters too")
+  }
+
+  private val nothing = Rect()
+
+  /** On Android 16 a surface is cut off at the clip bounds of its view, and at no frame Compose clips to. */
+  @Test fun theSurfaceTakesNoRoomBeforeItsCardIsLetOutAndThenOnlyWhatItsFrameLeaves() {
+    pass(1)
+    assertNull("all of it is seen", cardSurface.clipBounds)
+    val part = Rect(0, 0, 400, 120)
+    host.visiblePart = part
+    assertEquals(part, cardSurface.clipBounds)
+
+    showNext()
+    assertEquals("a new card would show through the hole of the one below", nothing, cardSurface.clipBounds)
+    embed()
+    host.visiblePart = Rect(0, 0, 400, 200)
+    assertEquals("also while its frame opens", nothing, cardSurface.clipBounds)
+    firstFrame()
+    assertEquals(Rect(0, 0, 400, 200), cardSurface.clipBounds)
+    host.visiblePart = null
+    assertNull(cardSurface.clipBounds)
+
+    val callbacks = shadowOf(cardSurface as SurfaceView).fakeSurfaceHolder.callbacks
+    callbacks.forEach { it.surfaceDestroyed((cardSurface as SurfaceView).holder) }
+    assertEquals("its session is over", nothing, cardSurface.clipBounds)
+  }
+
+  /** In a translucent frame the hole would show the card at once, and let it fade while the frame comes in. */
+  @Test fun aCardThatHasDrawnWaitsForItsFrameToArrive() {
+    host.arriving = true
+    showNext()
+    attach()
+    pass(1)
+    assertVeiled("the frame is on its way")
+    assertEquals(nothing, cardSurface.clipBounds)
+    assertTrue(events.isEmpty())
+    host.arriving = false
+    assertEquals(listOf("mounted feed:b"), events)
+    pass(1)
+    assertUnveiled("it is there")
+    host.arriving = false
+    assertEquals("once", listOf("mounted feed:b"), events)
+  }
+
+  /** A panel's cards stand on the wallpaper, which the hole in the window has taken away. */
+  @Test fun whatIsBehindACardCanBeAPicture() {
+    val painted = mutableListOf<Int>()
+    host.scenery = object : NshGenUiHostView.Scenery {
+      override fun paint(canvas: Canvas) { painted += canvas.width }
+    }
+    host.show(next, NshSurface.PANELS, CardGround(dark = true, argb = Color.TRANSPARENT))
+    settle()
+    assertEquals("it covers the card until that has drawn", View.VISIBLE, veil.visibility)
+    painted.clear()
+    veil.draw(Canvas(Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)))
+    assertEquals("with the picture", listOf(host.width), painted)
+    attach()
+    pass(1)
+    assertUnveiled("drawn")
   }
 
   private fun layerOf(view: View) = ReflectionHelpers.getField<Int>(view, "mRequestedSubLayer")

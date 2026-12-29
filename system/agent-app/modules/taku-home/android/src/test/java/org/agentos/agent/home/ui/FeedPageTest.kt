@@ -1,6 +1,7 @@
 package org.agentos.agent.home.ui
 
 import android.os.Looper
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -18,6 +19,7 @@ import kotlinx.coroutines.cancel
 import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.feed.FeedOrigin
 import org.agentos.agent.home.feed.FeedRepository
+import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,6 +33,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
+import kotlin.math.abs
 
 /** Where the rows of the Feed stand, frame by frame. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,9 +46,9 @@ class FeedPageTest {
   private val density = activity.get().resources.displayMetrics.density
   private var onScreen by mutableStateOf(true)
 
-  private fun publish(id: String, rank: Double) = repo.publishCard(JSONObject("""
+  private fun publish(id: String, rank: Double, surface: String = "card") = repo.publishCard(JSONObject("""
     {"schema":"taku.feed-card/1","id":"$id","rank":$rank,"source":{"id":"agent","app":"Notes"},"summary":"$id",
-     "pin":{"label":"$id","icon":{"kind":"pixel","glyph":"chat"}},
+     "layout":{"span":"full","surface":"$surface"},"pin":{"label":"$id","icon":{"kind":"pixel","glyph":"chat"}},
      "ui":{"catalog":"taku-nsh-1","project":{"projectId":"taku.$id","projectRevision":1,"artifactKey":"key"}}}
   """), FeedOrigin.GUI)
 
@@ -57,6 +60,7 @@ class FeedPageTest {
     // Compose lays out while drawing when its own size stays, and Robolectric does not draw.
     views(activity.get().window.decorView).filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
   }
+  private fun hosts() = views(activity.get().window.decorView).filterIsInstance<NshGenUiHostView>().toSet()
   private fun top(id: String) = controller.bounds(id)!!.top / density
   private fun gap(above: String, below: String) = (controller.bounds(below)!!.top - controller.bounds(above)!!.bottom) / density
 
@@ -100,6 +104,60 @@ class FeedPageTest {
     assertTrue("from where it was", tops.first() - before < 60f)
     assertEquals(16f, gap("new", "a"), 1f)
     assertEquals("past its place and back", 2f, tops.max() - tops.last(), 1f)
+  }
+
+  /** Its surface would show through the holes of the cards below, which look empty then. */
+  @Test fun aNewCardIsNeverSeenBeyondTheRoomItHasAndTheOthersStayAsTheyAre() {
+    val there = hosts()
+    val padding = 12 * density
+    publish("new", 3.0)
+    val seen = List(30) {
+      frame()
+      assertTrue("the cards below are the same views", hosts().containsAll(there))
+      val host = (hosts() - there).singleOrNull() ?: return@List null
+      val frame = controller.bounds("new")!!
+      assertTrue("$frame", frame.isEmpty || frame.bottom <= controller.bounds("a")!!.top)
+      val part = host.visiblePart ?: Rect(0, 0, host.width, host.height)
+      assertTrue("$part in $frame", part.isEmpty || part.bottom + padding <= frame.height + 1f)
+      part.height()
+    }.filterNotNull()
+    assertTrue("$seen", seen.first() < 60 * density && seen.zipWithNext().all { (one, next) -> next >= one - 1 })
+    assertEquals("and then all of it", 280 * density, seen.last().toFloat(), 1f)
+    assertTrue(hosts().all { it.visiblePart == null && !it.arriving })
+  }
+
+  @Test fun aCardOnItsWayToAnotherHeightIsSeenAsFarAsItsFrameHasCome() {
+    val shell = 24 * density
+    for (height in listOf(420f, 160f)) {
+      repo.setHeight("a", height)
+      val seen = List(30) {
+        frame()
+        val host = hosts().single { it.height > 0 && abs(it.height - height * density) <= 1f }
+        val part = host.visiblePart ?: Rect(0, 0, host.width, host.height)
+        assertEquals(minOf(controller.bounds("a")!!.height - shell, height * density), part.height().toFloat(), 1f)
+        part.height()
+      }
+      assertEquals(height * density, seen.last().toFloat(), 1f)
+      if (height == 420f) assertTrue("cut off on the way: $seen", seen.any { it < seen.last() - 1 })
+    }
+  }
+
+  @Test fun aControlClosesAroundWhatItSaysAndItsProjectKeepsTheWholeRow() {
+    val there = hosts()
+    publish("pill", 3.0, surface = "control")
+    repeat(30) { frame() }
+    val host = (hosts() - there).single()
+    val row = controller.bounds("a")!!.width
+    assertEquals("the row, until it is known", row, controller.bounds("pill")!!.width, 1f)
+    for (words in listOf(190, 260)) {
+      host.listener!!.onContentWidth("feed:pill", words)
+      val widths = List(30) { frame(); controller.bounds("pill")!!.width }
+      assertEquals((words + 8) * density, widths.last(), 1f)
+      assertTrue("it takes a moment: $widths", widths.any { it != widths.last() })
+      assertEquals(controller.bounds("a")!!.left, controller.bounds("pill")!!.left, 1f)
+      assertEquals("words that grow find their room", row - 8 * density, host.width.toFloat(), 2f)
+      assertEquals(words * density, host.visiblePart!!.width().toFloat(), 2f)
+    }
   }
 
   @Test fun aNewCardWaitsForTheUserToTurnToTheFeed() {

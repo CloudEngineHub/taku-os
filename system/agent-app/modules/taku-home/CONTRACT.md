@@ -40,7 +40,7 @@ pins/removals and preserves published cards and their management state.
   "layout": {
     "span": "full",                      // full (380dp) | half (two halves share one row, square)
     "surface": "card"                    // card: surface/900, radius 24, padding 12
-                                         // control: surface/600, fully rounded, padding 4, height 64
+                                         // control: surface/600, fully rounded, padding 4, height 64, as wide as its content
                                          // media: no glass and no padding; the body draws a photo (Cover)
   },
   "rank": 0.92,                          // higher first; ties keep source order
@@ -122,7 +122,13 @@ these card-body rules do not add network-image rendering to native pin pills.
   (`NshGenUiHostView` in `modules/taku-shared`), which Chat and the Panel pages use too. No React Native is involved.
 * The body draws no background of its own; the native shell draws the surface and padding. Because the body's window
   lies below Home's, the shell and the render host both paint one opaque color, the glass over the mean of the
-  wallpaper behind the card (`projectGround`). Width is the surface's inner width (356dp full, 158dp half; control: 372dp).
+  wallpaper behind the card (`projectGround`). A Panel page has no shell: there the host view paints the wallpaper itself
+  below the project, whose cards stand on it. Width is the surface's inner width (356dp full, 158dp half; control: 372dp,
+  of which the shell shows what the content takes).
+* A body is a layer of its own, which no Compose clip reaches. `NshProjectBody` tells the host view what the frames around
+  it leave to be seen (`visiblePart`), and that crops the layer; until the body has drawn and its frame has come in there is
+  no layer at all. Without that it shows through the hole of the card next to it.
+* Light and dark change in place: the mounted project is told and draws itself anew, with nothing over it meanwhile.
 * The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`
   body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.
 * The card's `summary` stands in until the project has drawn, and replaces it when the project cannot be shown.

@@ -4,9 +4,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -76,11 +78,19 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     fun onRolledBack(code: String, project: NshProject) = Unit
     /** The project's natural height at the current width. */
     fun onContentHeight(presentationRef: String, heightDp: Int)
+    /** How much of the current width the project's content takes. */
+    fun onContentWidth(presentationRef: String, widthDp: Int) = Unit
+  }
+
+  /** Paints what the window has behind this view where that is a picture, for a [CardGround] without a color. */
+  interface Scenery {
+    /** On a canvas whose origin is this view's. */
+    fun paint(canvas: Canvas)
   }
 
   private data class Shown(val project: NshProject, val surface: NshSurface, val ground: CardGround, val grantsJson: String) {
-    /** Everything but the data and the color behind, which a mounted project takes without mounting again. */
-    val mountKey get() = Triple(project.copy(paramsJson = ""), surface, ground.dark)
+    /** Everything but the data and what is behind, which a mounted project takes without mounting again. */
+    val mountKey get() = project.copy(paramsJson = "") to surface
   }
 
   /**
@@ -91,6 +101,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     /** The card's surface is in this view: from here on the user can touch it. */
     var attached = false
     var drawn = false
+    /** It has drawn and was let out, see [enter]. */
+    var entered = false
     /** The render host knows that the user has the card before them. */
     var seen = false
     /** Where the card's own window takes over a gesture, on Android 15 and later. */
@@ -125,6 +137,35 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     }
   private val seen get() = pageOnScreen && isShown
 
+  /**
+   * Whether the frame around this view is still on its way in, translucent. A hole in it would show the card
+   * at once and let it fade as the frame comes, so a card that has drawn waits for the end.
+   */
+  var arriving = false
+    set(value) {
+      field = value
+      enter()
+    }
+
+  /**
+   * The part of this view that its owner's frames leave to be seen, in its own pixels; null for all of it. A surface is
+   * a layer of its own, which the platform cuts off at the bounds of its views and not at a frame Compose clips to: what
+   * reaches out of that shows through the hole of whichever card it lies under.
+   */
+  var visiblePart: Rect? = null
+    set(value) {
+      field = value
+      cropSurface()
+    }
+
+  /** What is behind the shown card; see [sceneryMoved]. */
+  var scenery: Scenery? = null
+    set(value) {
+      if (field === value) return
+      field = value
+      sceneryMoved()
+    }
+
   private val instanceId = UUID.randomUUID().toString()
   private val mainHandler = Handler(Looper.getMainLooper())
   private var shown: Shown? = null
@@ -153,7 +194,11 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
    * Hides the hole [surfaceView] cuts in the window until the card has drawn into it. Only this view is
    * animated: the opacity of a surface view below its window changes the hole and not the card in it.
    */
-  private val veil = View(context).apply {
+  private val veil = object : View(context) {
+    override fun onDraw(canvas: Canvas) {
+      scenery?.paint(canvas)
+    }
+  }.apply {
     isClickable = false
     isFocusable = false
     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -184,8 +229,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   /**
-   * Shows [project]. New data, or another color of [ground], is sent to the mounted project; any other
-   * change mounts again, with every retry ahead of it.
+   * Shows [project]. New data, or another [ground], light or dark, is sent to the mounted project, which goes on
+   * showing what it shows until it has drawn that; any other change mounts again, with every retry ahead of it.
    */
   fun show(project: NshProject, surface: NshSurface, ground: CardGround, grantsJson: String = "{}") {
     val replacement = rollback?.takeIf { it.refused.copy(paramsJson = "") == project.copy(paramsJson = "") }?.shown
@@ -210,11 +255,17 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     shown = next
     if (previous.ground != next.ground) {
       // Not at every shade a card passes as it scrolls over the wallpaper: a new buffer each time would cost frames.
-      if (Color.alpha(previous.ground.argb) != Color.alpha(next.ground.argb)) groundSurface()
+      if (previous.ground.dark != next.ground.dark || Color.alpha(previous.ground.argb) != Color.alpha(next.ground.argb)) groundSurface()
       if (mount?.drawn == true) veil.setBackgroundColor(next.ground.argb) else conceal()
       sendToSession(MSG_GROUND, next.ground::writeTo)
     }
     if (previous.project.paramsJson != next.project.paramsJson) sendData(next.project.paramsJson)
+  }
+
+  /** What [scenery] paints has changed, or this view has moved before it. */
+  fun sceneryMoved() {
+    veil.invalidate()
+    if (mount?.entered == true) groundSurface()
   }
 
   /** Ends the render session, drops its surface and forgets the project and its callbacks. */
@@ -226,6 +277,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     rollback = null
     listener = null
     actions = null
+    scenery = null
+    visiblePart = null
+    arriving = false
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -279,8 +333,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     when (what) {
       MSG_HOST_ACTION -> runCardAction(current, data)
       MSG_CONTENT_SIZE -> {
-        val heightPx = data.getInt("heightPx", 0)
-        if (heightPx > 0) listener?.onContentHeight(ref, ceil(heightPx / resources.displayMetrics.density.coerceAtLeast(1f)).toInt())
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        fun size(key: String, tell: (Int) -> Unit) = data.getInt(key, 0).takeIf { it > 0 }?.let { tell(ceil(it / density).toInt()) }
+        size("widthPx") { listener?.onContentWidth(ref, it) }
+        size("heightPx") { listener?.onContentHeight(ref, it) }
       }
       MSG_FIRST_FRAME -> if (data.capability >= CAPABILITY_VERSION) onFirstFrame(current)
       MSG_MOUNT_ERROR -> {
@@ -341,23 +397,43 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       ledger.drawn(project, current.identity.key)
       receipts.send(NshReceipts.Event.DRAWN, project)
     }
+    enter()
+  }
+
+  /** Lets the card out once it has drawn and its frame has come in. */
+  private fun enter() {
+    val current = mount?.takeIf { it.drawn && !it.entered } ?: return
+    if (arriving) return
+    current.entered = true
+    if (scenery != null) groundSurface()
     reveal()
     listener?.onMounted(current.identity.presentationRef, current.identity.key)
   }
 
-  /** What is behind a transparent ground is to be seen. */
+  /** What is behind a transparent ground is to be seen, unless [scenery] stands for it. */
   private fun conceal() {
     val ground = shown?.ground?.argb ?: return
     veil.animate().cancel()
     veil.setBackgroundColor(ground)
     veil.alpha = 1f
-    veil.visibility = if (Color.alpha(ground) == 0) GONE else VISIBLE
+    veil.visibility = if (Color.alpha(ground) == 0 && scenery == null) GONE else VISIBLE
+    cropSurface()
   }
 
-  /** Where the user turned animations off, the platform gives this no duration and the card is there at once. */
+  /**
+   * First goes what stood in for the card, then the veil, so two texts are never read through each other. Where the
+   * user turned animations off, the platform gives this no duration and the card is there at once.
+   */
   private fun reveal() {
+    cropSurface()
     if (veil.visibility != VISIBLE) return
-    veil.animate().alpha(0f).setDuration(ENTRANCE_MS).setInterpolator(ENTRANCE_CURVE).withEndAction { veil.visibility = GONE }
+    veil.animate().alpha(0f).setStartDelay(STAND_IN_LEAVES_MS).setDuration(ENTRANCE_MS - STAND_IN_LEAVES_MS).setInterpolator(ENTRANCE_CURVE)
+      .withEndAction { veil.visibility = GONE }
+  }
+
+  /** Before the card is let out there is nothing to see, so its surface takes no room and cuts no hole. */
+  private fun cropSurface() {
+    surfaceView?.clipBounds = if (mount?.entered == true) visiblePart else NOTHING
   }
 
   private fun awaitFirstFrame() {
@@ -522,6 +598,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     surfaceCard = owner
     val placed = newSurface()
     surfaceView = placed
+    cropSurface()
     addView(placed, 0)
     // React Native lets no layout request through, and the size of this view may never change again.
     if (width > 0 && height > 0) {
@@ -541,7 +618,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   /**
-   * Paints the surface view's own layer, which lies below the card's, in an opaque ground. The card's layer
+   * Paints the surface view's own layer, which lies below the card's, in an opaque ground or the [scenery]. The card's layer
    * belongs to another process and can be gone or too small while the window still has the hole: when this view
    * leaves the window, no veil is drawn any more, and the hole would show black.
    */
@@ -550,6 +627,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val holder = surfaceView?.holder?.takeIf { surfaceReady } ?: return
     val canvas = holder.lockCanvas() ?: return
     canvas.drawColor(if (Color.alpha(ground) == 255) ground else Color.TRANSPARENT, PorterDuff.Mode.SRC)
+    scenery?.paint(canvas)
     holder.unlockCanvasAndPost(canvas)
   }
 
@@ -755,8 +833,11 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   }
 
   companion object {
-    /** How long a card takes to appear once it has drawn; whatever stood in for it leaves in the same time. */
+    private val NOTHING = Rect()
+    /** How long a card takes to appear once it has drawn. */
     const val ENTRANCE_MS = 180L
+    /** How much of [ENTRANCE_MS] whatever stood in for the card has to leave, before anything of the card is seen. */
+    const val STAND_IN_LEAVES_MS = 60L
     private val ENTRANCE_CURVE = PathInterpolator(0.22f, 1f, 0.36f, 1f)
     private val worker = Executors.newCachedThreadPool()
     private const val TAG = "NshGenUiHostView"

@@ -87,9 +87,9 @@ fun GlassSurface(
   )
 }
 
-/** The lit edge of a glass card or pill in [shape], over whatever it holds. */
+/** The lit edge of a glass card or pill in [shape], one pixel over whatever it holds. */
 @Composable
-fun Modifier.cardRim(shape: Shape): Modifier = border(1.dp, TakuTheme.colors.cardRim, shape)
+fun Modifier.cardRim(shape: Shape): Modifier = border(Dp.Hairline, TakuTheme.colors.cardRim, shape)
 
 /** Full-screen dimming layer that dismisses on tap; [strength] 0..1 animates it in. Null [onDismiss]: it is on its way out and lets touches through. */
 @Composable

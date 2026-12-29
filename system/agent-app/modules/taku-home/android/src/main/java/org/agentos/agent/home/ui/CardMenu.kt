@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -97,7 +98,7 @@ private fun CardMenu(target: MenuTarget, open: Boolean, onGone: () -> Unit, cont
 
   Scrim(scrim, onDismiss = controller::closeMenu.takeIf { open }) {
     if (target.fromPin) {
-      PinnedCard(card, feed.heights[card.id], opened, controller, backdrop, topInset) {
+      PinnedCard(card, feed.heights[card.id], feed.widths[card.id], opened, controller, backdrop, topInset) {
         TakuButton(primary.label, primary.onClick, Modifier.staggeredAppear(opened.value, 0), primary.style)
         Spacer(Modifier.weight(1f))
         actions.forEachIndexed { i, a -> TakuButton(a.label, a.onClick, Modifier.staggeredAppear(opened.value, i + 1), a.style, icon = a.icon) }
@@ -116,11 +117,12 @@ private fun CardMenu(target: MenuTarget, open: Boolean, onGone: () -> Unit, cont
 
 /**
  * The card of a pin under the pinned row, [opened] from 0, its pill, to 1. One frame goes from the pill's
- * place, size and corners to the card's. The card in it is laid out once, as it ends, and the frame cuts it off.
+ * place, size and corners to the card's. The card in it is laid out once, as it ends, and the frame cuts it off. The
+ * pill's face goes before the card is seen, and on the way back the card before the face: never both.
  */
 @Composable
 private fun PinnedCard(
-  card: FeedCard, height: Float?, opened: Animatable<Float, AnimationVector1D>, controller: HomeController, backdrop: Backdrop?, topInset: Float,
+  card: FeedCard, height: Float?, width: Float?, opened: Animatable<Float, AnimationVector1D>, controller: HomeController, backdrop: Backdrop?, topInset: Float,
   actions: @Composable RowScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
   DisposableEffect(card.id) {
@@ -132,16 +134,18 @@ private fun PinnedCard(
   val pad = if (control) TakuSpacing.xs else TakuSpacing.md
   val settledHeight = if (control) TakuSize.pill else (height ?: card.initialBodyHeight()).dp + pad * 2
   val shownHeight by animateDpAsState(settledHeight, TakuMotion.resize(), label = "pinned card")
-  val settledWidth = maxWidth - TakuSpacing.gutter * 2
+  val row = maxWidth - TakuSpacing.gutter * 2
+  val settledWidth = if (control && width != null) (width.dp + pad * 2).coerceAtMost(row) else row
+  val shownWidth by animateDpAsState(settledWidth, TakuMotion.resize(), label = "pinned card width")
   val place = with(density) { Offset(TakuSpacing.gutter.toPx(), topInset + (40 + 16 + 64 + 16).dp.toPx()) }
-  fun Density.placed(height: Dp) = Rect(place, Size(settledWidth.toPx(), height.toPx()))
+  fun Density.placed(width: Dp, height: Dp) = Rect(place, Size(width.toPx(), height.toPx()))
   fun Density.frame(): Rect {
-    val open = placed(shownHeight)
+    val open = placed(shownWidth, shownHeight)
     return lerp(controller.pinBounds(card.id) ?: open, open, opened.value)
   }
   val fill = TakuTheme.colors.surfaceCard
   val hasProject = remember(card) { card.project != null }
-  val ground = if (hasProject) projectGround(fill, backdrop) { with(density) { placed(settledHeight) } } else fill
+  val ground = if (hasProject) projectGround(fill, backdrop) { with(density) { placed(settledWidth, settledHeight) } } else fill
   val shape = remember(control) {
     RoundedFrame { lerp((TakuSize.pill / 2).toPx(), if (control) (TakuSize.pill / 2).toPx() else TakuRadius.card.toPx(), opened.value) }
   }
@@ -157,17 +161,19 @@ private fun PinnedCard(
       .cardRim(shape)
       .clickable(remember { MutableInteractionSource() }, indication = null) { },
   ) {
-    Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(settledWidth, settledHeight).padding(pad)) {
-      CardBody(card, height, ground, { controller.repo.setHeight(card.id, it) }, fixed = true)
+    // Cut off within the frame's own edge, where its round corners do not reach.
+    Box(Modifier.fillMaxSize().padding(pad).clipToBounds()) {
+      Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(row - pad * 2, settledHeight - pad * 2)) {
+        CardBody(card, height, ground, { controller.repo.setHeight(card.id, it) }, fixed = true, onWidth = { controller.repo.setWidth(card.id, it) })
+      }
     }
-    // The pill's own face over the card, until the frame has left the pill's shape. After that the card is touched.
-    val faceShown by remember { derivedStateOf { opened.value < FACE_GONE } }
-    if (faceShown) Box(
+    val covered by remember { derivedStateOf { opened.value < CARD_SHOWN } }
+    if (covered) Box(
       Modifier.matchParentSize()
-        .graphicsLayer { alpha = 1f - (opened.value / FACE_GONE).coerceIn(0f, 1f) }
+        .graphicsLayer { alpha = 1f - share(opened.value, CARD_ENTERS, CARD_SHOWN) }
         .background(ground)
         .clearAndSetSemantics { },
-    ) { PillFace(card, onTrailing = {}) }
+    ) { Box(Modifier.graphicsLayer { alpha = 1f - share(opened.value, 0f, FACE_GONE) }) { PillFace(card, onTrailing = {}) } }
   }
   Row(
     horizontalArrangement = Arrangement.spacedBy(TakuSpacing.sm),
@@ -179,8 +185,12 @@ private fun PinnedCard(
   )
 }
 
-/** How far the card has opened when nothing of the pill's face is left. */
-private const val FACE_GONE = 0.4f
+/** How far the card has opened when nothing of the pill's face is left, when the card begins to be seen, and when it all is. */
+private const val FACE_GONE = 0.3f
+private const val CARD_ENTERS = 0.5f
+private const val CARD_SHOWN = 0.8f
+
+private fun share(value: Float, from: Float, to: Float) = ((value - from) / (to - from)).coerceIn(0f, 1f)
 
 /** A rounded rectangle whose corners change with its size. */
 private class RoundedFrame(private val radius: Density.() -> Float) : Shape {

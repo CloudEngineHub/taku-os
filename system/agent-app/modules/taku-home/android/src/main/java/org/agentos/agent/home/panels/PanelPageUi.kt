@@ -29,10 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -42,7 +38,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -63,7 +58,6 @@ import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.ui.NshBodyHeight
 import org.agentos.agent.home.ui.NshBodyState
 import org.agentos.agent.home.ui.NshProjectBody
-import org.agentos.agent.home.ui.projectGround
 import org.agentos.agent.shared.nsh.NshProject
 import org.agentos.agent.shared.nsh.NshSurface
 import org.agentos.agent.shared.panels.PanelConversation
@@ -168,20 +162,18 @@ private fun PanelProject(project: NshProject, fallbackText: String, backdrop: Ba
   // Kept across revisions and page unmounts, so the page does not jump while the project mounts.
   var height by rememberSaveable(project.presentationRef) { mutableStateOf(NshBodyHeight.PANEL.initialDp) }
   var attempt by remember(project.presentationRef) { mutableIntStateOf(0) }
-  // Its surface lies below the window, so Home's button and bottom edge stay over it, on one color of the wallpaper there.
-  var area by remember { mutableStateOf(Rect.Zero) }
-  val ground = projectGround(Color.Transparent, backdrop) { area }
   key(attempt) {
     NshProjectBody(
       project = project,
       surface = NshSurface.PANELS,
-      behind = ground,
+      // Its surface lies below the window, so Home's button and bottom edge stay over it, and shows the wallpaper
+      // that is missing there: the project's cards stand on the page with no frame around them.
+      behind = TakuTheme.colors.canvas,
+      wallpaper = backdrop,
       // A panel's project changes through its conversation; it has no actions of its own on Home.
       actions = null,
       onContentHeight = { measured -> NshBodyHeight.PANEL.next(height, measured)?.let { height = it } },
-      modifier = Modifier.fillMaxWidth()
-        .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()) }
-        .clip(RoundedCornerShape(TakuRadius.card)),
+      modifier = Modifier.fillMaxWidth(),
       height = height.dp,
     ) { state ->
       val failed = state == NshBodyState.FAILED

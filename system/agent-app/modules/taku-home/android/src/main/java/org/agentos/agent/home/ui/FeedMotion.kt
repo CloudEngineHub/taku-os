@@ -7,11 +7,17 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -38,6 +44,40 @@ internal fun Modifier.shell(height: Dp): Modifier {
     val body = measurable.measure(constraints.copy(minHeight = settled, maxHeight = settled))
     layout(body.width, shown.roundToPx()) { body.place(0, 0) }
   }
+}
+
+/**
+ * The frame of a control: as wide as what is in it, and as the whole row until that is known. As in a [shell], the body
+ * is laid out once, as wide as the row, and cut off, so that words which grow longer find their room.
+ */
+internal class Capsule(private val open: State<Float>) {
+  /** The width it closes to. */
+  var closed by mutableStateOf<State<Dp>?>(null)
+  private var row = 0
+  private var framed = 0
+
+  val frame = Modifier.layout { measurable, constraints ->
+    val share = open.value
+    row = constraints.maxWidth
+    framed = closed?.let { lerp(it.value.roundToPx().coerceAtMost(row), row, share) } ?: row
+    val frame = measurable.measure(constraints.copy(minWidth = framed, maxWidth = framed))
+    layout(row, frame.height) { frame.place(0, 0) }
+  }
+
+  val body = Modifier.clipToBounds().layout { measurable, constraints ->
+    val whole = constraints.maxWidth + row - framed
+    val body = measurable.measure(constraints.copy(minWidth = whole, maxWidth = whole))
+    layout(constraints.maxWidth, body.height) { body.place(0, 0) }
+  }
+}
+
+/** [width] is what the frame closes to, null while nobody knows. */
+@Composable
+internal fun rememberCapsule(width: Dp?): Capsule {
+  val open = animateFloatAsState(if (width == null) 1f else 0f, TakuMotion.resize(), label = "capsule")
+  val capsule = remember { Capsule(open) }
+  capsule.closed = if (width == null) null else animateDpAsState(width, TakuMotion.resize(), label = "capsule width")
+  return capsule
 }
 
 /**
@@ -82,25 +122,31 @@ internal class FeedArrivals {
   fun settle() = opening.clear()
 }
 
-/** A new card drops into its place once the user is there to see it. */
+/** A new card drops into its place once the user is there to see it. [card] takes the movement, and what is in it knows of it. */
 @Composable
-internal fun Modifier.dropIn(cardId: String, arrivals: FeedArrivals): Modifier {
+internal fun DropIn(cardId: String, arrivals: FeedArrivals, card: @Composable (Modifier) -> Unit) {
   val landed = remember(cardId) { Animatable(if (arrivals.lands(cardId)) 0f else 1f) }
   val onScreen = LocalPageOnScreen.current
   LaunchedEffect(landed, onScreen) { if (onScreen) landed.animateTo(1f, TakuMotion.arrive()) }
-  return graphicsLayer {
-    translationY = -DROP.toPx() * (1f - landed.value)
-    alpha = landed.value
+  val arriving by remember(landed) { derivedStateOf { landed.value < 1f } }
+  CompositionLocalProvider(LocalCardArriving provides arriving) {
+    card(Modifier.graphicsLayer {
+      translationY = -DROP.toPx() * (1f - landed.value)
+      alpha = landed.value
+    })
   }
 }
 
-/** A new row opens the list for itself: what is below follows the layout, and keeps its distances on the way. */
+/**
+ * A new row opens the list for itself: what is below follows the layout, and keeps its distances on the way. The row
+ * is cut off where it has opened to, so it never lies over what is still to move.
+ */
 @Composable
 internal fun Modifier.openUp(rowKey: String, arrivals: FeedArrivals, makeRoom: MakeRoom): Modifier {
   val opened = remember(rowKey) { Animatable(if (arrivals.opens(rowKey)) 0f else 1f) }
   val onScreen = LocalPageOnScreen.current
   LaunchedEffect(opened, onScreen) { if (onScreen) opened.animateTo(1f, tween(MakeRoom.DURATION_MS.toInt(), easing = LinearEasing)) }
-  return layout { measurable, constraints ->
+  return graphicsLayer { clip = opened.value < 1f }.layout { measurable, constraints ->
     val row = measurable.measure(constraints)
     layout(row.width, makeRoom.along(0, row.height, opened.value)) { row.place(0, 0) }
   }

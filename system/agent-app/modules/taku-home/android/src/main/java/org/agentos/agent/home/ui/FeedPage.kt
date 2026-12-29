@@ -161,7 +161,9 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
             .padding(horizontal = TakuSpacing.gutter)
             .fillMaxWidth(),
         ) {
-          for (card in row.cards) FeedCardItem(card, controller, backdrop, leaving = card.id in state.leaving, reported = state.heights[card.id], modifier = Modifier.weight(1f).dropIn(card.id, arrivals))
+          for (card in row.cards) DropIn(card.id, arrivals) { movement ->
+            FeedCardItem(card, controller, backdrop, leaving = card.id in state.leaving, reported = state.heights[card.id], width = state.widths[card.id], modifier = Modifier.weight(1f).then(movement))
+          }
           if (row.cards.size == 1 && row.cards[0].isTile) Spacer(Modifier.weight(1f))
         }
       }
@@ -202,7 +204,7 @@ private fun Header(modifier: Modifier = Modifier) {
  * can redraw the card above the scrim and the dissolve can snapshot it.
  */
 @Composable
-fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?, leaving: Boolean, reported: Float?, modifier: Modifier = Modifier) {
+fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?, leaving: Boolean, reported: Float?, width: Float?, modifier: Modifier = Modifier) {
   val haptics = LocalHapticFeedback.current
   val layer = rememberGraphicsLayer()
   DisposableEffect(card.id, layer) {
@@ -210,12 +212,13 @@ fun FeedCardItem(card: FeedCard, controller: HomeController, backdrop: Backdrop?
     onDispose { controller.unregister(card.id, layer) }
   }
   CardFrame(card, reported, { controller.repo.setHeight(card.id, it) }, backdrop, cardSizing(card), modifier, layer, leaving,
+    bodyWidth = width, onBodyWidth = { controller.repo.setWidth(card.id, it) },
     onPlaced = { controller.place(card.id, it) },
     onTap = controller::feedCardTapped,
     onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); controller.openMenu(card.id) })
 }
 
-/** The card's frame: a control 64 high, a half one square, any other as high as its body, see [CardBody]. */
+/** The card's frame: a control 64 high and as wide as its body, see [Capsule], a half one square, any other as high as its body, see [CardBody]. */
 fun cardSizing(card: FeedCard): Modifier = when {
   card.surface == CardSurface.CONTROL -> Modifier.fillMaxWidth().height(TakuSize.pill)
   card.span == CardSpan.HALF -> Modifier.fillMaxWidth().aspectRatio(1f)
@@ -260,6 +263,8 @@ internal fun projectGround(fill: Color, backdrop: Backdrop?, area: () -> Rect): 
 fun CardFrame(
   card: FeedCard, bodyHeight: Float?, onBodyHeight: (Float) -> Unit, backdrop: Backdrop?, sizing: Modifier, modifier: Modifier = Modifier,
   layer: GraphicsLayer = rememberGraphicsLayer(), leaving: Boolean = false,
+  /** How wide the body of a control is, once it has said so. */
+  bodyWidth: Float? = null, onBodyWidth: (Float) -> Unit = {},
   onPlaced: (Rect) -> Unit = {}, onLongPress: (() -> Unit)? = null,
   /** Observes a tap without consuming it; the body still handles the tap. */
   onTap: (() -> Unit)? = null,
@@ -270,9 +275,12 @@ fun CardFrame(
   val fill = cardFill(card.surface)
   val hasProject = remember(card) { card.project != null }
   val ground = if (hasProject) projectGround(fill, backdrop) { area } else fill
+  val padding = cardPadding(card.surface)
+  val capsule = if (control) rememberCapsule(bodyWidth?.let { it.dp + padding * 2 }) else null
   Box(
     modifier
       .then(sizing)
+      .then(capsule?.frame ?: Modifier)
       .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()); onPlaced(it.boundsInRoot()) }
       .graphicsLayer { alpha = if (leaving) 0f else 1f }
       .drawWithContent {
@@ -288,8 +296,8 @@ fun CardFrame(
       .then(if (fill == Color.Transparent) Modifier else Modifier.cardRim(shape))
       .then(if (onLongPress != null) Modifier.longPressOver(enabled = !leaving, onTap = onTap) { onLongPress() } else Modifier)
       .semantics { contentDescription = "${card.app}: ${card.summary}" }
-      .padding(cardPadding(card.surface)),
+      .padding(padding),
   ) {
-    CardBody(card, bodyHeight, ground, onBodyHeight)
+    CardBody(card, bodyHeight, ground, onBodyHeight, capsule?.body ?: Modifier, onWidth = onBodyWidth)
   }
 }

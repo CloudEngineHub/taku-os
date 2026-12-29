@@ -41,6 +41,9 @@ class Backdrop(val sharp: ImageBitmap, val blurred: ImageBitmap, val screen: Int
     )
   }
 
+  /** Paints the wallpaper as the window shows it on the canvas of a view whose top-left is at [origin] on screen. */
+  fun paintSharpAt(origin: Offset, canvas: Canvas) = canvas.drawBitmap(sharp.asAndroidBitmap(), -origin.x, -origin.y, null)
+
   /** The mean color of the blurred wallpaper under [area] of the screen. */
   fun blurredAverage(area: Rect): Color {
     val sx = blurred.width / screen.width.toFloat()

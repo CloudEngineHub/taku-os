@@ -1,6 +1,7 @@
 package org.agentos.agent.home.panels
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -15,8 +16,11 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import org.agentos.agent.home.R
+import org.agentos.agent.home.design.Backdrop
 import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.agent.shared.nsh.NshProject
@@ -43,6 +47,7 @@ class PanelContentViewTest {
   private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
   private var content by mutableStateOf<PanelContent?>(null)
   private var retries = 0
+  private var backdrop: Backdrop? = null
 
   private fun ready(body: PanelBody, canContinue: Boolean = true) = PanelContent.Ready(
     PanelDetail.parse(JSONObject("""{"panel":{"panelId":"p1","matterId":"m1","title":"Weather"},
@@ -53,7 +58,7 @@ class PanelContentViewTest {
 
   private fun show(next: PanelContent) {
     content = next
-    controller.get().setContent { TakuTheme { content?.let { PanelContentView(it, "Directory title", null, 0.dp, 0.dp) { retries++ } } } }
+    controller.get().setContent { TakuTheme { content?.let { PanelContentView(it, "Directory title", backdrop, 0.dp, 0.dp) { retries++ } } } }
     settle()
   }
 
@@ -92,6 +97,18 @@ class PanelContentViewTest {
     settle()
     assertTrue(!shows("Words."))
     assertNotNull(host())
+  }
+
+  /** One color of the wallpaper would stand around the cards as a frame of its own. */
+  @Test fun theCardsOfAProjectStandOnTheWallpaperItself() {
+    show(ready(project()))
+    assertNull("no wallpaper yet", host()!!.scenery)
+    val wallpaper = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888).asImageBitmap()
+    backdrop = Backdrop(wallpaper, wallpaper, IntSize(320, 470))
+    show(ready(project()))
+    assertNotNull(host()!!.scenery)
+    val page = 320 * controller.get().resources.displayMetrics.density
+    assertEquals("as wide as the page leaves room", page - 32 * controller.get().resources.displayMetrics.density, host()!!.width.toFloat(), 1f)
   }
 
   @Test fun aProjectWithoutWordsIsCalledUnavailableOnlyOnceItHasFailed() {

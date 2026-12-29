@@ -100,7 +100,7 @@ data class TakuColors(
   /** Colour the bottom edge fades into. */
   val edgeFade: Color,
   val glassRim: Brush,
-  /** The 1 dp edge of a card, which keeps it apart from a background of nearly its color. */
+  /** The hairline edge of a card, which keeps it apart from a background of nearly its color. */
   val cardRim: Brush,
   /** Ink for dot charts; dots apply their own alpha ramp. */
   val dataInk: Color,
@@ -160,7 +160,7 @@ data class TakuColors(
         scrim = content400, scrimLight = Color(0f, 0f, 0f, 0.12f), shadowMenu = content300, shadowBadge = content200, textGlow = surface400,
         edgeFade = canvas,
         glassRim = Brush.verticalGradient(0f to surface(0.95f), 0.35f to surface(0.25f), 1f to surface(0.55f)),
-        cardRim = litEdge(corner = 0.5f, side = 0.06f),
+        cardRim = litEdge(corner = 0.64f, side = 0.2f),
         dataInk = Color.Black, accentPositive = green300, accentBrand = brand, accentSend = brand,
         islandSurface = content900, islandSolid = black, islandText = surface800, islandTextMuted = surface700,
         islandInk = surfaceDefault, islandChip = surface200, islandChipText = surface900,
@@ -185,7 +185,7 @@ data class TakuColors(
         scrim = content(0.48f), scrimLight = content(0.24f), shadowMenu = content(0.4f), shadowBadge = content(0.3f), textGlow = Color.Transparent,
         edgeFade = Backdrop.NIGHT_FLOOR,
         glassRim = Brush.verticalGradient(0f to surface(0.35f), 0.35f to surface(0.08f), 1f to surface(0.16f)),
-        cardRim = litEdge(corner = 0.22f, side = 0.04f),
+        cardRim = litEdge(corner = 0.28f, side = 0.12f),
         dataInk = Color.White, accentPositive = green300, accentBrand = brand, accentSend = brand,
         islandSurface = content900, islandSolid = black, islandText = surface800, islandTextMuted = surface700,
         islandInk = surfaceDefault, islandChip = surface200, islandChipText = surface900,

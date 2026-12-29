@@ -31,6 +31,8 @@ data class FeedState(
   val leaving: Set<String> = emptySet(),
   /** Card body heights (dp), as the bodies last measured them. */
   val heights: Map<String, Float> = emptyMap(),
+  /** How wide the content of controls is (dp), likewise. */
+  val widths: Map<String, Float> = emptyMap(),
   val loading: Boolean = false,
   val endReached: Boolean = false,
   val error: String? = null,
@@ -72,6 +74,7 @@ class FeedRepository internal constructor(
   private val exhausted = HashSet<String>()
   private val leaving = LinkedHashSet<String>()
   private val heights = HashMap<String, Float>()
+  private val widths = HashMap<String, Float>()
   private var loading = false
   private var memoryLoading = true
   private var memoryError = false
@@ -240,6 +243,7 @@ class FeedRepository internal constructor(
       for (id in previous) if (id !in ids) {
         leaving.remove(id)
         heights.remove(id)
+        widths.remove(id)
       }
       // Withdrawal must complete even when persisting a placement choice fails.
       if (retained != null) cleanInvitationPreferences(request, retained, 1_000)
@@ -311,10 +315,14 @@ class FeedRepository internal constructor(
 
   fun isRemoved(id: String): Boolean = synchronized(lock) { id in preferences.removed }
 
-  fun setHeight(id: String, dp: Float) {
+  fun setHeight(id: String, dp: Float) = measured(heights, id, dp)
+
+  fun setWidth(id: String, dp: Float) = measured(widths, id, dp)
+
+  private fun measured(sizes: HashMap<String, Float>, id: String, dp: Float) {
     synchronized(lock) {
-      if (heights[id] == dp) return
-      heights[id] = dp
+      if (sizes[id] == dp) return
+      sizes[id] = dp
       revision++
     }
     publish()
@@ -790,7 +798,7 @@ class FeedRepository internal constructor(
     // brought in (publishing only rejects ids already loaded). Rows are keyed by id.
     val all = (published.values + loaded.values.filter { it.id !in published }).filterNot { it.expired(now) }
     val presentation = projectFeedCards(all, preferences, leaving)
-    return FeedState(presentation.cards, presentation.pins, presentation.leaving, HashMap(heights),
+    return FeedState(presentation.cards, presentation.pins, presentation.leaving, HashMap(heights), HashMap(widths),
       loading || memoryLoading, sources.all { it.id in exhausted },
       error ?: if (memoryError) "MEMORY_UNAVAILABLE" else null, revision)
   }
