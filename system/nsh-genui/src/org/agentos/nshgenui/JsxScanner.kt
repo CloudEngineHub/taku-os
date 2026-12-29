@@ -8,7 +8,7 @@ internal class JsxTag(val name: String, val start: Int, val attributes: List<Jsx
     var spreads = false
 }
 
-/** Reads the opening tags of a JSX source by token. The nesting is a list, so a deep source cannot exhaust the thread's stack. */
+/** Reads the opening tags of a JSX source, and where it imports, by token. The nesting is a list, so a deep source cannot exhaust the thread's stack. */
 internal class JsxScanner(private val source: String) {
     private sealed interface Scope
     /** Script, up to the brace that closes it. */
@@ -21,6 +21,8 @@ internal class JsxScanner(private val source: String) {
 
     private val scopes = ArrayDeque<Scope>().apply { add(Script()) }
     private val found = ArrayList<JsxTag>()
+    /** Where `import` stands in script, once [tags] has read it. What a comment, a string or a text says is none. */
+    val imports = ArrayList<Int>()
     private var at = 0
     /** Whether a value may start here in script, which tells a tag from "less than" and a regular expression from a division. */
     private var valueExpected = true
@@ -63,7 +65,12 @@ internal class JsxScanner(private val source: String) {
             }
             char == '/' && valueExpected && skipRegularExpression() -> valueExpected = false
             char == '<' && valueExpected && opensElement() -> openTag()
-            isNamePart(char) -> valueExpected = readName(isAttribute = false) in WORDS_BEFORE_A_VALUE
+            isNamePart(char) -> {
+                val start = at
+                val name = readName(isAttribute = false)
+                if (name == "import") imports += start
+                valueExpected = name in WORDS_BEFORE_A_VALUE
+            }
             // Written after a value they belong to it: `i++ < n`, `row! / 2`.
             source.startsWith("++", at) || source.startsWith("--", at) -> at += 2
             char == '!' && !valueExpected && source.getOrNull(at + 1) != '=' -> at++

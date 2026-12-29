@@ -1,7 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import manifest from "./.taku-deps/taku-ui/package.json";
-import { along, edges, MEASURED, turnTo } from "./.taku-deps/taku-ui/rolling";
+import { along, edges, MEASURED, turnTo, type Turn } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
 
 const show = (surface: string, colorScheme: "light" | "dark" = "light") =>
@@ -425,6 +425,51 @@ describe("taku-ui", () => {
     expect(turnTo("¥80", "$80", widths, false)).toBeUndefined();
   });
 
+  test("a place that was sent off its reel comes back as a new one", () => {
+    for (const [way, progress] of [[["80", "125", "80", "168"], 0.8], [["125", "80", "50", "250"], 0.88], [["80", "125", "80", "125", "80", "125"], 0.5]] as const) {
+      for (const passes of [false, true]) {
+        let running: { turn: Turn; progress: number } | undefined;
+        way.slice(1).forEach((next, index) => {
+          const turn = turnTo(way[index]!, next, widths, passes, running)!;
+          const lefts = edges(turn);
+          for (let step = 0; step <= 1; step += 0.05) {
+            turn.places.reduce((free, place, at) => {
+              expect(along(lefts[at]!, step) > free - 0.001).toBe(true);
+              return along(lefts[at]!, step) + along(place.width, step);
+            }, 0);
+          }
+          if (running) {
+            const { turn: earlier, progress: stopped } = running;
+            near(along(turn.width, 0), along(earlier.width, stopped));
+            // What was seen where it was stopped is there still.
+            edges(earlier).forEach((edge, at) => {
+              const place = earlier.places[at]!;
+              const same = turn.places.findIndex(({ key }) => key === place.key);
+              if (along(place.alpha, stopped) > 0.001) near(along(lefts[same]!, 0), along(edge, stopped));
+            });
+          }
+          running = { turn, progress };
+        });
+        const { places, width } = running!.turn;
+        near(along(width, 1), wide(way.at(-1)!));
+        const ends = places.filter((place) => along(place.alpha, 1) === 1).map((place) => place.glyphs.find(({ slot }) => slot === place.to)!.text);
+        expect(ends.join("")).toBe(way.at(-1)!);
+      }
+    }
+  });
+
+  test("the units stay the units where a fraction comes or goes", () => {
+    for (const [from, to] of [["10", "9.5"], ["9.5", "10"], ["1,000", "999.5"]] as const) {
+      const turn = turnTo(from, to, widths, false)!;
+      for (const place of turn.places) {
+        expect(place.glyphs.some(({ text }) => text === ".") && place.glyphs.length > 1).toBe(false);
+      }
+      const units = turn.places.find(({ key }) => key === 1)!;
+      const shown = (slot: number) => units.glyphs.find((glyph) => glyph.slot === slot)!.text;
+      expect([shown(units.from), shown(units.to)]).toEqual([from, to].map((text) => text.split(".")[0]!.at(-1)!));
+    }
+  });
+
   const following = (options: { width?: number } = {}) => open("./App.tsx", { platform: "android", height: 2400, ...options, host: { params: { surface: "feed", following: true } } });
 
   test("the unit stands on one line with a number that gains and loses digits", async () => {
@@ -485,6 +530,48 @@ describe("taku-ui", () => {
     expect(Math.abs(kept[0]! - said.at(-1)!) <= 12.5).toBe(true);
     expect(values("said").at(-1)).toBe(kept[0]!);
     expect(app.texts()).toContain(String(kept[0]));
+  });
+
+  const interrupted = () => open("./App.tsx", { platform: "android", height: 2400, width: 900, host: { params: { surface: "feed", interrupted: true } } });
+
+  test("a number that is sent on to more digits or fewer keeps every digit in a place of its own", async () => {
+    for (const way of ["80 125 80", "168 80 125", "80 85 125", "80 125 80 168", "9.5 10 9.5"]) {
+      const app = await interrupted();
+      await app.wait(900);
+      await app.press(`label:${way}`);
+      await app.waitUntil(() => app.count("id:place-1") > 0);
+      const last = way.split(" ").at(-1)!;
+      for (let frame = 0; frame < 60; frame++) {
+        const places = [3, 2, 1, 0, -1].map((key) => app.layout(`id:place-${key}`)).filter((place) => place != undefined);
+        places.reduce((free, { x, width }) => (expect(x > free - 0.5).toBe(true), x + width), 0);
+        await app.wait(16);
+      }
+      expect(app.count("id:place-1")).toBe(0);
+      expect(app.texts()).toContain(last);
+    }
+  });
+
+  test("a slider that is let go right after it moved turns its number to the step", async () => {
+    for (const still of [16, 40]) {
+      const app = await interrupted();
+      await app.wait(900);
+      const { width, height } = app.layout("label:Budget")!;
+      const at = (part: number) => ({ x: width * part, y: height / 2 });
+      const number = () => app.texts().find((text) => /^\d\d,\d{3}$/.test(text));
+      await app.touch([{ id: 1, actions: [
+        { type: "down", target: "label:Budget", position: at(0.42) },
+        ...Array.from({ length: 12 }, (_, index) => ({ type: "move" as const, position: at(0.42 + index * 0.003) })),
+      ] }]);
+      const dragged = number()!;
+      expect(dragged).toBeDefined();
+      expect(dragged.endsWith(",000")).toBe(false);
+      expect(app.count("id:place-1")).toBe(0);
+      const from = Date.now();
+      // Ends when all is still: the thumb is after 190 ms, the number after 320.
+      await app.touch([{ id: 1, actions: [{ type: "pause", duration: still }, { type: "up" }] }]);
+      expect(Date.now() - from - still).toBeGreaterThan(300);
+      expect(number()!.endsWith(",000")).toBe(true);
+    }
   });
 
   test("a time that is not known is not shown, and a place goes by any of its names", async () => {

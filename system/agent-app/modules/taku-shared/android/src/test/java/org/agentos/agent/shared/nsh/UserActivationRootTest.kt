@@ -2,6 +2,7 @@ package org.agentos.agent.shared.nsh
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -410,6 +411,68 @@ class UserActivationRootTest {
     send(MotionEvent.ACTION_MOVE, x = 50f + slop / 2f)
     hold(600)
     assertEquals("an unsteady finger still does", listOf("cancel", "long press"), told)
+  }
+
+  /** A list with a button all over it, as [showList] has it, that tells what [tellOfHolds] does. */
+  private fun <T : FrameLayout> tellOfHoldsOn(list: T, width: Int, height: Int): T = showList(list, width, height).also {
+    root.onLongPress = { told += "long press" }
+    root.onTap = { told += "tap" }
+    root.onPageScroll = { told += "scroll" }
+    it.getChildAt(0).setOnClickListener { told += "click" }
+  }
+
+  @Test fun aButtonInAListIsHeldLikeAnyOther() {
+    for (list in listOf(tellOfHoldsOn(NshList(activity), 400, 1000), tellOfHoldsOn(NshRow(activity), 1000, 300))) {
+      told.clear()
+      root.removeAllViews()
+      root.addView(list, FrameLayout.LayoutParams(400, 300))
+      settle()
+      val inList = list.getChildAt(0)
+      send(MotionEvent.ACTION_DOWN)
+      hold(490)
+      assertTrue("the list has claimed the touch and the button is pressed", inList.isPressed)
+      assertEquals(emptyList<String>(), told)
+      hold(20)
+      assertEquals(listOf("long press"), told)
+      assertFalse(inList.isPressed)
+      send(MotionEvent.ACTION_UP)
+      hold(1000)
+      assertEquals("the finger that goes up clicks nothing", listOf("long press"), told)
+      assertNull(root.takeActivation())
+
+      told.clear()
+      send(MotionEvent.ACTION_DOWN)
+      hold(300)
+      send(MotionEvent.ACTION_UP)
+      hold(1000)
+      assertEquals("a short press does", listOf("tap", "click"), told)
+      assertNotNull(root.takeActivation())
+    }
+  }
+
+  @Test fun aListThatIsScrolledOpensNoMenu() {
+    val list = tellOfHoldsOn(NshList(activity), 400, 1000)
+    send(MotionEvent.ACTION_DOWN)
+    send(MotionEvent.ACTION_MOVE, y = 49f - slop)
+    send(MotionEvent.ACTION_MOVE, y = 49f - 4 * slop)
+    hold(1000)
+    assertTrue(list.scrollY > 0)
+    send(MotionEvent.ACTION_UP, y = 49f - 4 * slop)
+    settle()
+    assertEquals(emptyList<String>(), told)
+  }
+
+  @Test fun aSliderInAListKeepsTheFinger() {
+    tellOfHoldsOn(NshList(activity), 400, 1000)
+    send(MotionEvent.ACTION_DOWN)
+    // Its script answers the DOWN with a message to the UI thread.
+    Handler(Looper.getMainLooper()).post { root.requestDisallowInterceptTouchEvent(true) }
+    hold(20)
+    send(MotionEvent.ACTION_MOVE, x = 50f + slop / 2f)
+    hold(1000)
+    send(MotionEvent.ACTION_MOVE, x = 50f + 5 * slop)
+    hold(1000)
+    assertFalse("long press" in told)
   }
 
   @Test fun whatTheCardClaimsOrNobodyAsksForIsNoLongPress() {

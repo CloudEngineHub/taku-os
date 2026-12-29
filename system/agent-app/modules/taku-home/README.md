@@ -127,6 +127,10 @@ Events have no count or time retention limit. `feed/reset` clears current Feed s
 and adds a reset event while preserving history and the UUID. Clearing app data or
 replacing the database invalidates old cursors.
 
+The first start after an update also renames, once, the pills Taku Assistant gave its own cards before it
+told a short name and a glyph from what a card is for (`GeneratedPin.kt`). Pills that were chosen, the order
+of the pins and the publications of the cards stay as they are.
+
 ## Web gallery
 
 For the web card gallery, run `npm run gallery` from `system/agent-app`.

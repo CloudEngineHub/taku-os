@@ -35,8 +35,16 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val taps = TapRecognizer(touchSlop)
     private val pageScroll = PageScroll(touchSlop)
+    /** A view in the card asked for the touch, if only until it knows where the finger goes. */
     private var claimed = false
-    /** The finger that is down has been still so far, and nothing in the card claims it. */
+    /**
+     * A control in the card follows the finger. A list also claims a touch, but as the finger comes down on it and
+     * only until it moves (NSH's `ScrollBox.claim`); what a control claims comes from its script, once the DOWN has
+     * been delivered.
+     */
+    private var controlled = false
+    private var deliveringDown = false
+    /** The finger that is down has been still so far. */
     private var held: MotionEvent? = null
     private var longPressed = false
     private val longPress = Runnable(::endInLongPress)
@@ -56,6 +64,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             claimed = false
+            controlled = false
             longPressed = false
         }
         if (longPressed) return true
@@ -65,7 +74,9 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
             onTap?.invoke()
         }
         pageScroll.follow(event)
+        deliveringDown = event.actionMasked == MotionEvent.ACTION_DOWN
         val handled = super.dispatchTouchEvent(event)
+        deliveringDown = false
         val giveBack = onPageScroll
         if (giveBack != null && pageScroll.begins(claimed)) {
             endCardTouch(event)
@@ -104,7 +115,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     private fun endInLongPress() {
         val start = held ?: return
-        if (!claimed) {
+        if (!controlled) {
             longPressed = true
             // Neither a tap nor a scroll may come of what is left of this touch.
             taps.reset()
@@ -124,6 +135,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         claimed = disallowIntercept
+        controlled = disallowIntercept && !deliveringDown
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 

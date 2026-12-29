@@ -42,6 +42,7 @@ public final class TakuUiPropValidatorTest {
         isRefused(IMPORTS + "<TakuRoute from={a} />", "needs \"to\"");
         isRefused(IMPORTS + "<TakuPlane size={3} />", "It takes no props.");
         isRefused("import { TakuButton as Pay } from 'taku-ui';\n<Pay />", "<Pay> needs \"label\"");
+        isRefused("import {\n  TakuPlane, // or TakuButton as Pay,\n  /* pays */ TakuButton as Pay,\n} from 'taku-ui';\n<Pay />", "<Pay> needs \"label\"");
         isRefused("import * as ui from 'taku-ui';\n<ui.TakuButton />", "<ui.TakuButton> needs \"label\"");
     }
 
@@ -51,6 +52,12 @@ public final class TakuUiPropValidatorTest {
         passes(IMPORTS + "<TakuSlider value={3} min={0} max={9} step={0.5} disabled accessibilityLabel=\"Days\" />");
         passes(IMPORTS + "const text = \"<TakuButton lable='x' />\"; // <TakuButton lable='x' />");
         passes("function TakuButton(props) { return <View {...props} />; }\n<TakuButton anything={1} />");
+        String own = "const Button = (props) => <Text>{props.text}</Text>;\n<Button text=\"Play\"/>";
+        for (String said : List.of("// import { TakuButton as Button } from \"taku-ui\"\n", "/* import { TakuButton as Button } from 'taku-ui'; */\n",
+                "const text = \"import { TakuButton as Button } from 'taku-ui'\";\n", "const text = `\nimport { TakuButton as Button } from \"taku-ui\";\n`;\n")) {
+            passes(said + own);
+            passes("import { TakuPlane } from 'taku-ui';\n" + said + own);
+        }
         passes("import { View, Canvas } from 'nsh';\n<View spin={1}><Canvas draw={record} /></View>");
         if (validator.problems("rates.ts", IMPORTS + "<TakuButton />") != null) throw new AssertionError("a file without elements is read");
     }

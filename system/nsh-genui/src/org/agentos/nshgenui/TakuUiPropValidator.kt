@@ -16,9 +16,10 @@ internal class TakuUiPropValidator(declarations: String) {
     /** What is wrong in [source], a line for each element, in words its author can act on. Null when nothing is. */
     fun problems(path: String, source: String): String? {
         if (!JSX_FILE.matches(path)) return null
-        val imported = imports(source)
-        if (imported.isEmpty()) return null
-        val problems = JsxScanner(source).tags().mapNotNull { tag ->
+        val scanner = JsxScanner(source)
+        val tags = scanner.tags()
+        val imported = imports(source, scanner.imports)
+        val problems = tags.mapNotNull { tag ->
             val component = imported[tag.name] ?: imported[tag.name.substringBefore('.')]?.takeIf { it == EVERYTHING }?.let { tag.name.substringAfter('.') }
             val props = components[component] ?: return@mapNotNull null
             problem(tag, props)?.let { "$path:${source.lineOf(tag.start)}: <${tag.name}> $it" }
@@ -55,11 +56,11 @@ internal class TakuUiPropValidator(declarations: String) {
     }
 
     /** The names a source calls the library's exports by, each with the export's own; [EVERYTHING] for a namespace. */
-    private fun imports(source: String): Map<String, String> = buildMap {
-        for (import in IMPORT.findAll(source)) {
-            val (namespace, names) = import.destructured
+    private fun imports(source: String, starts: List<Int>): Map<String, String> = buildMap {
+        for (start in starts) {
+            val (namespace, names) = IMPORT.matchAt(source, start)?.destructured ?: continue
             if (namespace.isNotEmpty()) put(namespace, EVERYTHING)
-            for (name in names.split(',')) {
+            for (name in names.replace(COMMENT, " ").split(',')) {
                 val words = name.trim().removePrefix("type ").trim().split(WHITESPACE)
                 if (words[0].isNotEmpty()) put(words.last(), words[0])
             }
@@ -75,6 +76,7 @@ internal class TakuUiPropValidator(declarations: String) {
         val OF_EVERY_ELEMENT = setOf("key", "ref")
         val JSX_FILE = Regex(""".*\.[jt]sx$""", RegexOption.IGNORE_CASE)
         val WHITESPACE = Regex("""\s+""")
+        val COMMENT = Regex("""//.*|/\*[\s\S]*?\*/""")
         val IMPORT = Regex("""import\s*(?:\*\s*as\s+([\w$]+)|\{([^}]*)\})\s*from\s*["']taku-ui["']""")
         val COMPONENT = Regex("""export declare function (\w+)\((?:props: (\w+))?\): JSX\.Element;""")
         val INTERFACE = Regex("""export interface (\w+)(?: extends ([^{]+))? \{\n(.*?)^\}""", setOf(RegexOption.MULTILINE, RegexOption.DOT_MATCHES_ALL))

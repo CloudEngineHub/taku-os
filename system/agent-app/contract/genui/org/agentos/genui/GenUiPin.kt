@@ -1,18 +1,22 @@
-package org.agentos.assistant
+package org.agentos.genui
 
 import org.json.JSONObject
 
 /**
  * The pill a Feed card becomes when the user pins it: a short name, a value where there is one, and a glyph of
  * Home's (`PixelGlyphs`). The Agent may say them; what it leaves out is told from what the card is for.
+ * TakuAssistant names the cards it publishes with this, and Home the ones it holds from before that.
  */
-internal object GenUiPin {
+object GenUiPin {
     /** Home's limits, see `FeedCard.parsePin`. */
     private const val MAX_LABEL = 24
     private const val MAX_VALUE = 12
     /** A pill is read at a glance: as wide as ten Chinese characters or twenty Latin ones. */
     private const val LABEL_WIDTH = 20
     private const val ANY_CARD = "spark"
+    /** The name of a Chinese card of which nothing shorter than a sentence can be told. */
+    private const val ANY_CHINESE_CARD = "卡片"
+    private val CHINESE = '\u4e00'..'\u9fff'
 
     /** By the first that fits, so what a card does comes before what it is about: a budget for a trip is a budget. */
     private val SUBJECTS = listOf(
@@ -27,23 +31,33 @@ internal object GenUiPin {
         "heart" to Regex("健康|心率|血压|用药|吃药|\\b(?:health|heart|medications?|pills?)\\b"),
         "cloud" to Regex("天气|气温|降雨|\\b(?:weather|forecast|rain)\\b"),
         "cup" to Regex("咖啡|奶茶|\\b(?:coffee|tea|latte)\\b"),
-        "bowl" to Regex("菜谱|食谱|餐|晚饭|午饭|早饭|美食|\\b(?:recipes?|meals?|dinner|lunch|breakfast|restaurants?|food)\\b"),
+        "bowl" to Regex("菜谱|食谱|早餐|午餐|晚餐|聚餐|餐厅|餐|晚饭|午饭|早饭|美食|\\b(?:recipes?|meals?|dinner|lunch|breakfast|restaurants?|food)\\b"),
         "book" to Regex("阅读|读书|书单|学习|背单词|课程|\\b(?:reading|books?|study|courses?|lessons?)\\b"),
         "music" to Regex("音乐|歌单|播放|黑胶|\\b(?:music|playlist|songs?|vinyl)\\b"),
         "bag" to Regex("购物|快递|包裹|订单|\\b(?:shopping|delivery|parcels?|packages?|orders?)\\b"),
         "trophy" to Regex("比分|比赛|赛程|球队|\\b(?:scores?|scoreboard|match(?:es)?|league|playoffs?)\\b"),
-        "calendar" to Regex("日程|会议|日历|排期|\\b(?:agenda|calendar|meetings?|schedule|events?)\\b"),
+        "calendar" to Regex("日程|会议|日历|排期|提醒|\\b(?:agenda|calendar|meetings?|schedule|events?)\\b"),
         "pin" to Regex("行程|旅行|旅游|游玩|路线|酒店|地图|\\b(?:trips?|travel|itinerary|hotels?|maps?|route)\\b"),
         "list" to Regex("待办|清单|任务|\\b(?:to-?dos?|tasks?|lists?)\\b"),
         "photo" to Regex("照片|相册|\\b(?:photos?|albums?)\\b"),
         "bolt" to Regex("电量|充电|用电|\\b(?:battery|charging|energy)\\b"),
         "home" to Regex("家居|家电|洗衣机|\\b(?:smart home|washer|thermostat)\\b"),
-        "sun" to Regex("日出|晴|\\b(?:sunrise|sunny|uv)\\b"),
+        "sun" to Regex("日出|晴天|晴|\\b(?:sunrise|sunny|uv)\\b"),
     )
     val GLYPHS: Set<String> = SUBJECTS.mapTo(sortedSetOf(ANY_CARD, "lock", "chat")) { it.first }
 
     /** What follows the name of a card in a sentence about it. */
     private val AFTER_NAME = Regex("[：:；;，,。|·•（(\\[【\\n]|\\.\\s|\\s[-–—]+\\s|——")
+
+    /** Two airports or stations by their codes, however the way between them is written. */
+    private val CODED_ROUTE = Regex("(?<![A-Za-z])([A-Z]{3})\\s*(?:→|->|—|–|-|至|到|飞往|飞|\\bto\\b)\\s*([A-Z]{3})(?![A-Za-z])")
+    /** Two places a card says it goes between: "从羽田到关西的航班". */
+    private val NAMED_ROUTE = Regex("(?:^[从由]?|[从由])([\\u4e00-\\u9fff]{2,6}?)(?:飞往|至|到|飞|→)([\\u4e00-\\u9fff]{2,6}?)的?(?=航线|航班|机票|高铁|火车|列车|动车|新干线|路线)")
+    private val JOURNEYS = setOf("plane", "train", "pin")
+    /** What asks for a card and does not name it: "帮我做一个". */
+    private val REQUEST = Regex("^(?:请|麻烦)?(?:帮我|给我|为我)?(?:制作|做|生成|创建|设计|写|显示|展示)一[个张款份](?!人)")
+    /** What a card is and not what it is about. */
+    private val KIND = Regex("的?(?:交互式?|互动)?(?:小?卡片|小组件|面板|看板)$")
 
     /** What [input] says about the pill, without what Home would refuse; null when that is nothing. */
     fun asked(input: JSONObject): JSONObject? {
@@ -64,21 +78,41 @@ internal object GenUiPin {
         return pin
     }
 
-    private fun glyph(text: String): String? = text.lowercase().let { said -> SUBJECTS.firstOrNull { (_, words) -> words.containsMatchIn(said) }?.first }
+    private fun glyph(text: String): String? = subject(text)?.first
 
-    /** The name a sentence begins with, cut between words and never within a pair of characters. */
-    private fun shortName(purpose: String): String {
-        val name = purpose.trim().split(AFTER_NAME).firstOrNull { it.isNotBlank() }.orEmpty().trim()
-        var (width, end) = 0 to 0
-        while (end < name.length) {
-            val character = name.codePointAt(end)
-            width += if (character < 0x2E80) 1 else 2
-            if (width > LABEL_WIDTH) break
-            end += Character.charCount(character)
-        }
-        if (end == name.length) return name
-        val cut = name.substring(0, end)
-        val betweenWords = cut.lastIndexOf(' ').takeIf { it > 0 && name[end] != ' ' && name[end].code < 0x2E80 }
-        return cut.substring(0, betweenWords ?: end).trim()
+    /** The glyph of what [text] is about, and the word that says so. */
+    private fun subject(text: String): Pair<String, String>? {
+        val said = text.lowercase()
+        return SUBJECTS.firstNotNullOfOrNull { (glyph, words) -> words.find(said)?.let { glyph to it.value } }
     }
+
+    /** The name [purpose] begins with. One that is too long for a pill is not cut within a Chinese phrase or a Latin word. */
+    private fun shortName(purpose: String): String {
+        val name = purpose.trim().replace(REQUEST, "").split(AFTER_NAME).firstOrNull { it.isNotBlank() }.orEmpty().trim()
+        val coded = CODED_ROUTE.find(name) ?: CODED_ROUTE.find(purpose)?.takeIf { glyph(purpose) in JOURNEYS }
+        return when {
+            coded != null -> route(coded)
+            fits(name) -> name
+            name.any { it in CHINESE } -> chineseName(name)
+            else -> wordsThatFit(name)
+        }
+    }
+
+    private fun route(ends: MatchResult): String = ends.destructured.let { (from, to) -> "$from → $to" }
+
+    /** A whole phrase of [name] that says what it is about, or else the word that does. */
+    private fun chineseName(name: String): String {
+        val topic = name.replace(KIND, "")
+        return topic.takeIf(::fits)
+            ?: NAMED_ROUTE.find(topic)?.let(::route)?.takeIf(::fits)
+            ?: topic.split(' ', '、').firstOrNull { it.isNotEmpty() && fits(it) && subject(it) != null }
+            ?: subject(topic)?.second?.takeIf { it.length > 1 && fits(it) }
+            ?: ANY_CHINESE_CARD
+    }
+
+    /** Also the words of an ID, which names a card that says nothing of itself. */
+    private fun wordsThatFit(name: String): String =
+        name.indices.filter { name[it] in " -_" }.map { name.substring(0, it).trim() }.lastOrNull(::fits).orEmpty()
+
+    private fun fits(name: String) = name.isNotEmpty() && name.length <= MAX_LABEL && name.codePoints().map { if (it < 0x2E80) 1 else 2 }.sum() <= LABEL_WIDTH
 }

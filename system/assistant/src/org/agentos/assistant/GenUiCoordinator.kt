@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import org.agentos.genui.GenUiPin
 import org.agentos.genui.GenUiToolchain
 import org.agentos.assistant.GenUiRetention.UNDER_WAY
 import org.agentos.assistant.GenUiRetention.objects

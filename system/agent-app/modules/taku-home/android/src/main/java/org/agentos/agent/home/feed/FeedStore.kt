@@ -120,6 +120,7 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
         }
       }
       for (id in legacyInvites) db.delete("published_cards", "id = ?", arrayOf(id))
+      renameGeneratedPins(db, published)
       return preferences
     } catch (e: FeedException) {
       if (e.code == "STATE_WRITE_FAILED") throw e
@@ -127,6 +128,20 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
     } catch (_: Exception) {
       throw FeedException("STATE_READ_FAILED", "Could not restore Feed state")
     }
+  }
+
+  /**
+   * Once for each database: a card published since may have been given a pin like the generated ones on purpose.
+   * Like [replaceBody] this is no publication and no one's action, and which cards are pinned stays as it is.
+   */
+  private fun renameGeneratedPins(db: SQLiteDatabase, published: MutableMap<String, FeedCard>) {
+    if (meta(db, GENERATED_PINS_RENAMED) != null) return
+    val renamed = published.values.mapNotNull(GeneratedPin::renamed)
+    write("Could not rename the generated pins") {
+      for (card in renamed) putCard(it, card)
+      putMeta(it, GENERATED_PINS_RENAMED, "1")
+    }
+    for (card in renamed) published[card.id] = card
   }
 
   fun head(): Long = readableDatabase.rawQuery("SELECT COALESCE(MAX(sequence), 0) FROM feed_events", null).use {
@@ -383,5 +398,6 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
   private companion object {
     const val ADOPTIONS = "adoptions"
     const val INVITATION_SEQUENCE = "invitation_sequence"
+    const val GENERATED_PINS_RENAMED = "generated_pins_renamed"
   }
 }

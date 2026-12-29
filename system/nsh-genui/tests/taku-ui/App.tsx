@@ -180,4 +180,24 @@ function App() {
   );
 }
 
-mount(host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
+/** A number alone, which is sent on to another one before it is there, and one that a slider is dragged for. */
+function Interrupted() {
+  const value = signal(0);
+  const budget = signal(45400);
+  return (
+    <TakuSurface>
+      {["80 125 80", "168 80 125", "80 85 125", "80 125 80 168", "9.5 10 9.5"].map((way) => (
+        <TakuButton label={way} onPress={() => {
+          const [first, ...next] = way.split(" ").map(Number);
+          value.set(first!);
+          next.forEach((to, index) => setTimeout(() => value.set(to), 1500 + index * 150));
+        }} />
+      ))}
+      <View testID="number" class="flex-row"><TakuRollingNumber value={value()} /></View>
+      <View class="flex-row"><TakuRollingNumber value={budget().toLocaleString("en-US")} /></View>
+      <TakuSlider accessibilityLabel="Budget" value={budget()} min={20000} max={80000} step={1000} onChange={({ value }) => budget.set(value)} />
+    </TakuSurface>
+  );
+}
+
+mount(host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);

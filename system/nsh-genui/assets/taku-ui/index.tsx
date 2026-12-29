@@ -930,6 +930,7 @@ export function TakuSlider(props: TakuSliderProps): JSX.Element {
   const letGo = () => {
     changes = 0;
     touched.set(false);
+    letGoAt = performance.now();
     dragging.set(false);
   };
   const slide = (from: number, to: number) => {
@@ -1164,6 +1165,8 @@ const FOLLOWS_MS = 80;
 
 /** A `TakuSlider` of the card is being dragged. No number turns meanwhile: each says where the finger is. */
 const dragging = signal(false);
+/** When a finger last let go of one. The change it leaves behind is the last of nothing that follows it, however soon it comes. */
+let letGoAt = -Infinity;
 
 /** The characters of a number in each class one has been set in: how high the line is, and what each takes of it. */
 const measures = signal<Record<string, { height: number; widths: Widths }>>({});
@@ -1232,7 +1235,7 @@ function Rolling(props: RollingProps): JSX.Element {
     const [next, ready] = [props.text, measure() !== undefined && (props.duration !== undefined || onScreen())];
     untracked(() => {
       const time = performance.now();
-      const follows = props.live ?? (dragging() || (next !== asked && time - changed < FOLLOWS_MS));
+      const follows = props.live ?? (dragging() || (next !== asked && changed > letGoAt && time - changed < FOLLOWS_MS));
       if (next !== asked) [asked, changed] = [next, time];
       if (next === shown && !stopping) return;
       if (follows || reduceMotion()) return rest(next);
@@ -1257,19 +1260,24 @@ function Rolling(props: RollingProps): JSX.Element {
     const now = turning();
     return now ? { transform: [{ translateX: follow(now.at, course(now.turn)) }] } : undefined;
   };
+  /** The places of a turn with where each stands, all told by that turn: the one it is sent on to may have more of them, or fewer. */
+  const standing = ({ turn, at }: { turn: Turn; at: AnimatedValue }) => {
+    const [lefts, first] = [edges(turn), start(turn)];
+    return turn.places.map((place, index) => {
+      const left = lefts[index]!;
+      return { ...place, at, testID: `place-${place.key}`, left: left.map((edge, knot) => edge - left.at(-1)! + first[knot]!) };
+    });
+  };
   return (
     <View class={`shrink flex-row items-baseline ${hold() === 1 ? "justify-end" : hold() ? "justify-center" : ""}`}>
       <If when={turning()} else={<Text class={`shrink ${props.class}`}>{resting()}</Text>}>
         {(now) => {
+          // The same for every turn that sends this one on, see `turnTo`.
           const { before, after } = numeral(shown)!;
-          const lefts = edges(now().turn);
           return (
             <View accessible accessibilityLabel={props.text} class="flex-row">
               <If when={before}><Text class={props.class} style={moved(start)}>{unbroken(before)}</Text></If>
-              {now().turn.places.map((place, index) => (
-                <PlaceReel {...place} at={now().at} class={props.class} height={measure()?.height ?? 0}
-                  left={lefts[index]!.map((left, knot) => left - lefts[index]!.at(-1)! + start(now().turn)[knot]!)} />
-              ))}
+              {standing(now()).map((place) => <PlaceReel {...place} class={props.class} height={measure()?.height ?? 0} />)}
               <If when={after}><Text class={props.class} style={moved(end)}>{unbroken(after)}</Text></If>
             </View>
           );
@@ -1284,16 +1292,16 @@ function Rolling(props: RollingProps): JSX.Element {
 const follow = (at: AnimatedValue, course: Course) => at.interpolate({ inputRange: [...KNOTS], outputRange: [...course] });
 
 /** One place of a number that turns. An unseen digit holds its line open, also where the place is on its way out. */
-function PlaceReel(props: Place & { at: AnimatedValue; left: Course; height: number; class: string }): JSX.Element {
+function PlaceReel(props: Place & { at: AnimatedValue; left: Course; height: number; class: string; testID: string }): JSX.Element {
   const width = props.width.at(-1)!;
   const moves = { transform: [{ translateX: follow(props.at, props.left) }], opacity: follow(props.at, props.alpha) };
   if (props.from === props.to && props.glyphs.length === 1 && width > 0) {
-    return <View style={{ width, ...moves }}><Text class={props.class}>{props.glyphs[0]!.text}</Text></View>;
+    return <View testID={props.testID} style={{ width, ...moves }}><Text class={props.class}>{props.glyphs[0]!.text}</Text></View>;
   }
   // The window is wider than the place, since a digit set tight reaches out of its own room.
   const reach = token("space-tight");
   return (
-    <View style={{ width, ...moves }}>
+    <View testID={props.testID} style={{ width, ...moves }}>
       <Text class={`${props.class} opacity-0`}>0</Text>
       <View class="absolute top-(--space-none) overflow-hidden" style={{ left: -reach, width: Math.max(...props.width) + 2 * reach, height: props.height, maskImage: REEL_WINDOW }}>
         {props.glyphs.map(({ slot, text }) => (

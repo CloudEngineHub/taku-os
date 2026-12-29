@@ -22,7 +22,7 @@
 | `src/org/agentos/nshgenui/HostRestart.kt` | `host/restart`: ends this process for a trusted caller whose mount got no answer, only while the main thread does not answer either, and at most once in ten minutes. `HOST_RESPONSIVE` says that it is well, `RESTARTED_LATELY` that it hangs and has to wait |
 | `src/org/agentos/nshgenui/InlineRenderService.kt` | Cross-process inline embedding via `SurfaceControlViewHost` + `SurfacePackage` |
 | `src/org/agentos/nshgenui/activation/` | Root of an inline card's window: recognises completed taps, accessibility clicks and confirm keys, and gives each out once as the proof a `taku.action` request carries. It also gives a touch that scrolls the page back to the window the card is in. Tested by `modules/taku-shared` of the agent app |
-| `../agent-app/contract/genui/` | Messages, mount identity, what a card is shown on (`CardGround`) and activation proof shared with the host view (`NshGenUiHostView`); both sides must come from the same revision |
+| `../agent-app/contract/genui/` | Messages, mount identity, what a card is shown on (`CardGround`) and activation proof shared with the host view (`NshGenUiHostView`), and the pill of a pinned card (`GenUiPin`), which Taku Assistant and Home both write; both sides must come from the same revision |
 | `src/org/agentos/nshgenui/RenderActivity.kt` | Dedicated screen presentation and fallback entry for inline surfaces |
 | `src/org/agentos/nshgenui/RenderHostProvider.kt` | Authenticated host control & inspection provider (`content://org.agentos.nshgenui.host`) |
 

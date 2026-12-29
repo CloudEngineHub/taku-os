@@ -19,7 +19,7 @@ export type Course = readonly number[];
 
 /** One place of a number: a digit, or a separator between them. */
 export interface Place {
-  /** Where it is counted from the decimal point, so that the same place of two numbers has the same key. */
+  /** Where it is counted from the decimal point, which has 0 whether it is written or not, so that the same place of two numbers has the same key. */
   key: number;
   glyphs: Glyph[];
   /** The slot the reel shows when it sets off, and when it is there. */
@@ -59,8 +59,10 @@ export function numeral(text: string) {
 const isDigit = (character: string | undefined) => character !== undefined && character >= "0" && character <= "9";
 
 /** The characters of a number by their places. */
-const placed = (number: string, decimals: number) =>
-  new Map([...number].map((character, index) => [number.length - 1 - index - decimals, character] as const));
+const placed = (number: string, decimals: number) => {
+  const point = decimals > 0 ? number.length - 1 - decimals : number.length;
+  return new Map([...number].map((character, index) => [point - index, character] as const));
+};
 
 /** A place at rest, as it stands in a text. */
 const still = (key: number, text: string, widths: Widths): Place => {
@@ -68,7 +70,10 @@ const still = (key: number, text: string, widths: Widths): Place => {
   return { key, glyphs: [{ slot: 0, text }], from: 0, to: 0, width: [width, width, width, width], alpha: [1, 1, 1, 1] };
 };
 
-/** [place] where it is at [progress], with nothing on its reel but what is seen then. */
+/**
+ * [place] where it is at [progress], with nothing on its reel but what is in its window then. That can be nothing at
+ * all, where the place was on its way in or out: then only what is left of its room still counts.
+ */
 function halted(place: Place, progress: number): Place {
   const at = place.from + (place.to - place.from) * progress;
   const [width, alpha] = [along(place.width, progress), along(place.alpha, progress)];
@@ -122,8 +127,9 @@ export function turnTo(shown: string, next: string, widths: Widths, passes: bool
       continue;
     }
     const full = widths[text]!;
-    if (!stood) {
-      places.push({ key, glyphs: [{ slot: 0, text }], from: isDigit(text) ? (up ? -1 : 1) : 0, to: 0, width: [0, 0, full, full], alpha: [0, 0, 0, 1] });
+    if (!stood?.glyphs.length) {
+      const room = stood?.width[0] ?? 0;
+      places.push({ key, glyphs: [{ slot: 0, text }], from: isDigit(text) ? (up ? -1 : 1) : 0, to: 0, width: [room, room, Math.max(room, full), full], alpha: [0, 0, 0, 1] });
       continue;
     }
     const standing = stood.glyphs.some((glyph) => glyph.text === text);

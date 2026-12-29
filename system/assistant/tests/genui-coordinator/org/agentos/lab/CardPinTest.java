@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import kotlin.Unit;
 import org.agentos.assistant.GenUiCoordinator;
-import org.agentos.assistant.GenUiPin;
+import org.agentos.genui.GenUiPin;
 import org.agentos.genui.GenUiToolchain;
 import org.json.JSONObject;
 
@@ -56,13 +56,37 @@ public final class CardPinTest {
 
     private void is(String expected, String actual) { check(expected.equals(actual), "expected " + expected + ", not " + actual); }
 
+    private void aLongNameIsNeverCutWithinAPhraseOrAWord() throws Exception {
+        String[][] names = {
+            {"plane HND → KIX", "羽田至关西（HND 至 KIX）航线动画示意"},
+            {"plane HND → KIX", "从 HND 到 KIX 的航班动态与登机口提醒卡片"},
+            {"train 东京 → 新大阪", "从东京到新大阪的新干线时刻与座位选择"},
+            {"check 每周习惯", "帮我做一个每周习惯"},
+            {"timer 复古番茄钟", "帮我做一张复古番茄钟"},
+            {"wallet 东京周末两日游预算", "东京周末两日游预算卡片，可拖动调整"},
+            {"wallet 东京预算", "东京预算 含每天的餐饮交通住宿和购物花费"},
+            {"wallet 预算", "十二月底东京周末两日游每人每天的预算分配与调整"},
+            {"wallet 汇率", "日元对人民币最近三十天的汇率走势与换算"},
+            {"calendar 提醒", "明天早上出门之前需要带上的东西提醒"},
+            {"moon 睡眠", "最近七天每天晚上的睡眠时长与质量对比"},
+            {"spark 卡片", "写给远方朋友的一封很长很长的新年祝福信"},
+            {"spark 做一个人的晚安故事", "做一个人的晚安故事"},
+            {"plane HND → KIX", "Flight from HND to KIX with boarding time and gate"},
+            {"wallet tokyo-weekend-two", "tokyo-weekend-two-day-budget"},
+            {"spark 새해 인사", "새해 인사 멀리있는친구에게보내는편지"},
+            {"spark Taku", "Donaudampfschifffahrtsgesellschaft"},
+        };
+        for (String[] name : names) is(name[0], pinned("name-" + ++submissions, name[1], null));
+    }
+
     private void run() throws Exception {
         is("timer 复古黑胶番茄钟", pinned("vinyl", "复古黑胶番茄钟 · 25 分钟", null));
         is("wallet 东京周末两日游预算", pinned("budget", "东京周末两日游预算：分段比例、滑块和保存", null));
-        is("plane 羽田至关西航线动画示", pinned("route", "羽田至关西航线动画示意，非实时航班追踪", null));
+        is("plane 羽田 → 关西", pinned("way", "羽田至关西航线动画示意，非实时航班追踪", null));
         is("check 七天习惯打卡", pinned("habits", "七天习惯打卡", null));
         is("trophy Live basketball", pinned("game", "Live basketball scoreboard with every quarter", null));
         is("spark 给妈妈的话", pinned("note", "给妈妈的话", null));
+        aLongNameIsNeverCutWithinAPhraseOrAWord();
 
         is("plane HND → KIX 18:20", pinned("route", "羽田至关西航线动画示意", new JSONObject().put("label", "HND → KIX").put("value", "18:20").put("glyph", "plane")));
         is("plane HND → KIX 18:20", pinned("route", "羽田至关西", null));
