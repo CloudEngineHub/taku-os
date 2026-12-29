@@ -325,8 +325,9 @@ internal class RenderHostSession(
         if (destroyed.get()) return
         val cb = onContentSizePx ?: return
         val screens = (0 until view.childCount).map(view::getChildAt).filter { it.visibility != View.GONE }
-        val height = ContentHeight.of(screens.map(ContentHeight::frame), view.height, context.resources.displayMetrics.density)
-        val width = ContentWidth.of(screens.map(ContentWidth::frame), view.width)
+        val density = context.resources.displayMetrics.density
+        val height = ContentHeight.of(screens.map(ContentHeight::frame), view.height, density)
+        val width = ContentWidth.of(screens.map(ContentWidth::frame), view.width, density)
         if (height <= 0 || width <= 0) return
         val fits = abs(height - view.height) < 4
         val heightChanged = !fits && abs(height - lastReportedHeightPx) >= 4

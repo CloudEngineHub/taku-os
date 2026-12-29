@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.SystemClock
+import android.view.SurfaceControlViewHost
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -68,6 +69,7 @@ import java.time.Duration
 @Implements(SurfaceView::class)
 class EmbeddableSurfaceView : ShadowSurfaceView() {
   @Implementation fun getHostToken(): IBinder = Binder()
+  @Implementation fun setChildSurfacePackage(child: SurfaceControlViewHost.SurfacePackage) = Unit
 }
 
 /**

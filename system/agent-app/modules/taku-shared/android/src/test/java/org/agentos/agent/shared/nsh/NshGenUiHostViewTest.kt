@@ -750,13 +750,30 @@ class NshGenUiHostViewTest {
     assertTrue(below < 0)
   }
 
-  @Test fun theVeilLeavesTouchesToTheSurface() {
+  @Test fun aHiddenCardTakesNoTouchesAndTheVeilLeavesThemToOneThatEnters() {
+    keepFrameTime()
+    host.arriving = true
     showNext()
     val reached = mutableListOf<Int>()
     cardSurface.setOnTouchListener { _, event -> reached += event.actionMasked; true }
+    fun tap() = touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    tap()
+    embed()
+    tap()
     assertVeiled("before the first frame")
-    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    firstFrame()
+    tap()
+    assertVeiled("it has drawn, and its frame is on its way")
+    touch(MotionEvent.ACTION_DOWN)
+    host.arriving = false
+    touch(MotionEvent.ACTION_UP)
+    assertTrue("$reached", reached.isEmpty())
+    assertEquals("no tap was on the card", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+
+    assertEquals("still on its way", View.VISIBLE, veil.visibility)
+    tap()
     assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), reached)
+    assertTrue(scriptActs().getBoolean("ok"))
   }
 
   @Test fun aCardWhoseSurfaceOrWindowIsLostIsVeiledUntilItDrawsAgain() {

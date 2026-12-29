@@ -52,7 +52,7 @@ done
 # The first frame and the height are told by classes of the runtime that are not public API.
 "$JDK/bin/jar" tf "$work/nsh.jar" > "$work/runtime-classes"
 painted=$(sed -n 's/.*PAINTED = setOf(\(.*\))$/\1/p' "$module/src/org/agentos/nshgenui/FirstFrameEvidence.kt" | tr -d '" ' | tr ',.' '\n/')
-layout=$(sed -n 's/.*LAYOUT = "\(.*\)"$/\1/p' "$module/src/org/agentos/nshgenui/ContentHeight.kt" | tr '.' '/')
-[ -n "$painted" ] && [ -n "$layout" ]
-for name in $painted $layout; do grep -qx "$name.class" "$work/runtime-classes" || { echo "The pinned NSH runtime has no $name" >&2; exit 1; }; done
+measured=$(sed -n 's/.*const val [A-Z]* = "\(.*\)"$/\1/p' "$module/src/org/agentos/nshgenui/ContentHeight.kt" | tr '.' '/')
+[ -n "$painted" ] && [ "$(wc -w <<< "$measured")" -eq 2 ]
+for name in $painted $measured; do grep -qx "$name.class" "$work/runtime-classes" || { echo "The pinned NSH runtime has no $name" >&2; exit 1; }; done
 if [ -n "${NSH_CLI:-}" ]; then python3 -B "$module/tests/check-tsx.py"; fi

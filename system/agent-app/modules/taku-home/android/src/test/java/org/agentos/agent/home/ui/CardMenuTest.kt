@@ -1,8 +1,15 @@
 package org.agentos.agent.home.ui
 
+import android.content.ComponentName
+import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.SurfaceControlViewHost
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -18,6 +25,8 @@ import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.feed.FeedOrigin
 import org.agentos.agent.home.feed.FeedRepository
 import org.agentos.agent.shared.nsh.NshGenUiHostView
+import org.agentos.genui.InlineRenderContract
+import org.agentos.genui.MountIdentity
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,6 +40,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
@@ -136,16 +146,50 @@ class CardMenuTest {
     ShadowChoreographer.setPaused(false)
   }
 
-  @Test fun theOpenCardIsTouchedWhereItsPillHadAButton() {
+  /** Stands in for the render service: mounts what the open card asks for, which has drawn at once. */
+  private fun draw() {
+    val renderService = Messenger(object : Handler(Looper.getMainLooper()) {
+      override fun handleMessage(msg: Message) {
+        if (msg.what != InlineRenderContract.MSG_MOUNT) return
+        val mount = MountIdentity.from(msg.data)!!
+        for (what in listOf(InlineRenderContract.MSG_MOUNT_REPLY, InlineRenderContract.MSG_FIRST_FRAME)) msg.replyTo.send(Message.obtain(null, what).apply {
+          data = Bundle().apply {
+            mount.writeTo(this)
+            putBoolean("ok", true)
+            putInt(InlineRenderContract.KEY_CAPABILITY_VERSION, InlineRenderContract.CAPABILITY_VERSION)
+            putParcelable("surfacePackage", Shadow.newInstanceOf(SurfaceControlViewHost.SurfacePackage::class.java))
+          }
+        })
+      }
+    })
+    shadowOf(activity.get().application).setComponentNameAndServiceForBindService(
+      ComponentName("org.agentos.nshgenui", "org.agentos.nshgenui.InlineRenderService"), renderService.binder)
+    val surface = host()!!.getChildAt(0) as SurfaceView
+    shadowOf(surface).fakeSurfaceHolder.callbacks.forEach { it.surfaceCreated(surface.holder) }
+    settle()
+  }
+
+  /** On Android 15 a mount takes the input channel of its window, and Robolectric windows have none. */
+  @Config(sdk = [34], shadows = [EmbeddableSurfaceView::class])
+  @Test fun theOpenCardIsTouchedWhereItsPillHadAButtonOnceItIsSeen() {
     val touched = mutableListOf<Float>()
     val density = activity.get().resources.displayMetrics.density
     host()!!.getChildAt(0).setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_DOWN) touched += event.rawX; true }
     // Along the middle of where the pill was: under the pinned row, 64 high.
     val across = (40..260 step 10).map { it * density }
-    for (x in across) for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-      val at = SystemClock.uptimeMillis()
-      MotionEvent.obtain(at, at, action, x, (136 + 32) * density, 0).let { activity.get().window.decorView.dispatchTouchEvent(it); it.recycle() }
+    val along = IntArray(2).also(activity.get().findViewById<View>(android.R.id.content)::getLocationInWindow)[1] + (136 + 32) * density
+    fun touchAll() {
+      for (x in across) for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        val at = SystemClock.uptimeMillis()
+        MotionEvent.obtain(at, at, action, x, along, 0).let { activity.get().window.decorView.dispatchTouchEvent(it); it.recycle() }
+      }
     }
+    touchAll()
+    settle()
+    assertEquals("nobody sees it yet", 0, touched.size)
+    assertNotNull("and what lies behind it is not touched instead", controller.menu)
+    draw()
+    touchAll()
     assertEquals(across.size, touched.size)
   }
 

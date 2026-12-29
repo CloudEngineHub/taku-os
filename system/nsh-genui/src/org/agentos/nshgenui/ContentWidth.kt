@@ -17,12 +17,23 @@ internal object ContentWidth {
     }
 
     /** The right edge of the content of [screens] in a surface [hostWidth] pixels wide; 0 while there is none. */
-    fun of(screens: List<Frame>, hostWidth: Int): Int = if (hostWidth <= 0) 0 else screens.maxOfOrNull { reach(it, 0, hostWidth) } ?: 0
+    fun of(screens: List<Frame>, hostWidth: Int, density: Float): Int {
+        if (hostWidth <= 0) return 0
+        val maxPadding = (ContentHeight.MAX_PADDING_DP * density).toInt()
+        return screens.maxOfOrNull { reach(it, 0, hostWidth, maxPadding) } ?: 0
+    }
 
-    /** A box that goes on to the edge of the surface is only stretched, so what is in it says how far it is filled. */
-    private fun reach(frame: Frame, parentLeft: Int, hostWidth: Int): Int {
+    /**
+     * A box that goes on to the edge of the surface may only be stretched, so what is in it says how far it is filled.
+     * One whose content keeps away from both its edges has padding, not always the same before and after, and is full
+     * when no more than that is left.
+     */
+    private fun reach(frame: Frame, parentLeft: Int, hostWidth: Int, maxPadding: Int): Int {
         val right = parentLeft + frame.right
         if (right < hostWidth || frame.children.isEmpty()) return right.coerceAtMost(hostWidth)
-        return frame.children.maxOf { reach(it, parentLeft + frame.left, hostWidth) }
+        val left = parentLeft + frame.left
+        val content = frame.children.maxOf { reach(it, left, hostWidth, maxPadding) }
+        val padding = if (frame.children.any { left + it.right >= hostWidth }) 0 else frame.children.minOf { it.left }.coerceIn(0, maxPadding)
+        return if (padding > 0 && hostWidth - content <= maxPadding) hostWidth else (content + padding).coerceAtMost(hostWidth)
     }
 }

@@ -160,6 +160,27 @@ class FeedPageTest {
     }
   }
 
+  @Test fun aControlForgetsItsWidthWithItsWords() {
+    fun closed(why: String) = repo.setWidth("pill", 190f).also { assertEquals(why, 190f, repo.state.value.widths["pill"]) }
+    publish("pill", 3.0, surface = "control")
+    closed("told by its project")
+    repo.setHeight("pill", 64f)
+    publish("pill", 3.0, surface = "control")
+    assertEquals("published again", null, repo.state.value.widths["pill"])
+    assertEquals("it starts from the height it had", 64f, repo.state.value.heights["pill"])
+    repeat(30) { frame() }
+    assertEquals("the row, until its new words are measured", controller.bounds("a")!!.width, controller.bounds("pill")!!.width, 1f)
+
+    closed("told again")
+    repo.retract("pill", FeedOrigin.AGENT)
+    assertTrue("retracted", "pill" !in repo.state.value.widths && "pill" !in repo.state.value.heights)
+
+    publish("pill", 3.0, surface = "control")
+    closed("a new one")
+    repo.reset(FeedOrigin.GUI)
+    assertTrue("reset", repo.state.value.widths.isEmpty() && repo.state.value.heights.isEmpty())
+  }
+
   @Test fun aNewCardWaitsForTheUserToTurnToTheFeed() {
     onScreen = false
     frame()

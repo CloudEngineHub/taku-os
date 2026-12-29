@@ -98,10 +98,10 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
    * replacing the mount also ends its replies' say over this view and the user's touches on it.
    */
   private inner class Mount(val identity: MountIdentity) {
-    /** The card's surface is in this view: from here on the user can touch it. */
+    /** The card's surface is in this view. */
     var attached = false
     var drawn = false
-    /** It has drawn and was let out, see [enter]. */
+    /** It has drawn and was let out, see [enter]: from here on the user can see and touch it. */
     var entered = false
     /** The render host knows that the user has the card before them. */
     var seen = false
@@ -282,8 +282,11 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     arriving = false
   }
 
+  /** A gesture that starts while the card is hidden ends here: neither the card nor what lies behind this view gets it. */
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    mount?.takeIf { it.attached }?.touches?.onTouch(event)
+    val card = mount?.takeIf { it.entered }
+    if (card == null && event.actionMasked == MotionEvent.ACTION_DOWN) return true
+    card?.touches?.onTouch(event)
     return super.dispatchTouchEvent(event)
   }
 
@@ -558,7 +561,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       replyToAction(requestId, NshActionReply.refused("ACTION_UNSUPPORTED", "No host action handler for ${card.identity.presentationRef}"))
       return
     }
-    if (!card.attached || !card.touches.admit(UserActivation.from(data))) {
+    if (!card.entered || !card.touches.admit(UserActivation.from(data))) {
       replyToAction(requestId, NshActionReply.refused("USER_GESTURE_REQUIRED", "A card action needs the user's touch on the card"))
       return
     }

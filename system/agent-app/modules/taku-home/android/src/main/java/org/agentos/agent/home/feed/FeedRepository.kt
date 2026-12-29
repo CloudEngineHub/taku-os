@@ -165,6 +165,7 @@ class FeedRepository internal constructor(
     val next = card.withBody(project)
     val durable = card.id in published
     store.replaceBody(next, durable)
+    widths.remove(card.id)
     if (durable) published[card.id] = next else {
       loaded[card.id] = next
       invitations[card.id]?.let { invitations[card.id] = Invitation(it.content, next) }
@@ -242,8 +243,7 @@ class FeedRepository internal constructor(
       val ids = cards.map { it.id }
       for (id in previous) if (id !in ids) {
         leaving.remove(id)
-        heights.remove(id)
-        widths.remove(id)
+        forgetSizes(id)
       }
       // Withdrawal must complete even when persisting a placement choice fails.
       if (retained != null) cleanInvitationPreferences(request, retained, 1_000)
@@ -261,6 +261,7 @@ class FeedRepository internal constructor(
     if (earlier?.content == content) return earlier.shown
     val shown = card.withPublication(store.nextInvitationPublication()).withFittingBody(earlier?.shown?.body)
     invitations[card.id] = Invitation(content, shown)
+    widths.remove(card.id)
     if (shown.body != null) {
       store.replaceBody(shown, durable = false)
       adopt(shown)
@@ -326,6 +327,13 @@ class FeedRepository internal constructor(
       revision++
     }
     publish()
+  }
+
+  // Under lock, once the card is gone. A card whose content changes loses its width only: a control would cut its new
+  // words off at the old one, while a height is where the next one starts from.
+  private fun forgetSizes(id: String) {
+    heights.remove(id)
+    widths.remove(id)
   }
 
   fun snapshot(): JSONObject = synchronized(lock) {
@@ -548,6 +556,7 @@ class FeedRepository internal constructor(
       val placement = preferences.publishing(next, published[next.id], unlessRemovedSince)
       card = next.withPublication(commit(FeedEvent.mutation(origin, FeedOperation.PUBLISH, next.id), placement, FeedCardWrite.Put(next)).toString())
       published[card.id] = card
+      widths.remove(card.id)
       adopt(card)
       leaving.remove(card.id)
       revision++
@@ -585,6 +594,7 @@ class FeedRepository internal constructor(
       commit(FeedEvent.mutation(origin, FeedOperation.RETRACT, id), next, FeedCardWrite.Retract(id))
       published.remove(id)
       leaving.remove(id)
+      forgetSizes(id)
       revision++
     }
     publish()
@@ -600,7 +610,7 @@ class FeedRepository internal constructor(
       memoryError = false
       knownInvitations.clear()
       memory.reset()
-      published.clear(); loaded.clear(); cursors.clear(); exhausted.clear(); leaving.clear()
+      published.clear(); loaded.clear(); cursors.clear(); exhausted.clear(); leaving.clear(); heights.clear(); widths.clear()
       loading = false; error = null
       revision++
     }
