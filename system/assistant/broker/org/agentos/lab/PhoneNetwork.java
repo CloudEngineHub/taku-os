@@ -48,6 +48,10 @@ public final class PhoneNetwork {
         T get() throws ReflectiveOperationException;
     }
 
+    interface AndroidServiceLookup {
+        Object lookup(Class<?> serviceManager) throws ReflectiveOperationException;
+    }
+
     interface AndroidProxyQuery {
         Object query(Object binder) throws ReflectiveOperationException;
     }
@@ -94,15 +98,9 @@ public final class PhoneNetwork {
 
     /** {@code ConnectivityManager.getDefaultProxy()} without a Context, which the broker does not have. */
     private static String androidProxy() throws IOException {
-        final Class<?> serviceManager;
-        try {
-            serviceManager = Class.forName("android.os.ServiceManager");
-        } catch (ClassNotFoundException | LinkageError notAndroid) {
-            // Host JVM tests have no Android ServiceManager.
-            return null;
-        }
         return readAndroidProxy(
-                () -> serviceManager.getMethod("getService", String.class).invoke(null, "connectivity"),
+                () -> Class.forName("android.os.ServiceManager"),
+                serviceManager -> serviceManager.getMethod("getService", String.class).invoke(null, "connectivity"),
                 binder -> {
                     Object connectivity = Class.forName("android.net.IConnectivityManager$Stub")
                             .getMethod("asInterface", Class.forName("android.os.IBinder")).invoke(null, binder);
@@ -114,13 +112,27 @@ public final class PhoneNetwork {
     }
 
     /**
-     * Reads Android's active proxy once running on Android. Distinguishes an explicit direct route
-     * ({@code null} or PAC proxy with no static host/port) from a failed connectivity lookup, which
-     * throws {@link IOException} instead of silently downgrading to direct.
+     * Reads Android's active proxy. Only {@link ClassNotFoundException} when loading
+     * {@code android.os.ServiceManager} means a non-Android host JVM ({@code null}). Any other
+     * failure—including {@link LinkageError} / {@link ExceptionInInitializerError}, a missing
+     * connectivity binder, or a failed Binder/reflection query—throws {@link IOException} so callers
+     * fail closed instead of silently downgrading to direct.
      */
-    static String readAndroidProxy(AndroidLookup<Object> getBinder, AndroidProxyQuery queryProxy) throws IOException {
+    static String readAndroidProxy(
+            AndroidLookup<Class<?>> loadServiceManager,
+            AndroidServiceLookup getBinder,
+            AndroidProxyQuery queryProxy) throws IOException {
+        final Class<?> serviceManager;
         try {
-            Object binder = getBinder.get();
+            serviceManager = loadServiceManager.get();
+        } catch (ClassNotFoundException notAndroid) {
+            // Host JVM tests have no Android ServiceManager class.
+            return null;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+            throw new IOException("Assistant network connection failed: Android proxy unavailable", unavailable);
+        }
+        try {
+            Object binder = getBinder.lookup(serviceManager);
             if (binder == null) throw new IOException("Assistant network connection failed: Android proxy unavailable");
             Object proxy = queryProxy.query(binder);
             if (proxy == null) return null;

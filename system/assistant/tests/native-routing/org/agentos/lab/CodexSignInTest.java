@@ -308,13 +308,18 @@ public final class CodexSignInTest {
 
     /** Without a proxy of its own, Codex leaves by the one Android gives the phone's browser, and follows it. */
     private static void androidsProxyIsFollowed(Path directory) throws Exception {
+        AtomicReference<Error> classLoadError = new AtomicReference<>();
         AtomicReference<Object> binder = new AtomicReference<>(new Object());
         AtomicReference<Object> proxyInfo = new AtomicReference<>();
         AtomicReference<RuntimeException> queryFailure = new AtomicReference<>();
         CodexAppServer.shared.close();
         CodexAppServer.shared = null;
         CodexAppServer.network = new PhoneNetwork(directory.resolve("no-setting").toFile(), 1, () ->
-                PhoneNetwork.readAndroidProxy(binder::get, ignored -> {
+                PhoneNetwork.readAndroidProxy(() -> {
+                    Error error = classLoadError.get();
+                    if (error != null) throw error;
+                    return Object.class;
+                }, ignored -> binder.get(), ignored -> {
                     RuntimeException error = queryFailure.get();
                     if (error != null) throw error;
                     return proxyInfo.get();
@@ -349,19 +354,43 @@ public final class CodexSignInTest {
             check(CodexAppServer.shared == proxied && proxy().equals(endpoint),
                     "Neither Home nor Settings starts a direct login while Binder lookup fails");
 
-            // Missing connectivity binder on cold start also refuses direct login and recovers on retry.
+            // Cold-start control() must route proxy lookup errors through AgentAccount.failed("network")
+            // instead of aborting before accountControl() and leaving a stale failure or loading state.
             queryFailure.set(null);
             binder.set(null);
             CodexAppServer.shared.close();
             CodexAppServer.shared = null;
-            refused("chatgptDeviceCode", "network");
-            refused("chatgpt", "network");
-            check(CodexAppServer.shared == null, "Missing connectivity binder does not spawn a direct runtime");
+            AgentAccount.failed("device code request failed with status 403 Forbidden");
+            check(account().getString("failure").equals("blocked"), "Seed a previous blocked failure before cold-start control");
+            File coldHome = directory.resolve("control-cold-home").toFile();
+            CodexAppServer.control(coldHome, new JSONObject().put("method", "account/login/start")
+                    .put("params", new JSONObject().put("type", "chatgptDeviceCode")));
+            check(!new JSONObject(TaskBroker.read(new File(coldHome, "response.json"))).getBoolean("ok"),
+                    "Cold-start Home control fails when connectivity binder is missing");
+            check(account().getString("phase").equals("failed") && account().getString("failure").equals("network")
+                    && CodexAppServer.shared == null,
+                    "Cold-start Home control overwrites stale blocked state with network failure and spawns no direct runtime");
 
+            // ServiceManager class initialization failure (LinkageError) must also fail closed on cold start.
             binder.set(new Object());
-            CodexAppServer.login("chatgpt");
-            check(account().getString("phase").equals("pending") && proxy().equals(endpoint),
-                    "Settings can retry once connectivity lookup recovers");
+            classLoadError.set(new ExceptionInInitializerError("ServiceManager init failed"));
+            AgentAccount.failed("device code request failed with status 403 Forbidden");
+            File coldSettings = directory.resolve("control-cold-settings").toFile();
+            CodexAppServer.control(coldSettings, new JSONObject().put("method", "account/login/start")
+                    .put("params", new JSONObject().put("type", "chatgpt")));
+            check(!new JSONObject(TaskBroker.read(new File(coldSettings, "response.json"))).getBoolean("ok"),
+                    "Cold-start Settings control fails when ServiceManager initialization throws LinkageError");
+            check(account().getString("phase").equals("failed") && account().getString("failure").equals("network")
+                    && CodexAppServer.shared == null,
+                    "ServiceManager LinkageError records network failure and does not fall back to direct");
+
+            classLoadError.set(null);
+            File coldRecovery = directory.resolve("control-cold-recovery").toFile();
+            CodexAppServer.control(coldRecovery, new JSONObject().put("method", "account/login/start")
+                    .put("params", new JSONObject().put("type", "chatgpt")));
+            check(new JSONObject(TaskBroker.read(new File(coldRecovery, "response.json"))).getBoolean("ok")
+                    && account().getString("phase").equals("pending") && proxy().equals(endpoint),
+                    "Settings control can retry cleanly once connectivity lookup recovers");
             AgentAccount.cancelled();
         }
         // PAC proxy without a static host:port resolves to explicit direct route instead of erroring.

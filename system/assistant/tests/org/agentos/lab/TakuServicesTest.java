@@ -3222,20 +3222,33 @@ public final class TakuServicesTest {
         for (String host : new String[] {null, "", "a b", "a@b", "a/b"})
             check(PhoneNetwork.proxyUrl(host, 80) == null, "unusable proxy host " + host);
         check(PhoneNetwork.proxyUrl("localhost", -1) == null, "a PAC proxy that is still starting has no port");
-        check(PhoneNetwork.readAndroidProxy(Object::new, ignored -> null) == null,
+        check(PhoneNetwork.readAndroidProxy(() -> { throw new ClassNotFoundException("android.os.ServiceManager"); },
+                ignored -> null, ignored -> null) == null,
+                "absent ServiceManager class on host JVM resolves to direct");
+        boolean initFailed = false;
+        try {
+            PhoneNetwork.readAndroidProxy(() -> { throw new ExceptionInInitializerError("ServiceManager init"); },
+                    ignored -> null, ignored -> null);
+        } catch (IOException expected) { initFailed = true; }
+        check(initFailed, "ServiceManager LinkageError throws IOException instead of direct");
+        check(PhoneNetwork.readAndroidProxy(() -> Object.class, ignored -> new Object(), ignored -> null) == null,
                 "explicit null Android ProxyInfo resolves to direct");
-        check(PhoneNetwork.readAndroidProxy(Object::new, ignored -> new FakeAndroidProxyInfo(null, -1)) == null,
+        check(PhoneNetwork.readAndroidProxy(() -> Object.class, ignored -> new Object(),
+                ignored -> new FakeAndroidProxyInfo(null, -1)) == null,
                 "PAC Android ProxyInfo without host:port resolves to direct");
         check("http://10.0.2.2:8888".equals(
-                PhoneNetwork.readAndroidProxy(Object::new, ignored -> new FakeAndroidProxyInfo("10.0.2.2", 8888))),
+                PhoneNetwork.readAndroidProxy(() -> Object.class, ignored -> new Object(),
+                        ignored -> new FakeAndroidProxyInfo("10.0.2.2", 8888))),
                 "valid Android ProxyInfo resolves to proxy URL");
         boolean nullBinderFailed = false;
-        try { PhoneNetwork.readAndroidProxy(() -> null, ignored -> null); }
+        try { PhoneNetwork.readAndroidProxy(() -> Object.class, ignored -> null, ignored -> null); }
         catch (IOException expected) { nullBinderFailed = true; }
         check(nullBinderFailed, "missing Android connectivity binder throws IOException");
         boolean queryFailed = false;
-        try { PhoneNetwork.readAndroidProxy(Object::new, ignored -> { throw new SecurityException("denied"); }); }
-        catch (IOException expected) { queryFailed = true; }
+        try {
+            PhoneNetwork.readAndroidProxy(() -> Object.class, ignored -> new Object(),
+                    ignored -> { throw new SecurityException("denied"); });
+        } catch (IOException expected) { queryFailed = true; }
         check(queryFailed, "Android connectivity lookup failure throws IOException instead of direct");
     }
 
