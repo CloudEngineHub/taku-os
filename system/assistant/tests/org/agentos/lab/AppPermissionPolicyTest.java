@@ -47,6 +47,21 @@ public final class AppPermissionPolicyTest {
                 throw new AssertionError("Trusted credential access must not depend on a scope grant: " + method);
             }) == null, "trusted credential access must remain available: " + method);
         }
+        for (String name : new String[]{"status", "setEnabled", "respond", "run", "quickAction", "config/get", "config/set", "show", "dismiss", "capture"}) {
+            String method = "shortcuts/sidekick/" + name;
+            check(AgentOpenAccessPolicy.denial(method, true, scope -> false) == null, "trusted UI: " + name);
+            check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(method, false, scope -> true)),
+                    "untrusted Sidekick caller: " + name);
+        }
+        for (String name : new String[]{"shortcuts/list", "shortcuts/runs", "shortcuts/triggers/list", "recordings/drafts"}) {
+            check(AgentOpenAccessPolicy.denial(name, true, scope -> false) == null, "Shortcuts home: " + name);
+            check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(name, false, scope -> true)), name);
+        }
+        for (String name : new String[]{"shortcuts/sidekick/context", "shortcuts/sidekick/futureOperation",
+                "shortcuts/delete", "recordings/start"}) {
+            check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(name, true, scope -> false)),
+                    "a platform signature alone cannot authorize " + name);
+        }
         for (String method : new String[]{"readSystemAi", "requests/list", "requests/read", "accounts/read",
                 "accounts/keys", "accounts/agyRead", "taku_account/status", "taku_account_status",
                 "composer/read", "composer/receipt", "composer/options/read",
