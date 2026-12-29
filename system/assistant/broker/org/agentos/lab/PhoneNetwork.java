@@ -20,7 +20,7 @@ import java.util.Map;
  * assistant app), whose traffic an on-device proxy app does not pick up by itself.
  */
 public final class PhoneNetwork {
-    static final PhoneNetwork SYSTEM = new PhoneNetwork(new File("/data/local/agentos/network-proxy"), 7890);
+    public static final PhoneNetwork SYSTEM = new PhoneNetwork(new File("/data/local/agentos/network-proxy"), 7890);
     private static final int LISTENING_TIMEOUT_MS = 200;
     // The proxy runs on this phone, and taku-netguard guards only loopback proxy ports. Fixed
     // addresses also keep reading the setting free of DNS lookups that no request deadline bounds.
@@ -44,7 +44,7 @@ public final class PhoneNetwork {
     }
 
     /** Services on this phone are always reached directly: the proxy has no business with their traffic. */
-    HttpURLConnection open(URL url) throws IOException {
+    public HttpURLConnection open(URL url) throws IOException {
         Proxy proxy = LOOPBACK_HOSTS.containsKey(url.getHost().toLowerCase(Locale.ROOT)) ? Proxy.NO_PROXY : proxy();
         return (HttpURLConnection) (proxy == null ? url.openConnection() : url.openConnection(proxy));
     }

@@ -147,15 +147,21 @@ interface TakuAccountClient {
         private final String authUrl;
         private final String publishableKey;
         private final String workerUrl;
+        private final PhoneNetwork network;
 
         HttpClient() {
             this(DEFAULT_AUTH_URL, DEFAULT_PUBLISHABLE_KEY, DEFAULT_WORKER_URL);
         }
 
         HttpClient(String authUrl, String publishableKey, String workerUrl) {
+            this(authUrl, publishableKey, workerUrl, PhoneNetwork.SYSTEM);
+        }
+
+        HttpClient(String authUrl, String publishableKey, String workerUrl, PhoneNetwork network) {
             this.authUrl = stripTrailingSlash(authUrl);
             this.publishableKey = publishableKey;
             this.workerUrl = stripTrailingSlash(workerUrl);
+            this.network = network;
         }
 
         @Override
@@ -375,7 +381,7 @@ interface TakuAccountClient {
                 boolean sendApiKey) throws TransientAuthException {
             HttpURLConnection conn = null;
             try {
-                conn = PhoneNetwork.openConnection(new URL(urlString));
+                conn = network.open(new URL(urlString));
                 conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 conn.setReadTimeout(READ_TIMEOUT_MS);
                 conn.setInstanceFollowRedirects(false);

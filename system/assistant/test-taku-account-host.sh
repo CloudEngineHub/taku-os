@@ -73,7 +73,10 @@ JAVA
 compile_jvm "$OUTPUT/classes" "$OUTPUT/classes:$CP" \
   "$OUTPUT/generated/R.java" \
   system/assistant/src/org/agentos/assistant/AgentOpenAccessPolicy.java \
+  system/assistant/src/org/agentos/assistant/NativeProviderJobs.java \
   system/assistant/src/org/agentos/assistant/TakuRelayControl.kt \
+  system/assistant/tests/agent-gateway/org/agentos/assistant/MemoryPreferences.java \
+  system/assistant/tests/taku-account-host/org/agentos/lab/TestPhoneNetwork.java \
   system/assistant/tests/taku-account-host/org/agentos/assistant/TakuRelayControlTest.kt
-"$JDK/bin/java" -cp "$OUTPUT/classes:$CP:$KOTLIN_LIB/kotlin-stdlib.jar" \
+"$JDK/bin/java" --add-modules jdk.httpserver -cp "$OUTPUT/classes:$CP:$KOTLIN_LIB/kotlin-stdlib.jar" \
   org.agentos.assistant.TakuRelayControlTest | tee -a "$OUTPUT/result.txt"
