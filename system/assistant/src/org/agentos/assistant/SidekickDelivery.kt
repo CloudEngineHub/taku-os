@@ -54,8 +54,8 @@ internal object SidekickDelivery {
         if (handler == "AGENT") {
             send(result, plan, image, create, submit, open)
         } else {
-            val done = notebook(plan)
-            for (key in listOf("note", "translation", "extractedText", "opened")) {
+            val done = notebook(plan.put("selectionId", result.getString("selectionId")))
+            for (key in listOf("note", "translation", "extractedText", "opened", "operationId", "state")) {
                 if (done.has(key)) result.put(key, done.get(key))
             }
         }

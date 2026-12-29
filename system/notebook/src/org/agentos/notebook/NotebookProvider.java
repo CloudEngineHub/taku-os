@@ -46,7 +46,7 @@ public final class NotebookProvider extends ContentProvider {
     public Bundle call(String method, String arg, Bundle extras) {
         enforceNotebookAccess();
         int caller = Binder.getCallingUid();
-        if ("sidekickAction".equals(method) && caller != Process.SYSTEM_UID) {
+        if (method.startsWith("sidekick") && caller != Process.SYSTEM_UID) {
             throw new SecurityException("Only the system Assistant can deliver a Sidekick screenshot");
         }
         if ("backgroundSourceUi".equals(method) && caller != Process.ROOT_UID && caller != Process.SYSTEM_UID) {
@@ -228,9 +228,15 @@ public final class NotebookProvider extends ContentProvider {
                     String sourceLabel = optionalString(input, "sourceLabel");
                     String sourceUrl = optionalString(input, "sourceUrl");
                     NotebookStore.Entry entry = store.saveNote(title, text, category, sourcePackage, sourceLabel, sourceUrl);
-                    data = entry.toJson();
+                    // The broker reads a 16 KiB command response. Never echo the quote twice after commit.
+                    data = new JSONObject().put("id", entry.id).put("title", entry.title);
                     break;
                 }
+                case "sidekickOperation":
+                case "sidekickCancel":
+                    requireKeys(input, "callerUid", "selectionId", "operationId");
+                    data = NotebookScreenshotService.sidekickOperation(getContext(), input, "sidekickCancel".equals(method));
+                    break;
                 case "sidekickAction":
                     data = NotebookScreenshotService.sidekickAction(getContext(), input);
                     break;

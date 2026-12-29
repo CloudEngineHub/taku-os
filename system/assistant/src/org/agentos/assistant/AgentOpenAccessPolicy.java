@@ -47,6 +47,7 @@ public final class AgentOpenAccessPolicy {
             "shortcuts/list", "shortcuts/runs", "shortcuts/triggers/list", "recordings/drafts",
             "shortcuts/sidekick/status", "shortcuts/sidekick/setEnabled", "shortcuts/sidekick/respond",
             "shortcuts/sidekick/run", "shortcuts/sidekick/quickAction",
+            "shortcuts/sidekick/operation", "shortcuts/sidekick/cancel",
             "shortcuts/sidekick/config/get", "shortcuts/sidekick/config/set",
             "shortcuts/sidekick/show", "shortcuts/sidekick/dismiss", "shortcuts/sidekick/capture");
 

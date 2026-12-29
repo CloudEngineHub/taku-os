@@ -648,6 +648,18 @@ internal data class ShortcutDefinition(
             else -> isAppInput()
         }
 
+        // CallShortcut resolves a mutable child at run time. Its revision is never pinned by the parent.
+        fun localSidekickRead(): Boolean = when (this) {
+            is IfBranch -> thenSteps.all { it.localSidekickRead() } && elseSteps.all { it.localSidekickRead() }
+            is RepeatLoop -> steps.all { it.localSidekickRead() }
+            is TryCatch -> trySteps.all { it.localSidekickRead() } && catchSteps.all { it.localSidekickRead() }
+            is Parallel -> branches.all { branch -> branch.all { it.localSidekickRead() } }
+            is Launch, is SwitchApp, is WaitFor, is Read, is SetVar, is Delay, is Return,
+            is KvGet, is DeviceEnv, is SettingGet, is ClipboardGet, is MemorySearch -> true
+            is Click, is Scroll, is SetText, is KvSet, is SettingSet, is ClipboardSet, is MediaControl,
+            is HttpFetch, is AiTransform, is CallShortcut, is Notify, is NotebookSave -> false
+        }
+
         fun usesUi(): Boolean = when (this) {
             is Launch, is SwitchApp, is WaitFor, is Read, is Click, is Scroll, is SetText -> true
             is IfBranch -> condition.op == ConditionOp.UI_EXISTS || thenSteps.any { it.usesUi() } || elseSteps.any { it.usesUi() }
@@ -918,6 +930,9 @@ internal data class ShortcutDefinition(
             return arr
         }
     }
+
+    val canAutoRunInSidekick: Boolean
+        get() = steps.all { it.localSidekickRead() }
 
     val effect: Effect
         get() = if (steps.any { it.isAppInput() }) Effect.APP_INPUT else Effect.READ

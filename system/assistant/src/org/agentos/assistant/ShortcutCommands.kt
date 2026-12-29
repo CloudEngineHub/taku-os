@@ -65,6 +65,8 @@ internal object ShortcutCommands {
         "shortcuts/sidekick/run",
         "shortcuts/sidekick/context",
         "shortcuts/sidekick/quickAction",
+        "shortcuts/sidekick/operation",
+        "shortcuts/sidekick/cancel",
     )
 
     private val RECORDING_METHODS = setOf(
@@ -127,6 +129,22 @@ internal object ShortcutCommands {
         if (normalizedArg.toByteArray(Charsets.UTF_8).size > MAX_REQUEST_BYTES) {
             throw IOException("INVALID_ARGUMENT")
         }
+        if (method == "shortcuts/sidekick/operation" || method == "shortcuts/sidekick/cancel") {
+            val args = JSONObject(normalizedArg)
+            if (args.length() != 2 || args.opt("selectionId") !is String || args.opt("operationId") !is String) {
+                throw IOException("INVALID_ARGUMENT")
+            }
+            val cancel = method.endsWith("/cancel")
+            if (!cancel) {
+                val active = NativeClient.exchange(JSONObject().put("op", "shortcuts")
+                    .put("method", "shortcuts/sidekick/status").put("rawArg", "{}")).optJSONObject("selection")
+                if (active?.optString("selectionId") != args.getString("selectionId")) {
+                    runCatching { notebook(context, "sidekickCancel", args, callerUid) }
+                    throw IOException("SIDEKICK_SELECTION_EXPIRED")
+                }
+            }
+            return notebook(context, if (cancel) "sidekickCancel" else "sidekickOperation", args, callerUid)
+        }
         if (method == "shortcuts/delegate") {
             return delegateToAgent(context, JSONObject(normalizedArg))
         }
@@ -171,11 +189,7 @@ internal object ShortcutCommands {
                 val input = context.contentResolver.openInputStream(uri) ?: throw IOException("ATTACHMENT_UNAVAILABLE")
                 ComposerAttachments.sidekickImage(context, mime, input)
             }, notebook = { plan ->
-                val response = context.contentResolver.call(android.net.Uri.parse("content://org.agentos.notebook"),
-                    "sidekickAction", plan.toString(), null)?.getString("result") ?: throw IOException("NOTEBOOK_UNAVAILABLE")
-                val envelope = JSONObject(response)
-                if (!envelope.optBoolean("ok")) throw IOException(envelope.optString("error", "NOTEBOOK_UNAVAILABLE"))
-                envelope.getJSONObject("result")
+                notebook(context, "sidekickAction", plan, callerUid)
             }, create = { ComposerDelivery.createThread() }, submit = { prompt, label, thread, options ->
                 TaskRequests.submit(prompt, label, null, thread, options) {}
             }, open = { AgentFrontendLauncher.openThread(context, it) }, dismiss = { id ->
@@ -184,6 +198,14 @@ internal object ShortcutCommands {
             })
         }
         return result
+    }
+
+    private fun notebook(context: Context, method: String, plan: JSONObject, callerUid: Int): JSONObject {
+        val response = context.contentResolver.call(android.net.Uri.parse("content://org.agentos.notebook"),
+            method, plan.put("callerUid", callerUid).toString(), null)?.getString("result") ?: throw IOException("NOTEBOOK_UNAVAILABLE")
+        val envelope = JSONObject(response)
+        if (!envelope.optBoolean("ok")) throw IOException(envelope.optString("error", "NOTEBOOK_UNAVAILABLE"))
+        return envelope.getJSONObject("result")
     }
 
     @JvmStatic

@@ -91,13 +91,13 @@ class SidekickOverlayService : Service() {
     private var selectionSaved = false
     private var savedId: String? = null
     private var edge = Gravity.RIGHT
-    private var actionGeneration = 0
+    @Volatile private var actionGeneration = 0
     private var pollFailed = false
     private var railTop: Int? = null
     private var lastRenderSignature = ""
     private var lastFeedbackAtMs = 0L
     private var executing = false
-    private var polling = false
+    @Volatile private var polling = false
     private var islandKind = IslandKind.NONE
     private var islandSuggestionId = ""
     private var dismissedId: String? = null
@@ -412,7 +412,10 @@ class SidekickOverlayService : Service() {
             }
         }
         showRail(actions, glowing = nextSelection != null || executing)
-        renderSuggestion(if (nextSelection == null) suggestion else null)
+        renderSuggestion(suggestion?.takeIf {
+            nextSelection == null || (nextSelection.optString("scene") == "selection" &&
+                nextSelection.optString("selectionId") == it.optString("selectionId"))
+        })
     }
 
     /** The selection id the last successful Save stored, so its icon turns orange. */
@@ -556,7 +559,9 @@ class SidekickOverlayService : Service() {
         if (action == "translate") showTransient(getString(R.string.sidekick_translating), emptyList(), null)
         val language = if (action == "translate") Locale.getDefault().toLanguageTag() else null
         actionIo.execute {
-            val res = client.sidekickQuickAction(action, selectionId, language)
+            val res = client.sidekickQuickAction(action, selectionId, language) {
+                polling && generation == actionGeneration
+            }
             main.post {
                 if (generation != actionGeneration || !polling) return@post
                 executing = false

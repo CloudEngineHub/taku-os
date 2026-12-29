@@ -4,10 +4,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +29,7 @@ internal class ShortcutSidekick(
     private val readClipboard: () -> String,
     private val resolveAppLabel: (String) -> String,
     private val executeShortcut: (ShortcutStore.ShortcutRecord, Int, JSONObject, Boolean) -> JSONObject,
+    private val awaitExecution: (JSONObject) -> JSONObject = { it },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val resolveForegroundApp: () -> JSONObject? = { null },
     private val resolveAppContext: (String, String, Long, Long) -> JSONObject? = { _, _, _, _ -> null },
@@ -80,6 +81,7 @@ internal class ShortcutSidekick(
 
     data class Suggestion(
         val suggestionId: String,
+        val selectionId: String?,
         val shortcutId: String,
         val revision: Int,
         val title: String,
@@ -95,6 +97,7 @@ internal class ShortcutSidekick(
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("suggestionId", suggestionId)
+            .put("selectionId", selectionId)
             .put("shortcutId", shortcutId)
             .put("revision", revision)
             .put("title", title)
@@ -163,7 +166,42 @@ internal class ShortcutSidekick(
     private val suppressed get() = suppression != null
     @Volatile private var blocked = emptySet<String>()
     private var lastQuickAction: JSONObject? = null
-    private val dismissedCooldowns = ConcurrentHashMap<String, Long>()
+    // Guarded by lock. Never retain text, labels or resource ids in the cooldown table.
+    internal class Cooldowns {
+        private val salt = UUID.randomUUID().toString().toByteArray()
+        private val entries = LinkedHashMap<String, Long>()
+        val size get() = entries.size
+
+        fun key(vararg parts: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update(salt)
+            for (part in parts) {
+                digest.update("${part.length}:".toByteArray())
+                digest.update(part.toByteArray())
+            }
+            return String(digest.digest(), StandardCharsets.ISO_8859_1)
+        }
+
+        fun expire(now: Long) { entries.entries.removeAll { it.value <= now } }
+        fun contains(key: String, now: Long): Boolean {
+            expire(now)
+            return key in entries
+        }
+        fun add(key: String, now: Long) {
+            expire(now)
+            entries.remove(key)
+            if (entries.size >= 128) entries.remove(entries.keys.first())
+            entries[key] = now + DISMISS_COOLDOWN_MS
+        }
+        fun clear() = entries.clear()
+    }
+
+    private val dismissedCooldowns = Cooldowns()
+    private var contextGeneration = 0L
+
+    private fun currentLocked(generation: Long, pkg: String): Boolean =
+        generation == contextGeneration && enabled && !pausedForRecording && !suppressed &&
+            activePackage == pkg && !protected(pkg)
 
     fun initialize() {
         val persisted = readPersistedEnabled()
@@ -178,6 +216,7 @@ internal class ShortcutSidekick(
         val fg = if (next) runCatching { resolveForegroundApp() }.getOrNull() else null
         synchronized(lock) {
             persist(next, config)
+            contextGeneration++
             enabled = next
             if (next) {
                 if (fg != null) {
@@ -208,6 +247,10 @@ internal class ShortcutSidekick(
     /** Purges captured context for blocked packages. */
     fun onPackagesBlocked(blockedPackages: Set<String>) {
         synchronized(lock) {
+            if (blocked != blockedPackages) {
+                contextGeneration++
+                dismissedCooldowns.clear()
+            }
             blocked = blockedPackages.toSet()
             if (activePackage in blockedPackages || lastSelectionPackage in blockedPackages) {
                 lastSelection = ""
@@ -235,6 +278,7 @@ internal class ShortcutSidekick(
     }
 
     private fun clearContextLocked() {
+        contextGeneration++
         suppression = null
         pendingCaptureAt = null
         selectionCollapsed = false
@@ -273,6 +317,7 @@ internal class ShortcutSidekick(
 
     fun shutdown() {
         synchronized(lock) {
+            clearContextLocked()
             stopWatcherLocked()
         }
     }
@@ -344,6 +389,9 @@ internal class ShortcutSidekick(
                 val pkg = foreground.ifBlank { activePackage }
                 if (protected(pkg) || (suppressed && pkg == activePackage &&
                     (cleared == null || cleared.first !== suppression || cleared.second !== watcher))) throw IOException("PERMISSION_DENIED")
+                contextGeneration++
+                pendingSuggestion = null
+                if (activePackage != pkg) dismissedCooldowns.clear()
                 activePackage = pkg
                 activeAppLabel = resolveAppLabel(pkg)
                 suppression = null
@@ -369,6 +417,7 @@ internal class ShortcutSidekick(
         val now = clockMs()
         val records = listShortcuts()
         return synchronized(lock) {
+            dismissedCooldowns.expire(now)
             expireSuggestionLocked(now)
             val visible = visibleSelectionLocked(now)
             val scene = visible?.scene ?: SidekickActions.MANUAL
@@ -444,7 +493,10 @@ internal class ShortcutSidekick(
         }
         if (type == "text_deselected") {
             synchronized(lock) {
-                if (enabled) clearSelectionLocked(pkg)
+                if (enabled && pkg == activePackage) {
+                    contextGeneration++
+                    clearSelectionLocked(pkg)
+                }
             }
             return status()
         }
@@ -464,6 +516,7 @@ internal class ShortcutSidekick(
             else -> event.optString("selection").trim()
         }
 
+        val generation = synchronized(lock) { ++contextGeneration }
         val records = listShortcuts()
         var autoRunTarget: Pair<ShortcutStore.ShortcutRecord, JSONObject>? = null
         var matchedCandidate: Pair<ShortcutStore.ShortcutRecord, ShortcutDefinition.SidekickTrigger>? = null
@@ -473,7 +526,7 @@ internal class ShortcutSidekick(
         var priorClipSnapshot = ""
 
         synchronized(lock) {
-            if (!enabled || pausedForRecording) return@synchronized
+            if (contextGeneration != generation || !enabled || pausedForRecording || protected(pkg)) return@synchronized
             if (type == "text_selected" || type == "bookmark" || pkg != activePackage) {
                 suppression = null
                 selectionCollapsed = false
@@ -484,6 +537,7 @@ internal class ShortcutSidekick(
             val rawSourceUrl = org.agentos.ai.NotebookSocialSource.verifiedWebUrl(event.optString("sourceUrl").trim()).orEmpty()
             val packageChanged = pkg != activePackage
             if (packageChanged) {
+                dismissedCooldowns.clear()
                 if (recentSelections.peekLast()?.scene != SidekickActions.SHOT) recentSelections.clear()
                 activePackage = pkg
                 activeAppLabel = explicitAppLabel.ifEmpty { resolveAppLabel(pkg) }
@@ -573,8 +627,9 @@ internal class ShortcutSidekick(
                     Thread.sleep(delay)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    break
+                    return status()
                 }
+                if (!synchronized(lock) { currentLocked(generation, pkg) }) return status()
                 if (isCopyTrigger) {
                     val clip = runCatching { readClipboard() }.getOrDefault("").trim()
                     if (clip.isNotEmpty() && clip != priorClipSnapshot) {
@@ -594,10 +649,13 @@ internal class ShortcutSidekick(
 
         if (candidate != null && evalInteraction != null) {
             val (rec, trig) = candidate
+            if (needsAppContext && listShortcuts().none { it.shortcutId == rec.shortcutId && it.revision == rec.revision }) {
+                return status()
+            }
             val sk = rec.definition.sidekick!!
             val interaction = evalInteraction
             synchronized(lock) {
-                if (!enabled) return@synchronized
+                if (!currentLocked(generation, pkg)) return@synchronized
                 val enrichedSel = enrichedContext?.optString("selection")?.trim().orEmpty()
                 val enrichedScreen = enrichedContext?.optString("screenName")?.trim().orEmpty()
                 val enrichedTs = enrichedContext?.optLong("ts", 0L) ?: 0L
@@ -630,25 +688,24 @@ internal class ShortcutSidekick(
                     return@synchronized
                 }
 
-                val dedupKey = "${rec.shortcutId}:${trig.event}:${resolvedSelection.take(64)}:${interaction.resourceId.ifEmpty { interaction.elementText }.take(32)}"
-                val cooldownUntil = dismissedCooldowns[dedupKey] ?: 0L
+                val dedupKey = dismissedCooldowns.key(rec.shortcutId, rec.revision.toString(), trig.event, pkg,
+                    resolvedSelection, interaction.resourceId.ifEmpty { interaction.elementText })
                 val evalNow = clockMs()
-                if (evalNow < cooldownUntil) return@synchronized
+                if (dismissedCooldowns.contains(dedupKey, evalNow)) return@synchronized
+                expireSuggestionLocked(evalNow)
                 if (pendingSuggestion?.dedupKey == dedupKey) return@synchronized
 
                 val inputs = buildContextInputsLocked(rec.definition, interaction, resolvedSelection)
-                // Security boundary: autoRun must NEVER bypass appInput confirmation; downgrade
-                // appInput shortcuts to an interactive confirmation card.
-                val canAutoRun = trig.autoRun && rec.definition.effect == ShortcutDefinition.Effect.READ
-                if (canAutoRun) {
+                if (trig.autoRun && rec.definition.canAutoRunInSidekick) {
                     autoRunTarget = rec to inputs
-                    dismissedCooldowns[dedupKey] = evalNow + DISMISS_COOLDOWN_MS
+                    dismissedCooldowns.add(dedupKey, evalNow)
                 } else {
                     val snippet = resolvedSelection.ifEmpty {
                         if (interaction.type == "click") "" else interaction.elementText
                     }.take(180)
                     pendingSuggestion = Suggestion(
                         suggestionId = UUID.randomUUID().toString(),
+                        selectionId = visibleSelectionLocked(evalNow)?.takeIf { it.scene == SidekickActions.TEXT }?.selectionId,
                         shortcutId = rec.shortcutId,
                         revision = rec.revision,
                         title = rec.definition.title,
@@ -667,7 +724,7 @@ internal class ShortcutSidekick(
         }
 
         autoRunTarget?.let { (rec, inputs) ->
-            runAndTrackExecution(rec, rec.revision, inputs, confirmedByUser = false)
+            runAndTrackExecution(rec, rec.revision, inputs, confirmedByUser = false, generation, pkg)
         }
         return status()
     }
@@ -678,6 +735,7 @@ internal class ShortcutSidekick(
         if (normalizedAction !in setOf("confirm", "dismiss")) throw IOException("INVALID_ARGUMENT")
         val now = clockMs()
         val chosen: Suggestion
+        val generation: Long
         synchronized(lock) {
             expireSuggestionLocked(now)
             val current = pendingSuggestion
@@ -685,8 +743,9 @@ internal class ShortcutSidekick(
                 throw IOException("SIDEKICK_SUGGESTION_EXPIRED")
             }
             chosen = current
+            generation = contextGeneration
             pendingSuggestion = null
-            dismissedCooldowns[chosen.dedupKey] = now + DISMISS_COOLDOWN_MS
+            dismissedCooldowns.add(chosen.dedupKey, now)
         }
         if (normalizedAction == "dismiss") {
             return JSONObject()
@@ -699,7 +758,7 @@ internal class ShortcutSidekick(
         if (rec.revision != chosen.revision) {
             throw IOException("REVISION_CHANGED")
         }
-        val exec = runAndTrackExecution(rec, chosen.revision, chosen.inputs, confirmedByUser = true)
+        val exec = runAndTrackExecution(rec, chosen.revision, chosen.inputs, confirmedByUser = true, generation, chosen.packageName)
         return JSONObject()
             .put("action", "confirm")
             .put("suggestionId", suggestionId)
@@ -712,7 +771,7 @@ internal class ShortcutSidekick(
         val rec = listShortcuts().firstOrNull { it.shortcutId == shortcutId }
             ?: throw IOException("SHORTCUT_NOT_FOUND")
         val now = clockMs()
-        val currentPkg = synchronized(lock) { activePackage }
+        val (currentPkg, generation) = synchronized(lock) { activePackage to contextGeneration }
         val needsManualContext = synchronized(lock) {
             rec.definition.sidekick?.contextInputs?.values?.any { it == "selection" } == true &&
                 currentPkg.isNotEmpty()
@@ -721,6 +780,7 @@ internal class ShortcutSidekick(
             runCatching { resolveAppContext(currentPkg, "manual", now, 0L) }.getOrNull()
         } else null
         val inputs = synchronized(lock) {
+            if (!currentLocked(generation, currentPkg)) throw IOException("SIDEKICK_SELECTION_EXPIRED")
             val manualSel = manualCtx?.optString("selection")?.trim().orEmpty()
             val manualScreen = manualCtx?.optString("screenName")?.trim().orEmpty()
             val manualTs = manualCtx?.optLong("ts", 0L) ?: 0L
@@ -748,7 +808,7 @@ internal class ShortcutSidekick(
             }
             base
         }
-        val exec = runAndTrackExecution(rec, rec.revision, inputs, confirmedByUser = true)
+        val exec = runAndTrackExecution(rec, rec.revision, inputs, confirmedByUser = true, generation, currentPkg)
         return JSONObject()
             .put("execution", exec)
             .put("status", status())
@@ -886,6 +946,7 @@ internal class ShortcutSidekick(
 
     // Hide only the visible rail. An action already pinned to this id keeps its original TTL.
     private fun collapseLocked(last: SelectionSnapshot) {
+        contextGeneration++
         lastSelection = ""
         lastSelectionPackage = ""
         pendingSuggestion = null
@@ -909,17 +970,23 @@ internal class ShortcutSidekick(
         expectedRevision: Int,
         inputs: JSONObject,
         confirmedByUser: Boolean,
+        generation: Long,
+        pkg: String,
     ): JSONObject {
         val now = clockMs()
-        synchronized(lock) {
-            lastExecution = JSONObject()
-                .put("shortcutId", rec.shortcutId)
-                .put("title", rec.definition.title)
-                .put("status", "running")
-                .put("startedAtMs", now)
-        }
+        val running = JSONObject()
+            .put("shortcutId", rec.shortcutId)
+            .put("title", rec.definition.title)
+            .put("status", "running")
+            .put("startedAtMs", now)
         return try {
-            val runReceipt = executeShortcut(rec, expectedRevision, inputs, confirmedByUser)
+            // Check and enqueue atomically. Waiting for the result must not hold the context lock.
+            val started = synchronized(lock) {
+                if (!currentLocked(generation, pkg)) throw IOException("SIDEKICK_SELECTION_EXPIRED")
+                lastExecution = running
+                executeShortcut(rec, expectedRevision, inputs, confirmedByUser)
+            }
+            val runReceipt = awaitExecution(started)
             val statusStr = runReceipt.optString("status", "succeeded")
             val isTerminal = statusStr in ShortcutStore.TERMINAL_STATUSES
             val done = JSONObject()
@@ -933,7 +1000,7 @@ internal class ShortcutSidekick(
             } else {
                 done.put("startedAtMs", now)
             }
-            synchronized(lock) { lastExecution = done }
+            synchronized(lock) { if (lastExecution === running) lastExecution = done }
             done
         } catch (failure: Exception) {
             val failed = JSONObject()
@@ -942,7 +1009,7 @@ internal class ShortcutSidekick(
                 .put("status", "failed")
                 .put("error", ShortcutEngine.normalizeErrorCode(failure))
                 .put("completedAtMs", clockMs())
-            synchronized(lock) { lastExecution = failed }
+            synchronized(lock) { if (lastExecution === running) lastExecution = failed }
             failed
         }
     }
@@ -1063,7 +1130,8 @@ internal class ShortcutSidekick(
 
     private fun expireSuggestionLocked(now: Long) {
         val cur = pendingSuggestion ?: return
-        if (now - cur.createdAtMs > SUGGESTION_TTL_MS) {
+        if (now - cur.createdAtMs > SUGGESTION_TTL_MS ||
+            (cur.selectionId != null && cur.selectionId != visibleSelectionLocked(now)?.selectionId)) {
             pendingSuggestion = null
         }
     }

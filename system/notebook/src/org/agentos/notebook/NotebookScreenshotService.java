@@ -213,6 +213,14 @@ public final class NotebookScreenshotService extends AccessibilityService {
         return new ScreenSource(pkg, label, url.isBlank() ? null : url, -1, List.of(), null);
     }
 
+    private static final NotebookSidekick.Operations IMAGES = new NotebookSidekick.Operations(25_000);
+
+    static JSONObject sidekickOperation(Context context, JSONObject plan, boolean cancel) throws IOException, JSONException {
+        if (!cancel && (!canReadImages(context) || !context.getSystemService(PowerManager.class).isInteractive()
+                || context.getSystemService(KeyguardManager.class).isDeviceLocked())) throw new IOException("PERMISSION_DENIED");
+        return IMAGES.poll(plan.getInt("callerUid"), plan.getString("selectionId"), plan.getString("operationId"), cancel);
+    }
+
     /** Called by the system Assistant only. Bind every operation to the same exported MediaStore row. */
     static JSONObject sidekickAction(Context context, JSONObject plan) throws IOException, JSONException {
         var action = NotebookSidekick.parse(plan, System.currentTimeMillis(),
@@ -225,10 +233,11 @@ public final class NotebookScreenshotService extends AccessibilityService {
         var uri = android.net.Uri.parse(action.uri());
         if ("EXTRACT".equals(action.handler()) || "TRANSLATE".equals(action.handler())) {
             // The image endpoint applies Notebook's per-purpose AI switch, not Memory's text switch.
-            return action.readImage(prompt -> {
+            return IMAGES.start(plan.getInt("callerUid"), plan.getString("selectionId"),
+                    at + 60_000 - System.currentTimeMillis(), action, prompt -> {
                 String image = new NotebookAnalysis(context).encodeScreenshot(uri);
                 return new org.agentos.ai.AiClient(context).image(prompt, image).getString("text");
-            }, 25_000);
+            });
         }
         ScreenSource source = source(pkg, label, action.sourceUrl(), at);
         String title = NotebookAnalysis.screenTitle(source);
