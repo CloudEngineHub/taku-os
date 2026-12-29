@@ -38,7 +38,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,7 +84,8 @@ private class ShownPins(private var ids: List<String>) {
   }
 
   companion object {
-    val Saver = listSaver(save = { shown: ShownPins -> shown.ids }, restore = ::ShownPins)
+    /** Not a listSaver: that saves nothing for an empty list, and a row without pins has to be remembered as one. */
+    val Saver = Saver<ShownPins, ArrayList<String>>(save = { ArrayList(it.ids) }, restore = { ShownPins(it) })
   }
 }
 
