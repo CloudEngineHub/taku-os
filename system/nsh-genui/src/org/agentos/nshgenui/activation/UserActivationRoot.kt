@@ -37,15 +37,16 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     private val pageScroll = PageScroll(touchSlop)
     /** A view in the card asked for the touch, if only until it knows where the finger goes. */
     private var claimed = false
-    /**
-     * A control in the card follows the finger. A list also claims a touch, but as the finger comes down on it and
-     * only until it moves (NSH's `ScrollBox.claim`); what a control claims comes from its script, once the DOWN has
-     * been delivered.
-     */
-    private var controlled = false
-    private var deliveringDown = false
     /** The finger that is down has been still so far. */
     private var held: MotionEvent? = null
+    /**
+     * The view a list claimed the touch from as the finger came down, whose claim is set aside while the finger is
+     * [held]. A list only wants it for the move that leaves the slop (NSH's `ScrollBox.claim`), but until then the
+     * views above it would keep a control's claim to themselves: Android passes a claim up no further than to a view
+     * that has one. A control's comes from its script, once the DOWN has been delivered, so with the list's set
+     * aside [claimed] tells whether a control has the finger.
+     */
+    private var listClaim: ViewGroup? = null
     private var longPressed = false
     private val longPress = Runnable(::endInLongPress)
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
@@ -63,20 +64,19 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     // Recorded before the card gets the event, because its script may act while handling it.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            claimed = false
-            controlled = false
             longPressed = false
         }
         if (longPressed) return true
         followHold(event)
+        // A control's answer to a quick tap can come after the finger is up, and its claim would outlast the touch.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) dropClaims(this)
         if (taps.onTouch(event)) {
             recordActivation()
             onTap?.invoke()
         }
         pageScroll.follow(event)
-        deliveringDown = event.actionMasked == MotionEvent.ACTION_DOWN
         val handled = super.dispatchTouchEvent(event)
-        deliveringDown = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && held != null) listClaim = dropClaims(this)
         val giveBack = onPageScroll
         if (giveBack != null && pageScroll.begins(claimed)) {
             endCardTouch(event)
@@ -111,12 +111,24 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
         removeCallbacks(longPress)
         held?.recycle()
         held = null
+        listClaim?.requestDisallowInterceptTouchEvent(true)
+        listClaim = null
+    }
+
+    /** Takes back every claim in [group]. Returns the view the claim that had reached this root was made on. */
+    private fun dropClaims(group: ViewGroup): ViewGroup? {
+        var claimedOn: ViewGroup? = null
+        for (index in 0 until group.childCount) (group.getChildAt(index) as? ViewGroup)?.let(::dropClaims)?.let { claimedOn = it }
+        val reachedRoot = claimed
+        group.requestDisallowInterceptTouchEvent(false)
+        return claimedOn ?: group.takeIf { reachedRoot && !claimed }
     }
 
     private fun endInLongPress() {
         val start = held ?: return
-        if (!controlled) {
+        if (!claimed) {
             longPressed = true
+            listClaim = null
             // Neither a tap nor a scroll may come of what is left of this touch.
             taps.reset()
             endCardTouch(start)
@@ -135,7 +147,6 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         claimed = disallowIntercept
-        controlled = disallowIntercept && !deliveringDown
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 

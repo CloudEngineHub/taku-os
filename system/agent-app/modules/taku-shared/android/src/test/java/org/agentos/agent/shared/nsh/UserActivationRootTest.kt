@@ -230,17 +230,24 @@ class UserActivationRootTest {
 
   private var presses = 0
 
-  /** The card is [list] alone, with 1000 px to show in its 300 or 400, all of it a button. */
-  private fun <T : FrameLayout> showList(list: T, width: Int, height: Int): T {
-    root.removeAllViews()
-    val content = View(activity).apply { setOnClickListener { presses++ } }
+  /** The card is [list] alone, with 1000 px to show in its 300 or 400, all of it [content]: a button if nothing else is said. */
+  private fun <T : FrameLayout> showList(list: T, width: Int, height: Int, content: View = View(activity).apply { setOnClickListener { presses++ } }): T {
     // A scroll view asks its content how long it is, whatever its layout parameters say.
     content.minimumWidth = width
     content.minimumHeight = height
     list.addView(content)
-    root.addView(list, FrameLayout.LayoutParams(400, 300))
-    settle()
+    showInCard(list)
     return list
+  }
+
+  /** As in a card NSH has mounted, there are views between the root and [view]. Each passes a claim on only if it has none itself. */
+  private fun showInCard(view: View) {
+    root.removeAllViews()
+    (view.parent as? FrameLayout)?.removeAllViews()
+    val scrollBox = FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(400, 300)) }
+    val nshView = FrameLayout(activity).apply { addView(scrollBox, FrameLayout.LayoutParams(400, 300)) }
+    root.addView(nshView, FrameLayout.LayoutParams(400, 300))
+    settle()
   }
 
   @Test fun aListGivesThePageWhatItCannotFollowUpOrDown() {
@@ -424,9 +431,7 @@ class UserActivationRootTest {
   @Test fun aButtonInAListIsHeldLikeAnyOther() {
     for (list in listOf(tellOfHoldsOn(NshList(activity), 400, 1000), tellOfHoldsOn(NshRow(activity), 1000, 300))) {
       told.clear()
-      root.removeAllViews()
-      root.addView(list, FrameLayout.LayoutParams(400, 300))
-      settle()
+      showInCard(list)
       val inList = list.getChildAt(0)
       send(MotionEvent.ACTION_DOWN)
       hold(490)
@@ -462,17 +467,107 @@ class UserActivationRootTest {
     assertEquals(emptyList<String>(), told)
   }
 
+  /** Its script answers a DOWN with a message to the UI thread, which claims the touch from the view's parent (NSH's `Mounter`, command 14). */
+  private fun View.claimsLikeAControl() = setOnTouchListener { view, event ->
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) Handler(Looper.getMainLooper()).post { view.parent.requestDisallowInterceptTouchEvent(true) }
+    if (event.actionMasked == MotionEvent.ACTION_CANCEL) told += "cancel"
+    true
+  }
+
+  private fun sliderRow() = FrameLayout(activity).apply {
+    addView(View(activity).apply { claimsLikeAControl() }, FrameLayout.LayoutParams(400, 100))
+  }
+
+  /** A row 100 px high with a slider in it, and a button below, in a list. */
+  private fun showSliderInAList(): NshList {
+    val button = View(activity).apply { setOnClickListener { told += "click" } }
+    val content = FrameLayout(activity).apply {
+      addView(sliderRow(), FrameLayout.LayoutParams(400, 100))
+      addView(button, FrameLayout.LayoutParams(400, 900).apply { topMargin = 100 })
+    }
+    tellOfHolds()
+    return showList(NshList(activity), 400, 1000, content)
+  }
+
   @Test fun aSliderInAListKeepsTheFinger() {
-    tellOfHoldsOn(NshList(activity), 400, 1000)
+    val list = showSliderInAList()
+    root.onPageScroll = { told += "scroll" }
     send(MotionEvent.ACTION_DOWN)
-    // Its script answers the DOWN with a message to the UI thread.
-    Handler(Looper.getMainLooper()).post { root.requestDisallowInterceptTouchEvent(true) }
-    hold(20)
+    hold(1000)
+    assertEquals("a finger that rests on it", emptyList<String>(), told)
+    send(MotionEvent.ACTION_MOVE, x = 50f + 5 * slop)
+    send(MotionEvent.ACTION_MOVE, x = 50f + 5 * slop, y = 50f - 5 * slop)
+    send(MotionEvent.ACTION_UP, x = 50f + 5 * slop, y = 50f - 5 * slop)
+
+    send(MotionEvent.ACTION_DOWN)
     send(MotionEvent.ACTION_MOVE, x = 50f + slop / 2f)
     hold(1000)
     send(MotionEvent.ACTION_MOVE, x = 50f + 5 * slop)
     hold(1000)
-    assertFalse("long press" in told)
+    send(MotionEvent.ACTION_UP, x = 50f + 5 * slop)
+    settle()
+    assertEquals("and one that sets off slowly", emptyList<String>(), told)
+    assertEquals(0, list.scrollY)
+  }
+
+  @Test fun aButtonBesideASliderInAListIsHeldLikeAnyOther() {
+    showSliderInAList()
+    // The slider's claim comes when the finger is up again.
+    send(MotionEvent.ACTION_DOWN)
+    send(MotionEvent.ACTION_UP)
+    settle()
+    told.clear()
+    send(MotionEvent.ACTION_DOWN, y = 200f)
+    hold(600)
+    send(MotionEvent.ACTION_UP, y = 200f)
+    settle()
+    assertEquals(listOf("long press"), told)
+
+    told.clear()
+    send(MotionEvent.ACTION_DOWN)
+    hold(1000)
+    send(MotionEvent.ACTION_UP)
+    settle()
+    assertFalse("the slider still keeps its own", "long press" in told || "cancel" in told)
+  }
+
+  @Test fun aControlAroundAListKeepsTheFinger() {
+    val list = tellOfHoldsOn(NshList(activity), 400, 1000)
+    val control = list.parent as View
+    send(MotionEvent.ACTION_DOWN)
+    Handler(Looper.getMainLooper()).post { control.parent.requestDisallowInterceptTouchEvent(true) }
+    hold(1000)
+    assertEquals(emptyList<String>(), told)
+  }
+
+  @Test fun aRowInAListHasItsClaimBackWhenTheFingerSetsOff() {
+    val row = NshRow(activity).apply { addView(View(activity).apply { minimumWidth = 1000; minimumHeight = 1000 }) }
+    val list = showList(NshList(activity), 400, 1000, row)
+    tellOfHolds()
+    fun dragSideways() {
+      row.scrollTo(0, 0)
+      send(MotionEvent.ACTION_DOWN, x = 200f, y = 200f)
+      hold(200)
+      send(MotionEvent.ACTION_MOVE, x = 200f - slop / 2f, y = 200f)
+      hold(200)
+      // Far enough up for the list to take it, but further sideways.
+      send(MotionEvent.ACTION_MOVE, x = 200f - 3 * slop, y = 200f - 2 * slop)
+      send(MotionEvent.ACTION_MOVE, x = 200f - 6 * slop, y = 200f - 4 * slop)
+      send(MotionEvent.ACTION_UP, x = 200f - 6 * slop, y = 200f - 4 * slop)
+      assertTrue(row.scrollX > 0)
+      assertEquals(0, list.scrollY)
+    }
+    dragSideways()
+
+    val scrollBox = list.parent as FrameLayout
+    (scrollBox.parent as FrameLayout).addView(sliderRow(), 0, FrameLayout.LayoutParams(400, 100))
+    scrollBox.layoutParams = FrameLayout.LayoutParams(400, 200).apply { topMargin = 100 }
+    settle()
+    // The claim of a slider above the list comes when the finger is up again, and is not the row's.
+    send(MotionEvent.ACTION_DOWN)
+    send(MotionEvent.ACTION_UP)
+    settle()
+    dragSideways()
   }
 
   @Test fun whatTheCardClaimsOrNobodyAsksForIsNoLongPress() {
