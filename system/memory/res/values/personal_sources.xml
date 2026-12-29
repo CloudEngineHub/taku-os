@@ -38,7 +38,9 @@
     <string name="source_arrived">Arrival recorded</string>
     <string name="source_cancelled">Task cancelled</string>
     <string name="source_unnamed">Untitled event</string>
-    <string name="source_details">Open delegated tasks</string>
+    <string name="source_details">View this task result</string>
+    <string name="source_delegated">The task proposal has already notified you.</string>
+    <string name="source_overlap">An existing subscription may also alert you. A posted proposal takes priority.</string>
     <string name="source_activity_help">Only new events are shown after you turn a source on. Turning it off removes its entries from this page.</string>
     <string name="source_manage">Follow-up sources</string>
     <string name="source_change">Edit links and reminder</string>

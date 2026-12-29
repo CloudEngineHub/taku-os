@@ -1,7 +1,6 @@
 package org.agentos.memory;
 
 import android.app.AlertDialog;
-import android.app.NotificationManager;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -25,6 +24,12 @@ final class SourcePage {
         return row.optString("title").isBlank()?s(R.string.source_unnamed):row.optString("title");
     }
 
+    private String calendarLabel(JSONObject row){
+        String name=row.optString("calendarName");
+        return (name.isBlank()?"":name+" · ")+"#"+row.optLong("calendarId")+"/"+row.optLong("eventId")+" · "
+                +a.time(row.optLong("begin"))+" – "+a.time(row.optLong("end"));
+    }
+
     void show(){a.loadPage(a.store.sources::snapshot,this::render);}
     void close(){
         if(active!=null)active.dismiss();
@@ -45,8 +50,9 @@ final class SourcePage {
             a.rule(calendar);
             String status=state(item);
             if(item.optBoolean("hasAlarm"))status=s(R.string.source_system);
+            else if("task_notification".equals(item.optString("owner")))status=s(R.string.source_delegated);
             else if(!item.optBoolean("notify") && !item.optString("state").equals("unavailable"))status=s(R.string.source_review);
-            a.settingRow(calendar,title(item),a.time(item.getLong("begin"))+"  ·  "+status,()->open(item));
+            a.settingRow(calendar,title(item),calendarLabel(item)+"  ·  "+status,()->open(item));
         }
         a.add(calendar,ui.action(s(R.string.source_choose),true,()->pick(0)),6,0);
         a.section(s(R.string.source_manage));
@@ -77,10 +83,13 @@ final class SourcePage {
             };
             card.addView(ui.text(s(source)+"  ·  "+a.time(item.getLong("at")),12,MUTED));
             a.add(card,ui.bold(state(item),16,INK),5,0);
+            if(kind.equals("arrival"))a.add(card,ui.text(item.optString("placeId"),14,INK),4,0);
             if(kind.equals("task")){
                 a.add(card,ui.text("#"+item.getString("taskId"),12,MUTED),4,0);
                 a.add(card,ui.action(s(R.string.source_details),false,()->{
-                    a.screen="home";a.tab="suggestions";a.render();
+                    a.async(()->a.store.sources.taskResult(item),result->{
+                        if(a.sourcePage==this && item.optString("taskId").equals(result.optString("taskId")))a.showResult(result);
+                    });
                 }),8,0);
             }
         }
@@ -141,7 +150,7 @@ final class SourcePage {
             var names=new String[rows.length()];
             for(int i=0;i<names.length;i++){
                 var event=rows.optJSONObject(i);
-                names[i]=a.time(event.optLong("begin"))+"   "+title(event);
+                names[i]=title(event)+"  "+calendarLabel(event)+(event.has("version")?"  ✓":"");
             }
             var dialog=new AlertDialog.Builder(a).setTitle(R.string.source_picker)
                     .setItems(names,(d,i)->configure(rows.optJSONObject(i))).setNegativeButton(R.string.cancel,null);
@@ -191,7 +200,8 @@ final class SourcePage {
         for(int i=0;i<items.length();i++){
             var item=items.optJSONObject(i);
             labels.add(item.optString("text"));
-            if(current!=null && current.optString("id").equals(item.optString("id")))selected=i+1;
+            if(current!=null && current.optString("id").equals(item.optString("id"))
+                    && current.optInt("revision")==item.optInt("revision"))selected=i+1;
         }
         var field=new Spinner(a);
         field.setContentDescription(s(title));
@@ -207,28 +217,25 @@ final class SourcePage {
             if(a.sourcePage!=this)return;
             var box=ui.col();
             box.setPadding(ui.dp(22),ui.dp(8),ui.dp(22),ui.dp(14));
-            box.addView(ui.text(a.time(event.optLong("begin"))+" – "+a.time(event.optLong("end")),14,MUTED));
+            box.addView(ui.text(calendarLabel(event),14,MUTED));
+            if(event.optString("subscription").equals("possible"))a.add(box,ui.text(s(R.string.source_overlap),14,ORANGE),8,0);
+            if(event.optString("subscription").equals("delivered"))a.add(box,ui.text(s(R.string.source_delegated),14,GREEN),8,0);
             CheckBox notify=new CheckBox(a);
             notify.setText(s(R.string.source_notify));
-            notify.setChecked(!event.optBoolean("hasAlarm") && event.optBoolean("notify"));
+            notify.setChecked(event.optBoolean("notify"));
             if(event.optBoolean("hasAlarm"))a.add(box,ui.text(s(R.string.source_system),14,GREEN),12,0);
-            else box.addView(notify);
+            box.addView(notify);
             JSONArray plans=refs.optJSONArray("plans"),notes=refs.optJSONArray("notes");
             var plan=options(box,R.string.source_plan,R.string.source_none_plan,plans,event.optJSONObject("plan"));
             var note=options(box,R.string.source_note,R.string.source_none_note,notes,event.optJSONObject("note"));
             var scroll=new ScrollView(a);scroll.addView(box);
             active=new AlertDialog.Builder(a).setTitle(title(event)).setView(scroll).setNegativeButton(R.string.cancel,null)
                     .setPositiveButton(R.string.source_save,(d,i)->{
-                        boolean alert=notify.isChecked();
-                        if(alert && !a.getSystemService(NotificationManager.class).areNotificationsEnabled()){
-                            a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},408);
-                            a.message(s(R.string.source_denied));
-                            return;
-                        }
-                        var selectedPlan=plans.optJSONObject(plan.getSelectedItemPosition()-1);
-                        var selectedNote=notes.optJSONObject(note.getSelectedItemPosition()-1);
-                        apply(()->new JSONObject(event.toString()).put("action","select").put("notify",alert)
-                                .put("plan",selectedPlan).put("note",selectedNote));
+                        try{
+                            a.saveCalendar(SourceDecisions.selection(event,revision,notify.isChecked(),
+                                    plans.optJSONObject(plan.getSelectedItemPosition()-1),
+                                    notes.optJSONObject(note.getSelectedItemPosition()-1)));
+                        }catch(org.json.JSONException e){a.message(s(R.string.read_error));}
                     }).show();
         });
     }

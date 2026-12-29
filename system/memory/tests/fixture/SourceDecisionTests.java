@@ -17,7 +17,8 @@ final class SourceDecisionTests implements SourceDecisions.Port {
     private final HashSet<String> posted=new HashSet<>();
     private int calls, alerts;
     private long alarm;
-    private boolean installed;
+    private boolean installed,blocked,toggleDuringRead;
+    private volatile java.util.concurrent.CountDownLatch entered,resume;
     private String availability="ready";
 
     SourceDecisionTests(StoreTests tests,MemoryStore store){
@@ -27,13 +28,23 @@ final class SourceDecisionTests implements SourceDecisions.Port {
     }
     public JSONObject read(String method,JSONObject request)throws Exception{
         calls++;
+        if(method.equals("personalTaskResult"))
+            return new JSONObject(tasks.getJSONObject(0).toString()).put("result.txt","Synthetic task result");
         if(method.equals("personalTasks"))return new JSONObject().put("items",tasks);
-        return new JSONObject().put("state",availability).put("items",calendar.toJSONArray(calendar.names()));
+        var result=new JSONObject().put("state",availability)
+                .put("items",new JSONArray(calendar.toJSONArray(calendar.names()).toString()));
+        if(toggleDuringRead){toggleDuringRead=false;toggle("plugin",true);}
+        var latch=entered;
+        if(latch!=null && latch.getCount()>0){
+            latch.countDown();
+            if(!resume.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("calendar read timeout");
+        }
+        return result;
     }
     public void changed(){}
     public boolean pluginAvailable(){return installed;}
     public void alarm(long at){alarm=at;}
-    public String remind(String id,long remaining){alerts++;posted.add(id);return "posted";}
+    public String remind(String id,long remaining){if(blocked)return "blocked";alerts++;posted.add(id);return "posted";}
     public void cancel(String id){posted.remove(id);}
     private JSONObject update(String action)throws Exception{
         return new JSONObject().put("action",action).put("revision",store.prefs.getLong("sourceRevision",0));
@@ -108,6 +119,31 @@ final class SourceDecisionTests implements SourceDecisions.Port {
         check(row(key).getJSONObject("plan").getString("id").equals(plan.getString("id"))
                 && row(key).getJSONObject("note").getString("noteId").equals(noteId),"explicit reference provenance");
         check(!store.prefs.getString("calendarWatches","").contains("Bring the draft"),"reference only");
+        var page=sources.calendar(new JSONObject()).getJSONArray("items");
+        JSONObject reopened=null;
+        for(int i=0;i<page.length();i++)if(page.getJSONObject(i).optLong("eventId")==7
+                && page.getJSONObject(i).optLong("begin")==start)reopened=page.getJSONObject(i);
+        check(reopened!=null && reopened.getBoolean("notify") && reopened.has("plan") && reopened.has("note"),
+                "picker restores the selected occurrence only");
+        var request=SourceDecisions.selection(reopened,store.prefs.getLong("sourceRevision",0),true,
+                reopened.getJSONObject("plan"),reopened.getJSONObject("note"));
+        check(!request.toString().contains("draft") && !request.has("title"),"permission prompt holds identifiers only");
+        sources.update(request);
+        var library=new java.util.HashMap<String,Integer>();
+        library.put(noteId,1);
+        for(int i=1;i<=33;i++)library.put(String.format(java.util.Locale.ROOT,"%064x",i),1);
+        NotebookStore.change(library);
+        synchronized(store){
+            for(int i=1;i<=33;i++)store.explicit.excerpt("more-"+i,"Other note "+i,true,
+                    new ExplicitMemory.Note(String.format(java.util.Locale.ROOT,"%064x",i),1),true);
+            store.getWritableDatabase().execSQL("UPDATE explicit_memory SET modified=modified-100000 WHERE id=?",
+                    new Object[]{excerpt.getString("id")});
+        }
+        var choices=sources.references(one).getJSONArray("notes");
+        check(choices.length()==33 && choices.getJSONObject(32).getString("id").equals(excerpt.getString("id")),
+                "editor keeps an older authorized excerpt outside the first page");
+        sources.update(SourceDecisions.selection(one,store.prefs.getLong("sourceRevision",0),false,plan,choices.getJSONObject(32)));
+        check(row(key).has("note") && row(key).has("plan"),"changing notify preserves both references");
         NotebookStore.change(Map.of(noteId,2));
         check(!row(key).has("note") && row(key).has("plan"),"note edit drops only that reference");
         store.explicitAction("explicitManage",plan.put("action","use").put("allowUse",false),true);
@@ -121,6 +157,8 @@ final class SourceDecisionTests implements SourceDecisions.Port {
         sources.refresh();
         check(sources.snapshot().getJSONArray("items").length()==0 && alarm==0,"permission loss clears grants and alarm");
         availability="ready";
+        scheduling(start);
+        int calendarAlerts=alerts;
         long nudge=store.saveNudge("evening","fixture","body","",store.now());
         String taskId="1771234567000";
         store.nudgeTask(nudge,taskId);
@@ -131,33 +169,106 @@ final class SourceDecisionTests implements SourceDecisions.Port {
         done.put("at",store.now());
         tasks.put(done);
         check(sources.signal(done) && row("task:"+taskId).getString("owner").equals("task_notification"),"finish uses task slot");
-        check(!row("task:"+taskId).has("prompt") && alerts==2,"no raw result or second notification");
+        check(!row("task:"+taskId).has("prompt") && alerts==calendarAlerts,"no raw result or second notification");
         done.put("memoryNudge",nudge+1);
         check(!sources.signal(done) && row("task:"+taskId)==null,"forged lineage");
         done.put("memoryNudge",nudge).put("state","running");
         check(!sources.signal(done),"nonterminal task");
         done.put("state","failed");
         check(row("task:"+taskId).getString("state").equals("failed"),"failed terminal");
+        var detail=sources.taskResult(row("task:"+taskId));
+        check(detail.getLong("memoryNudge")==nudge && detail.getString("taskId").equals(taskId)
+                && detail.getString("result.txt").equals("Synthetic task result") && !detail.has("prompt"),
+                "open the exact delegated task without its prompt");
+        tests.fails(()->sources.taskResult(new JSONObject(done.toString()).put("at",done.getLong("at")-1)),
+                "an older terminal row cannot open a different result");
+        done.put("state","cancelled");
+        check(row("task:"+taskId).getString("state").equals("cancelled"),"terminal cancellation");
         store.discardNudge(nudge);
+        tests.fails(()->sources.taskResult(done),"removed task no longer opens");
         check(row("task:"+taskId)==null,"source removed");
         toggle("task",false);
         toggle("arrival",true);
-        JSONObject arrival=new JSONObject().put("kind","arrival").put("eventId","trip-9").put("at",store.now())
+        JSONObject arrival=new JSONObject().put("kind","arrival").put("eventId","trip-9").put("placeId","studio").put("at",store.now())
                 .put("latitude",5).put("longitude",10);
         check(sources.signal(arrival) && !sources.signal(arrival),"arrival single receipt");
         check(!row("arrival:trip-9").has("latitude") && !row("arrival:trip-9").has("longitude"),"no coordinates");
+        check(row("arrival:trip-9").getString("placeId").equals("studio"),"identify the place without coordinates");
         installed=true;
         toggle("plugin",true);
         var offer=new JSONObject().put("kind","plugin").put("candidateId","candidate").put("observerId","list")
                 .put("policyRevision",3).put("state","presented").put("at",store.now()).put("records",new JSONArray().put("secret"));
+        check(!sources.signal(new JSONObject(offer.toString()).put("state","accepted")),"no acceptance without a presentation");
         check(sources.signal(offer) && !sources.signal(offer),"optional host can submit only one presentation");
         check(!sources.signal(offer.put("state","accepted").put("policyRevision",4)),"wrong version cannot take ownership");
         check(sources.signal(offer.put("policyRevision",3)) && !sources.signal(offer),"accept once");
         check(row("hint:candidate").getString("state").equals("accepted") && !row("hint:candidate").has("records")
-                && alerts==2,"upgrade in place without payload or second alert");
+                && alerts==calendarAlerts,"upgrade in place without payload or second alert");
         toggle("arrival",false);
         toggle("plugin",false);
         check(sources.snapshot().getJSONArray("items").length()==0,"scoped revocation");
         check(!sources.signal(offer) && !sources.signal(arrival),"late callbacks cannot restore disabled sources");
+        toggle("plugin",true);
+        check(!sources.signal(offer.put("at",store.now())),"prior grant cannot supply a presentation after re-enable");
+    }
+
+    private void scheduling(long start)throws Exception{
+        int before=alerts;
+        var due=event(25,start).put("hasAlarm",true);
+        var gone=event(26,start+7200000);
+        sources.update(select(due));
+        sources.update(select(gone));
+        calendar.remove("26:"+gone.getLong("begin"));
+        due.put("hasAlarm",false);
+        sources.snapshot();
+        check(alarm<=store.now() && alerts==before,"pruning on read keeps the outstanding due alarm");
+        toggleDuringRead=true;
+        sources.refresh();
+        check(alerts==before+1 && posted.contains("cal:25:"+start),"toggle during IPC cannot consume a wake");
+        toggle("plugin",false);
+        availability="unavailable";
+        sources.snapshot();
+        check(posted.contains("cal:25:"+start),"transient outage does not retract an already-posted generic alert");
+        availability="ready";
+        var retry=event(27,start);
+        blocked=true;
+        sources.update(select(retry));
+        check("blocked".equals(row("cal:27:"+start).getString("state")) && alarm<start,"blocked is retryable");
+        blocked=false;
+        sources.refresh();
+        sources.refresh();
+        check(alerts==before+2 && posted.contains("cal:27:"+start),"permission restored, exactly one notification");
+        var subscribed=event(28,start).put("subscription","delivered");
+        sources.update(select(subscribed));
+        check("task_notification".equals(row("cal:28:"+start).getString("owner")) && alerts==before+2,
+                "matching visible proposal owns delivery");
+        subscribed.put("subscription","none");
+        sources.refresh();
+        check(alerts==before+2,"dismissing the task must not replay a Memory alert");
+        var candidate=event(29,store.now()+SourceDecisions.LEAD-1_000).put("subscription","possible");
+        sources.update(select(candidate));
+        check(alarm<start && alerts==before+2,"immediate subscription can deliver first");
+        candidate.put("subscription","none");
+        sources.refresh();
+        check(alerts==before+3,"a binding alone cannot swallow an alert");
+
+        // Hold an older read while a native alert appears. A second refresh
+        // must not be overtaken by the earlier response.
+        entered=new java.util.concurrent.CountDownLatch(1);
+        resume=new java.util.concurrent.CountDownLatch(1);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try{
+            var slow=pool.submit(()->{sources.refresh();return true;});
+            check(entered.await(5,java.util.concurrent.TimeUnit.SECONDS),"calendar read entered");
+            due.put("hasAlarm",true);
+            var newer=pool.submit(()->{sources.refresh();return true;});
+            resume.countDown();
+            slow.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            newer.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            check(!posted.contains("cal:25:"+start),"newer calendar evidence wins");
+        }finally{resume.countDown();pool.shutdownNow();entered=null;}
+        sources.revokeCalendar();
+        check(posted.isEmpty() && alarm==0 && sources.snapshot().getJSONArray("items").length()==0,
+                "permission change clears selections and notifications without a stale read");
     }
 }

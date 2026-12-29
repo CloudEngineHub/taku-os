@@ -36,11 +36,14 @@ public final class EventSourceProvider extends ContentProvider {
     private JSONObject answer(String method, String arg) {
         try {
             if (arg == null || arg.isEmpty() || arg.length() > MAX_REQUEST) return error("INVALID_ARGUMENT");
-            if ("personalOffer".equals(method)) {
+            if ("personalOffer".equals(method) || "personalChoice".equals(method)) {
                 Context context=getContext();
                 String producer=producer(context,Binder.getCallingUid());
                 if(!"org.agentos.proactivity".equals(producer))return error("PERMISSION_DENIED");
-                PersonalSourceBridge.signal(context,PersonalSourceBridge.optional(producer,"offer",new JSONObject(arg)));
+                var signal=PersonalSourceBridge.optional(producer,"personalOffer".equals(method)?"offer":"choice",new JSONObject(arg));
+                long identity=Binder.clearCallingIdentity();
+                try{PersonalReceiptJob.enqueue(context,signal);}
+                finally{Binder.restoreCallingIdentity(identity);}
                 return new JSONObject().put("ok",true);
             }
             if (!"publish".equals(method)) return error("INVALID_ARGUMENT");
@@ -60,7 +63,7 @@ public final class EventSourceProvider extends ContentProvider {
                 if (!result.has("skipped")) {
                     try {
                         JSONObject data=PersonalSourceBridge.optional(producer,input.optString("source"),input.optJSONObject("fields"));
-                        if(data!=null)PersonalSourceBridge.signal(context,data);
+                        if(data!=null)PersonalReceiptJob.enqueue(context,data);
                     } catch (org.json.JSONException missing) {
                         android.util.Log.w("TakuEvents","No personal source reference");
                     }

@@ -23,6 +23,29 @@ public final class MemoryActivity extends Activity {
  MemoryUi ui;
  LibraryPage library;
  SourcePage sourcePage;
+ private String calendarRequest;
+ void saveCalendar(JSONObject request){
+  if(request.optBoolean("notify") && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+   calendarRequest=request.toString();
+   requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},408);
+   return;
+  }
+  async(()->store.sources.update(request),ignored->{if(screen.equals("sources"))render();});
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+  super.onRequestPermissionsResult(code,permissions,results);
+  if(code!=408 || calendarRequest==null)return;
+  String pending=calendarRequest;
+  calendarRequest=null;
+  try{
+   JSONObject event=new JSONObject(pending);
+   if(results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)saveCalendar(event);
+   else new AlertDialog.Builder(this).setMessage(s(R.string.source_denied))
+           .setNegativeButton(R.string.cancel,null).setPositiveButton(R.string.source_review,(d,i)->{
+              async(()->store.sources.update(event.put("notify",false)),ignored->{if(screen.equals("sources"))render();});
+           }).show();
+  }catch(JSONException e){message(s(R.string.read_error));}
+ }
  MemoryCopy copy;
  LinearLayout root,body,list;
  ScrollView scroll;
@@ -48,6 +71,7 @@ public final class MemoryActivity extends Activity {
  int dp(int n){return ui.dp(n);}
  @Override public void onCreate(Bundle saved){
   super.onCreate(saved);ui=new MemoryUi(this);copy=new MemoryCopy(this);store=MemoryStore.get(this);library=new LibraryPage(this);
+  if(saved!=null)calendarRequest=saved.getString("calendarRequest");
   if(saved!=null){tab=saved.getString("tab","memory");query=saved.getString("query","");category=saved.getString("category","");sourceFilter=saved.getString("source","");screen=saved.getString("screen","home");detailId=saved.getString("id","");visible=saved.getInt("visible",20);positions.put(key(),saved.getInt("scroll",0));}
   if(saved==null)destination(getIntent());
   else if(saved.containsKey("showShared"))showShared=saved.getBoolean("showShared");
@@ -77,7 +101,7 @@ public final class MemoryActivity extends Activity {
   hideKeyboard();
   render();
  }
- @Override public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(showShared!=null)out.putBoolean("showShared",showShared);out.putString("tab",tab);out.putString("query",query);out.putString("category",category);out.putString("source",sourceFilter);out.putString("screen",screen);out.putString("id",detailId);out.putInt("visible",visible);out.putInt("scroll",scroll==null?0:restoringScroll?pendingScroll:scroll.getScrollY());}
+ @Override public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("calendarRequest",calendarRequest);if(showShared!=null)out.putBoolean("showShared",showShared);out.putString("tab",tab);out.putString("query",query);out.putString("category",category);out.putString("source",sourceFilter);out.putString("screen",screen);out.putString("id",detailId);out.putInt("visible",visible);out.putInt("scroll",scroll==null?0:restoringScroll?pendingScroll:scroll.getScrollY());}
  @Override public void onStart(){super.onStart();getContentResolver().registerContentObserver(PersonalDecisions.URI,false,decisionsObserver);getContentResolver().registerContentObserver(MemoryStore.URI,true,observer);getContentResolver().registerContentObserver(android.net.Uri.parse("content://org.agentos.notebook"),true,observer);refreshContent();if(!screen.equals("explicit") && !screen.equals("decisions") && !screen.equals("sources") && !tab.equals("saved"))refreshSystemModel();
   if(store.feedOn()&&FeedCards.available(this)){Context app=getApplicationContext();ProactiveNotice.FEED.execute(()->ProactiveNotice.readBack(app,store,store.now()));}}   // Read back Home reactions; store changes notify the UI to refresh.
  @Override public void onStop(){closeSourcePage();pageGeneration++;main.removeCallbacks(refresh);getContentResolver().unregisterContentObserver(decisionsObserver);getContentResolver().unregisterContentObserver(observer);super.onStop();}
@@ -542,7 +566,7 @@ public final class MemoryActivity extends Activity {
   for(int i=0;i<r.length();i++)switch(r.optString(i)){case "selected"->out.add(s(R.string.feed_reaction_selected));case "asked"->out.add(s(R.string.feed_reaction_asked));case "opened"->out.add(s(R.string.feed_reaction_opened));case "pinned"->out.add(s(R.string.feed_reaction_pinned));case "removed"->out.add(s(R.string.feed_reaction_removed));default->{}}
   return String.join(s(R.string.feed_reaction_sep),out);
  }
- String taskState(String s){return switch(s){case "completed"->s(R.string.task_completed);case "failed"->s(R.string.task_failed);case "needs_user"->s(R.string.task_needs_user);case "unconfirmed"->s(R.string.task_unconfirmed);case "reserved"->s(R.string.task_reserved);default->s(R.string.task_processing);};}
+ String taskState(String s){return switch(s){case "cancelled"->s(R.string.source_cancelled);case "completed"->s(R.string.task_completed);case "failed"->s(R.string.task_failed);case "needs_user"->s(R.string.task_needs_user);case "unconfirmed"->s(R.string.task_unconfirmed);case "reserved"->s(R.string.task_reserved);default->s(R.string.task_processing);};}
  // Poll only while the suggestions page is visible, with at most one poll in flight.
  private void refreshTasks(JSONArray firstPage){
   int generation=pageGeneration;

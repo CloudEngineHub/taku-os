@@ -21,6 +21,7 @@ public final class MemoryProvider extends ContentProvider {
    }
    if(needed)Recall.embedder(app);
   },"memory-prepare-recall").start();
+  SourceRuntime.watchCalendarAccess(app);
   MemoryMaintenance.schedule(app);return true;
  }
  @Override public Bundle call(String method,String arg,Bundle extras){

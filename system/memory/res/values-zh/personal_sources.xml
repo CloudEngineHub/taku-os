@@ -38,7 +38,9 @@
     <string name="source_arrived">已到达</string>
     <string name="source_cancelled">任务已取消</string>
     <string name="source_unnamed">无标题日程</string>
-    <string name="source_details">打开委托任务列表</string>
+    <string name="source_details">查看这项任务的结果</string>
+    <string name="source_delegated">任务系统已发出该日程的提案通知。</string>
+    <string name="source_overlap">已有订阅可能提醒你。任务提案已通知时，记忆不重复提醒。</string>
     <string name="source_activity_help">开启后只显示新动态，关闭后从此页移除。</string>
     <string name="source_manage">跟进来源</string>
     <string name="source_change">编辑关联与提醒</string>

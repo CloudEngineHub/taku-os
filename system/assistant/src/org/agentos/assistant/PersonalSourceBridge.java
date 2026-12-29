@@ -7,9 +7,6 @@ import android.net.Uri;
 import android.os.Binder;
 import android.provider.CalendarContract;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -17,8 +14,6 @@ import org.json.JSONObject;
 final class PersonalSourceBridge {
     private static final String MEMORY = "org.agentos.memory";
     private static final long WEEK = 7L * 86400000L;
-    private static final ThreadPoolExecutor SIGNALS = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(64), r -> new Thread(r, "memory-source-signals"));
     private PersonalSourceBridge() {}
 
     static JSONObject read(Context context, String method, JSONObject params) throws Exception {
@@ -29,6 +24,10 @@ final class PersonalSourceBridge {
         long identity = Binder.clearCallingIdentity();
         try {
             if (method.equals("personalCalendar")) return calendar(context, params);
+            if(method.equals("personalTaskResult")){
+                var request=new JSONObject(params,new String[]{"taskId","at","memoryId","memoryNudge"});
+                return NativeClient.exchange(request.put("op","memory").put("action",method),5000);
+            }
             return NativeClient.exchange(new JSONObject().put("op","memory").put("action","personalTasks")
                     .put("ids",params.getJSONArray("ids")),5000);
         } finally { Binder.restoreCallingIdentity(identity); }
@@ -58,7 +57,8 @@ final class PersonalSourceBridge {
         String[] columns={CalendarContract.Instances.CALENDAR_ID, CalendarContract.Instances.EVENT_ID,
                 CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.TITLE,
                 CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.SELF_ATTENDEE_STATUS,
-                CalendarContract.Instances.STATUS, CalendarContract.Instances.HAS_ALARM};
+                CalendarContract.Instances.STATUS, CalendarContract.Instances.HAS_ALARM,
+                CalendarContract.Instances.CALENDAR_DISPLAY_NAME};
         try(var rows=context.getContentResolver().query(range.build(),columns,where,args,"begin ASC,event_id ASC")){
             if(rows==null)return new JSONObject().put("state","unavailable");
             while(rows.moveToNext()){
@@ -73,34 +73,77 @@ final class PersonalSourceBridge {
                 String title=rows.isNull(4)?"":rows.getString(4);
                 items.put(new JSONObject().put("calendarId",rows.getLong(0)).put("eventId",instance.eventId())
                         .put("begin",begin).put("end",end).put("hasAlarm",rows.getInt(8)!=0)
+                        .put("calendarName",rows.isNull(9)?"":rows.getString(9))
                         .put("title",title.substring(0,Math.min(160,title.length()))));
             }
+        }
+        if(items.length()>0){
+            resolveAlerts(context,items);
+            coordinate(context,items);
         }
         if (!CalendarEventSource.canRead(context))return new JSONObject().put("state","permission");
         return new JSONObject().put("state","ready").put("items",items).put("more",more);
     }
 
-    // Never wait for Memory on the task notification queue or a subscriber delivery.
-    static void signal(Context context, JSONObject signal) {
-        try {
-            SIGNALS.execute(()->{
-                try {
-                    var reply=context.getContentResolver().call(Uri.parse("content://org.agentos.memory"),
-                            "sourceSignal",signal.toString(),null);
-                    if(reply==null || !new JSONObject(reply.getString("result","{}")).optBoolean("ok"))
-                        android.util.Log.w("TakuEvents","Personal source unavailable");
-                } catch(Exception unavailable){ android.util.Log.w("TakuEvents","Personal source unavailable"); }
-            });
-        } catch(java.util.concurrent.RejectedExecutionException busy){
-            android.util.Log.w("TakuEvents","Personal source queue full");
+    // HAS_ALARM includes email and SMS. Only device/default alerts before
+    // the start can stand in for a local reminder. Query the instances in bulk.
+    private static void resolveAlerts(Context context,JSONArray items)throws Exception{
+        Set<String> events=new java.util.HashSet<>(),local=new java.util.HashSet<>();
+        for(int i=0;i<items.length();i++){
+            var item=items.getJSONObject(i);
+            if(item.getBoolean("hasAlarm"))events.add(item.getString("eventId"));
+        }
+        if(events.isEmpty())return;
+        var uri=CalendarContract.Reminders.CONTENT_URI;
+        String filter="event_id IN ("+String.join(",",java.util.Collections.nCopies(events.size(),"?"))+")";
+        try(var c=context.getContentResolver().query(uri,new String[]{"event_id","method","minutes"},
+                filter,events.toArray(new String[0]),null)){
+            if(c==null)throw new java.io.IOException("REMINDERS_UNAVAILABLE");
+            while(c.moveToNext()){
+                int method=c.getInt(1),minutes=c.getInt(2);
+                if((method==CalendarContract.Reminders.METHOD_ALERT || method==CalendarContract.Reminders.METHOD_DEFAULT)
+                        && (minutes>=0 || minutes==CalendarContract.Reminders.MINUTES_DEFAULT))local.add(c.getString(0));
+            }
+        }
+        for(int i=0;i<items.length();i++){
+            var row=items.getJSONObject(i);
+            row.put("hasAlarm",local.contains(row.getString("eventId")));
+        }
+    }
+
+    private static void coordinate(Context context,JSONArray items)throws Exception{
+        JSONArray instances=new JSONArray();
+        for(int i=0;i<items.length();i++){
+            var row=items.getJSONObject(i);
+            instances.put(new JSONObject(row,new String[]{"calendarId","eventId","begin","end"}));
+        }
+        JSONObject delivery;
+        try{
+            delivery=NativeClient.exchange(new JSONObject().put("op","memory").put("action","calendarDelivery")
+                    .put("instances",instances),2000);
+        }catch(Exception unavailable){
+            // No visible task is established. The user's explicit calendar alert stays eligible.
+            for(int i=0;i<items.length();i++)items.getJSONObject(i).put("subscription","unavailable");
+            return;
+        }
+        Set<String> visible=new java.util.HashSet<>();
+        for(var notice:context.getSystemService(android.app.NotificationManager.class).getActiveNotifications())
+            if(notice.getId()==1 && "codex_tasks".equals(notice.getNotification().getChannelId()))visible.add(notice.getTag());
+        for(int i=0;i<items.length();i++){
+            var row=items.getJSONObject(i);
+            var info=delivery.getJSONObject("cal:"+row.getLong("eventId")+":"+row.getLong("begin"));
+            String status=info.optBoolean("possible")?"possible":"none";
+            var tasks=info.getJSONArray("tasks");
+            for(int j=0;j<tasks.length();j++)if(visible.contains("task-"+tasks.getString(j)))status="delivered";
+            row.put("subscription",status);
         }
     }
 
     static JSONObject optional(String producer,String kind,JSONObject input) throws Exception {
         if ("location_arrival".equals(kind) && "org.agentos.environment.arrival".equals(producer))
             return new JSONObject().put("kind","arrival").put("eventId",input.getString("eventId"))
-                    .put("at",input.getLong("arrivedAtMs"));
-        if (Set.of("offer","memory_nudge").contains(kind) && "org.agentos.proactivity".equals(producer))
+                    .put("placeId",input.getString("placeId")).put("at",input.getLong("arrivedAtMs"));
+        if (Set.of("offer","choice","memory_nudge").contains(kind) && "org.agentos.proactivity".equals(producer))
             return new JSONObject().put("kind","plugin").put("candidateId",input.getString("candidateId"))
                     .put("observerId",input.getString("observerId")).put("policyRevision",input.getLong("policyRevision"))
                     .put("at",input.getLong(kind.equals("offer")?"publishedAt":"acceptedAt"))

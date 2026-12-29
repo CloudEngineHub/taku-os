@@ -6,6 +6,8 @@
  <uses-permission android:name="org.agentos.memory.ACCESS_MEMORY"/>
  <uses-permission android:name="org.agentos.assistant.permission.USE_AI"/>
  <uses-permission android:name="android.permission.DUMP"/>
+ <!-- Observe only Assistant's calendar mode, even when its UID is killed on revocation. -->
+ <uses-permission android:name="android.permission.WATCH_APPOPS"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="org.agentos.permission.PUBLISH_SURFACES"/>
@@ -57,9 +59,12 @@
     <action android:name="android.intent.action.BOOT_COMPLETED"/>
     <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
     <action android:name="android.intent.action.TIME_SET"/>
+    <action android:name="android.app.action.APP_BLOCK_STATE_CHANGED"/>
+    <action android:name="android.app.action.NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED"/>
     <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
    </intent-filter>
   </receiver>
+  <receiver android:name=".SourceRuntime$ProposalPosted" android:exported="true" android:permission="org.agentos.memory.ACCESS_MEMORY"/>
   <receiver android:name=".SourceRuntime$CalendarChanged" android:exported="true" android:permission="android.permission.WRITE_CALENDAR">
    <intent-filter>
     <action android:name="android.intent.action.PROVIDER_CHANGED"/>

@@ -46,6 +46,20 @@ final class MemoryBridge {
  }
  static JSONObject control(JSONObject p)throws Exception{
   switch(p.optString("action")){
+   case "calendarDelivery":return ProactiveEvents.shared().bus.calendarDelivery(p.getJSONArray("instances"));
+   case "personalTaskResult":{
+    String id=p.getString("taskId");
+    if(!id.matches("[0-9]{13,17}"))throw new IllegalArgumentException("INVALID_TASK_ID");
+    File dir=new File(TaskBroker.TASKS,id);
+    var task=ProactiveEventSources.delegated(dir);
+    if(task==null)throw new IllegalStateException("STALE_TASK");
+    String origin=task.has("memoryId")?"memoryId":"memoryNudge";
+    if(!task.getString(origin).equals(p.optString(origin)) || task.getLong("at")!=p.getLong("at"))
+      throw new IllegalStateException("STALE_TASK");
+    File result=new File(dir,"result.txt");
+    if(result.isFile())task.put("result.txt",TaskBroker.read(result));
+    return task;
+   }
    case "personalTasks":{
     JSONArray ids=p.getJSONArray("ids"),items=new JSONArray();
     if(ids.length()>32)throw new IllegalArgumentException("TOO_MANY_TASKS");

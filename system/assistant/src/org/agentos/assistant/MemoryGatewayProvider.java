@@ -13,9 +13,9 @@ public final class MemoryGatewayProvider extends ContentProvider {
    if(arg==null||arg.length()>16000)throw new IllegalArgumentException("Invalid memory request");
    JSONObject input=new JSONObject(arg);
    JSONObject result=switch(method){
-    case "personalCalendar","personalTasks" -> PersonalSourceBridge.read(getContext(),method,input);
+    case "personalCalendar","personalTasks","personalTaskResult" -> PersonalSourceBridge.read(getContext(),method,input);
     case "memory" -> {
-     if("personalTasks".equals(input.optString("action")))throw new SecurityException("Use the Memory-only projection");
+     if(java.util.Set.of("personalTasks","personalTaskResult","calendarDelivery").contains(input.optString("action")))throw new SecurityException("Use the Memory-only projection");
      yield NativeClient.exchange(input.put("op","memory"));
     }
     default -> throw new IllegalArgumentException("Invalid memory request");

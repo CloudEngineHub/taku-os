@@ -20,6 +20,14 @@ def run(event_id):
                     revision=before["revision"], notify=False))
     try:
         assert any(x.get("eventId") == event_id for x in call(assistant, "decisions/sources")["items"])
+        # No provider reads between revocation and re-grant. A read would
+        # perform cleanup itself and mask a missed permission change.
+        shell("pm", "revoke", package, permission)
+        shell("pm", "grant", package, permission)
+        page = call(memory, "decisions/sources")
+        assert not any(x["kind"] == "calendar" for x in page["items"]), page
+        selected = call(memory, "decisions/sourcePolicy", dict(selection, action="select",
+                        revision=page["revision"], notify=False))
         shell("pm", "revoke", package, permission)
         assert permission + ": granted=false" in shell("dumpsys", "package", package)
         # System UID alone must not authorize a previously selected instance.
