@@ -418,6 +418,29 @@ class NshGenUiHostViewTest {
     assertEquals("ACTION_UNSUPPORTED", scriptActs().getString("code"))
   }
 
+  @Test fun whatIsDoneToTheCardAsAWholeIsToldToWhoAskedBeforeItWasMounted() {
+    assertFalse(mounts.last().data.getBoolean(InlineRenderContract.KEY_REPORTS_TOUCHES))
+    val told = mutableListOf<String>()
+    host.touches = object : NshGenUiHostView.Touches {
+      override fun onTap() { told += "tap" }
+      override fun onLongPress() { told += "long press" }
+    }
+    val before = mounts.last()
+    showNext()
+    assertTrue(mounts.last().data.getBoolean(InlineRenderContract.KEY_REPORTS_TOUCHES))
+    attach()
+    reply(InlineRenderContract.MSG_TAP)
+    reply(InlineRenderContract.MSG_LONG_PRESS)
+    assertEquals(listOf("tap", "long press"), told)
+
+    reply(InlineRenderContract.MSG_LONG_PRESS, before)
+    assertEquals("the card before it is gone", 2, told.size)
+    host.inTransit = true
+    settle()
+    reply(InlineRenderContract.MSG_LONG_PRESS)
+    assertEquals("and a card on its way somewhere is not held", 2, told.size)
+  }
+
   @Test fun heightAndErrorsNeedNoTouch() {
     reply(CONTENT_SIZE) { putInt("heightPx", 240) }
     reply(MOUNT_ERROR) { putString("code", "RUNTIME_ERROR") }

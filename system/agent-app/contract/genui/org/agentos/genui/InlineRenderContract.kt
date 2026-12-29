@@ -25,9 +25,22 @@ object InlineRenderContract {
   const val MSG_FIRST_FRAME = 11
   /** The user has the mounted card before them, which [KEY_ON_SCREEN] denied when it was mounted. */
   const val MSG_ON_SCREEN = 12
+  /** The user held a finger still on the mounted card for [LONG_PRESS_MS]. The card's part in that touch is over. */
+  const val MSG_LONG_PRESS = 13
+  /** The user tapped the mounted card, which has the tap too. */
+  const val MSG_TAP = 14
+
+  const val LONG_PRESS_MS = 500L
 
   /** In [MSG_MOUNT]: whether the user has the card before them. A page is prepared before it is turned to. */
   const val KEY_ON_SCREEN = "onScreen"
+
+  /**
+   * In [MSG_MOUNT]: the app wants [MSG_LONG_PRESS] and [MSG_TAP], since the card's window has the whole touch and its
+   * own sees none of it. Without it a card keeps a touch however long it is held. A host from before these two sends
+   * neither, which takes nothing else from a card, so they are no [CAPABILITY_VERSION] of their own.
+   */
+  const val KEY_REPORTS_TOUCHES = "reportsTouches"
 
   /**
    * What the render host's answers mean. The host and the apps that embed it are updated apart, so it

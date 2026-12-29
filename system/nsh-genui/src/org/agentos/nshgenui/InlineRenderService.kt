@@ -23,12 +23,14 @@ import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.CAPABILITY_VERSION
 import org.agentos.genui.InlineRenderContract.KEY_CAPABILITY_VERSION
 import org.agentos.genui.InlineRenderContract.KEY_ON_SCREEN
+import org.agentos.genui.InlineRenderContract.KEY_REPORTS_TOUCHES
 import org.agentos.genui.InlineRenderContract.MOUNT_FAILED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
 import org.agentos.genui.InlineRenderContract.MSG_GROUND
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
+import org.agentos.genui.InlineRenderContract.MSG_LONG_PRESS
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_ERROR
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_REPLY
@@ -36,6 +38,7 @@ import org.agentos.genui.InlineRenderContract.MSG_ON_SCREEN
 import org.agentos.genui.InlineRenderContract.MSG_PUSH_DATA
 import org.agentos.genui.InlineRenderContract.MSG_RELAYOUT
 import org.agentos.genui.InlineRenderContract.MSG_RELEASE
+import org.agentos.genui.InlineRenderContract.MSG_TAP
 import org.agentos.genui.MountIdentity
 import org.agentos.nshgenui.activation.UserActivationRoot
 import org.json.JSONObject
@@ -196,6 +199,10 @@ class InlineRenderService : Service() {
         }
         session.onRuntimeError = { errMsg ->
             replyError(replyTo, MSG_MOUNT_ERROR, mount, "RUNTIME_ERROR", errMsg)
+        }
+        if (data.getBoolean(KEY_REPORTS_TOUCHES)) {
+            root.onLongPress = { sendReply(replyTo, MSG_LONG_PRESS, mount, Bundle()) }
+            root.onTap = { sendReply(replyTo, MSG_TAP, mount, Bundle()) }
         }
         root.addView(session.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         scvh.setView(root, width, height)

@@ -23,6 +23,7 @@ import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,6 +34,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.Locale
 import kotlin.math.abs
 
 /** Where the rows of the Feed stand, frame by frame. */
@@ -192,5 +196,24 @@ class FeedPageTest {
     onScreen = true
     repeat(30) { frame() }
     assertEquals(16f, gap("new", "a"), 1f)
+  }
+
+  @Test fun aCardHeldInItsOwnWindowOpensItsMenuOverTheLiveCard() {
+    val before = hosts()
+    val held = before.single { host -> IntArray(2).also(host::getLocationInWindow)[1] < controller.bounds("b")!!.top }
+    held.touches!!.onTap()
+    frame()
+    assertNull("a tap opens none", controller.menu)
+    held.touches!!.onLongPress()
+    repeat(30) { frame() }
+    assertEquals("a", controller.menu!!.cardId)
+    assertEquals("the card is still mounted where it was", before, hosts())
+  }
+
+  @Test fun theDayIsWrittenAsItsLanguageDoes() {
+    val day = GregorianCalendar(2026, Calendar.DECEMBER, 29).time
+    assertEquals("星期二，12月29日", feedDate(day, Locale.SIMPLIFIED_CHINESE))
+    assertEquals("星期二，12月29日", feedDate(day, Locale.forLanguageTag("zh-Hans-CN")))
+    assertEquals("Tuesday, Dec 29", feedDate(day, Locale.US))
   }
 }

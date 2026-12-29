@@ -32,6 +32,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -70,6 +71,7 @@ import org.agentos.agent.home.feed.CardSpan
 import org.agentos.agent.home.feed.CardSurface
 import org.agentos.agent.home.feed.FeedCard
 import org.agentos.agent.home.feed.FeedState
+import org.agentos.agent.shared.nsh.NshGenUiHostView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -194,11 +196,17 @@ private fun FeedLoadError(modifier: Modifier, onRetry: () -> Unit) {
 @Composable
 private fun Header(modifier: Modifier = Modifier) {
   val type = TakuTheme.type
-  val date = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date()) }
+  val date = remember { feedDate(Date(), Locale.getDefault()) }
   // Settings open from Taku Agent's sidebar (TAKU-581); the feed header is only the date.
   Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().height(40.dp)) {
-    BasicText(date.replaceFirstChar { it.titlecase(Locale.getDefault()) }, style = type.headingXl)
+    BasicText(date, style = type.headingXl)
   }
+}
+
+/** "Tuesday, Dec 29", "星期二，12月29日". */
+internal fun feedDate(date: Date, locale: Locale): String {
+  val pattern = if (locale.language == Locale.CHINESE.language) "EEEE，M月d日" else "EEEE, MMM d"
+  return SimpleDateFormat(pattern, locale).format(date).replaceFirstChar { it.titlecase(locale) }
 }
 
 /**
@@ -254,6 +262,19 @@ internal fun projectGround(fill: Color, backdrop: Backdrop?, area: () -> Rect): 
   return ground
 }
 
+/** [onTap] and [onLongPress] of a card whose project has the touch in its own window, where [longPressOver] sees none of it. */
+@Composable
+private fun rememberCardTouches(onTap: (() -> Unit)?, onLongPress: (() -> Unit)?): NshGenUiHostView.Touches? {
+  val tapped by rememberUpdatedState(onTap)
+  val held by rememberUpdatedState(onLongPress)
+  return if (onTap == null && onLongPress == null) null else remember {
+    object : NshGenUiHostView.Touches {
+      override fun onTap() { tapped?.invoke() }
+      override fun onLongPress() { held?.invoke() }
+    }
+  }
+}
+
 /**
  * The native card frame shared by the feed and the panel pages: glass surface (blurred
  * wallpaper + Surface/900, radius 24, padding 12; the fully-rounded Surface/600 control track;
@@ -279,6 +300,7 @@ fun CardFrame(
   val ground = if (hasProject) projectGround(fill, backdrop) { area } else fill
   val padding = cardPadding(card.surface)
   val capsule = if (control) rememberCapsule(bodyWidth?.let { it.dp + padding * 2 }) else null
+  val touches = rememberCardTouches(onTap, onLongPress)
   Box(
     modifier
       .then(sizing)
@@ -301,7 +323,7 @@ fun CardFrame(
       .padding(padding),
   ) {
     CompositionLocalProvider(LocalCardInTransit provides (leaving || LocalCardInTransit.current)) {
-      CardBody(card, bodyHeight, ground, onBodyHeight, capsule?.body ?: Modifier, onWidth = onBodyWidth)
+      CardBody(card, bodyHeight, ground, onBodyHeight, capsule?.body ?: Modifier, onWidth = onBodyWidth, touches = touches)
     }
   }
 }

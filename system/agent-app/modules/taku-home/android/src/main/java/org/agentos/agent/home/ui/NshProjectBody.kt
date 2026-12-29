@@ -65,6 +65,7 @@ internal val LocalCardInTransit = compositionLocalOf { false }
 internal fun NshProjectBody(
   project: NshProject, surface: NshSurface, behind: Color, actions: NshCardActions?, onContentHeight: (Int) -> Unit,
   modifier: Modifier = Modifier, height: Dp? = null, onContentWidth: (Int) -> Unit = {}, wallpaper: Backdrop? = null,
+  touches: NshGenUiHostView.Touches? = null,
   footer: @Composable () -> Unit = {}, standIn: @Composable (NshBodyState) -> Unit,
 ) {
   val attempt = project.copy(paramsJson = "")
@@ -94,6 +95,7 @@ internal fun NshProjectBody(
           update = { host ->
             host.listener = listener
             host.actions = actions
+            host.touches = touches
             host.pageOnScreen = pageOnScreen
             host.inTransit = inTransit
             place.wallpaper = wallpaper

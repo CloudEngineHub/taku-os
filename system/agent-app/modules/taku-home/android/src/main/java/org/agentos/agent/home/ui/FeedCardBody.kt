@@ -38,6 +38,7 @@ import org.agentos.agent.home.feed.FeedCard
 import org.agentos.agent.home.feed.FeedDesign
 import org.agentos.agent.home.feed.Intent
 import org.agentos.agent.shared.nsh.FeedCardActions
+import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.agent.shared.nsh.NshSurface
 
 /**
@@ -55,6 +56,7 @@ import org.agentos.agent.shared.nsh.NshSurface
 internal fun CardBody(
   card: FeedCard, height: Float?, ground: Color, onHeight: (Float) -> Unit, modifier: Modifier = Modifier,
   fixed: Boolean = card.surface == CardSurface.CONTROL || card.span == CardSpan.HALF, onWidth: (Float) -> Unit = {},
+  touches: NshGenUiHostView.Touches? = null,
 ) {
   val project = remember(card) { card.project }
   if (project == null) return CardSummary(card, settled = true, onHeight, modifier)
@@ -71,6 +73,7 @@ internal fun CardBody(
     modifier = if (fixed) modifier.fillMaxSize() else modifier.fillMaxWidth(),
     height = if (fixed) null else (height ?: card.initialBodyHeight()).dp,
     onContentWidth = { if (card.surface == CardSurface.CONTROL) onWidth(it.toFloat()) },
+    touches = touches,
     footer = {
       if (designed) {
         val density = LocalDensity.current

@@ -36,12 +36,14 @@ import org.agentos.genui.InlineRenderContract.ARTIFACT_OUTDATED
 import org.agentos.genui.InlineRenderContract.CAPABILITY_VERSION
 import org.agentos.genui.InlineRenderContract.KEY_CAPABILITY_VERSION
 import org.agentos.genui.InlineRenderContract.KEY_ON_SCREEN
+import org.agentos.genui.InlineRenderContract.KEY_REPORTS_TOUCHES
 import org.agentos.genui.InlineRenderContract.MOUNT_FAILED
 import org.agentos.genui.InlineRenderContract.MSG_CONTENT_SIZE
 import org.agentos.genui.InlineRenderContract.MSG_FIRST_FRAME
 import org.agentos.genui.InlineRenderContract.MSG_GROUND
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION
 import org.agentos.genui.InlineRenderContract.MSG_HOST_ACTION_REPLY
+import org.agentos.genui.InlineRenderContract.MSG_LONG_PRESS
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_ERROR
 import org.agentos.genui.InlineRenderContract.MSG_MOUNT_REPLY
@@ -49,6 +51,7 @@ import org.agentos.genui.InlineRenderContract.MSG_ON_SCREEN
 import org.agentos.genui.InlineRenderContract.MSG_PUSH_DATA
 import org.agentos.genui.InlineRenderContract.MSG_RELAYOUT
 import org.agentos.genui.InlineRenderContract.MSG_RELEASE
+import org.agentos.genui.InlineRenderContract.MSG_TAP
 import org.agentos.genui.MountIdentity
 import org.agentos.genui.UserActivation
 import java.util.UUID
@@ -83,6 +86,16 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     fun onContentHeight(presentationRef: String, heightDp: Int)
     /** How much of the current width the project's content takes. */
     fun onContentWidth(presentationRef: String, widthDp: Int) = Unit
+  }
+
+  /**
+   * What the user does to the card as a whole. Its own window takes the touch over as the finger goes down and tells of
+   * these; the window around this view only sees a touch that was cancelled.
+   */
+  interface Touches {
+    fun onTap()
+    /** The card has let go of the touch: nothing in it is pressed any more. */
+    fun onLongPress()
   }
 
   /** Paints what the window has behind this view where that is a picture, for a [CardGround] without a color. */
@@ -138,6 +151,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   var listener: Listener? = null
   /** What the shown card may ask Taku to do; null refuses every action. */
   var actions: NshCardActions? = null
+  /** Set before [show]: a card is mounted either to tell of these or to keep every touch to itself. */
+  var touches: Touches? = null
   /**
    * Whether the user has turned to the page this view is on. On a page that is only near, the project is
    * mounted and drawn ahead, and its entrance waits.
@@ -307,6 +322,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     rollback = null
     listener = null
     actions = null
+    touches = null
     scenery = null
     visiblePart = null
     inTransit = false
@@ -368,6 +384,9 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     val ref = current.identity.presentationRef
     when (what) {
       MSG_HOST_ACTION -> runCardAction(current, data)
+      // A card that is hidden by now was touched before that.
+      MSG_LONG_PRESS -> if (letOut) touches?.onLongPress()
+      MSG_TAP -> if (letOut) touches?.onTap()
       MSG_CONTENT_SIZE -> {
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         fun size(key: String, tell: (Int) -> Unit) = data.getInt(key, 0).takeIf { it > 0 }?.let { tell(ceil(it / density).toInt()) }
@@ -803,6 +822,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       identity.writeTo(this)
       target.ground.writeTo(this)
       putBoolean(KEY_ON_SCREEN, next.seen)
+      putBoolean(KEY_REPORTS_TOUCHES, touches != null)
       putString("artifactKey", target.project.artifactKey)
       if (hostToken != null) putBinder("hostToken", hostToken)
       if (hostInputTransferToken != null) putParcelable("hostInputTransferToken", hostInputTransferToken)

@@ -344,4 +344,89 @@ class UserActivationRootTest {
     button.performClick()
     assertEquals(listOf<UserActivation?>(null), seenByScript)
   }
+
+  /** What the button and the root say of a finger held on the card, in the order they say it. */
+  private val told = mutableListOf<String>()
+  private fun tellOfHolds() {
+    root.onLongPress = { told += "long press" }
+    root.onTap = { told += "tap" }
+    button.setOnClickListener { told += "click" }
+    button.setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_CANCEL) told += "cancel"; false }
+  }
+
+  private fun send(action: Int, x: Float = 50f, y: Float = 50f) {
+    val at = SystemClock.uptimeMillis()
+    MotionEvent.obtain(at, at, action, x, y, 0).let { root.dispatchTouchEvent(it); it.recycle() }
+  }
+  private fun hold(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+  @Test fun aFingerUpAfterThreeHundredMillisecondsIsATap() {
+    tellOfHolds()
+    send(MotionEvent.ACTION_DOWN)
+    hold(300)
+    send(MotionEvent.ACTION_UP)
+    hold(1000)
+    assertEquals(listOf("tap", "click"), told)
+    assertNotNull(root.takeActivation())
+  }
+
+  @Test fun aCardHeldForHalfASecondLetsGoOfThePressAndOpensItsMenu() {
+    tellOfHolds()
+    send(MotionEvent.ACTION_DOWN)
+    hold(490)
+    assertEquals(emptyList<String>(), told)
+    assertTrue(button.isPressed)
+    hold(20)
+    assertEquals("nothing in the card is pressed by the time the menu opens", listOf("cancel", "long press"), told)
+    assertFalse(button.isPressed)
+    // The finger may go anywhere from here, and the card hears no more of it.
+    root.onPageScroll = { told += "scroll" }
+    send(MotionEvent.ACTION_MOVE, y = 50f + 5 * slop)
+    send(MotionEvent.ACTION_UP, y = 50f + 5 * slop)
+    hold(1000)
+    assertEquals(listOf("cancel", "long press"), told)
+    assertNull("and nothing was activated", root.takeActivation())
+
+    told.clear()
+    send(MotionEvent.ACTION_DOWN)
+    send(MotionEvent.ACTION_UP)
+    settle()
+    assertEquals("the next touch is the card's again", listOf("tap", "click"), told)
+  }
+
+  @Test fun aFingerThatMovesPastTheSlopHoldsNothing() {
+    tellOfHolds()
+    send(MotionEvent.ACTION_DOWN)
+    hold(200)
+    send(MotionEvent.ACTION_MOVE, x = 50f + slop / 2f)
+    send(MotionEvent.ACTION_MOVE, x = 51f + slop)
+    hold(1000)
+    send(MotionEvent.ACTION_UP, x = 51f + slop)
+    settle()
+    assertFalse("long press" in told)
+
+    told.clear()
+    send(MotionEvent.ACTION_DOWN)
+    send(MotionEvent.ACTION_MOVE, x = 50f + slop / 2f)
+    hold(600)
+    assertEquals("an unsteady finger still does", listOf("cancel", "long press"), told)
+  }
+
+  @Test fun whatTheCardClaimsOrNobodyAsksForIsNoLongPress() {
+    tellOfHolds()
+    send(MotionEvent.ACTION_DOWN)
+    root.requestDisallowInterceptTouchEvent(true)
+    hold(1000)
+    send(MotionEvent.ACTION_UP)
+    settle()
+    assertFalse("a slider keeps the finger that rests on it", "long press" in told || "cancel" in told)
+
+    told.clear()
+    root.onLongPress = null
+    send(MotionEvent.ACTION_DOWN)
+    hold(1000)
+    send(MotionEvent.ACTION_UP)
+    settle()
+    assertEquals(listOf("tap", "click"), told)
+  }
 }

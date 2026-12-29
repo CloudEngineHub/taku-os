@@ -13,22 +13,33 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
+import org.agentos.genui.InlineRenderContract.LONG_PRESS_MS
 import org.agentos.genui.TapRecognizer
 import org.agentos.genui.UserActivation
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.hypot
 
 /**
  * The root of a card's own window. Only this window sees a whole gesture: the app around it hands
  * the touch over as soon as the finger is down. The root therefore decides here whether the user
  * activated the card, and [takeActivation] gives that out once. For the same reason it decides whether the user
- * scrolls the page the card is on. The card's part in such a gesture is over, and [onPageScroll] gives the touch back.
+ * scrolls the page the card is on, or holds the card for its menu. The card's part in such a gesture is over:
+ * [onPageScroll] gives the touch back, and after [onLongPress] nobody gets the rest of it.
  */
 internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     /** Null where the window around the card cannot get a touch back. */
     var onPageScroll: (() -> Unit)? = null
-    private val taps = TapRecognizer(ViewConfiguration.get(context).scaledTouchSlop)
-    private val pageScroll = PageScroll(ViewConfiguration.get(context).scaledTouchSlop)
+    /** Null where nothing is done with it, and the card keeps a touch however long it is held. */
+    var onLongPress: (() -> Unit)? = null
+    var onTap: (() -> Unit)? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val taps = TapRecognizer(touchSlop)
+    private val pageScroll = PageScroll(touchSlop)
     private var claimed = false
+    /** The finger that is down has been still so far, and nothing in the card claims it. */
+    private var held: MotionEvent? = null
+    private var longPressed = false
+    private val longPress = Runnable(::endInLongPress)
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val latest = AtomicReference<UserActivation?>(null)
     private var activations = 0L
@@ -43,8 +54,16 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     // Recorded before the card gets the event, because its script may act while handling it.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (taps.onTouch(event)) recordActivation()
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) claimed = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            claimed = false
+            longPressed = false
+        }
+        if (longPressed) return true
+        followHold(event)
+        if (taps.onTouch(event)) {
+            recordActivation()
+            onTap?.invoke()
+        }
         pageScroll.follow(event)
         val handled = super.dispatchTouchEvent(event)
         val giveBack = onPageScroll
@@ -62,6 +81,38 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
      */
     override fun canScrollVertically(direction: Int): Boolean =
         (onPageScroll != null && pageScroll.takes) || super.canScrollVertically(direction)
+
+    private fun followHold(event: MotionEvent) {
+        val start = held
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                stopHold()
+                if (onLongPress == null) return
+                held = MotionEvent.obtain(event)
+                postDelayed(longPress, LONG_PRESS_MS)
+            }
+            MotionEvent.ACTION_MOVE -> if (start != null && hypot(event.x - start.x, event.y - start.y) > touchSlop) stopHold()
+            else -> stopHold()
+        }
+    }
+
+    private fun stopHold() {
+        removeCallbacks(longPress)
+        held?.recycle()
+        held = null
+    }
+
+    private fun endInLongPress() {
+        val start = held ?: return
+        if (!claimed) {
+            longPressed = true
+            // Neither a tap nor a scroll may come of what is left of this touch.
+            taps.reset()
+            endCardTouch(start)
+            onLongPress?.invoke()
+        }
+        stopHold()
+    }
 
     /** The finger of a quick flick can be up before the touch is given back, and would click what it still presses. */
     private fun endCardTouch(event: MotionEvent) {
@@ -88,6 +139,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(watchBeforeDraw)
+        stopHold()
         latest.set(null)
         super.onDetachedFromWindow()
     }
