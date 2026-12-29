@@ -222,8 +222,8 @@ class NshGenUiHostViewTest {
 
   private val given = mutableSetOf<SurfaceView>()
   /** Robolectric makes no surface for a surface view that is new in the window. */
-  private fun giveSurface(): Boolean {
-    val view = (host.getChildAt(0) as? SurfaceView)?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 && given.add(it) } ?: return false
+  private fun giveSurface(to: NshGenUiHostView = host): Boolean {
+    val view = (to.getChildAt(0) as? SurfaceView)?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 && given.add(it) } ?: return false
     val callbacks = shadowOf(view).fakeSurfaceHolder.callbacks
     callbacks.forEach { it.surfaceCreated(view.holder) }
     callbacks.forEach { it.surfaceChanged(view.holder, 0, view.width, view.height) }
@@ -704,9 +704,6 @@ class NshGenUiHostViewTest {
   @Config(sdk = [35], shadows = [TokenSurfaceView::class, TouchableSurfacePackage::class, TouchableWindow::class, RecordedHandovers::class, ValidLayer::class, RecordedCrops::class])
   @Test fun aTouchTheCardsWindowGaveBackStaysHereAndIsNoTap() {
     RecordedHandovers.count = 0
-    fun gesture(downAt: Long, vararg actions: Int) = actions.forEach { action ->
-      MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, 50f, 50f, 0).let { host.dispatchTouchEvent(it); it.recycle() }
-    }
     val first = SystemClock.uptimeMillis()
     gesture(first, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)
     assertEquals("the card has it first", 1, RecordedHandovers.count)
@@ -716,6 +713,35 @@ class NshGenUiHostViewTest {
     assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
     gesture(SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN)
     assertEquals("the next touch is another", 2, RecordedHandovers.count)
+  }
+
+  private fun gesture(downAt: Long, vararg actions: Int, on: NshGenUiHostView = host) = actions.forEach { action ->
+    MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, 50f, 50f, 0).let { on.dispatchTouchEvent(it); it.recycle() }
+  }
+
+  @Config(sdk = [35], shadows = [TokenSurfaceView::class, TouchableSurfacePackage::class, TouchableWindow::class, RecordedHandovers::class, ValidLayer::class, RecordedCrops::class])
+  @Test fun aTouchOneCardGaveBackIsNotGivenToTheCardItIsOnByThen() {
+    val beside = NshGenUiHostView(activity)
+    beside.actions = host.actions
+    activity.addContentView(beside, FrameLayout.LayoutParams(400, 300))
+    beside.show(next, NshSurface.FEED, ground)
+    settle()
+    giveSurface(beside)
+    settle()
+    assertEquals("feed:b", MountIdentity.from(mounts.last().data)!!.presentationRef)
+    attach()
+
+    RecordedHandovers.count = 0
+    val first = SystemClock.uptimeMillis()
+    gesture(first, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)
+    assertEquals(1, RecordedHandovers.count)
+    settle()
+    gesture(first, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, on = beside)
+    assertEquals("it stays with the page", 1, RecordedHandovers.count)
+    assertEquals("and is no tap on that card", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+    settle()
+    gesture(SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN, on = beside)
+    assertEquals("which has the next one", 2, RecordedHandovers.count)
   }
 
   /** Whether anything of a layer that is as large as this view is left by its last crop. An empty crop is none. */

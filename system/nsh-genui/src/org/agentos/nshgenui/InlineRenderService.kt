@@ -216,7 +216,9 @@ class InlineRenderService : Service() {
         if (cardInputTransferToken != null && hostInputTransferToken != null) {
             // The host window gave the touch away as it began; from here it gets the rest, starting with a new DOWN.
             root.onPageScroll = {
-                displayContext.getSystemService(WindowManager::class.java).transferTouchGesture(cardInputTransferToken, hostInputTransferToken)
+                val givenBack = displayContext.getSystemService(WindowManager::class.java)
+                    .transferTouchGesture(cardInputTransferToken, hostInputTransferToken)
+                if (!givenBack) Log.i(TAG, "the touch on ${mount.presentationRef} was over before the page could have it")
             }
         }
 

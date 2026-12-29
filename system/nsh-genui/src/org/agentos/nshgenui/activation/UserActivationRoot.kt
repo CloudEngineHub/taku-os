@@ -21,10 +21,11 @@ import java.util.concurrent.atomic.AtomicReference
  * The root of a card's own window. Only this window sees a whole gesture: the app around it hands
  * the touch over as soon as the finger is down. The root therefore decides here whether the user
  * activated the card, and [takeActivation] gives that out once. For the same reason it decides whether the user
- * scrolls the page the card is on, and tells [onPageScroll], which gives the touch back.
+ * scrolls the page the card is on. The card's part in such a gesture is over, and [onPageScroll] gives the touch back.
  */
 internal class UserActivationRoot(context: Context) : FrameLayout(context) {
-    var onPageScroll: () -> Unit = {}
+    /** Null where the window around the card cannot get a touch back. */
+    var onPageScroll: (() -> Unit)? = null
     private val taps = TapRecognizer(ViewConfiguration.get(context).scaledTouchSlop)
     private val pageScroll = PageScroll(ViewConfiguration.get(context).scaledTouchSlop)
     private var claimed = false
@@ -44,9 +45,30 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (taps.onTouch(event)) recordActivation()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) claimed = false
+        pageScroll.follow(event)
         val handled = super.dispatchTouchEvent(event)
-        if (pageScroll.begins(event, claimed)) onPageScroll()
+        val giveBack = onPageScroll
+        if (giveBack != null && pageScroll.begins(claimed)) {
+            endCardTouch(event)
+            giveBack()
+        }
         return handled
+    }
+
+    /**
+     * A list in the card asks the views around it before it lets go of a drag it cannot follow (NSH's
+     * `ScrollBox.aroundTakes`). The page is in another window, so this root answers for it, only while a finger is
+     * scrolling: at any other time the card would be taken for a scroll container of its own.
+     */
+    override fun canScrollVertically(direction: Int): Boolean =
+        (onPageScroll != null && pageScroll.takes) || super.canScrollVertically(direction)
+
+    /** The finger of a quick flick can be up before the touch is given back, and would click what it still presses. */
+    private fun endCardTouch(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
     }
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {

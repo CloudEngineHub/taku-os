@@ -52,6 +52,7 @@ import org.agentos.genui.InlineRenderContract.MSG_RELEASE
 import org.agentos.genui.MountIdentity
 import org.agentos.genui.UserActivation
 import java.util.UUID
+import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
@@ -109,9 +110,17 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     var seen = false
     /** Where the card's own window takes over a gesture, on Android 15 and later. */
     var inputToken: InputTransferToken? = null
-    /** When the finger went down whose gesture that window was given last. */
-    var handedOverAt = -1L
     val touches = NshTouchGate(ViewConfiguration.get(context).scaledTouchSlop)
+  }
+
+  /**
+   * The gesture each window gave to a card last, told by when its finger went down. What a card gives back begins anew
+   * wherever the finger is by then, which may be on the card next to it, and stays in the window from there on.
+   */
+  private object HandedOver {
+    private val downTimes = WeakHashMap<View, Long>()
+    fun has(window: View, gesture: MotionEvent) = downTimes[window] == gesture.downTime
+    fun add(window: View, gesture: MotionEvent) { downTimes[window] = gesture.downTime }
   }
 
   /** The mounts tried in a row until one succeeds or [MAX_MOUNT_RETRIES] are spent. */
@@ -307,8 +316,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     val card = mount?.takeIf { letOut }
     if (card == null && event.actionMasked == MotionEvent.ACTION_DOWN) return true
-    // What the card's window gave back had left the place where it began, and is no tap wherever it ends.
-    if (card != null && card.handedOverAt != event.downTime) card.touches.onTouch(event)
+    // What a card's window gave back had left the place where it began, and is no tap wherever it ends.
+    if (card != null && !HandedOver.has(rootView, event)) card.touches.onTouch(event)
     return super.dispatchTouchEvent(event)
   }
 
@@ -677,8 +686,8 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       val card = mount
       if (event.actionMasked != MotionEvent.ACTION_DOWN || card == null) return@setOnTouchListener false
       // The card's window keeps what is meant for the card and gives back what scrolls the page, which begins here anew.
-      if (card.handedOverAt == event.downTime || !handGestureTo(card)) return@setOnTouchListener false
-      card.handedOverAt = event.downTime
+      if (HandedOver.has(rootView, event) || !handGestureTo(card)) return@setOnTouchListener false
+      HandedOver.add(rootView, event)
       card.touches.onHandedOver()
       view.parent?.requestDisallowInterceptTouchEvent(true)
       true

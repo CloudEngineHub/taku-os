@@ -132,6 +132,8 @@ these card-body rules do not add network-image rendering to native pin pills.
   cards next to it.
 * A touch on a body goes to the body's own window as it begins, with everything that taps or moves sideways. Once it goes up
   or down and nothing in the body claims it (`PageScroll`), that window gives it back, and the Feed or the Panel scrolls.
+  A list in the body lets go of it at its end, and a row that scrolls sideways at once. What was given back stays in the
+  host's window until the finger is up, also over another body.
 * Light and dark change in place: the mounted project is told and draws itself anew, with nothing over it meanwhile.
 * The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`
   body is square; `control` bodies are 56dp tall inside the 4dp padded 64dp track.

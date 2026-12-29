@@ -8,12 +8,16 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewParent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import org.agentos.genui.UserActivation
 import org.agentos.nshgenui.activation.UserActivationRoot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,6 +29,95 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import kotlin.math.abs
+
+/**
+ * How NSH 0.10.1 shares a touch between a list and the views around it: `ScrollBox.claim` and `aroundTakes`, which need
+ * NSH's native core to run themselves. Left out is what these lists do not have: pans, a pull to refresh and sheets.
+ */
+private class NshClaim(private val scroller: View, private val horizontal: Boolean) {
+  private var claimX = 0f
+  private var claimY = 0f
+  private var lastX = 0f
+  private var lastY = 0f
+  private var claiming = false
+  private var owning = false
+  private var yielded = false
+
+  /** Whether the list gave the touch away: it no longer sees it. */
+  fun givesAway(e: MotionEvent): Boolean {
+    val action = e.actionMasked
+    if (yielded) {
+      if (action != MotionEvent.ACTION_MOVE) yielded = false
+      if (action != MotionEvent.ACTION_DOWN) return true
+    }
+    when (action) {
+      MotionEvent.ACTION_DOWN -> {
+        claimX = e.x
+        claimY = e.y
+        owning = false
+        claiming = listOf(1, -1).any { if (horizontal) scroller.canScrollHorizontally(it) else scroller.canScrollVertically(it) }
+        if (claiming) scroller.parent.requestDisallowInterceptTouchEvent(true)
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (owning) {
+          val (mx, my) = e.x - lastX to e.y - lastY
+          lastX = e.x
+          lastY = e.y
+          val along = if (horizontal) mx else my
+          return along != 0f && !hasMore(along) && aroundTakes(mx, my) && letGo()
+        }
+        if (!claiming) return false
+        val (dx, dy) = e.x - claimX to e.y - claimY
+        val slop = ViewConfiguration.get(scroller.context).scaledTouchSlop
+        if (abs(dx) <= slop && abs(dy) <= slop) return false
+        claiming = false
+        val scrolls = if (horizontal) abs(dx) > abs(dy) && hasMore(dx) else abs(dy) > abs(dx) && hasMore(dy)
+        if (!scrolls && aroundTakes(dx, dy)) return letGo()
+        owning = true
+        lastX = e.x
+        lastY = e.y
+      }
+      else -> {
+        claiming = false
+        owning = false
+      }
+    }
+    return false
+  }
+
+  private fun letGo(): Boolean {
+    owning = false
+    yielded = true
+    scroller.parent.requestDisallowInterceptTouchEvent(false)
+    return true
+  }
+
+  private fun hasMore(along: Float) = (if (along < 0) 1 else -1).let { if (horizontal) scroller.canScrollHorizontally(it) else scroller.canScrollVertically(it) }
+
+  private fun aroundTakes(dx: Float, dy: Float): Boolean = generateSequence(scroller.parent, ViewParent::getParent).filterIsInstance<View>()
+    .any { if (abs(dx) > abs(dy)) it.canScrollHorizontally(if (dx < 0) 1 else -1) else it.canScrollVertically(if (dy < 0) 1 else -1) }
+}
+
+private inline fun MotionEvent.cancelled(give: (MotionEvent) -> Unit) = MotionEvent.obtain(this).let { it.action = MotionEvent.ACTION_CANCEL; give(it); it.recycle() }
+
+private class NshList(activity: Activity) : ScrollView(activity) {
+  private val claim = NshClaim(this, horizontal = false)
+  override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+    if (!claim.givesAway(e)) return super.dispatchTouchEvent(e)
+    e.cancelled { super.dispatchTouchEvent(it) }
+    return false
+  }
+}
+
+private class NshRow(activity: Activity) : HorizontalScrollView(activity) {
+  private val claim = NshClaim(this, horizontal = true)
+  override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+    if (!claim.givesAway(e)) return super.dispatchTouchEvent(e)
+    e.cancelled { super.dispatchTouchEvent(it) }
+    return false
+  }
+}
 
 /** The card's own window (system/nsh-genui) with a view that takes presses the way NSH's do. */
 @RunWith(RobolectricTestRunner::class)
@@ -132,6 +225,79 @@ class UserActivationRootTest {
     assertEquals("a slider or a list with more to show", 0, drag(0f to far, 0f to 3 * far, claims = mapOf(0 to true)))
     assertEquals("the list is at its end", 1, drag(0f to far, 0f to 3 * far, claims = mapOf(0 to true, 1 to false)))
     assertEquals("the next gesture is claimed anew", 1, drag(0f to far))
+  }
+
+  private var presses = 0
+
+  /** The card is [list] alone, with 1000 px to show in its 300 or 400, all of it a button. */
+  private fun <T : FrameLayout> showList(list: T, width: Int, height: Int): T {
+    root.removeAllViews()
+    val content = View(activity).apply { setOnClickListener { presses++ } }
+    // A scroll view asks its content how long it is, whatever its layout parameters say.
+    content.minimumWidth = width
+    content.minimumHeight = height
+    list.addView(content)
+    root.addView(list, FrameLayout.LayoutParams(400, 300))
+    settle()
+    return list
+  }
+
+  @Test fun aListGivesThePageWhatItCannotFollowUpOrDown() {
+    val list = showList(NshList(activity), 400, 1000)
+    val far = slop + 1f
+    assertEquals("it has more to show", 0, drag(0f to -far, 0f to -3 * far))
+    assertTrue(list.scrollY > 0)
+    list.scrollTo(0, 0)
+    assertEquals("it is at its top", 1, drag(0f to far, 0f to 3 * far))
+    list.scrollTo(0, 700 - slop)
+    assertEquals("it comes to its end under the finger", 1, drag(0f to -far, 0f to -3 * far, 0f to -5 * far, 0f to -7 * far))
+    assertEquals(700, list.scrollY)
+    assertEquals("and is still there", 1, drag(0f to -far, 0f to -3 * far))
+    assertEquals("nothing was pressed", 0, presses)
+  }
+
+  @Test fun aRowThatScrollsSidewaysGivesThePageWhatGoesUpOrDown() {
+    val row = showList(NshRow(activity), 1000, 300)
+    val far = slop + 1f
+    assertEquals(1, drag(0f to far, 0f to 3 * far))
+    assertEquals(1, drag(far / 2 to -far))
+    assertEquals(0, row.scrollX)
+    assertEquals("what goes sideways is its own", 0, drag(-far to 0f, -3 * far to far))
+    assertTrue(row.scrollX > 0)
+    row.scrollTo(0, 0)
+    assertEquals("also past its edge with an unsteady finger", 0, drag(3 * far to 0f, 3 * far + 1 to 3f, -3 * far to 3f))
+    assertTrue("and it follows the finger back", row.scrollX > 0)
+  }
+
+  @Test fun aListKeepsItsTouchWhereNoWindowTakesItBack() {
+    showList(NshList(activity), 400, 1000)
+    root.onPageScroll = null
+    val at = SystemClock.uptimeMillis()
+    var released = false
+    for ((action, y) in listOf(MotionEvent.ACTION_DOWN to 50f, MotionEvent.ACTION_MOVE to 60f + slop, MotionEvent.ACTION_MOVE to 90f + slop)) {
+      MotionEvent.obtain(at, at, action, 50f, y, 0).let { root.dispatchTouchEvent(it); it.recycle() }
+      released = released || root.canScrollVertically(-1)
+    }
+    assertFalse(released)
+  }
+
+  @Test fun theRootOnlyStandsForThePageWhileAFingerScrolls() {
+    root.onPageScroll = {}
+    assertFalse(root.canScrollVertically(1))
+    drag(0f to slop + 1f)
+    assertFalse(root.canScrollVertically(1))
+    assertFalse(root.canScrollVertically(-1))
+  }
+
+  @Test fun aFlickThatEndsBeforeThePageHasItClicksNothing() {
+    button.setOnClickListener { presses++ }
+    // The touch is never taken from this window: the rest of the gesture, with its UP, still comes here.
+    assertEquals(1, drag(0f to slop + 1f))
+    settle()
+    assertFalse(button.isPressed)
+    assertEquals(0, presses)
+    touch(MotionEvent.ACTION_DOWN to 50f, MotionEvent.ACTION_UP to 50f)
+    assertEquals("the next tap does", 1, presses)
   }
 
   @Test fun anActivationIsNumberedAndExpires() {
