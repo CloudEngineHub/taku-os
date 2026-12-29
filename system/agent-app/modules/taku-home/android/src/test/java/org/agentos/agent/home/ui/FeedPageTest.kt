@@ -13,7 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntSize
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import org.agentos.agent.home.design.TakuTheme
@@ -39,6 +42,7 @@ import java.util.GregorianCalendar
 import java.util.Locale
 import kotlin.math.abs
 import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
@@ -249,6 +253,46 @@ class FeedPageTest {
     assertEquals("off the top", ComposeRect(10f, 50f, 110f, 350f), place(-180f, 300f))
     assertEquals("off the bottom", ComposeRect(10f, 350f, 110f, 650f), place(600f, 300f))
     assertEquals("higher than the room", ComposeRect(35f, 50f, 85f, 650f), place(-100f, 1200f))
+  }
+
+  /** Where the dust of [id] starts. Robolectric does not draw, so its layer is recorded here. */
+  private fun dustOf(id: String, remove: () -> Unit): ComposeRect {
+    controller.layer(id)!!.record(Density(density), LayoutDirection.Ltr, controller.bounds(id)!!.size.roundToIntSize()) { }
+    remove()
+    repeat(5) { frame() }
+    return controller.dusts.last().dissolve.bounds.also { repeat(60) { frame() } }
+  }
+
+  @Test fun aCardTurnsToDustWhereItIsSeen() {
+    controller.feedOnScreen = true
+    val screen = activity.get().window.decorView.height
+    controller.screenHeight = screen.toFloat()
+    repo.setHeight("a", 420f)
+    repo.setHeight("b", 1500f)
+    for (n in 1..4) publish("more$n", -n.toDouble())
+    repeat(40) { frame() }
+
+    // Half off the top, and then one that is higher than the room it has in the menu.
+    for (id in listOf("a", "b")) {
+      feedList.dispatchRawDelta(controller.bounds(id)!!.top + 200 * density)
+      repeat(3) { frame() }
+      val inList = controller.bounds(id)!!
+      val inMenu = menuPlace(inList, STATUS_BAR * density, screen - (120 + 40 + 8) * density)
+      assertTrue("$inList is off the screen", inList.top < 0 && inMenu.top >= STATUS_BAR * density)
+      controller.openMenu(id)
+      repeat(60) { frame() }
+      assertEquals(inMenu, dustOf(id) { press("Remove") })
+      if (id == "b") assertTrue("smaller: $inMenu", inMenu.width < inList.width - 1)
+    }
+
+    val last = "more1"
+    val inList = controller.bounds(last)!!
+    assertEquals("without a menu", inList, dustOf(last) { repo.remove(last, FeedOrigin.AGENT) })
+  }
+
+  private fun press(button: String) {
+    val node = nodes().first { node -> SemanticsActions.OnClick in node.config && node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == button } }
+    node.config[SemanticsActions.OnClick].action!!()
   }
 
   @Test fun aControlClosesAroundWhatItSaysAndItsProjectKeepsTheWholeRow() {

@@ -401,7 +401,7 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   private val animator: (String) -> Boolean = { id ->
     runCatching {
       org.agentos.agent.home.MainThread.call(ANIMATOR_TIMEOUT_MS, { java.util.concurrent.TimeoutException() }) {
-        feedOnScreen && layers.containsKey(id) && bounds[id]?.let { it.bottom > 0 && it.top < screenHeight } == true
+        feedOnScreen && layers.containsKey(id) && seenAt(id)?.let { it.bottom > 0 && it.top < screenHeight } == true
       }
     }.getOrDefault(false)
   }
@@ -409,6 +409,8 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   private val layers = HashMap<String, GraphicsLayer>()
   private val bounds = HashMap<String, Rect>()
   private val pinBounds = HashMap<String, Rect>()
+  /** Where the menu draws the Feed's card it was opened from; null until it has. */
+  private var liftedBounds: Rect? = null
   /** The pin that is open as a card: its pill has become the card and is not in the row meanwhile. */
   var expandedPin by mutableStateOf<String?>(null)
   val dusts = mutableStateListOf<DustRun>()
@@ -453,6 +455,10 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   fun place(cardId: String, rect: Rect) { bounds[cardId] = rect }
   fun layer(cardId: String): GraphicsLayer? = layers[cardId]
   fun bounds(cardId: String): Rect? = bounds[cardId]
+  /** [rect] is where the menu shows its card, which may be moved and smaller there. */
+  fun placeLifted(rect: Rect) { liftedBounds = rect }
+  /** Where the user sees the Feed's card [cardId]: above the page while a menu shows it there, else in the list. */
+  private fun seenAt(cardId: String): Rect? = liftedBounds?.takeIf { isLifted(cardId) } ?: bounds[cardId]
   fun placePin(cardId: String, rect: Rect) { pinBounds[cardId] = rect }
   /** Where the pill of a pinned card is on the screen. */
   fun pinBounds(cardId: String): Rect? = pinBounds[cardId]
@@ -461,6 +467,7 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
     editingPins = false
     assistantExpanded = false
     menu = MenuTarget(cardId, fromPin)
+    if (menu != shownMenu) liftedBounds = null
     shownMenu = menu
   }
 
@@ -640,29 +647,29 @@ class HomeController(val context: Context, val repo: FeedRepository, val pool: R
   /** The widget block on page 0 (root coordinates): its long-press is not the layout menu (issue #32 H4). */
 
 
-  private val leavingTogether = ArrayList<String>()
+  /** The cards that leave next, and where each was seen last. */
+  private val leavingTogether = LinkedHashMap<String, Rect?>()
 
   /** Cards that leave at once go one after the other, in the order they are read. */
   private fun dissolve(cardId: String) {
-    leavingTogether += cardId
+    leavingTogether[cardId] = seenAt(cardId)
     if (leavingTogether.size > 1) return
     scope.launch {
       yield()
-      val inOrder = leavingTogether.sortedWith(compareBy({ bounds[it]?.top }, { bounds[it]?.left }))
+      val inOrder = leavingTogether.toList().sortedWith(compareBy({ (_, from) -> from?.top }, { (_, from) -> from?.left }))
       leavingTogether.clear()
-      inOrder.forEachIndexed { turn, id -> dissolve(id, turn * DUST_STAGGER_MS) }
+      inOrder.forEachIndexed { turn, (id, from) -> dissolve(id, from, turn * DUST_STAGGER_MS) }
     }
   }
 
   /** The list closes at once; the card's copy stays whole over it for [wait]. */
-  private fun dissolve(cardId: String, wait: Long) {
+  private fun dissolve(cardId: String, from: Rect?, wait: Long) {
     val layer = layers[cardId]
-    val rect = bounds[cardId]
-    if (layer == null || rect == null) { repo.commitLeave(cardId); return }
+    if (layer == null || from == null) { repo.commitLeave(cardId); return }
     scope.launch {
       try {
         val bitmap = layer.toImageBitmap().asAndroidBitmap()
-        val run = DustRun(DustDissolve(bitmap, rect, context.resources.displayMetrics.density))
+        val run = DustRun(DustDissolve(bitmap, from, context.resources.displayMetrics.density))
         dusts += run
         repo.commitLeave(cardId)
         delay(wait)

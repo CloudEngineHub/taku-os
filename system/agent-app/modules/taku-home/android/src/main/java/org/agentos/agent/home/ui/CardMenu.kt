@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -129,10 +130,11 @@ private fun CardMenu(target: MenuTarget, open: Boolean, controller: HomeControll
     } else {
       val bounds = controller.bounds(target.cardId)
       val layer = controller.layer(target.cardId)
-      // One that has been removed turns to dust where it was.
+      // One that has been removed turns to dust where it is seen here.
       if (bounds != null && layer != null && card.id !in feed.leaving) BoxWithConstraints(Modifier.fillMaxSize()) {
         val bottom = constraints.maxHeight - with(LocalDensity.current) { (BELOW_BUTTONS + TakuSize.control + TakuSpacing.sm).toPx() }
         val place = lerp(bounds, menuPlace(bounds, topInset, bottom), opened.value)
+        SideEffect { controller.placeLifted(place) }
         // The live card, redrawn above the scrim without shadow. Its surface goes where it is drawn.
         Canvas(Modifier.fillMaxSize()) {
           withTransform({ translate(place.left, place.top); (place.width / bounds.width).let { scale(it, it, Offset.Zero) } }) { drawLayer(layer) }

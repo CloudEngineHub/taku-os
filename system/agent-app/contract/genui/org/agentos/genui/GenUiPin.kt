@@ -50,7 +50,7 @@ object GenUiPin {
     private val AFTER_NAME = Regex("[：:；;，,。|·•（(\\[【\\n]|\\.\\s|\\s[-–—]+\\s|——")
 
     /** Two airports or stations by their codes, however the way between them is written. */
-    private val CODED_ROUTE = Regex("(?<![A-Za-z])([A-Z]{3})\\s*(?:→|->|—|–|-|至|到|飞往|飞|\\bto\\b)\\s*([A-Z]{3})(?![A-Za-z])")
+    private val CODED_ROUTE = Regex("(?<![A-Za-z])([A-Z]{3})\\s*(?:→|->|—|–|-|至|到|飞往|飞到|飞|\\bto\\b)\\s*([A-Z]{3})(?![A-Za-z])")
     private const val JOURNEY = "(?:航线|航班|机票|高铁|火车|列车|动车|新干线|路线)"
     /**
      * What says more of a journey right behind the place it goes to: whose it is, or of what kind. The short name of an
@@ -59,10 +59,10 @@ object GenUiPin {
     private const val JOURNEY_DETAIL = "(?:的|全日空|(?:日航|国航|东航|南航|海航|厦航|川航|深航|山航|新航|亚航)(?![班线])|国泰|春秋|吉祥|乐桃|捷星|" +
         "(?:日本|中国|东方|南方|海南|厦门|四川|深圳|山东|大韩|韩亚|长荣|中华|新加坡)+(?:航空|[国东南]航(?![班线]))|直飞|往返|单程|早班|晚班|末班)"
     /** What stands before "飞" or "到" without being where a journey begins: "明天到大阪的机票", "起飞到降落". */
-    private const val NO_PLACE = "[\\u4e00-\\u9fff]{0,4}(?:[今明后昨][天日早晚]|[本下这上][周月个次]|周[一二三四五六日末]|早上|上午|中午|下午|晚上|凌晨|" +
+    private const val NO_PLACE = "[\\u4e00-\\u9fff]{0,4}(?:[今明后昨][天日早晚]|[今明后去前]年|星期|[本下这上][周月个次]|周[一二三四五六日末]|早上|上午|中午|下午|晚上|凌晨|" +
         "我的|查询|查看|预订|直飞|起飞|出发|登机|降落|抵达)"
     /** Two places a card says it goes between: "从羽田到关西的全日空航班". */
-    private val NAMED_ROUTE = Regex("(?:^[从由]?|[从由])(?!$NO_PLACE)([\\u4e00-\\u9fff]{2,6}?)(?:飞往|至|到|飞|→)([\\u4e00-\\u9fff]{2,6}?)" +
+    private val NAMED_ROUTE = Regex("(?:^[从由]?|[从由])(?!$NO_PLACE)([\\u4e00-\\u9fff]{2,6}?)(?:飞往|飞到|至|到|飞|→)([\\u4e00-\\u9fff]{2,6}?)" +
         "(?=(?:$JOURNEY_DETAIL[\\u4e00-\\u9fffA-Za-z0-9 ]{0,8}?)?$JOURNEY)")
     private val JOURNEYS = setOf("plane", "train", "pin")
     /** What asks for a card and does not name it: "帮我做一个". */
