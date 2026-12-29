@@ -978,8 +978,8 @@ public final class CodexAppServer implements AutoCloseable {
             JSONObject result;
             boolean acpRead = ("thread/read".equals(method) || "thread/activity/markRead".equals(method)) && !RuntimeManager.isCodexThread(params.optString("threadId"));
             boolean acpDefault = "thread/start".equals(method) && !RuntimeManager.isActiveCodex();
-            boolean account = method.startsWith("account/");
-            CodexAppServer server = acpRead || acpDefault || account || "thread/list".equals(method) ? shared : shared();
+            boolean accountLoginStart = "account/login/start".equals(method);
+            CodexAppServer server = acpRead || acpDefault || accountLoginStart || "thread/list".equals(method) ? shared : shared();
             if (method.startsWith("skills/")) {
                 boolean active = currentRequest != null;
                 try (CleanupWork.Held bridgeHeld = NativeBridge.lock()) {
@@ -1007,8 +1007,8 @@ public final class CodexAppServer implements AutoCloseable {
                     HarnessContext.prepare(server, id, context);
                 }
                 result = HarnessContext.read(id);
-            } else if (account) {
-                result = accountControl(method, params);
+            } else if (method.startsWith("account/")) {
+                result = accountControl(server, method, params);
             } else if ("thread/start".equals(method)) {
                 if (acpDefault) {
                     result = RuntimeManager.createAcpThread();
@@ -1106,7 +1106,8 @@ public final class CodexAppServer implements AutoCloseable {
         TaskBroker.write(new File(directory, "done"), "control");
     }
 
-    private static JSONObject accountControl(String method, JSONObject params) throws Exception {
+    private static JSONObject accountControl(
+            CodexAppServer server, String method, JSONObject params) throws Exception {
         if ("account/login/start".equals(method)) {
             // Refused before anything starts, so the account view stays as it is.
             if (shared != null ? shared.magpie : ModelConnection.local())
@@ -1121,10 +1122,10 @@ public final class CodexAppServer implements AutoCloseable {
         }
         try {
             if ("account/read".equals(method)) {
-                shared().signedIn();
+                server.signedIn();
             } else if ("account/login/cancel".equals(method)) {
                 String id = AgentAccount.loginId();
-                if (!id.isEmpty()) shared().call(method, new JSONObject().put("loginId", id));
+                if (!id.isEmpty()) server.call(method, new JSONObject().put("loginId", id));
                 AgentAccount.cancelled();
             } else throw new IOException("unsupported account operation");
             // Queue responses contain no account metadata, code, URL, or token.
