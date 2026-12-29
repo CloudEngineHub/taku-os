@@ -258,7 +258,7 @@ Use `shortcuts/sidekick/setEnabled` to switch Sidekick on or off. Read `status` 
 | `selection`, `bookmark`, `manual` | `save`, `translate` | `send_to_agent` |
 | `screenshot` | `save`, `send_to_agent` | `extract_text`, `translate`, plus `share` and `edit` for Discord or a supported Notebook social source |
 
-On Taku OS, the Sidekick rail, glow, press hint and result card are excluded from screenshots, screen recordings and mirroring. Use `status` to check the active selection and controls. Screenshot OCR and translation use the Notebook image setting in Taku AI.
+Sidekick asks the platform to omit its rail, glow, press hint and result card from system screenshots. Exclusion depends on platform support. Do not assume recording or mirroring hides these controls. Use `status` to check the active selection and controls. Screenshot OCR and translation use the Notebook image setting in Taku AI.
 
 For “把侧边栏改成 3 个键，放在屏幕左侧，从上到下分别是翻译、收藏和发送给 Taku Agent”, read the current overrides, then update the global layout. Check for explicit scene overrides and preserve them unless the user asked to change them too.
 

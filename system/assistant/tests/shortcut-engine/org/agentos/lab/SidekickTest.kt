@@ -312,8 +312,18 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         val before = folder.listFiles().orEmpty().toSet()
         fun send(failure: String) = SidekickDelivery.execute(run("send_to_agent"), image = {
             check(it == "content://media/external/images/media/2")
-            SidekickDelivery.attachment(root, "image/png", byteArrayOf(1, 2).inputStream())
+            val input = object : java.io.ByteArrayInputStream(byteArrayOf(1, 2)) {
+                override fun close() {
+                    super.close()
+                    if (failure == "close") {
+                        check(available() == 0)
+                        throw IOException("CLOSE_FAILED")
+                    }
+                }
+            }
+            SidekickDelivery.attachment(root, "image/png", input)
         }, notebook = { error("unexpected Notebook action") }, create = {
+            check(failure != "close")
             if (failure == "create") JSONObject() else JSONObject().put("threadId", UUID.randomUUID().toString())
         }, submit = { _, _, _, options ->
             val copy = File(options.getJSONArray("attachments").getJSONObject(0).getString("path"))
@@ -322,6 +332,8 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
             "queued-id"
         }, open = { throw IOException("OPEN_FAILED") }, dismiss = { error("no navigation occurred") })
 
+        rejects("CLOSE_FAILED") { send("close") }
+        check(folder.listFiles().orEmpty().toSet() == before)
         rejects("THREAD_UNAVAILABLE") { send("create") }
         check(folder.listFiles().orEmpty().toSet() == before)
         rejects("QUEUE_UNAVAILABLE") { send("submit") }
@@ -329,6 +341,13 @@ internal class SidekickTest(private val env: ShortcutEngine.Environment, private
         val queued = send("open")
         check(!queued.getBoolean("opened") && queued.getString("taskId") == "queued-id")
         check((folder.listFiles().orEmpty().toSet() - before).single().readBytes().contentEquals(byteArrayOf(1, 2)))
+
+        val stubborn = object : File(folder, UUID.randomUUID().toString()) {
+            override fun delete() = false
+        }
+        stubborn.writeText("unpublished")
+        SidekickDelivery.discard(stubborn)
+        check(!stubborn.exists() && File(folder, ".sweep/${stubborn.name}").readText() == "unpublished")
     }
 
     private fun social() {
