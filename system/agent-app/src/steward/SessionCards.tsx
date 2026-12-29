@@ -15,7 +15,8 @@ import * as Haptics from 'expo-haptics';
 import {providerName, type PendingApproval, type PendingQuestion} from './contract.ts';
 import {Icon, ProviderTile, type IconName} from './icons';
 import {openSessionPage} from './native.ts';
-import {FadeIn, useReducedMotion} from './Motion';
+import {useReducedMotion} from '../hooks/useReducedMotion';
+import {FadeIn} from './Motion';
 import {MOTION, playMotion} from './motionPlan.ts';
 import {DeclineSheet} from './SessionSheets';
 import {

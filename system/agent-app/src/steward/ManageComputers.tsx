@@ -7,7 +7,8 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Animated, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {AccountChip, ActionRow, ComputerLine, Hairline, Opening, PageHead, SectionHead, Tile, Tray} from './ComputerKit';
-import {Chevron, FadeIn, useReducedMotion} from './Motion';
+import {useReducedMotion} from '../hooks/useReducedMotion';
+import {Chevron, FadeIn} from './Motion';
 import {relayPair} from './native.ts';
 import {panelFeedbackBottom} from './presentation.ts';
 import {
