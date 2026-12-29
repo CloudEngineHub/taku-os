@@ -11,7 +11,7 @@ every Taku app and system surface, in light and dark. The values come from the F
 | `fonts.json`, `res/font/`, `licenses/` | The bundled faces (Hanken Grotesk 400/500/600, Space Grotesk, Noto Sans SC, JetBrains Mono), one copy for every platform, with their licenses. |
 | `icons/svg/`, `icons/icons.json` | Figma's icon exports and the 59 monochrome glyphs made from them (`scripts/import-icons.py`). |
 | `generated/` | Code for each platform, generated from the above. Never edit it. |
-| `../nsh-genui/assets/taku-ui/tokens.json` | The theme of the cards an agent writes on the phone (`taku-ui`), generated with the rest. Never edit it. |
+| `../nsh-genui/assets/taku-ui/tokens.json`, `icons.json` | The theme and the glyphs of the cards an agent writes on the phone (`taku-ui`), generated with the rest. Never edit them. |
 | `android/src/org/agentos/design/` | Android components (Kotlin, callable from Java). |
 | `android/glass/org/agentos/design/glass/` | The liquid glass renderer and Figma corner smoothing, depending only on the platform: the Kotlin components and the React Native app (`modules/taku-agent`) both compile it. |
 | `../agent-app/src/design-system/` | React Native components. They live in the React Native package so they resolve its `react-native`. |
@@ -96,7 +96,7 @@ with `prefers-color-scheme`, and `data-taku-theme="light|dark"` on `<html>` pins
    `ai.taku.figma` name says which). New icons: export the SVGs into `icons/svg/` and run
    `python3 scripts/import-icons.py`.
 2. Run `python3 scripts/generate.py` and commit the tokens with the regenerated `generated/`
-   and `../nsh-genui/assets/taku-ui/tokens.json`.
+   and `../nsh-genui/assets/taku-ui/tokens.json` and `icons.json`.
 3. `npm run verify` fails when either does not match the tokens (`check:design-system`), and
    lists, without failing, new color literals that repeat a token so they can use it instead.
    Apps may still define their own style variables for values the design system does not have.

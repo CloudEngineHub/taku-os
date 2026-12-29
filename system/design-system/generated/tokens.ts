@@ -16,6 +16,7 @@ const lightColors = {
     onPrimary: "#FFFFFF",
     onDestructive: "#FFFFFF",
     onAttention: "#1B1B1B",
+    onInk: "#FFFFFF",
   },
   icons: {
     solid: "#1B1B1B",
@@ -41,6 +42,7 @@ const lightColors = {
   },
   separators: {
     default: "rgba(0, 0, 0, 0.08)",
+    cardEdge: "#FFFFFF",
   },
   fills: {
     controlBackground: "rgba(0, 0, 0, 0.08)",
@@ -122,6 +124,39 @@ const lightColors = {
     foregroundMuted: "rgba(255, 255, 255, 0.24)",
     camera: "#121212",
   },
+  storage: {
+    backups: "#525252",
+    mail: "#ABABAB",
+    vacant: "#C8C8C8",
+  },
+  scene: {
+    glass: {
+      fill: "rgba(255, 255, 255, 0.08)",
+      rim: "#FFFFFF",
+      inner: "rgba(255, 255, 255, 0.64)",
+    },
+    sheen: "rgba(255, 255, 255, 0.16)",
+    sky: {
+      high: "#5B9BEA",
+      middle: "#BFD9F8",
+      low: "#EDF3FC",
+    },
+    sunset: {
+      high: "#FF9C7A",
+      middle: "#FFC7A1",
+      low: "#FFEFDB",
+    },
+    emerald: {
+      high: "#6BC79E",
+      middle: "#B2E5C8",
+      low: "#EEF9EE",
+    },
+    aurora: {
+      high: "#7DB2EC",
+      middle: "#A8DED6",
+      low: "#EAF7E5",
+    },
+  },
 } as const;
 
 const darkColors = {
@@ -139,6 +174,7 @@ const darkColors = {
     onPrimary: "#1B1B1B",
     onDestructive: "#1B1B1B",
     onAttention: "#1B1B1B",
+    onInk: "#FFFFFF",
   },
   icons: {
     solid: "#E3E3E3",
@@ -164,6 +200,7 @@ const darkColors = {
   },
   separators: {
     default: "rgba(255, 255, 255, 0.08)",
+    cardEdge: "rgba(255, 255, 255, 0.15)",
   },
   fills: {
     controlBackground: "rgba(255, 255, 255, 0.08)",
@@ -244,6 +281,39 @@ const darkColors = {
     foreground: "#FFFFFF",
     foregroundMuted: "rgba(255, 255, 255, 0.24)",
     camera: "#121212",
+  },
+  storage: {
+    backups: "#D4D4D4",
+    mail: "#777777",
+    vacant: "#606060",
+  },
+  scene: {
+    glass: {
+      fill: "rgba(0, 0, 0, 0.08)",
+      rim: "rgba(255, 255, 255, 0.36)",
+      inner: "rgba(0, 0, 0, 0.64)",
+    },
+    sheen: "rgba(0, 0, 0, 0.16)",
+    sky: {
+      high: "#0A1428",
+      middle: "#26456E",
+      low: "#3A629A",
+    },
+    sunset: {
+      high: "#180A1C",
+      middle: "#4A1D2E",
+      low: "#9A4630",
+    },
+    emerald: {
+      high: "#04130E",
+      middle: "#0B3A2B",
+      low: "#1F6E50",
+    },
+    aurora: {
+      high: "#050B1E",
+      middle: "#0F3948",
+      low: "#217A66",
+    },
   },
 } as const;
 
