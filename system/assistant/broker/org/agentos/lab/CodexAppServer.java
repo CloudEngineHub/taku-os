@@ -1018,14 +1018,15 @@ public final class CodexAppServer implements AutoCloseable {
                     AgentViews.save(result.getJSONObject("thread"));
                     server.freshThreads.put(result.getJSONObject("thread").getString("id"), new FreshThread(result));
                 }
+            } else if ("thread/list".equals(method) && params.optBoolean("archived")) {
+                result = new JSONObject().put("data", AgentViews.rows(threadPage(shared(), true))).put("source", "app-server");
+                SessionRemovalRuntime.filter(result);
+                FeedTurns.filterThreads(result);
             } else if ("thread/list".equals(method)) {
                 // Opening an ACP chat must remain possible even when Codex is offline.
                 try {
                     CodexAppServer codex = shared();
-                    JSONArray data = codex.call(method, new JSONObject()
-                            .put("cwd", "/data/local/agentos/work").put("limit", 100)
-                            // The interactive queue also serves composer sends. Do not scan rollouts here.
-                            .put("useStateDbOnly", true).put("sourceKinds", new JSONArray())).getJSONArray("data");
+                    JSONArray data = threadPage(codex, false);
                     for (int i = 0; i < data.length(); i++) {
                         JSONObject row = data.getJSONObject(i);
                         if (!AgentViews.threads.containsKey(row.getString("id"))) AgentViews.saveMetadata(row);
@@ -1113,6 +1114,13 @@ public final class CodexAppServer implements AutoCloseable {
         }
         TaskBroker.write(new File(directory, "response.json"), answer.toString());
         TaskBroker.write(new File(directory, "done"), "control");
+    }
+
+    private static JSONArray threadPage(CodexAppServer codex, boolean archived) throws Exception {
+        return codex.call("thread/list", new JSONObject()
+                .put("cwd", "/data/local/agentos/work").put("limit", 100).put("archived", archived)
+                // The interactive queue also serves composer sends. Do not scan rollouts here.
+                .put("useStateDbOnly", true).put("sourceKinds", new JSONArray())).getJSONArray("data");
     }
 
     private static void requireLive(CodexAppServer server, String id) throws Exception {

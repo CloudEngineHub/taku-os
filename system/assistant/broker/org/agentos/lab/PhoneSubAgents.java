@@ -124,6 +124,22 @@ final class PhoneSubAgents {
                 : archived ? SessionRemovals.State.ARCHIVED : SessionRemovals.State.ABSENT;
     }
 
+    /**
+     * Brings an archived session back, along with the sub-agents that were archived with it: the
+     * runtime leaves those archived. They come first, since nobody takes the rest up again once the
+     * session itself is back; one that cannot come back does not keep it away.
+     */
+    static JSONObject unarchive(Rpc rpc, String session) throws Exception {
+        for (String child : descendants(rpc, session, true)) {
+            try {
+                rpc.call("thread/unarchive", new JSONObject().put("threadId", child));
+            } catch (IOException lost) {
+                System.err.println("A sub-agent stays archived though its conversation is restored");
+            }
+        }
+        return rpc.call("thread/unarchive", new JSONObject().put("threadId", session));
+    }
+
     private static List<String> listed(Rpc rpc, String ancestor, boolean archived) throws Exception {
         List<String> out = new ArrayList<>();
         String cursor = null;

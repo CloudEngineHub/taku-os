@@ -565,6 +565,7 @@ final class ThreadActivity {
     interface Reader {JSONObject read(String thread) throws Exception;}
     static java.util.List<JSONObject> pinnedBeyond(java.util.function.Predicate<String> listed, Reader reader, String provider) {return java.util.List.of();}
     static JSONObject pinToTop(String thread, boolean pin, long now) {return new JSONObject();}
+    static void restored(String thread, long used, long stamped) {}
     static boolean replyPending(String thread) {return false;}
     static void restoreReply(String thread, String reply) {}
     static JSONObject fields(String thread, JSONObject row) {return row;}

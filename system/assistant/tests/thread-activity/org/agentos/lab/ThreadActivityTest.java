@@ -246,6 +246,17 @@ public final class ThreadActivityTest {
         ThreadActivity.restoreReply(B, protocol);
         check("Fine".equals(row(B).getString("lastReplyText")), "an unreadable rebuild keeps nothing new");
 
+        // A thread back from the archive keeps the time it was last used until someone uses it again.
+        ThreadActivity.reset(new JSONObject());
+        ThreadActivity.restored(A, 1_000, 9_000);
+        check(ThreadActivity.fields(A, new JSONObject().put("updatedAt", 9_000)).getLong("updatedAt") == 1_000, "the restore itself is not a use");
+        check(ThreadActivity.fields(A, new JSONObject().put("updatedAt", 9_001)).getLong("updatedAt") == 9_001, "a new turn is");
+        check(ThreadActivity.fields(B, new JSONObject().put("updatedAt", 9_000)).getLong("updatedAt") == 9_000, "other threads keep their own time");
+        ThreadActivity.restored(A, 9_000, 12_000);
+        check(ThreadActivity.fields(A, new JSONObject().put("updatedAt", 12_000)).getLong("updatedAt") == 1_000, "archived and restored again unused, it is still as old");
+        ThreadActivity.restored(A, 12_500, 15_000);
+        check(ThreadActivity.fields(A, new JSONObject().put("updatedAt", 15_000)).getLong("updatedAt") == 12_500, "used in between, it is as old as that use");
+
         try { ThreadActivity.markRead("../x", 1); check(false, "markRead checks the identifier"); }
         catch (IllegalArgumentException expected) { }
         System.out.println("PASS ThreadActivityTest: latest request and reply, unread replies, read marks, titles, turn steps");

@@ -28,6 +28,7 @@ import java.util.function.Predicate;
  *   <li>{@code lastReplyText}: the opening of its latest final answer, one line, for a finished Task's card;</li>
  *   <li>{@code readAt}: when a reader last marked the thread read ({@link #markRead});</li>
  *   <li>{@code pinnedToTopAt}: when the user or an Agent pinned the thread to the top ({@link #pinToTop});</li>
+ *   <li>{@code usedAt} / {@code restoredAt}: for a thread back from the archive ({@link #restored});</li>
  *   <li>{@code title}: a short title the model wrote from the user's first request.</li>
  * </ul>
  *
@@ -395,10 +396,28 @@ final class ThreadActivity {
             if (one.has("lastReplyText")) row.put("lastReplyText", one.getString("lastReplyText"));
             if (one.has("title") && !hasName(row)) row.put("name", one.getString("title"));
             if (pinned(one)) row.put("pinnedToTopAt", one.getLong("pinnedToTopAt"));
+            long updated = ThreadListOrder.seconds(row, "updatedAt"), used = lastUsed(one, updated);
+            if (used != updated) row.put("updatedAt", used);
         }
         if (reply > 0) row.put("lastReplyAt", reply);
         if (read > 0) row.put("readAt", read);
         return row.put("unread", reply > read).put("pinnedToTop", pinned(one));
+    }
+
+    /**
+     * [thread], last changed at [updated] (Unix seconds), came back from the archive, which stamped its
+     * {@code updatedAt} with [stamped] though nobody used it then: the list goes by the time it was last
+     * used until it changes again.
+     */
+    static synchronized void restored(String thread, long updated, long stamped) throws Exception {
+        JSONObject one = record(thread);
+        one.put("usedAt", lastUsed(one, updated)).put("restoredAt", stamped);
+        save();
+    }
+
+    /** When a thread the runtime calls [updated] was last used: earlier than that if only a restore changed it since. */
+    private static long lastUsed(JSONObject one, long updated) throws Exception {
+        return one.has("restoredAt") && updated <= one.getLong("restoredAt") ? one.getLong("usedAt") : updated;
     }
 
     static synchronized void forget(String thread) {

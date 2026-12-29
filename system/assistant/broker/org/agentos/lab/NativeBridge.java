@@ -92,8 +92,9 @@ final class NativeBridge {
  static final BlockingQueue<Call> inbox=new LinkedBlockingQueue<>(64);
  static final WorkspaceAdmissions admissions=new WorkspaceAdmissions(() -> DedicatedScreensOnDevice.shared());
  static boolean enqueue(Call call)throws Exception {
-  if(!call.cleanup && (call.method.equals("thread/archive")||call.method.equals("thread/delete"))){
-   call.result.complete(SessionRemovalRuntime.submit(call.params.getString("threadId"),call.method.equals("thread/delete")?"delete":"archive"));
+  String removal=call.cleanup?null:Map.of("thread/archive","archive","thread/delete","delete","thread/unarchive","restore").get(call.method);
+  if(removal!=null){
+   call.result.complete(SessionRemovalRuntime.submit(call.params.getString("threadId"),removal));
    return true;
   }
   if(call.params!=null && WorkspaceAdmissions.execution(call.method) && SessionRemovalRuntime.pending(call.params.optString("threadId")))
@@ -804,7 +805,7 @@ final class NativeBridge {
   if(result.has("thread")){
    JSONObject thread=result.getJSONObject("thread");String id=thread.getString("id");
    DedicatedScreensOnDevice.shared().observeRemovalThread(thread);
-   if(method.equals("thread/start")||method.equals("thread/read")||method.equals("thread/resume"))threadAvailability(id,"current");
+   if(method.equals("thread/start")||method.equals("thread/resume")||method.equals("thread/read")&&!AgentViews.archived(id))threadAvailability(id,"current");
    if((method.equals("thread/read")||method.equals("thread/resume"))&&!MemoryGen.owns(id))AgentViews.prepareReply(id,HarnessCatalog.replyContract(),true);
    boolean metadata=method.equals("thread/resume")&&params!=null&&params.optBoolean("excludeTurns")||method.equals("thread/read")&&(params==null||!params.optBoolean("includeTurns"));
    if(metadata)AgentViews.saveMetadata(thread);else AgentViews.save(thread);

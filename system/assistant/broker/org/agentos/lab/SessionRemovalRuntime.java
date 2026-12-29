@@ -27,6 +27,7 @@ final class SessionRemovalRuntime {
                         return result;
                     }
                     public void apply(String root, String target) throws Exception {
+                        if (target.equals("restore")) { unarchive(root); return; }
                         NativeBridge.askCleanupCodex("thread/" + target, new JSONObject().put("threadId", root));
                         NativeBridge.threadAvailability(root, target.equals("delete") ? "deleted" : "archived");
                         ProactiveEvents.purgeShared(root);
@@ -35,6 +36,17 @@ final class SessionRemovalRuntime {
                         screens.removalCancelled(session); NativeBridge.cancelRemovedSession(session); AgentViews.remove(session);
                     }
                     public void cleanup(JSONObject resource) throws Exception { screens.cleanupRemoval(resource); }
+                    public void settled(String root, String target, Set<String> sessions) throws Exception {
+                        switch (target) {
+                            case "delete": for (String session : sessions) ThreadActivity.forget(session); break;
+                            // The list still says what an archived conversation was about; only its place on top goes.
+                            case "archive": ThreadActivity.pinToTop(root, false, System.currentTimeMillis()); break;
+                            case "restore":
+                                NativeBridge.threadAvailability(root, "current");
+                                AgentViews.saveMetadata(readThread(root));
+                                AgentViews.index();
+                        }
+                    }
                     public void retireChildNotifications(String root, Set<String> sessions, long acceptedAt) throws Exception {
                         SessionRemovals.retireChildTasks(new File(TaskBroker.ROOT, "tasks"), root, sessions, acceptedAt, TaskBroker::write);
                     }
@@ -54,6 +66,15 @@ final class SessionRemovalRuntime {
                 }, message -> android.util.Log.w("TakuSessionRemovals", message));
         screens.removalFence(value::pending);
         store = value;
+    }
+    private static JSONObject readThread(String root) throws Exception {
+        return NativeBridge.askCleanupCodex("thread/read", new JSONObject().put("threadId", root).put("includeTurns", false)).getJSONObject("thread");
+    }
+    /** Codex marks a conversation it brings back as just updated; the list keeps the time it was last used. */
+    private static void unarchive(String root) throws Exception {
+        long updated = ThreadListOrder.seconds(readThread(root), "updatedAt");
+        JSONObject back = PhoneSubAgents.unarchive(NativeBridge::askCleanupCodex, root).getJSONObject("thread");
+        ThreadActivity.restored(root, updated, ThreadListOrder.seconds(back, "updatedAt"));
     }
     private static SessionRemovals shared() throws Exception {
         SessionRemovals value = store;

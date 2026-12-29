@@ -172,6 +172,7 @@ final class SystemAi {
 final class AgentViews {
     static final File ROOT = new File("unused-view-fixture");
     static final Map<String, JSONObject> threads = new HashMap<>();
+    static JSONArray rows(JSONArray threads) { return threads; }
     static void prepareReply(String thread, JSONObject contract, boolean enabled) {}
     static void prepareReply(String thread, JSONObject contract, boolean enabled, JSONArray provided) {}
     static void interruptReply(String thread, String turn) {}

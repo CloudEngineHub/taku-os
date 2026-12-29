@@ -52,8 +52,11 @@ public final class SessionRemovalsTest {
             applied.add(root + ":" + target); applying.countDown();
             CompletableFuture<Void> gate = archiveGate;
             if (target.equals("archive") && gate != null) gate.get(CleanupWork.timeout(), TimeUnit.MILLISECONDS);
-            states.put(root, target.equals("delete") ? SessionRemovals.State.ABSENT : SessionRemovals.State.ARCHIVED);
+            states.put(root, target.equals("delete") ? SessionRemovals.State.ABSENT
+                    : target.equals("archive") ? SessionRemovals.State.ARCHIVED : SessionRemovals.State.ACTIVE);
         }
+        final List<String> settled = new CopyOnWriteArrayList<>();
+        public void settled(String root, String target, Set<String> sessions) throws Exception { settled.add(root + ":" + target); }
         public void cancel(String session) throws Exception {
             cancelled.add(session); if (session.equals(badCancel)) throw new IOException("local cancellation failed");
         }
@@ -109,6 +112,59 @@ public final class SessionRemovalsTest {
             check(Collections.frequency(fake.applied, id(1) + ":archive") == 1 && Collections.frequency(fake.applied, id(1) + ":delete") == 1,
                     "only the latest target is retried after upgrade");
         }
+    }
+    static void restore() throws Exception {
+        Path path = Files.createTempDirectory("removal-restore"); Fake fake = new Fake(); AtomicLong clock = new AtomicLong(1_000);
+        try (SessionRemovals store = store(path, fake, clock)) {
+            store.submit(id(1), "archive");
+            try { store.submit(id(1), "restore"); throw new AssertionError(); }
+            catch (IOException refused) { check(refused.getMessage().equals("SESSION_REMOVAL_IN_PROGRESS"), "a restore is refused until the archive's cleanup is done"); }
+            check(store.query(id(1), "").getString("target").equals("archive"), "and leaves the archive as it was");
+            cycle(store);
+            int cancelled = fake.cancelled.size(), cleaned = fake.cleaned.size();
+            JSONObject accepted = store.submit(id(1), "restore");
+            check(accepted.getBoolean("accepted") && store.pending(id(1)) && !store.pending(id(2)), "a restore fences its conversation until it is back");
+            cycle(store);
+            JSONObject result = store.query(id(1), accepted.getString("requestId"));
+            check(result.getBoolean("completed") && result.getBoolean("targetReached") && !store.pending(id(1)), "the conversation is back and usable");
+            check(fake.states.get(id(1)) == SessionRemovals.State.ACTIVE && fake.cancelled.size() == cancelled && fake.cleaned.size() == cleaned, "restoring stops and cleans nothing");
+            check(fake.settled.equals(List.of(id(1) + ":archive", id(1) + ":restore")), "each target settles what the phone keeps once: " + fake.settled);
+            store.submit(id(1), "restore"); cycle(store);
+            check(Collections.frequency(fake.applied, id(1) + ":restore") == 1, "a conversation already in the list is not restored again");
+
+            fake.states.put(id(9), SessionRemovals.State.ABSENT);
+            store.submit(id(9), "restore"); cycle(store);
+            check(store.query(id(9), "").getString("outcome").equals("no_record") && !fake.settled.contains(id(9) + ":restore"), "a deleted conversation cannot come back");
+        }
+        // Interrupted by a restart, then replaced: the newest word of the user wins.
+        fake.states.put(id(1), SessionRemovals.State.ARCHIVED);
+        try (SessionRemovals store = store(path, fake, clock)) { store.submit(id(1), "restore"); }
+        try (SessionRemovals store = store(path, fake, clock)) {
+            check(store.pending(id(1)) && store.query(id(1), "").getString("target").equals("restore"), "an unfinished restore survives a restart");
+            JSONObject replaced = store.submit(id(1), "delete");
+            check(replaced.getString("target").equals("delete") && replaced.getLong("revision") == 2, "delete replaces a restore that has not finished");
+            cycle(store);
+            check(fake.states.get(id(1)) == SessionRemovals.State.ABSENT && store.query(id(1), "").getBoolean("completed"), "and is carried out in full");
+        }
+    }
+    /** Archiving takes the sub-agents along, and the runtime's own unarchive leaves them behind. */
+    static void restoredFamily() throws Exception {
+        List<String> archived = new ArrayList<>(List.of(id(1), id(2), id(3))), order = new ArrayList<>();
+        PhoneSubAgents.Rpc codex = (method, params) -> {
+            if (method.equals("thread/list")) {
+                JSONArray data = new JSONArray();
+                if (params.getString("ancestorThreadId").equals(id(1)) && params.optBoolean("archived"))
+                    for (String one : archived) if (!one.equals(id(1))) data.put(new JSONObject().put("id", one));
+                return new JSONObject().put("data", data).put("nextCursor", JSONObject.NULL);
+            }
+            String one = params.getString("threadId");
+            order.add(one);
+            if (one.equals(id(2))) throw new IOException("no archived rollout");
+            archived.remove(one);
+            return new JSONObject().put("thread", new JSONObject().put("id", one));
+        };
+        check(PhoneSubAgents.unarchive(codex, id(1)).getJSONObject("thread").getString("id").equals(id(1)), "the conversation is back though one sub-agent is not");
+        check(order.equals(List.of(id(2), id(3), id(1))) && archived.equals(List.of(id(2))), "its sub-agents come back before it: " + order);
     }
     static void childNotifications() throws Exception {
         for (String target : List.of("archive", "delete")) {
@@ -450,7 +506,7 @@ public final class SessionRemovalsTest {
         if (arguments.length > 0 && arguments[0].equals("empty-sessions")) {
             emptySessions(); System.out.println("Empty session removals: " + checks + " checks passed"); return;
         }
-        childNotifications(); callCleanupAfterDelete(); durableDedupAndUpgrade(); inFlightUpgrade(false); inFlightUpgrade(true); partialCleanupAndRestart();
+        restore(); restoredFamily(); childNotifications(); callCleanupAfterDelete(); durableDedupAndUpgrade(); inFlightUpgrade(false); inFlightUpgrade(true); partialCleanupAndRestart();
         failedEnumerationAndQueries(); boundedWorkers(); locksAndCommands(); completedRetention(); abruptProcessRecovery();
         commandTimeoutInsideWorker(); overlappingFamilies(); corruptAndFailedPersistence();
         archivedGoalRevalidation();

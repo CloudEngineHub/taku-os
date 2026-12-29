@@ -1,4 +1,4 @@
-# Conversation deletion, archiving, and whole-family cleanup
+# Conversation deletion, archiving, restoring, and whole-family cleanup
 
 Follow-up worktree implementation for PR #62, 2026-11-17. Original review:
 <https://github.com/Taku-OS/taku-os/pull/62#pullrequestreview-5920595978>.
@@ -31,6 +31,19 @@ Codex first persists ordinary new empty conversations before archiving them. Onl
 local cancellation and resource cleanup must still finish. Normal archiving must confirm actual archived state and preserve history.
 Normal creation and forks use UUIDv7 from the pinned Codex version; manual import/replacement of content under the same ID,
 restoration abnormally overlapping old deletion intent, and similar cases retain the ID limitations accepted in this round.
+
+Restoring an archived conversation is a third target of the same record (native `thread/unarchive`, Agent
+`sessions/removals` with `target:"restore"`), so it takes the same lock, persistence, retry, and hiding. It stops and
+cleans nothing: verify the state, unarchive the sub-agents archived with it and then the conversation (the
+runtime's own unarchive leaves them behind), verify again, close the record. While an archive or delete is unfinished
+a restore is refused (`SESSION_REMOVAL_IN_PROGRESS`), because its cleanup cannot be taken back halfway; an archive or
+delete submitted while a restore is unfinished replaces it. Whatever archiving stopped stays stopped: the interrupted
+turn, the dedicated screen, event bindings, and proposals. Archiving keeps the list's record of the conversation
+(latest messages, title, read mark) and ends its pin to the top; only deletion erases the record.
+Codex stamps a restored conversation as just updated; the list keeps the time it was last used.
+An archived conversation can be read, which neither lists it nor makes it current again. It cannot run a turn:
+a message submitted to it is queued and then fails, so the app restores one before it sends to it, and an agent
+has to as well.
 
 When an in-progress archive upgrades to delete, the original record's target and revision persist immediately, and the next attempt reads the new target.
 An old attempt's verification or late response cannot overwrite the revision, revoke deletion, or close the record early. Operations already sent to Codex
@@ -90,7 +103,7 @@ with parameters/examples in preinstalled `taku-open-access/SKILL.md`.
 | --- | --- |
 | `action` | `submit`, `get`, `list`; defaults to list |
 | `threadId` | Native conversation UUID required by submit/get |
-| `target` | Required by submit: archive or delete |
+| `target` | Required by submit: archive, delete, or restore |
 | `requestId` | Optional for get; read only the matching receipt |
 
 Outer `ok` means the interface call succeeded. `accepted` means persistence is confirmed, `targetReached`
