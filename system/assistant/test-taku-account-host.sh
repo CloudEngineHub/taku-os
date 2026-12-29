@@ -52,6 +52,7 @@ CP="$JSON_JAR:$ANDROID_JAR"
   system/assistant/tests/org/agentos/lab/ScreenScreenshotWindowTest.java \
   system/assistant/tests/org/agentos/lab/MagpieWorkerRelayTest.java
 # A host name that is not a loopback name, so the relay's upstream route is exercised on loopback sockets.
+# The phone has no default JVM proxy; one set on this computer must not carry these requests.
 printf '127.0.0.1 localhost worker.example.com\n' > "$OUTPUT/hosts"
 for test in \
   org.agentos.assistant.TakuAccountStoreTest \
@@ -59,7 +60,8 @@ for test in \
   org.agentos.assistant.TakuSignInSyncTest \
   org.agentos.lab.TakuProxyRelayTest \
   org.agentos.lab.MagpieWorkerRelayTest; do
-  "$JDK/bin/java" --add-modules jdk.httpserver -Djdk.net.hosts.file="$OUTPUT/hosts" -cp "$OUTPUT/classes:$CP" "$test"
+  "$JDK/bin/java" --add-modules jdk.httpserver -Djdk.net.hosts.file="$OUTPUT/hosts" \
+    '-Dhttp.nonProxyHosts=localhost|127.*|[::1]|worker.example.com' -cp "$OUTPUT/classes:$CP" "$test"
 done | tee "$OUTPUT/result.txt"
 
 # The control plane only uses the generated staging resource when constructed on Android.
