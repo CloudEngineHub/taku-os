@@ -22,7 +22,7 @@ enum class OnboardingStep(val id: String) {
 
 /**
  * Whether the assistant's AI is usable, from the broker's account view (gateway `readAccount`
- * `aiAvailable`): a ChatGPT sign-in, or Magpie mode running with at least one model.
+ * `aiAvailable`): the active runtime is installed and configured and passed its last check.
  */
 enum class AiAccess(val id: String) {
   /** The broker is still reading or verifying the account, or it cannot be reached. */
@@ -105,6 +105,12 @@ object OnboardingRules {
   const val AGENT_SETTING = "taku_onboarding_agent"
   val agents = listOf("codex", "opencode", "claude", "dsh")
   fun codexOnly(ids: List<String>) = ids == listOf("codex")
+
+  /** Back from an agent, or a later return that never chose one, shows the list; Codex alone needs none. */
+  fun showsAgentList(browsing: Boolean, resumed: Boolean, codexOnly: Boolean) = !codexOnly && (browsing || resumed)
+
+  /** The saved account may still be good: check it again instead of asking for the key or code again. */
+  fun canRecheck(saved: Boolean, failure: String?) = saved && failure != null && failure != "INVALID_CREDENTIAL"
 
   fun agentKey(id: String, key: String) {
     val prefix = when (id) {
@@ -194,7 +200,7 @@ object OnboardingRules {
     else -> throw OnboardingException("WRONG_STEP", "dismiss applies to step connect_ai")
   }
 
-  /** Continue needs a working AI: a ChatGPT sign-in or Magpie with a model. */
+  /** Continue needs a working AI in the active runtime. */
   fun canFinish(facts: OnboardingFacts): Boolean = facts.ai == AiAccess.AVAILABLE
 
   /** Skips steps that are already done: the name step when Memory already has a name. */

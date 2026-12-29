@@ -1,10 +1,6 @@
 package org.agentos.agent.home.ui.onboarding
 
 import android.app.Activity
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.imePadding
-import org.agentos.agent.home.onboarding.AgentOption
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -34,15 +30,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -92,6 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.agentos.agent.home.design.TakuMotion
 import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.home.onboarding.AgentOption
 import org.agentos.agent.home.onboarding.OnboardingAction
 import org.agentos.agent.home.onboarding.OnboardingException
 import org.agentos.agent.home.onboarding.OnboardingRepository
@@ -204,12 +204,10 @@ internal class OnboardingActions(val context: Context, val repository: Onboardin
     }
   }
 
-  /** Leaves the ChatGPT page: a sign-in under way is cancelled, and coming back starts a new one. */
-  fun resetStart() { startingSignIn = null }
-
-  fun leaveChatGpt() {
+  /** Leaves an agent's page: a sign-in under way is cancelled, and coming back starts a new one. */
+  fun leaveAgent() {
     startingSignIn = null
-    repository.leaveSignIn()
+    repository.leaveAgent()
   }
 
   /**
@@ -304,7 +302,7 @@ internal fun onboardingMessage(code: String) = when (code) {
   "MAGPIE_UNAVAILABLE" -> "The model service isn’t ready yet. Try again in a moment."
   "AUDIO_UNAVAILABLE" -> "Taku Audio isn’t available right now."
   "TASK_RUNNING" -> "Taku is still finishing a task. Try again in a moment."
-  "AI_NOT_CONNECTED" -> "Connect ChatGPT first."
+  "AI_NOT_CONNECTED" -> "Connect an AI agent first."
   "LOGIN_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "GATEWAY_UNAVAILABLE" -> "ChatGPT sign-in isn’t available right now. Try again."
   else -> "Something went wrong. Try again."
 }
@@ -448,11 +446,15 @@ private enum class AiPage { INTRO, AGENTS, AGENT, JEV, FAL }
 private fun ConnectAiStep(state: OnboardingRepository.State, actions: OnboardingActions) {
   val connected = state.agent?.connected == true && state.canFinish && state.agentFailure == null
   val services = state.services.copy(chatgpt = if (connected) Connection.CONNECTED else Connection.NOT_CONNECTED)
-  var pageId by rememberSaveable(state.chosenAgent) {
-    mutableStateOf(if (state.chosenAgent != null) AiPage.AGENT.name else AiPage.INTRO.name)
-  }
-  var previous by rememberSaveable { mutableStateOf<String?>(null) }
   val onlyCodex = OnboardingRules.codexOnly(state.agents.map { it.id })
+  // The repository says which agent's page is open, so an Agent's choice moves the card too.
+  var pageId by rememberSaveable(state.openAgent) {
+    mutableStateOf(when {
+      state.openAgent != null -> AiPage.AGENT
+      OnboardingRules.showsAgentList(state.browsing, state.resumed, onlyCodex) -> AiPage.AGENTS
+      else -> AiPage.INTRO
+    }.name)
+  }
   val view = LocalView.current
   DisposableEffect(view) {
     val window = view.context.findActivity()?.window
@@ -463,7 +465,13 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
   }
   // Fal is null when Taku Audio is not installed: the flow then ends at Jev.
   val pages = listOfNotNull(AiPage.AGENT, AiPage.JEV, AiPage.FAL.takeIf { services.fal != null })
-  val page = AiPage.valueOf(pageId).let { if (it == AiPage.FAL && services.fal == null) AiPage.JEV else it }
+  val page = AiPage.valueOf(pageId).let {
+    when {
+      it == AiPage.FAL && services.fal == null -> AiPage.JEV
+      it == AiPage.AGENTS && onlyCodex -> AiPage.INTRO
+      else -> it
+    }
+  }
 
   fun open(next: AiPage) {
     when (next) {
@@ -480,21 +488,16 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
   fun back() {
     when (page) {
       AiPage.AGENT -> {
-        previous = state.chosenAgent
-        if (previous == "codex") actions.resetStart()
-        actions.repository.leaveAgent()
+        actions.leaveAgent()
         pageId = if (onlyCodex) AiPage.INTRO.name else AiPage.AGENTS.name
       }
       AiPage.JEV -> pageId = AiPage.AGENT.name
       AiPage.FAL -> pageId = AiPage.JEV.name
-      AiPage.AGENTS -> { previous = null; pageId = AiPage.INTRO.name }
+      AiPage.AGENTS -> pageId = AiPage.INTRO.name
       AiPage.INTRO -> Unit
     }
   }
-  LaunchedEffect(state.chosenAgent) {
-    if (state.chosenAgent != null) pageId = AiPage.AGENT.name
-    else if (page == AiPage.AGENT || previous != null && !onlyCodex) pageId = if (onlyCodex) AiPage.INTRO.name else AiPage.AGENTS.name
-  }
+  fun choose(id: String) = if (id == state.openAgent) pageId = AiPage.AGENT.name else actions.choose(id)
   // System back follows the card's chevron; on the first page it stays a no-op (OnboardingLayer).
   BackHandler(enabled = page != AiPage.INTRO) { back() }
 
@@ -510,11 +513,12 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
         if (shown == AiPage.AGENTS) {
           BackChevron { back() }
           BasicText("Choose your AI agent", style = TakuTheme.type.headingLg.copy(color = TakuTheme.colors.islandTextStrong))
-          AgentChoices(state, actions, previous, expanded = true)
+          AgentChoices(state, actions, ::choose)
         } else {
-          AiIntro(state.userName)
-          if (onlyCodex && !state.catalogFailed) Primary("Connect AI Agent", !actions.busy) { actions.choose("codex") }
-          else AgentChoices(state, actions, previous)
+          // Codex alone has nothing to choose from; a list that failed to load says so on its own page.
+          AiIntro(state.userName, enabled = !actions.busy && (state.agents.isNotEmpty() || state.catalogFailed)) {
+            if (onlyCodex) choose("codex") else pageId = AiPage.AGENTS.name
+          }
         }
       } else {
         BackChevron { back() }
@@ -533,7 +537,8 @@ private fun ConnectAiStep(state: OnboardingRepository.State, actions: Onboarding
           }
           shown == AiPage.AGENT -> {
             val agent = state.agent
-            if (agent == null || state.catalogFailed) RetryAgents(actions)
+            // One failed read keeps the page, and what is typed in it.
+            if (agent == null) AgentsNotLoaded(state, actions)
             else androidx.compose.runtime.key(agent.id) { AgentPage(agent, state, actions, ::back) }
           }
           else -> {
@@ -568,9 +573,9 @@ private fun connectionOf(services: Services, service: OnboardingService): Connec
   OnboardingService.FAL -> services.fal ?: Connection.NOT_CONNECTED
 }
 
-/** 1379:2239 greeting, followed by the agent choices on multi-runtime images. */
+/** 1379:2239: the greeting and "Connect AI Agent", which opens the agent list. */
 @Composable
-private fun AiIntro(userName: String?) {
+private fun AiIntro(userName: String?, enabled: Boolean, onStart: () -> Unit) {
   val c = TakuTheme.colors
   val type = TakuTheme.type
   val greeting = buildAnnotatedString {
@@ -580,11 +585,14 @@ private fun AiIntro(userName: String?) {
       withStyle(SpanStyle(fontFamily = type.bodyXlMedium.fontFamily, fontWeight = type.bodyXlMedium.fontWeight, color = c.islandTextStrong)) { append(userName) }
       append(".")
     }
-    append("\nChoose an AI agent to help with tasks. You can change it later in Settings.")
+    append("\nSet up AI connections so I can answer and help with tasks.")
   }
   // The frame draws a back chevron here; there is no step to return to from the AI step (the name
   // is saved or skipped for good), so this page keeps the eyes like the other first pages.
   Header { BasicText(greeting, style = type.bodyXl.copy(color = c.islandText)) }
+  Row(Modifier.fillMaxWidth()) {
+    IslandButton("Connect AI Agent", IslandButtonStyle.Primary, enabled = enabled, onClick = onStart)
+  }
 }
 
 /** The 32 dp back chevron at the top of each service page. */

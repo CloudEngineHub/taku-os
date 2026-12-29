@@ -21,6 +21,17 @@ internal object RuntimeVerification {
             }) throw IOException("NO_MODEL")
     }
 
+    /** DeepSeek lists models for an account without credit; only its balance tells that calls will fail. */
+    fun checkBalance(status: Int, body: String) {
+        when (status) {
+            401, 403 -> throw IOException("INVALID_CREDENTIAL")
+            402, 429 -> throw IOException("QUOTA_EXCEEDED")
+            !in 200..299 -> throw IOException("NETWORK_FAILED")
+        }
+        val balance = runCatching { JSONObject(body) }.getOrNull() ?: throw IOException("NETWORK_FAILED")
+        if (!balance.optBoolean("is_available", true)) throw IOException("QUOTA_EXCEEDED")
+    }
+
     fun checkKey(id: String, account: JSONObject, key: String) {
         val base = account.optString("baseUrl").trimEnd('/')
         // Never substitute another provider for a custom origin or forward a key on redirect.
@@ -35,8 +46,17 @@ internal object RuntimeVerification {
             }
         }
         val path = if (anthropic && !origin.endsWith("/v1")) "/v1/models" else "/models"
-        val response = try {
-            val connection = URL(origin + path).openConnection() as HttpURLConnection
+        val response = get(origin + path, anthropic, key)
+        checkResponse(response.first, response.second, account.optString("directModel"))
+        if (id == RuntimeRegistry.DSH_ID && origin.removeSuffix("/v1") == "https://api.deepseek.com") {
+            val balance = get("https://api.deepseek.com/user/balance", false, key)
+            checkBalance(balance.first, balance.second)
+        }
+    }
+
+    private fun get(address: String, anthropic: Boolean, key: String): Pair<Int, String> =
+        try {
+            val connection = URL(address).openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 5000
                 connection.readTimeout = 8000
@@ -54,6 +74,4 @@ internal object RuntimeVerification {
         } catch (_: Exception) {
             throw IOException("NETWORK_FAILED")
         }
-        checkResponse(response.first, response.second, account.optString("directModel"))
-    }
 }

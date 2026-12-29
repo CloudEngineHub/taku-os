@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.widget.Toast
 import kotlinx.coroutines.launch
 import org.agentos.agent.home.onboarding.OnboardingRules
 import androidx.compose.runtime.collectAsState
@@ -157,7 +159,10 @@ fun FeedPage(state: FeedState, controller: HomeController, backdrop: Backdrop?, 
           FeedWelcomeCard(backdrop, Modifier.padding(horizontal = TakuSpacing.gutter)) { controller.feedCardTapped(); controller.openTextInput() }
           if (OnboardingRules.canResume(setup.facts)) {
             Box(Modifier.clip(CircleShape).background(TakuTheme.colors.fillControl).clickable(role = Role.Button) {
-              scope.launch(Dispatchers.IO) { runCatching { controller.onboarding.resumeSetup() } }
+              scope.launch {
+                val opened = withContext(Dispatchers.IO) { runCatching { controller.onboarding.resumeSetup() } }.isSuccess
+                if (!opened) Toast.makeText(context, "Couldn’t open setup. Try again in a moment.", Toast.LENGTH_SHORT).show()
+              }
             }.padding(horizontal = 20.dp, vertical = 12.dp)) {
               BasicText("Set up AI", style = TakuTheme.type.bodyLgMedium.copy(color = TakuTheme.colors.textPrimary))
             }

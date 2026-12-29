@@ -133,10 +133,11 @@ When `onboarding/get.canResume` is true (dismissed, ready and AI unavailable), t
 chat connection errors and Settings can return to this step. Use `onboarding/resume` then
 bring Home forward, or `ai-setup/open` with `{"service":"agent"}` to do both.
 Resume can return `NOT_READY`, `WRONG_STEP`, `ACCOUNT_UNAVAILABLE` (unknown) or
-`ALREADY_COMPLETED` (working AI). Settings → Account → Agent runtimes shares the same accounts.
-Otherwise Continue opens the selected runtime's account page. See [runtime account commands](assistant.md)
-for `runtime/account/read` and sign-in options. During `intro`, `name` and
-`connect_ai` Home composes only the wallpaper, the empty-Home message and the card (no Feed, home
+`ALREADY_COMPLETED` (working AI). The card reopens on `chosenAgent`'s page, or on the agent list
+when nothing was chosen. Settings → Account → Agent runtimes shares the same accounts; see
+[runtime account commands](assistant.md) for `runtime/account/read` and sign-in options.
+
+During `intro`, `name` and `connect_ai` Home composes only the wallpaper, the empty-Home message and the card (no Feed, home
 pages, status bar or AI entry; assistant intents are ignored). During `all_set` Home shows the
 real Feed (its usual cards, or the Ask Taku invitation when empty) pinned to the Feed page, with
 the card on top. The AI entry shows its usual hint on arrival (`assistant/get` `hintExpanded:true`,
@@ -248,15 +249,18 @@ No key is returned. Errors are `{ok:false,code,message}`.
 | `KEY_SOURCE_REQUIRED` | Supply a credential through runtime/account/save |
 | `UNKNOWN_METHOD` | Not one of the methods above |
 
-The greeting offers the built-in agents available on this image. With only Codex,
-Connect AI Agent goes straight to ChatGPT. The stages are Agent → Jev → Fal (if installed).
-Within `connect_ai` the user can go back to change agents. Confirm downloads before login.
+**Connect AI Agent** on the greeting opens **Choose your AI agent**, one row per built-in agent on
+this image. With only Codex it goes straight to ChatGPT. The stages are Agent → Jev → Fal (if installed).
+Back from an agent's page returns to the list and keeps `chosenAgent`, whose row reads "Continue setup".
+Confirm downloads before login.
 OpenCode Go uses a device code, Claude uses a pasted authorization code or Anthropic key,
 and DeepSeek Harness takes a DeepSeek key. OpenCode and DeepSeek also offer Magpie when
 its catalog has models. Only successful verification and startup lead to runtime/select.
 Leaving an unfinished sign-in cancels it. Returning does not restart a paused download.
+A failed check keeps the saved credential: `onboarding/connect {"service":"agent"}` (the card's
+**Try again**) checks it again. Only `INVALID_CREDENTIAL` needs a new key, code or sign-in.
 
-**ChatGPT** asks**ChatGPT** asks for a device code on arrival when no AI is available yet (`account/login/start`
+**ChatGPT** asks for a device code on arrival when no AI is available yet (`account/login/start`
 with `type:"chatgptDeviceCode"`, `open:false`); when Magpie already serves a model it waits for
 Connect, because a sign-in switches Magpie away. Nothing opens: the page shows three steps, the
 official link (`agentSignIn.url`, printed without `https://`) and the one-time code
@@ -274,7 +278,7 @@ key by default; the eye masks it (presentation only, no state). While a key save
 30 s) the field locks and Connect reads "Connecting…". If a Jev key is saved before Magpie lists
 its model, the page stays "Connecting…" while onboarding retries `jev/enable` (every 5 s, up to 3
 minutes); a rejected key is said under the field at once. **Skip for now** moves on unconnected.
-ChatGPT is required to finish (or Magpie with a model); Jev
+A connected agent is required to finish; Jev
 and Fal are optional. A development device that must skip onboarding without AI can run
 `settings put secure taku_onboarding_step completed` from the shell. That writes the setting
 directly, without the provider's checks.
@@ -527,8 +531,11 @@ access and Home uses the signature-protected gateway. `account/login/start` and
 # ChatGPT sign-in and AI availability (the same broker account view as the account page and Home
 # onboarding; no sign-in URL or one-time code). chatgptConnected:true only after the broker's
 # account/read returned a ChatGPT account. aiAvailable follows agentRuntime
-# {id,name,installed,configured,verified}. Codex needs ChatGPT or working Magpie.
+# {id,name,installed,configured,verified,checking}. Codex needs ChatGPT or working Magpie.
 # Other built-ins require installation, configuration and verification. Magpie needs models.
+# Accounts saved before verification existed count as verified; a custom acp:* bridge signs in on
+# its own side and only has to be installed. checking:true means the runtime host or Magpie has not
+# answered: aiAvailable is false but not settled, and onboarding/get reports ai "unknown".
 # A Codex phase of "loading" or "verifying" means the ChatGPT read has not yet
 # settled. A cold broker's loading snapshot starts a background account/read (one at a time,
 # with retry backoff); it never starts sign-in or changes the model connection.

@@ -142,7 +142,9 @@ internal object RuntimeUiBridge {
         fun annotate(item: JSONObject) {
             val download = item.optJSONObject("download") ?: return
             download.put("metered", runCatching {
-                context.getSystemService(android.net.ConnectivityManager::class.java)!!.isActiveNetworkMetered
+                // Android calls a missing network metered; offline is not mobile data.
+                context.getSystemService(android.net.ConnectivityManager::class.java)!!
+                    .let { it.activeNetwork != null && it.isActiveNetworkMetered }
             }.getOrDefault(true))
             download.put("freeBytes", android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes)
         }

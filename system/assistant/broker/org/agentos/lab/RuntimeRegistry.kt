@@ -392,7 +392,9 @@ internal class RuntimeRegistry(
             .put("authMode", compatAuthMode)
             .put("authKind", if (configured || subPhase == "pending") authKind else "none")
             .put("configured", configured)
-            .put("verified", configured && meta.optBoolean("verified", subConnected && authKind == "subscription"))
+            // Accounts saved before verification existed were already in use: only a recorded failure
+            // or a newer save without a check makes one unverified.
+            .put("verified", configured && meta.optBoolean("verified", true))
             .put("openCode", target.isLocalOpenCode)
             .put("directModel", meta.optString("directModel"))
             .put("goModel", if (goConnected) goModel else "")

@@ -68,6 +68,12 @@ object MultiRuntimeHostTest {
             check(failure?.message == expected)
         }
         check(runCatching { RuntimeVerification.checkResponse(200, "{}") }.exceptionOrNull()?.message == "NETWORK_FAILED")
+        // DeepSeek answers the models read without credit; the balance read is what tells.
+        RuntimeVerification.checkBalance(200, """{"is_available":true,"balance_infos":[]}""")
+        for ((status, expected) in listOf(200 to "QUOTA_EXCEEDED", 401 to "INVALID_CREDENTIAL", 500 to "NETWORK_FAILED")) {
+            val failure = runCatching { RuntimeVerification.checkBalance(status, """{"is_available":false}""") }.exceptionOrNull()
+            check(failure?.message == expected)
+        }
     }
 
     private fun testSelectionSurvivesMissingDownload() {
@@ -265,6 +271,24 @@ object MultiRuntimeHostTest {
             val go = auth.status(oc)
             check(go.getJSONArray("goModels").length() == 2 && !go.toString().contains("ABCD-1234"))
             check(go.getString("goModel") == "kimi-k3" && go.getString("authKind") == "subscription")
+            // Only a code that was shown and ran out has no reason of its own; the rest say what failed.
+            val shown = "● Enter code: ABCD-1234\n● https://opencode.ai/device?user_code=ABCD-1234\n"
+            fun failed(run: (String) -> Process): String {
+                registry.clearAccount(oc)
+                val attempt = OpenCodeAccount(registry) { _, method, _ -> run(method) }
+                attempt.login(profile)
+                val end = System.nanoTime() + 5_000_000_000L
+                while (attempt.busy(oc) && System.nanoTime() < end) Thread.sleep(10)
+                val sub = attempt.status(oc).getJSONObject("subscription")
+                check(sub.getString("phase") == "failed") { sub.toString() }
+                return sub.getString("error")
+            }
+            fun print(text: String) = ProcessBuilder("printf", "%s", text).start()
+            check(failed { ProcessBuilder("false").start() } == "ACCOUNT_LOGIN_FAILED")
+            check(failed { ProcessBuilder("sh", "-c", "printf '%s' \"\$1\"; exit 1", "sh", shown).start() } == "")
+            check(failed { if (it == "login") print(shown) else ProcessBuilder("false").start() } == "NETWORK_FAILED")
+            check(failed { print(if (it == "login") shown else "other/free\n") } == "NO_MODEL")
+            registry.connectGo(oc, listOf("other", "kimi-k3"))
             // Signing in again while connected refreshes the Go catalog and keeps the selected route.
             check(registry.saveAccount(oc, JSONObject(direct.toString()).put("apiKey", "fixture"))
                 .getString("authKind") == "api_key")
@@ -784,6 +808,14 @@ object MultiRuntimeHostTest {
             check(!savedClaude.getBoolean("verified"))
             registry.recordVerification("claude", savedClaude, true)
             check(migrated.accountStatus("claude").getBoolean("verified"))
+            // A key saved before verification existed keeps working after the upgrade; a recorded failure does not.
+            val claudeMeta = File(secrets, "claude.account.json")
+            val current = claudeMeta.readText()
+            claudeMeta.writeText(JSONObject(current).apply { remove("verified") }.toString())
+            check(registry.accountStatus("claude").getBoolean("verified")) { "existing accounts stay usable" }
+            registry.recordVerification("claude", registry.accountStatus("claude"), false)
+            check(!registry.accountStatus("claude").getBoolean("verified"))
+            claudeMeta.writeText(current)
             // Switch Claude to Via Magpie with explicit model selection
             val claudeMagpie = registry.saveAccount(
                 id = "claude",

@@ -11,14 +11,9 @@ type TakuHomeSetup = {
 };
 const nativeModule = requireOptionalNativeModule<TakuHomeSetup>('TakuHome');
 
-export type AiSetupService = 'agent' | 'jev' | 'fal';
+export type AiSetupService = 'jev' | 'fal';
 
 export function openAiSetup(service: AiSetupService): boolean {
-  if (service === 'agent') {
-    if (!nativeModule) return false;
-    void resumeSetup();
-    return true;
-  }
   try {
     const result: unknown = JSON.parse(nativeModule?.openAiSetup(service) ?? '{}');
     return typeof result === 'object' && result !== null && (result as {ok?: unknown}).ok === true;

@@ -68,7 +68,13 @@ internal class OpenCodeAccount(
                 if (attempts[id] === attempt) {
                     if (runCatching { registry.connectGo(id, result.getOrThrow()) }.isSuccess) attempts.remove(id)
                     else {
-                        if (result.getOrNull()?.isEmpty() == true) attempt.error = "NO_MODEL"
+                        // Blank means the shown code ran out or was refused; a new code helps only there.
+                        attempt.error = when {
+                            result.getOrNull()?.isEmpty() == true -> "NO_MODEL"
+                            attempt.phase == "pending" -> ""
+                            attempt.phase == "verifying" -> "NETWORK_FAILED"
+                            else -> "ACCOUNT_LOGIN_FAILED"
+                        }
                         attempt.phase = "failed"
                     }
                 }
@@ -87,7 +93,10 @@ internal class OpenCodeAccount(
             synchronized(this) {
                 if (attempts[id] !== attempt) return@thread
                 if (runCatching { registry.refreshGoModels(id, models.getOrThrow()) }.isSuccess) attempts.remove(id)
-                else attempt.phase = "failed"
+                else {
+                    attempt.error = if (models.getOrNull()?.isEmpty() == true) "NO_MODEL" else "NETWORK_FAILED"
+                    attempt.phase = "failed"
+                }
             }
         }
         return status(id)

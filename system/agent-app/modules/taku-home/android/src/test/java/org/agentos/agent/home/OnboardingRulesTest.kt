@@ -26,6 +26,21 @@ class OnboardingRulesTest {
     assertEquals(listOf("codex", "opencode", "claude", "dsh"), OnboardingRules.agents)
   }
 
+  @Test fun theListOpensAfterBackOrAReturnWithoutAChoice() {
+    assertFalse("first arrival greets", OnboardingRules.showsAgentList(browsing = false, resumed = false, codexOnly = false))
+    assertTrue(OnboardingRules.showsAgentList(browsing = true, resumed = false, codexOnly = false))
+    assertTrue(OnboardingRules.showsAgentList(browsing = false, resumed = true, codexOnly = false))
+    assertFalse(OnboardingRules.showsAgentList(browsing = true, resumed = true, codexOnly = true))
+  }
+
+  @Test fun onlyARefusedCredentialAsksForItAgain() {
+    for (code in listOf("NETWORK_FAILED", "QUOTA_EXCEEDED", "TASKS_RUNNING", "RUNTIME_UNAVAILABLE"))
+      assertTrue(code, OnboardingRules.canRecheck(saved = true, failure = code))
+    assertFalse(OnboardingRules.canRecheck(saved = true, failure = "INVALID_CREDENTIAL"))
+    assertFalse(OnboardingRules.canRecheck(saved = false, failure = "NETWORK_FAILED"))
+    assertFalse(OnboardingRules.canRecheck(saved = true, failure = null))
+  }
+
   @Test fun verifiedBeforeLaunchAndSelectionMustStillBeWanted() {
     for (cancel in listOf("verify", "test", "never")) {
       val calls = mutableListOf<String>()

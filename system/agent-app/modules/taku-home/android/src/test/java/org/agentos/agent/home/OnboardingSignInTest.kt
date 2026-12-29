@@ -52,13 +52,14 @@ class OnboardingSignInTest {
     Settings.Secure.putString(app.contentResolver, OnboardingRules.SETTING, OnboardingStep.CONNECT_AI.id)
     gateway = Robolectric.buildContentProvider(FakeGateway::class.java).create(AgentGateway.AUTHORITY).get()
     repository = OnboardingRepository(app)
+    repository.chooseAgent("codex")
     actions = OnboardingActions(app, repository, scope)
     await("the card can ask for a code") { repository.state.value.asksForCode }
   }
 
   @After fun leave() {
     gateway.starts.forEach { it.answer.countDown() }
-    actions.leaveChatGpt()
+    actions.leaveAgent()
     scope.cancel()
   }
 
@@ -70,6 +71,59 @@ class OnboardingSignInTest {
     assertEquals(listOf("runtime/account/verify"), gateway.runtimeCalls)
     assertEquals(false, repository.describe().getBoolean("canFinish"))
     assertEquals("INVALID_CREDENTIAL", repository.state.value.agentFailure)
+  }
+
+  @Test fun backShowsTheListAndLaterStillReopensTheSameAgent() {
+    repository.chooseAgent("dsh")
+    assertEquals("dsh", repository.state.value.openAgent)
+    actions.leaveAgent()
+    assertNull("the list is open", repository.state.value.openAgent)
+    assertEquals("the row to continue with", "dsh", repository.state.value.chosenAgent)
+    repository.chooseAgent("dsh")
+    assertEquals("the same row opens again", "dsh", repository.state.value.openAgent)
+    actions.leaveAgent()
+    repository.dismiss()
+    repository.resumeSetup()
+    assertEquals("dsh", repository.state.value.openAgent)
+    assertTrue("nothing was selected", gateway.runtimeCalls.isEmpty())
+  }
+
+  @Test fun aReturnWithoutAChoiceOpensTheListOrTheOnlyAgent() {
+    for (only in listOf(false, true)) {
+      gateway.codexOnly = only
+      repository.reset()
+      Settings.Secure.putString(app.contentResolver, OnboardingRules.SETTING, OnboardingStep.DISMISSED.id)
+      repository.resumeSetup()
+      val state = repository.state.value
+      assertTrue(state.resumed)
+      assertEquals(if (only) "codex" else null, state.openAgent)
+    }
+  }
+
+  @Test fun aRuntimeThatHasNotAnsweredIsNotMissingAi() {
+    repository.dismiss()
+    assertTrue(repository.canResume())
+    gateway.checking = true
+    // A new Home has no earlier answer to keep for its grace period.
+    val restarted = OnboardingRepository(app)
+    assertEquals(false, restarted.canResume())
+    gateway.checking = false
+    assertTrue(restarted.canResume())
+  }
+
+  @Test fun aRefusedCodeCanBePastedAgainAndALateSignInClearsIt() {
+    gateway.claude = "pending"
+    repository.chooseAgent("claude")
+    repository.refresh()
+    val failure = runCatching { repository.agentAction(repository.state.value.agent!!, "code", "wrong") }.exceptionOrNull()
+    assertEquals("INVALID_CREDENTIAL", (failure as org.agentos.agent.home.onboarding.OnboardingException).code)
+    val refused = repository.state.value
+    assertEquals("INVALID_CREDENTIAL", refused.agentFailure)
+    assertEquals("the link stays for another paste", "https://claude.ai/fixture", refused.agent!!.url)
+    gateway.claude = "connected"
+    repository.refresh()
+    assertNull(repository.state.value.agentFailure)
+    assertTrue(repository.state.value.agent!!.saved)
   }
 
   @Test fun laterKeepsTheChoiceAndResumeDoesNotChangeTheActiveRuntime() {
@@ -109,14 +163,14 @@ class OnboardingSignInTest {
     actions.connectChatGpt()
     val left = gateway.start(0)
 
-    actions.leaveChatGpt()
+    actions.leaveAgent()
     assertLeft("as soon as Back is pressed")
     // The broker still reports the start that was left; it does not speak for the card any more.
     gateway.phase = "starting"
     repository.refresh()
     assertLeft("while the start it left is still running")
 
-    actions.connectChatGpt()
+    reopen()
     assertTrue("reopening asks again at once", actions.isStartingSignIn)
     late(left)
 
@@ -137,7 +191,7 @@ class OnboardingSignInTest {
   @Test fun backWithoutReopeningCancelsTheStartOnceItAnswers() {
     actions.connectChatGpt()
     val left = gateway.start(0)
-    actions.leaveChatGpt()
+    actions.leaveAgent()
     left.accept()
     await("the sign-in is cancelled") { gateway.signInCalls == listOf("connect", "cancel") }
     await("the broker has none left") { gateway.phase == "disconnected" }
@@ -150,9 +204,9 @@ class OnboardingSignInTest {
     gateway.start(0).accept()
     await("the first code") { repository.state.value.signIn?.code == "CODE-1" }
     await("the start has ended") { !actions.isStartingSignIn }
-    actions.leaveChatGpt()
+    actions.leaveAgent()
     assertLeft("as soon as Back is pressed")
-    actions.connectChatGpt()
+    reopen()
     gateway.start(1).accept()
     await("another code") { repository.state.value.signIn?.code == "CODE-2" }
     assertEquals(listOf("connect", "cancel", "connect"), gateway.signInCalls)
@@ -165,9 +219,15 @@ class OnboardingSignInTest {
     await("the start has ended") { !actions.isStartingSignIn }
     repository.refresh()
     assertEquals(SignInFailure.NETWORK, repository.state.value.signInFailure)
-    actions.leaveChatGpt()
+    actions.leaveAgent()
     assertLeft("once it is left")
     assertEquals("there is nothing to cancel", listOf("connect"), gateway.signInCalls)
+  }
+
+  /** The user picks Codex on the list again; its page asks for a code on arrival. */
+  private fun reopen() {
+    repository.chooseAgent("codex")
+    actions.connectChatGpt()
   }
 
   private fun assertLeft(moment: String) {
@@ -195,6 +255,9 @@ class OnboardingSignInTest {
   /** The assistant gateway and the broker's single account view behind it. */
   class FakeGateway : ContentProvider() {
     var verified = true
+    var codexOnly = false
+    var checking = false
+    var claude = "idle"
     val runtimeCalls = CopyOnWriteArrayList<String>()
     val signInCalls = CopyOnWriteArrayList<String>()
     val starts = CopyOnWriteArrayList<Start>()
@@ -206,7 +269,7 @@ class OnboardingSignInTest {
       return starts[index]
     }
 
-    fun account(): JSONObject = JSONObject().put("agentRuntime", JSONObject().put("id", if ("runtime/select" in runtimeCalls) "dsh" else "codex"))
+    fun account(): JSONObject = JSONObject().put("agentRuntime", JSONObject().put("id", if ("runtime/select" in runtimeCalls) "dsh" else "codex").put("checking", checking))
       .put("aiAvailable", "runtime/select" in runtimeCalls).put("phase", phase).put("failure", if (phase == "failed") "network" else "").apply {
       if (phase == "pending") put("url", "https://auth.openai.com/codex/device").put("code", code)
     }
@@ -215,9 +278,15 @@ class OnboardingSignInTest {
       val envelope = when (method) {
         "runtime/list" -> JSONObject().put("ok", true).put("result", JSONObject()
           .put("active", if ("runtime/select" in runtimeCalls) "dsh" else "codex")
-          .put("runtimes", org.json.JSONArray().put(JSONObject().put("id", "codex").put("installed", true))
-            .put(JSONObject().put("id", "dsh").put("installed", true)
-              .put("account", JSONObject().put("configured", true).put("authKind", "api_key")))))
+          .put("runtimes", org.json.JSONArray().put(JSONObject().put("id", "codex").put("installed", true)).apply {
+            if (codexOnly) return@apply
+            put(JSONObject().put("id", "dsh").put("installed", true)
+              .put("account", JSONObject().put("configured", true).put("authKind", "api_key")))
+            put(JSONObject().put("id", "claude").put("installed", true)
+              .put("account", JSONObject().put("configured", claude == "connected").put("authKind", "subscription")
+                .put("subscription", JSONObject().put("phase", claude).put("url", "https://claude.ai/fixture"))))
+          }))
+        "runtime/account/auth" -> JSONObject().put("ok", false).put("code", "INVALID_CREDENTIAL").put("message", "refused")
         "runtime/account/verify", "runtime/test", "runtime/select" -> {
           runtimeCalls += method
           JSONObject().put("ok", true).put("result", JSONObject().put("ok", true).put("verified", verified).put("active", "dsh"))

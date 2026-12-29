@@ -355,7 +355,7 @@ taku_call "$D" runtime/account/auth '{"id":"acp:host-claude","methodId":"oauth"}
 
 For onboarding, use `runtime/list` to find a supported built-in, then `runtime/read {id}`.
 Check `download.remainingBytes` against `freeBytes` and confirm the cost with the user,
-especially when `metered` is true. Confirm a new quote after `RUNTIME_COST_CHANGED`.
+especially when `metered` is true (it is false while offline). Confirm a new quote after `RUNTIME_COST_CHANGED`.
 A busy download returns `RUNTIME_DOWNLOAD_BUSY`. Only pause it with permission.
 Retry a paused download explicitly with `runtime/install`. Poll until installed.
 
@@ -363,6 +363,12 @@ After login or saving credentials, call `runtime/account/verify {id}`. This chec
 subscription, lists models with the saved key or checks the Magpie catalog. It returns
 account status with `verified:true` on success. Handle `INVALID_CREDENTIAL`, `NETWORK_FAILED`,
 `QUOTA_EXCEEDED`, `NO_MODEL` or a concurrent change (`RUNTIME_CHANGED`) before proceeding.
+A direct DeepSeek key also checks the balance, since DeepSeek lists models without credit.
+`NETWORK_FAILED` keeps the last recorded result; the other errors record `verified:false`.
+A refused Claude code (`runtime/account/auth`) returns `INVALID_CREDENTIAL` and leaves the login
+`pending` with its link, so another code can be sent; `failed` needs a new `runtime/account/login`.
+A failed OpenCode login names its reason in `subscription.error` (`NO_MODEL`, `NETWORK_FAILED`,
+`ACCOUNT_LOGIN_FAILED`); blank means the code expired or was refused.
 Then call `runtime/test {id}` for startup and only on success call `runtime/select {id}`.
 Keep the current choice on failure, including `TASKS_RUNNING`. See [Home](home.md)
 for choosing and resuming the same agent through the onboarding provider.

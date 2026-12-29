@@ -4,9 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -33,7 +31,7 @@ import org.agentos.agent.home.onboarding.SignInFailure
 private fun mb(bytes: Long) = "${(bytes.coerceAtLeast(0) + 999999) / 1000000} MB"
 
 @Composable
-internal fun Primary(label: String, enabled: Boolean = true, click: () -> Unit) {
+private fun Primary(label: String, enabled: Boolean = true, click: () -> Unit) {
   Row(Modifier.fillMaxWidth()) { IslandButton(label, IslandButtonStyle.Primary, enabled, click) }
 }
 
@@ -50,8 +48,10 @@ private fun Link(label: String, click: () -> Unit) {
   }
 }
 
+/** In place of the agents until the list arrives, or why it did not. */
 @Composable
-internal fun RetryAgents(actions: OnboardingActions) {
+internal fun AgentsNotLoaded(state: OnboardingRepository.State, actions: OnboardingActions) {
+  if (!state.catalogFailed) { Note("Loading AI agents…"); return }
   Note("Couldn’t load AI agents.")
   Primary("Try again", !actions.busy) { actions.retryList() }
 }
@@ -70,55 +70,42 @@ private val AgentOption.method get() = when (id) {
 }
 
 @Composable
-internal fun AgentChoices(state: OnboardingRepository.State, actions: OnboardingActions, previous: String?, expanded: Boolean = false) {
-  if (state.catalogFailed) { RetryAgents(actions); return }
-  if (state.agents.isEmpty()) { Note("Loading AI agents…"); return }
-  @Composable
-  fun Option(agent: AgentOption) {
+internal fun AgentChoices(state: OnboardingRepository.State, actions: OnboardingActions, choose: (String) -> Unit) {
+  Note("It answers questions and gets things done. You can change it later in Settings.")
+  if (state.catalogFailed || state.agents.isEmpty()) { AgentsNotLoaded(state, actions); return }
+  for (agent in state.agents) {
     val unavailable = agent.state == "unavailable"
     val detail = when {
       unavailable -> "Not available right now"
       agent.connected -> "✓"
       agent.state == "downloading" -> "${agent.percent}%"
       agent.state == "paused" -> "Paused"
-      agent.id == previous -> "Continue setup"
+      agent.id == state.chosenAgent -> "Continue setup"
       agent.installed -> "Ready"
       agent.quoted -> mb(agent.left)
       else -> "Checking…"
     }
     val hit = Modifier.alpha(if (unavailable) .55f else 1f)
       .clickable(enabled = !actions.busy, role = Role.Button) {
-        if (unavailable) actions.retryList() else actions.choose(agent.id)
+        if (unavailable) actions.retryList() else choose(agent.id)
       }.semantics { contentDescription = "${agent.name}, ${agent.method}, $detail" }
-    val title = TakuTheme.type.bodyLgMedium.copy(color = TakuTheme.colors.islandChipText)
-    if (expanded) {
-      Well(hit) {
-        Mark(agent)
-        Column(Modifier.weight(1f)) {
-          BasicText(agent.name, style = title)
-          Note(agent.method)
-        }
-        Note(detail)
+    Well(hit) {
+      Mark(agent)
+      Column(Modifier.weight(1f)) {
+        BasicText(agent.name, style = TakuTheme.type.bodyLgMedium.copy(color = TakuTheme.colors.islandChipText))
+        Note(agent.method)
       }
-    } else {
-      Column(hit, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.clip(CircleShape).background(TakuTheme.colors.islandChip).padding(horizontal = 12.dp, vertical = 10.dp),
-          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-          Mark(agent)
-          BasicText(agent.name, style = title)
-        }
-        Note(detail)
-      }
+      Note(detail)
     }
   }
-  if (expanded) {
-    Note("It answers questions and gets things done. You can change it later in Settings.")
-    for (agent in state.agents) Option(agent)
-  } else {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      for (agent in state.agents) Option(agent)
-    }
-  }
+}
+
+/** What the agent is for, once it is connected. */
+private val AgentOption.purpose get() = when (id) {
+  "opencode" -> "Get things done with the model you choose"
+  "claude" -> "Reason through and finish longer tasks"
+  "dsh" -> "Think and plan with DeepSeek models"
+  else -> "Answer questions, write and plan"
 }
 
 @Composable
@@ -129,12 +116,14 @@ internal fun AgentTitle(agent: AgentOption, connected: Boolean) {
       BasicText(if (connected) "${agent.name} connected" else "Connect ${agent.name}",
         style = TakuTheme.type.headingLg.copy(color = TakuTheme.colors.islandTextStrong))
     }
-    Note(if (connected) "Answer questions, write and plan" else agent.method)
+    Note(if (connected) agent.purpose else agent.method)
   }
 }
 
 private fun failure(code: String, agent: AgentOption) = when (code) {
-  "INVALID_CREDENTIAL", "INVALID_KEY" -> "Check your key or sign-in code and try again."
+  "INVALID_CREDENTIAL", "INVALID_KEY" -> if (agent.id == "claude" && agent.pending) "That code wasn’t accepted. Paste it again or get a new link."
+    else if (agent.auth == "api_key") "That key isn’t valid. Check it and try again." else "Sign-in wasn’t accepted. Try again."
+  "EXPIRED" -> "This code has expired."
   "NETWORK_FAILED", "RUNTIME_ADDRESS_REFUSED" -> "Check your connection and DNS settings, then try again."
   "QUOTA_EXCEEDED" -> "The account has reached its usage limit. Check your plan."
   "NO_MODEL" -> if (agent.id == "opencode" && agent.failure == "NO_MODEL") "This OpenCode account has no Go plan." else "No models are available."
@@ -150,15 +139,16 @@ private fun failure(code: String, agent: AgentOption) = when (code) {
   else -> "Couldn’t connect. Try again."
 }
 
+/** Tapping outside only closes the dialog; the page behind it offers the same way forward. */
 @Composable
-private fun ChoiceDialog(title: String, body: String, confirm: String, cancel: String, accept: () -> Unit, dismiss: () -> Unit) {
-  Dialog(onDismissRequest = dismiss) {
+private fun ChoiceDialog(title: String, body: String, confirm: String, cancel: String, accept: () -> Unit, decline: () -> Unit, close: () -> Unit) {
+  Dialog(onDismissRequest = close) {
     Column(Modifier.clip(RoundedCornerShape(28.dp)).background(TakuTheme.colors.islandSolid).padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)) {
       BasicText(title, style = TakuTheme.type.headingLg.copy(color = TakuTheme.colors.islandTextStrong))
       if (body.isNotEmpty()) Note(body)
       Primary(confirm, click = accept)
-      Link(cancel, dismiss)
+      Link(cancel, decline)
     }
   }
 }
@@ -187,7 +177,9 @@ private fun Download(agent: AgentOption, state: OnboardingRepository.State, acti
       Spacer(Modifier.fillMaxWidth(agent.percent / 100f).height(4.dp).background(TakuTheme.colors.accentPositive))
     }
     if (agent.metered) Note("You’re on mobile data.")
-    if (pause) Primary("Pause", !state.agentBusy) { actions.agent(agent, "pause") }
+    if (pause) Row(Modifier.fillMaxWidth()) {
+      IslandButton("Pause", IslandButtonStyle.Secondary, !state.agentBusy) { actions.agent(agent, "pause") }
+    }
   } else if (!agent.quoted) {
     Note("Not available right now")
     Primary("Try again") { actions.retryList() }
@@ -210,7 +202,7 @@ private fun Download(agent: AgentOption, state: OnboardingRepository.State, acti
       if (other != null) ask = true else actions.agent(agent, "download")
     }
     if (ask && other != null) ChoiceDialog("Pause ${other.name} and download ${agent.name}?", size, label, "Cancel",
-      { ask = false; actions.agent(agent, "download", other.id) }, { ask = false })
+      { ask = false; actions.agent(agent, "download", other.id) }, { ask = false }, { ask = false })
   }
 }
 
@@ -225,16 +217,19 @@ internal fun AgentPage(agent: AgentOption, state: OnboardingRepository.State, ac
   val codex = agent.id == "codex"
   val claude = agent.id == "claude"
   val go = agent.id == "opencode"
+  val busy = state.agentBusy
   var keyMode by remember { mutableStateOf(agent.id == "dsh" || claude && agent.auth == "api_key") }
+  // The key or code stays in its field while it is saved and checked. Never put in saved instance state.
+  var draft by remember(keyMode) { mutableStateOf("") }
+  var replaceKey by remember { mutableStateOf(false) }
   var started by remember { mutableStateOf(false) }
   var activated by remember(agent.pending) { mutableStateOf(false) }
   val ready = if (codex) state.services.chatgpt == Connection.CONNECTED else agent.saved && !agent.pending
-  val busy = state.agentBusy
   // Run once per arrival, and once more on the transition from a pending challenge to an account.
   LaunchedEffect(ready, agent.pending, busy, state.asksForCode, error, state.validating, keyMode) {
-    if (busy || agent.pending || error != null || actions.repository.state.value.chosenAgent != agent.id) return@LaunchedEffect
+    if (busy || agent.pending || error != null || actions.repository.state.value.openAgent != agent.id) return@LaunchedEffect
     when {
-      ready && !activated && (!agent.connected || state.validating) -> {
+      ready && !activated && !replaceKey && (!agent.connected || state.validating) -> {
         activated = true
         actions.agent(agent, "activate")
       }
@@ -245,46 +240,61 @@ internal fun AgentPage(agent: AgentOption, state: OnboardingRepository.State, ac
     }
   }
   val expired = error == "EXPIRED" || codex && state.signInFailure == SignInFailure.EXPIRED
-  if (expired) ChoiceDialog("This code has expired", "", "New code", "Skip for now",
-    { if (codex) actions.connectChatGpt() else actions.agent(agent, "login", "restart") }, actions::dismiss)
-  if (error == "RUNTIME_UNAVAILABLE" && ready) ChoiceDialog("${agent.name} couldn’t start.", "", "Try again", "Choose another",
-    { actions.agent(agent, "activate") }, back)
-  if (ready && error == null) {
-    AgentTitle(agent, false)
+  val recheck = OnboardingRules.canRecheck(ready, error)
+  fun check() = actions.agent(agent, "activate")
+  /** Ends the sign-in or failure on screen and asks for a key, whatever is saved. */
+  fun askForKey() {
+    actions.repository.retireAgent()
+    keyMode = true
+    replaceKey = true
+  }
+  var closed by remember(error, expired, busy) { mutableStateOf(false) }
+  if (!closed && !busy) when {
+    expired -> ChoiceDialog("This code has expired", "", "New code", "Skip for now",
+      { if (codex) actions.connectChatGpt() else actions.agent(agent, "login", "restart") }, actions::dismiss, { closed = true })
+    error == "RUNTIME_UNAVAILABLE" && ready -> ChoiceDialog("${agent.name} couldn’t start.", "", "Try again", "Choose another",
+      ::check, back, { closed = true })
+    keyMode && error in listOf("INVALID_CREDENTIAL", "NETWORK_FAILED", "QUOTA_EXCEEDED", "NO_MODEL") ->
+      ChoiceDialog("Couldn’t connect to ${agent.name}", failure(error!!, agent), "Try again", "Skip for now",
+        { closed = true; if (recheck) check() }, actions::dismiss, { closed = true })
+  }
+  if (codex && !ready) {
+    ChatGptPage(state, actions)
+    if (error != null) Note(failure(error, agent))
+    return
+  }
+  AgentTitle(agent, false)
+  if (ready && error == null && !replaceKey && !(keyMode && draft.isNotEmpty())) {
     if (activated && !busy && !state.validating) Primary("Check connection") { actions.retryList() }
     else Note("Connecting…")
     return
   }
-  if (error != null && !expired && !(claude && !keyMode && agent.url.isNotEmpty())) Note(failure(error, agent))
+  // A refused code is explained under its field.
+  if (error != null && !(claude && !keyMode && agent.url.isNotEmpty())) Note(failure(error, agent))
   when {
-    codex && !ready -> ChatGptPage(state, actions)
-    codex || ready && error != null && !keyMode && !claude -> {
-      AgentTitle(agent, false)
-      Primary("Try again", !busy) { actions.agent(agent, "activate") }
+    codex || recheck && draft.isEmpty() && !replaceKey -> {
+      Primary("Try again", !busy, ::check)
+      if (keyMode) Link("Use a different key", ::askForKey)
+      else if (claude) Link("Use an API key instead", ::askForKey)
     }
-    else -> {
-      AgentTitle(agent, false)
-      if (keyMode) {
-        SecretSteps(agent, actions, busy, true, error)
-        if (claude && !busy) Link("Sign in with Claude instead") { keyMode = false; started = true; actions.agent(agent, "login") }
-      } else if (claude) {
-        SecretSteps(agent, actions, busy, false, error)
-        if (!busy) Link("Use an API key instead") {
-          if (agent.pending) actions.agent(agent, "cancel")
-          keyMode = true
-        }
-      } else if (go) {
-        when {
-          error == "NO_MODEL" -> Link("Try another agent", back)
-          agent.pending && agent.url.isNotBlank() -> {
-            CopyStep(1, "Open this link below", "link", agent.url, actions)
-            Step(2, "Sign in to OpenCode")
-            CopyStep(3, "Enter the code and approve", "code", agent.code, actions)
-          }
-          busy || agent.pending || error == null -> Note("Connecting…")
-          else -> Primary("Try again") { actions.agent(agent, "login", "restart") }
-        }
+    keyMode -> {
+      SecretSteps(agent, actions, busy, true, error, draft) { draft = it }
+      if (claude && !busy) Link("Sign in with Claude instead") { keyMode = false; replaceKey = false; started = true; actions.agent(agent, "login") }
+    }
+    claude -> {
+      SecretSteps(agent, actions, busy, false, error, draft) { draft = it }
+      // Also while the link is still being fetched, which can take ten seconds.
+      Link("Use an API key instead", ::askForKey)
+    }
+    go -> when {
+      error == "NO_MODEL" -> Link("Try another agent", back)
+      agent.pending && agent.url.isNotBlank() -> {
+        CopyStep(1, "Open this link below", "link", agent.url, actions)
+        Step(2, "Sign in to OpenCode")
+        CopyStep(3, "Enter the code and approve", "code", agent.code, actions)
       }
+      busy || agent.pending || error == null -> Note("Connecting…")
+      else -> Primary(if (expired) "New code" else "Try again") { actions.agent(agent, "login", "restart") }
     }
   }
   if ((go || agent.id == "dsh") && state.magpie && !busy) {
@@ -309,11 +319,11 @@ private fun CopyStep(index: Int, title: String, kind: String, value: String, act
   }
 }
 
+/** A key, or the code Claude's page shows: where to get it, then its field, locked while it is checked. */
 @Composable
-private fun SecretSteps(agent: AgentOption, actions: OnboardingActions, busy: Boolean, key: Boolean, error: String?) {
-  var draft by remember(key) { mutableStateOf("") }
-  var shown by remember(key) { mutableStateOf(false) }
-  var dismissed by remember(error) { mutableStateOf(false) }
+private fun SecretSteps(agent: AgentOption, actions: OnboardingActions, busy: Boolean, key: Boolean, error: String?,
+  draft: String, change: (String) -> Unit) {
+  var shown by remember(key) { mutableStateOf(true) }
   val keyboard = LocalSoftwareKeyboardController.current
   val valid = if (key) runCatching { OnboardingRules.agentKey(agent.id, draft) }.isSuccess else draft.isNotBlank() && agent.url.isNotEmpty()
   val connecting = busy || agent.phase == "verifying"
@@ -322,26 +332,27 @@ private fun SecretSteps(agent: AgentOption, actions: OnboardingActions, busy: Bo
     keyboard?.hide()
     actions.agent(agent, if (key) "key" else "code", draft)
   }
+  @Composable
+  fun NewLink() { if (!connecting) Link("Get a new link") { change(""); actions.agent(agent, "login", "restart") } }
   if (key) {
     val anthropic = agent.id == "claude"
     CopyStep(1, if (anthropic) "Sign in to Anthropic Console" else "Sign in to DeepSeek", "link",
       if (anthropic) "https://console.anthropic.com/settings/keys" else "https://platform.deepseek.com/api_keys", actions)
     Step(2, "Create and copy an API key")
   } else {
-    if (agent.url.isNotEmpty()) CopyStep(1, "Open this link", "link", agent.url, actions, true)
-    else if (error == null) Note("Preparing sign-in…")
-    if (!busy && (error != null || agent.url.isNotEmpty())) Link("Get a new link") { draft = ""; actions.agent(agent, "login", "restart") }
-    if (agent.url.isEmpty()) return
+    if (agent.url.isEmpty()) {
+      if (error == null) Note(if (agent.phase == "verifying") "Connecting…" else "Preparing sign-in…") else NewLink()
+      return
+    }
+    CopyStep(1, "Open this link", "link", agent.url, actions, true)
     Step(2, "Sign in and approve")
   }
   val hint = if (key) "API key" else "Sign-in code"
   Step(3, if (key) "Paste the key below" else "Paste the code shown on the page") {
-    SecretInput(draft, hint, hint, connecting, shown, { shown = !shown }, { draft = it }, ::submit)
-    if (draft.isNotEmpty() && !valid) Note(if (!key) "Check the code." else if (agent.id == "dsh") "Enter a sk-… key." else "Enter a sk-ant-… key.")
+    SecretInput(draft, hint, hint, connecting, shown, { shown = !shown }, change, ::submit)
+    if (key && draft.isNotEmpty() && !valid) Note(if (agent.id == "dsh") "Enter a sk-… key." else "Enter a sk-ant-… key.")
+    if (!key && error != null) Note(failure(error, agent))
   }
-  if (!key && error != null) Note(failure(error, agent))
   Primary(if (connecting) "Connecting…" else "Connect", valid && !connecting, ::submit)
-  if (!dismissed && key && error in listOf("INVALID_CREDENTIAL", "NETWORK_FAILED", "QUOTA_EXCEEDED", "NO_MODEL"))
-    ChoiceDialog("Couldn’t connect to ${agent.name}", failure(error!!, agent), "Try again", "Skip for now",
-      { dismissed = true }, actions::dismiss)
+  if (!key) NewLink()
 }

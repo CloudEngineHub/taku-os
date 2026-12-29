@@ -837,15 +837,16 @@ internal object RuntimeManager {
         }
         val exited = runCatching { proc.waitFor(12, TimeUnit.SECONDS) }.getOrDefault(false)
         val status = probeClaudeAuthStatus()
-        if (status?.optBoolean("loggedIn", false) == true) {
-            val plan = status.optString("subscriptionType", "").ifEmpty { "Pro / Max" }
-            closeInstance(RuntimeRegistry.CLAUDE_ID)
-            return registry.updateSubscriptionState(RuntimeRegistry.CLAUDE_ID, "connected", plan)
-        }
-        if (exited && proc.exitValue() != 0) {
-            return registry.updateSubscriptionState(RuntimeRegistry.CLAUDE_ID, "failed")
-        }
-        return registry.updateSubscriptionState(RuntimeRegistry.CLAUDE_ID, "verifying")
+        val connected = status?.optBoolean("loggedIn", false) == true || exited && proc.exitValue() == 0
+        // The CLI is still asking: the code was not accepted. The link stays valid for another paste,
+        // and the login thread records a sign-in that lands late.
+        if (!connected && !exited) throw IOException("INVALID_CREDENTIAL")
+        // This answer settles the attempt: the login thread must not write the account again.
+        stopClaudeLoginProcess()
+        if (!connected) return registry.updateSubscriptionState(RuntimeRegistry.CLAUDE_ID, "failed")
+        val plan = status?.optString("subscriptionType", "").orEmpty().ifEmpty { "Pro / Max" }
+        closeInstance(RuntimeRegistry.CLAUDE_ID)
+        return registry.updateSubscriptionState(RuntimeRegistry.CLAUDE_ID, "connected", plan)
     }
 
     private fun cancelSubscriptionLogin(id: String): JSONObject {
@@ -878,20 +879,26 @@ internal object RuntimeManager {
         val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
         val account = resolveAccountStatus(profile)
         val magpie = account.optString("connectionMode") == "magpie"
-        val configured = account.optBoolean("configured")
-        val installed = registry.isInstalled(profile)
+        // A bridge the user added signs in on its own side and keeps no account here.
+        val external = !profile.builtIn && !profile.isLocalOpenCode && !magpie && account.optLong("updatedAt") == 0L
+        val configured = external || account.optBoolean("configured")
+        // The host or Magpie not answering, as during boot, says nothing about the account.
+        val hostDown = RuntimeHostClient.manages(profile) &&
+            RuntimeHostClient.status(id).optString("error") == "RUNTIME_UNAVAILABLE"
+        val installed = !hostDown && registry.isInstalled(profile)
+        val models = if (magpie && installed && configured)
+            runCatching { ModelConnection.publicModels(ModelConnection.catalog()).length() }.getOrNull() else 0
         val verified = when {
             !installed || !configured -> false
-            magpie -> hasModels()
+            external -> true
+            magpie -> (models ?: 0) > 0
             id == RuntimeRegistry.CODEX_ID -> account.optJSONObject("subscription")?.optBoolean("connected") == true
             else -> account.optBoolean("verified")
         }
         return JSONObject().put("id", id).put("name", profile.name).put("installed", installed)
             .put("configured", configured).put("verified", verified)
+            .put("checking", id != RuntimeRegistry.CODEX_ID && (hostDown || models == null))
     }
-
-    private fun hasModels() = runCatching { ModelConnection.publicModels(ModelConnection.catalog()).length() > 0 }
-        .getOrDefault(false)
 
     private fun verifyAccount(id: String): JSONObject {
         val profile = registry.profile(id) ?: throw IOException("RUNTIME_NOT_FOUND")
@@ -916,7 +923,8 @@ internal object RuntimeManager {
                 id != RuntimeRegistry.CODEX_ID -> throw IOException("UNSUPPORTED_RUNTIME_CAPABILITY")
             }
         } catch (error: IOException) {
-            if (id != RuntimeRegistry.CODEX_ID && !magpie && account.optLong("updatedAt") > 0)
+            // Being offline is not a verdict on an account that worked before.
+            if (id != RuntimeRegistry.CODEX_ID && !magpie && account.optLong("updatedAt") > 0 && error.message != "NETWORK_FAILED")
                 registry.recordVerification(id, account, false)
             throw error
         }

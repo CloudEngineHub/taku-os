@@ -48,7 +48,7 @@ import {useDictation, type DictationFailure} from '../chat/useDictation';
 import {dictationFailureText, dictationSetupText, failureOf, insertDictation, type DictationSetup, type DraftSelection} from '../chat/dictationText';
 import {useReplySpeechState, useVoiceChatFocus} from '../chat/useVoiceChatFocus';
 import {stopReplySpeech} from '../native/voice';
-import {canResumeSetup, openAiSetup} from '../native/aiSetup';
+import {canResumeSetup, openAiSetup, resumeSetup} from '../native/aiSetup';
 import {allowMicrophone} from '../native/deviceSettings';
 import {DictationBar} from './DictationBar';
 import {ChatSidebar} from '../chat/ChatSidebar';
@@ -220,9 +220,13 @@ function PendingSubmissionCard({text, language, held, onRetry, onContinue}: {tex
   </View>;
 }
 
+/** Failures that connecting an agent can fix. */
+const agentSetupCodes = ['NO_ACCOUNT', 'RUNTIME_UNAVAILABLE', 'RUNTIME_NOT_INSTALLED', 'RUNTIME_NOT_FOUND'];
+const agentCanFix = (code?: string) => !!code && agentSetupCodes.includes(code);
+
 function AgentSetupAction({language, code}: {language: Language; code?: string}) {
   const [visible, setVisible] = useState(false);
-  const eligible = !!code && ['NO_ACCOUNT', 'RUNTIME_UNAVAILABLE', 'RUNTIME_NOT_INSTALLED', 'RUNTIME_NOT_FOUND'].includes(code);
+  const eligible = agentCanFix(code);
   useEffect(() => {
     if (!eligible) return;
     let alive = true;
@@ -231,7 +235,13 @@ function AgentSetupAction({language, code}: {language: Language; code?: string})
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') check(); });
     return () => { alive = false; subscription.remove(); };
   }, [eligible]);
-  return visible && eligible ? <Pressable accessibilityRole="button" style={styles.pendingRetry} onPress={() => openAiSetup('agent')}>
+  const open = async () => {
+    if (await resumeSetup()) return;
+    const still = await canResumeSetup();
+    setVisible(still);
+    if (still) Alert.alert(language === 'zh' ? '暂时无法打开设置，请稍后重试。' : 'Couldn’t open setup. Try again in a moment.');
+  };
+  return visible && eligible ? <Pressable accessibilityRole="button" style={styles.pendingRetry} onPress={() => void open()}>
     <Label role="meta">{language === 'zh' ? '连接 AI 助手' : 'Connect AI agent'}</Label>
   </Pressable> : null;
 }
@@ -1344,7 +1354,8 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
           : <IconButton name="refresh" label={t('refresh')} color={chatColors.icon} onPress={props.onRefresh}/>}
         {!!errorKey && <IconButton testID="dismiss-error" name="close" label={t('dismissError')} color={chatColors.icon} onPress={() => setDismissedError(errorKey)}/>}
       </View>
-      <AgentSetupAction language={language} code={props.error ? props.setupErrorCode : taskFailure?.messageCode} />
+      {/* The failed task's own card offers it already. */}
+      {!agentCanFix(taskFailure?.messageCode) && <AgentSetupAction language={language} code={props.error ? props.setupErrorCode : undefined} />}
       {errorExpanded && !!banner.detail && <ScrollView style={styles.errorDetail} contentContainerStyle={styles.errorDetailContent} nestedScrollEnabled>
         <Label selectable role="caption" style={styles.errorText}>{banner.detail}</Label>
       </ScrollView>}
