@@ -31,6 +31,7 @@ const lightColors = {
   },
   backgrounds: {
     canvas: "#E3E3E3",
+    panelCanvas: "#E3E3E3",
     primary: "#FFFFFF",
     secondary: "#F1F1F3",
     translucent: {
@@ -189,6 +190,7 @@ const darkColors = {
   },
   backgrounds: {
     canvas: "#121212",
+    panelCanvas: "#1B1B1B",
     primary: "#1B1B1B",
     secondary: "#202020",
     translucent: {

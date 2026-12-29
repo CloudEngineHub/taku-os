@@ -6,12 +6,13 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | Component | Use it for |
 |---|---|
 | `TakuSurface` | The root. Its inset and background fit the surface that shows the project, and text inside takes its color. |
-| `TakuCard` | The plain card. `title`, `icon` and `trailing` are one small quiet row; the content is the headline. In the Feed the host draws the frame, and inside another card there is none, so it never makes a box in a box. `tone="accent"` fills it with the brand color for the one thing that cannot wait. |
+| `TakuCard` | The plain card. `title`, `icon` and `trailing` are one small quiet row; the content is the headline. `title` and `icon` can name the source the data is from. In the Feed the host draws the frame, and inside another card there is none, so cards are never nested. `tone="accent"` fills it with the brand color for the one thing that cannot wait. |
 | `TakuSceneCard` | A card that shows a place: `scene="sky"` (a photograph, day in light and a starry night in dark), `"sunset"`, `"emerald"`, `"aurora"`. Its `title`, `icon` and `trailing` stand on the scene. |
 | `TakuGlassFrame` | The frosted frame in a scene card, for its facts. `footer` is the brighter band along the bottom: a price or gate and one `secondary` button. |
 | `TakuRoute` | A flight, train or ride: `from` and `to` with `code`, `time`, `date`, `label`; `carrier`, `number`, `duration`, `booked`, `status`, `meta` for a seat or a booking, and `progress` once it is under way. `variant="card"` is the whole scene card with `fact` and `action`, `"tile"` a square for half the width, `"pill"` one line, led by a plane or your `leading`; without one, only the two ends and the arc. |
-| `TakuChange` | Something that is now something else, `from` and `to`: a gate, a price, a time. |
-| `TakuMetric` | The number the card is about: `value`, a small `unit` on its baseline ("/200 GB"), `size="xl"` for a card that is only this. |
+| `TakuChange` | Something that is now something else, `from` and `to`: a gate, a price, a time. The first time it is shown, the new value turns from the old one. |
+| `TakuMetric` | The number the card is about: `value`, a small `unit` on its baseline ("/200 GB"), `size="xl"` for a card that is only this. A new value turns digit by digit; `mode="continuous"` counts through for what is measured. |
+| `TakuRollingNumber`, `TakuTextRoll` | The same turn for a number and for a short code or word (`C52` to `C48`) in text of your own; `class` sets the text. |
 | `TakuSegmentedBar` | How a whole divides, as blocks in a tray: `segments`, `total` (what is left is hatched), `legend`. `variant="ticks"` is a fine scale for one share. |
 | `TakuRingGauge` | One share of a whole as a ring with its number inside, colored by how much there is; `variant="half"` is an arch, above a button. |
 | `TakuDotGrid` | Progress as dots, `value` of `total`: days, sessions, pages. The last one done takes the brand color. |
@@ -21,9 +22,10 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | `TakuStatRow` | A list of amounts: names on the left edge, values on the right, with an optional thin `progress`. |
 | `TakuPill` | One line of state, 64 high, with a `leading` sign and a `trailing` value ("23°") or control. It fills a Feed card published as a control. |
 | `TakuMotion` | Brings its content in once. Give groups a `delay` of 0, 40, 80 to arrive in order. |
-| `TakuButton` | An action. `variant="brand"` for the one the card is for, `secondary` or `ghost` for the rest, `destructive` for a loss. `loading` while it runs; `compact` in a dense row. |
+| `TakuButton` | An action. The default `primary`, black in light and white in dark, for the one the card is for, `secondary` or `ghost` for the rest, `destructive` for a loss, `brand` only for what cannot wait. `loading` while it runs; `compact` in a dense row. |
+| `TakuPressable` | Any shape of your own that answers a press as the buttons do; `size` is `card`, `tile` or `control`. |
 | `TakuChip` | One choice of a few, with `selected`. |
-| `TakuTabs` | Two to four views of the same thing. |
+| `TakuTabs`, `TakuSegmented` | Two to four views of the same thing over the full width; two to five short options, each as wide as its word. One fill slides to the chosen one. |
 | `TakuInput` | A line of text, with `label` and `error`. |
 | `TakuSwitch` | A setting that takes effect at once: `checked`, `onChange={({ checked }) => ...}`, `label`. |
 | `TakuSlider`, `TakuProgress` | A value in a range; how far something is, from 0 to 100, with `tone` and `height`. |
@@ -39,7 +41,7 @@ Write `class="..."`; NSH has no `className`. Classes read the design system's to
   and do not embolden it, and its `tabular-nums` 1 has a foot, so leave that to small figures in columns. Everything else is Hanken Grotesk without a class. `font-mono` for identifiers.
 - **Text:** `text-xs` 12, `text-sm` 14, `text-base` 16, `text-xl` 20, `text-3xl` 28, `text-5xl` 40, `text-6xl` 48, with
   `font-medium` or `font-semibold`. `text-foreground` for content, `text-muted-foreground` for the rest.
-- **Surfaces:** `bg-muted` for an inset block, `bg-secondary` for a control, `border-border` for a hairline.
+- **Surfaces:** `bg-muted` with `rounded-md` to `rounded-xl` for a part that stands apart inside a card, `bg-secondary` for a control, `border-border` for a hairline.
 - **Scene:** the parts of `TakuSceneCard` for a drawing of your own: `bg-scene-glass-fill` with `border border-scene-glass-rim`, `bg-scene-glass-inner`
   for the band, and `token("scene-sky-high")`, `-middle`, `-low` for a gradient. The text on a scene keeps its usual classes.
 - **Signal:** `bg-accent` with `text-accent-foreground` for the one thing that matters now. `bg-status-positive`,
@@ -51,15 +53,18 @@ Write `class="..."`; NSH has no `className`. Classes read the design system's to
 ## Your own drawings and motion
 
 The components are a start. When the user wants a look of their own, build it: `Canvas` for any drawing, `Plot` from
-`"nsh/base/plot"` for charts, `Button` from `"nsh/base"` to make any shape pressable.
+`"nsh/base/plot"` for charts, `TakuPressable` to make any shape pressable.
 
-- **A state change:** `class="transition-all duration-150 ease-out"`, and `activeStyle={{ transform: [{ scale: 0.97 }] }}` under a finger.
+- **What the components do by themselves:** a press gives in 90 ms and is back in 190; a changed number or code turns; the fill of
+  `TakuSegmented` slides; a route is drawn and dots light up one after the other, once, when the card is new. Only give them the new value.
+- **A state change:** `class="transition-all duration-200 ease-out"`.
 - **An entrance or an accent:** `const m = createMotion({ enter: "fadeInUp" })` with `style={m.style}`, then `m.play("shake")`.
 - **A value that moves:** `const x = createAnimatedValue(0)`, bound in a `style` or used as a number in a Canvas, then `x.spring(1)` or
-  `x.timing(1, { duration: 240 })`. **A layout that changes:** `LayoutAnimation.easeInEaseOut()` before the change.
+  `x.timing(1, { duration: 300 })`. **A layout that changes:** `LayoutAnimation.easeInEaseOut()` before the change.
 
-All of it runs on the UI thread. Move `transform` and `opacity`, start from `scale` 0.95 and never from 0, stay under 300 ms, and
-use `reduceMotion()` to hold still a value you drive yourself.
+All of it runs on the UI thread. Move `transform`, `opacity` and `clipPath`. Most changes take 200 to 350 ms, a drawing that unfolds up to
+640; a small overshoot lands what springs. An entrance or a demonstration plays once: `host.params.entered` is true when this card has been
+seen before. Only what is going on now may loop. Use `reduceMotion()` to put a value you drive yourself where it ends.
 
 ## What the user sets has to last
 

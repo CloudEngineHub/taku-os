@@ -23,6 +23,7 @@
     <color name="taku_ds_icons_on_primary">#FF1B1B1B</color>
     <color name="taku_ds_icons_on_attention">#FF1B1B1B</color>
     <color name="taku_ds_backgrounds_canvas">#FF121212</color>
+    <color name="taku_ds_backgrounds_panel_canvas">#FF1B1B1B</color>
     <color name="taku_ds_backgrounds_primary">#FF1B1B1B</color>
     <color name="taku_ds_backgrounds_secondary">#FF202020</color>
     <color name="taku_ds_backgrounds_translucent_primary">#A31B1B1B</color>

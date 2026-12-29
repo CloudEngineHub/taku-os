@@ -133,6 +133,7 @@ internal class RenderHostSession(
         params.put("projectId", projectId)
         params.put("projectRevision", projectRevision)
         params.put("surface", surface)
+        params.put("entered", RenderSessionRegistry.hasShown(this))
         states.restore(presentationRef, projectId, params)?.let { saved ->
             readableState.set(saved.state)
             stateRevision = saved.revision
@@ -222,6 +223,7 @@ internal class RenderHostSession(
         firstFrameRendered = true
         firstFrameMs = SystemClock.elapsedRealtime() - loadStartElapsedMs
         mountOutcome = "mounted"
+        RenderSessionRegistry.shown(this)
         onFirstFrame?.invoke()
         scheduleContentHeightReport()
     }
@@ -357,7 +359,22 @@ internal class RenderHostSession(
 }
 
 internal object RenderSessionRegistry {
+    private const val MAX_SHOWN = 256
     private val sessions = ConcurrentHashMap<String, RenderHostSession>()
+
+    /**
+     * Which project each presentation has shown since this process started. A card is mounted again whenever it
+     * scrolls in, moves to another surface or changes its appearance; it plays its entrance the first time only.
+     */
+    private val shown = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, String>) = size > MAX_SHOWN
+    }
+
+    fun hasShown(session: RenderHostSession): Boolean = synchronized(shown) { shown[session.presentationRef] == session.artifactKey }
+
+    fun shown(session: RenderHostSession) {
+        synchronized(shown) { shown[session.presentationRef] = session.artifactKey }
+    }
 
     fun register(session: RenderHostSession) {
         sessions.put(session.presentationRef, session)?.destroy()

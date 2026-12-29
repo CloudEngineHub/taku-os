@@ -930,6 +930,15 @@
           }
         }
       },
+      "panel-canvas": {
+        "$description": "Behind a card that Home or a Panel shows. In dark it is the ground of the cards themselves, so an edge between the two never shows.",
+        "$value": "{palette.neutral.100}",
+        "$extensions": {
+          "ai.taku.modes": {
+            "dark": "{palette.neutral.900}"
+          }
+        }
+      },
       "primary": {
         "$value": "{palette.neutral.0}",
         "$extensions": {

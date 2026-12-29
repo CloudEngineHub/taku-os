@@ -84,7 +84,7 @@ export function App() {
         </View>
         <TakuInput label="Live Note" value={note()} onChange={(v) => { note.set(v); reportState(); }} placeholder="Type a note..." />
         <View class="flex-row gap-2">
-          <TakuButton label="+1" variant="brand" compact onPress={() => { store.add(1); reportState(); }} />
+          <TakuButton label="+1" compact onPress={() => { store.add(1); reportState(); }} />
           <TakuButton label="Load Lazy Module" variant="secondary" compact onPress={loadLazy} />
           <TakuButton label="Disabled" variant="secondary" compact disabled />
         </View>

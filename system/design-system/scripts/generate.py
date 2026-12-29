@@ -485,7 +485,7 @@ def kotlin(tokens):
 # NSH themes use shadcn/ui's role names. The roles are what NSH components and model-written cards
 # expect; every design-system color a card may need is also there under its own name.
 NSH_ROLES = {
-    'background': 'color.backgrounds.canvas',
+    'background': 'color.backgrounds.panel-canvas',
     'foreground': 'color.labels.primary',
     'card': 'color.backgrounds.primary',
     'card-foreground': 'color.labels.primary',

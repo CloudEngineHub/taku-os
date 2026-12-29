@@ -1,8 +1,35 @@
 import { host, mount, signal, Text, token, View } from "nsh";
 import {
   TAKU_UI_VERSION, TakuBadge, TakuButton, TakuCard, TakuChange, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput,
-  TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuProgress, TakuRingGauge, TakuRoute, TakuSceneCard, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTokens,
+  TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuPressable, TakuProgress, TakuRingGauge, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens,
 } from "taku-ui";
+
+/** What moves, on its own so that a test can follow it frame by frame. */
+function Moving() {
+  const next = signal(false);
+  const size = signal("s");
+  const then = <T,>(before: T, after: T) => (next() ? after : before);
+  return (
+    <TakuSurface>
+      <TakuButton label="Next" onPress={() => next.set(!next())} />
+      <TakuButton label="Soon" onPress={() => setTimeout(() => next.set(true), 1500)} />
+      <TakuButton label="Soon and back" onPress={() => { setTimeout(() => next.set(true), 1500); setTimeout(() => next.set(false), 1600); }} />
+      <TakuPressable size="card" accessibilityLabel="Cover" onPress={() => next.set(!next())} class="self-stretch"><Text>cover</Text></TakuPressable>
+      <View testID="price" class="flex-row"><TakuRollingNumber value={then("$1,580.00", "$1,640.00")} /></View>
+      <View testID="heat" class="flex-row"><TakuRollingNumber mode="continuous" value={then("8°", "23°")} /></View>
+      <View class="flex-row"><TakuRollingNumber mode="continuous" value={then("1,200 m", "1,350 m")} /></View>
+      <View testID="gate" class="flex-row"><TakuTextRoll text={then("C52", "C48")} /></View>
+      <View testID="word" class="flex-row"><TakuTextRoll text={then("On time", "Delayed")} /></View>
+      <TakuChange from={{ label: "Was", value: "B11" }} to={{ label: "Now", value: "B27" }} />
+      <TakuSegmented accessibilityLabel="Size" items={[{ id: "s", label: "S" }, { id: "xl", label: "Extra large" }]} value={size()} onChange={size.set} />
+      <TakuMatrixCell checked={next()} label="7" accessibilityLabel="Seat 7" onPress={() => next.set(!next())} />
+      <View testID="days"><TakuDotGrid value={then(5, 20)} total={30} accessibilityLabel="days" /></View>
+      <View testID="sky" class="flex-row"><TakuDotGlyph name={then("sun", "rain")} size={80} /></View>
+      <View testID="way"><TakuRoute variant="card" from={{ code: "YHZ", time: "23:00" }} to={{ code: "KIX", time: "09:12" }} number="EK 801" duration="13h 48m" /></View>
+      <TakuRingGauge value={then(20, 80)} label="Charge" />
+    </TakuSurface>
+  );
+}
 
 /** One of each control, reporting what it was asked to do. */
 function App() {
@@ -96,4 +123,4 @@ function App() {
   );
 }
 
-mount(App);
+mount(host.params.moving ? Moving : App);

@@ -43,6 +43,8 @@ export declare const TakuTokens: {
         readonly xxl: number;
     };
 };
+/** What gives under the finger, by how much of the card it is: the smaller, the further, for the eye to see it. */
+export type TakuPressSize = "card" | "tile" | "control";
 /** What a fill says. `primary` says nothing: it is the ink. */
 export type TakuTone = "primary" | "brand" | "positive" | "warning" | "destructive";
 export interface TakuSurfaceProps {
@@ -103,7 +105,7 @@ export interface TakuGlassFrameProps {
 }
 /** Frosted glass over a scene, with a lit rim. Only in a `TakuSceneCard`: on a plain card there is nothing to frost. */
 export declare function TakuGlassFrame(props: TakuGlassFrameProps): JSX.Element;
-/** `brand` is the one action a card is for; `primary` the plain commit; the others stay quiet. */
+/** `primary` is the one action a card is for; the others stay quiet. `brand` is only for what cannot wait. */
 export type TakuButtonVariant = "primary" | "brand" | "secondary" | "ghost" | "destructive";
 export interface TakuButtonProps {
     /** What happens, in one to three words: "Reply", "Pay $12". */
@@ -118,6 +120,19 @@ export interface TakuButtonProps {
     accessibilityLabel?: string;
 }
 export declare function TakuButton(props: TakuButtonProps): JSX.Element;
+export interface TakuPressableProps {
+    children?: JSX.Element;
+    onPress?: () => void;
+    /** How much of the card it is, which says how far it gives. By default a `control`. */
+    size?: TakuPressSize;
+    /** What a press does, where the texts inside do not say it. */
+    accessibilityLabel?: string;
+    selected?: boolean;
+    disabled?: boolean;
+    class?: string;
+}
+/** Any shape of your own that answers a press as the buttons do: a photograph, a row, a drawn dial. */
+export declare function TakuPressable(props: TakuPressableProps): JSX.Element;
 export interface TakuChipProps {
     label: string;
     selected?: boolean;
@@ -155,8 +170,17 @@ export interface TakuTabsProps {
     value: string;
     onChange: (id: string) => void;
 }
-/** Two to four views of the same thing. */
+/** Two to four views of the same thing, over the full width. */
 export declare function TakuTabs(props: TakuTabsProps): JSX.Element;
+export interface TakuSegmentedProps {
+    items: TakuTabItem[];
+    value: string;
+    onChange: (id: string) => void;
+    /** What is chosen: "Size". */
+    accessibilityLabel?: string;
+}
+/** One of two to five short options, each as wide as its word: a size, a unit, a range. */
+export declare function TakuSegmented(props: TakuSegmentedProps): JSX.Element;
 export interface TakuDialogProps {
     open: boolean;
     /** The decision: "Delete this plan?". */
@@ -219,6 +243,29 @@ export interface TakuProgressProps extends Pick<ProgressProps, "value" | "access
 }
 /** How far something is, from 0 to 100. */
 export declare function TakuProgress(props: TakuProgressProps): JSX.Element;
+export interface TakuRollingNumberProps {
+    /** With what belongs to it: 72, "¥18,000", "23°". */
+    value: string | number;
+    /**
+     * `direct`, for what is counted or paid: only the digits that change turn, straight to what they are now.
+     * `continuous`, for what is measured, a temperature, a charge, a share: it goes through the values between.
+     */
+    mode?: "direct" | "continuous";
+    /** The text's own classes, by default the display face in the size of a tile's number. */
+    class?: string;
+}
+/** A number that turns to its next value. At rest it is plain text. */
+export declare function TakuRollingNumber(props: TakuRollingNumberProps): JSX.Element;
+export interface TakuTextRollProps {
+    /** A code, a time or a word or two: "C48", "18:40", "Boarding". */
+    text: string;
+    /** What it was before the card was there: the first time the card is shown, it turns from that. */
+    from?: string;
+    /** The text's own classes. */
+    class?: string;
+}
+/** A short text whose characters turn, one after the other, to what they are now. The ones that stay stand still. */
+export declare function TakuTextRoll(props: TakuTextRollProps): JSX.Element;
 export type TakuMotionEnter = "fadeIn" | "fadeInUp" | "scaleIn";
 export interface TakuMotionProps {
     children?: JSX.Element;
@@ -241,8 +288,10 @@ export interface TakuMetricProps {
     size?: "md" | "lg" | "xl";
     /** Only for a number that is itself the news. */
     tone?: "default" | "brand" | "destructive";
+    /** How a new value is reached, see `TakuRollingNumber`: `continuous` for what is measured. */
+    mode?: TakuRollingNumberProps["mode"];
 }
-/** The one number a card is about. */
+/** The number a card is about, which turns to its next value. */
 export declare function TakuMetric(props: TakuMetricProps): JSX.Element;
 export interface TakuRouteStop {
     /** The short name: "PVG", "上海虹桥". */

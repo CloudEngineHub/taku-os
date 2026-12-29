@@ -23,6 +23,7 @@
   --taku-icons-on-primary: #FFFFFF;
   --taku-icons-on-attention: #1B1B1B;
   --taku-backgrounds-canvas: #E3E3E3;
+  --taku-backgrounds-panel-canvas: #E3E3E3;
   --taku-backgrounds-primary: #FFFFFF;
   --taku-backgrounds-secondary: #F1F1F3;
   --taku-backgrounds-translucent-primary: #FFFFFFEB;
@@ -380,6 +381,7 @@
     --taku-icons-on-primary: #1B1B1B;
     --taku-icons-on-attention: #1B1B1B;
     --taku-backgrounds-canvas: #121212;
+    --taku-backgrounds-panel-canvas: #1B1B1B;
     --taku-backgrounds-primary: #1B1B1B;
     --taku-backgrounds-secondary: #202020;
     --taku-backgrounds-translucent-primary: #1B1B1BA3;
@@ -491,6 +493,7 @@
   --taku-icons-on-primary: #1B1B1B;
   --taku-icons-on-attention: #1B1B1B;
   --taku-backgrounds-canvas: #121212;
+  --taku-backgrounds-panel-canvas: #1B1B1B;
   --taku-backgrounds-primary: #1B1B1B;
   --taku-backgrounds-secondary: #202020;
   --taku-backgrounds-translucent-primary: #1B1B1BA3;
@@ -601,6 +604,7 @@
   --taku-icons-on-primary: #FFFFFF;
   --taku-icons-on-attention: #1B1B1B;
   --taku-backgrounds-canvas: #E3E3E3;
+  --taku-backgrounds-panel-canvas: #E3E3E3;
   --taku-backgrounds-primary: #FFFFFF;
   --taku-backgrounds-secondary: #F1F1F3;
   --taku-backgrounds-translucent-primary: #FFFFFFEB;

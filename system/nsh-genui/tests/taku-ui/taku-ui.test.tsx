@@ -153,7 +153,7 @@ describe("taku-ui", () => {
     // The height Figma draws it with, give or take the leading of the text.
     expect(Math.abs(card.height - 233)).toBeLessThan(8);
     expect(Math.abs(tile.height - tile.width)).toBeLessThan(1);
-    for (const said of ["Flight booked", "$580", "Premium Economic", "14:40 AMS", "SFO to JFK", "Nov 9 · 5h 30m", "N700", "2h 14m · Car 7"]) expect(app.texts()).toContain(said);
+    for (const said of ["Flight booked", "$580", "Premium Economic", "14:40 AMS", "SFO to JFK", "Nov 9 5h 30m", "N700", "2h 14m, Car 7"]) expect(app.texts()).toContain(said);
     expect(app.count("label:YHZ Halifax Nov 2 23:00 → KIX Kyoto Nov 3 09:12, Air Canada, EK 801, 13h 48m, Flight booked")).toBe(1);
     await app.press("label:View detail");
     expect(app.texts()).toContain("did detail");
@@ -211,5 +211,77 @@ describe("taku-ui", () => {
     const app = await show("feed");
     expect(app.layout("text:Outer")!.x).toBe(0);
     expect(app.layout("text:Gate changed")!.x).toBe(parseFloat(theme.cssVars.theme["space-regular"]));
+  });
+
+  const moving = (options: { entered?: boolean; reducedMotion?: boolean } = {}) =>
+    open("./App.tsx", { platform: "android", height: 1600, reducedMotion: options.reducedMotion, host: { params: { surface: "feed", moving: true, entered: options.entered } } });
+  /** A press waits until all is still, so what is to be seen on its way is set off by a timer. */
+  const underway = async (app: Awaited<ReturnType<typeof moving>>, button: string) => {
+    await app.press(button);
+    await app.waitUntil(() => !app.texts().includes("$1,580.00"));
+  };
+  const settled = ["$1,640.00", "23°", "1,350 m", "C48", "Delayed", "80"];
+
+  test("a value turns to the next one and is plain text again, read as a whole all along", async () => {
+    const app = await moving();
+    await app.wait(900);
+    for (const before of ["$1,580.00", "8°", "1,200 m", "C52", "On time", "20"]) expect(app.texts()).toContain(before);
+    await underway(app, "label:Soon");
+    for (const after of settled) expect(app.texts()).not.toContain(after);
+    for (const said of ["label:$1,640.00", "label:23°", "label:C48"]) expect(app.count(said)).toBe(1);
+    await app.wait(900);
+    for (const after of settled) expect(app.texts()).toContain(after);
+  });
+
+  test("a value that changes while it turns ends on the last one", async () => {
+    const app = await moving();
+    await app.wait(900);
+    await underway(app, "label:Soon and back");
+    await app.wait(1100);
+    for (const before of ["$1,580.00", "8°", "1,200 m", "C52", "On time", "20"]) expect(app.texts()).toContain(before);
+  });
+
+  test("only what changes turns", async () => {
+    const app = await moving();
+    await app.wait(900);
+    const x = app.layout("id:price")!.x;
+    await underway(app, "label:Soon");
+    // The 5 and the 8 are there with the 6 and the 4 they turn to; every other place holds what it held.
+    const inPrice = app.texts().slice(app.texts().indexOf("cover") + 1, app.texts().indexOf("cover") + 12);
+    expect(inPrice).toEqual(["$", "1", ",", "5", "6", "8", "4", "0", ".", "0", "0"]);
+    expect(app.layout("text:$")!.x).toBe(x);
+    // The space before a unit keeps its width.
+    expect(app.texts()).toContain("\u00a0");
+  });
+
+  test("with less motion everything is where it ends at once", async () => {
+    const app = await moving({ reducedMotion: true });
+    expect(app.texts()).toContain("B27");
+    await app.press("label:Next");
+    for (const after of settled) expect(app.texts()).toContain(after);
+  });
+
+  test("a change is played from what it was, and only when the card is new", async () => {
+    const seen = await moving({ entered: true });
+    expect(seen.texts().filter((text) => text === "B11").length).toBe(1);
+    expect(seen.texts()).toContain("B27");
+    const app = await moving();
+    await app.wait(900);
+    expect(app.texts()).toContain("B27");
+    expect(app.texts().filter((text) => text === "B11").length).toBe(1);
+  });
+
+  test("a segment is as wide as its word, and the layer over the labels is not read out again", async () => {
+    const app = await moving({ entered: true });
+    expect(app.layout("label:Size")!.width).toBeLessThan(200);
+    expect(app.viewStyle("id:segment-ink")?.opacity).toBe(1);
+    expect(JSON.stringify(app.accessibility()).split(`"name":"Extra large"`).length - 1).toBe(1);
+  });
+
+  test("a shape of one's own answers a press", async () => {
+    const app = await moving({ entered: true });
+    await app.press("label:Cover");
+    await app.wait(900);
+    expect(app.texts()).toContain("$1,640.00");
   });
 });

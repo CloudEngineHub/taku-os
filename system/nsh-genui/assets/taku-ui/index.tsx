@@ -6,8 +6,8 @@
  * reader semantics come from `nsh/base`. Everything that moves runs on the UI thread, changes only what
  * the compositor draws, never blocks a touch, and holds still for a user who asks for less motion.
  */
-import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, reduceMotion, Text, token, View } from "nsh";
-import type { CanvasRenderingContext2D, Easing, JSX, MotionSpec, Tokens } from "nsh";
+import { Canvas, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, JSX, MotionSpec, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import glyphs from "./icons.json";
@@ -63,11 +63,30 @@ const FOCUS_RING = "focus-visible:ring-(length:--space-extra-tight) focus-visibl
 
 /** Settles without overshoot. */
 const SETTLE: Easing = [0.22, 1, 0.36, 1];
-const TRANSITION = "transition-all duration-150 ease-out motion-reduce:transition-none";
-/** A control gives under the finger. The smaller it is, the further it has to for the eye to see it. */
-const pressed = (scale: number) => ({ opacity: token("opacity-pressed"), transform: [{ scale }] });
-const PRESSED_CONTROL = 0.97;
-const PRESSED_CELL = 0.92;
+/** Sets off fast and lands slowly, so a number can be read before it rests. */
+const LAND: Easing = [0.4, 0.28, 0.23, 1];
+const TRANSITION = "transition-all duration-[190ms] ease-out motion-reduce:transition-none";
+/** What gives under the finger, by how much of the card it is: the smaller, the further, for the eye to see it. */
+export type TakuPressSize = "card" | "tile" | "control";
+const PRESS_SCALE: Record<TakuPressSize, number> = { card: 0.985, tile: 0.98, control: 0.965 };
+/** Gives in 90 ms and is back in the 190 of `TRANSITION`. It stays as solid as it was. */
+const pressed = (size: TakuPressSize) => (reduceMotion() ? {} : { transform: [{ scale: PRESS_SCALE[size] }], transitionDuration: 90 });
+
+/**
+ * Whether what shows how the card came to be is played now. The host says when this card has been seen before:
+ * it is mounted again whenever it scrolls in or the appearance changes, and none of that is news.
+ */
+const isNew = () => untracked(() => host.params?.entered !== true && !reduceMotion());
+/** The host takes its veil off the card meanwhile. */
+const UNVEILED_MS = 180;
+
+/** From 0 to 1 once, when the card is new; 1 from the start otherwise. */
+function createEntrance(duration: number, easing: Easing, delay = UNVEILED_MS): AnimatedValue {
+  const plays = isNew();
+  const value = createAnimatedValue(plays ? 0 : 1);
+  if (plays) void value.timing(1, { duration, easing, delay });
+  return value;
+}
 
 /** What a fill says. `primary` says nothing: it is the ink. */
 export type TakuTone = "primary" | "brand" | "positive" | "warning" | "destructive";
@@ -113,7 +132,7 @@ const touchSlop = (height: number) => {
 };
 
 const shownIn = (...surfaces: string[]) => surfaces.includes(String(host.params.surface));
-/** True below a card's own frame, where another frame would be a box in a box. */
+/** True below a card's own frame, where another card's frame would nest one whole card in another. */
 const InsideCard = context(false);
 
 export interface TakuSurfaceProps {
@@ -361,7 +380,7 @@ export function TakuGlassFrame(props: TakuGlassFrameProps): JSX.Element {
   );
 }
 
-/** `brand` is the one action a card is for; `primary` the plain commit; the others stay quiet. */
+/** `primary` is the one action a card is for; the others stay quiet. `brand` is only for what cannot wait. */
 export type TakuButtonVariant = "primary" | "brand" | "secondary" | "ghost" | "destructive";
 const BUTTON_FILL: Record<TakuButtonVariant, string> = {
   primary: "bg-primary disabled:bg-fills-tag-background",
@@ -409,13 +428,42 @@ export function TakuButton(props: TakuButtonProps): JSX.Element {
       hitSlop={touchSlop(height())}
       class={`group flex-row items-center justify-center rounded-full ${props.compact ? "px-(--space-regular)" : "px-(--space-standard)"} ${TRANSITION} ${FOCUS_RING} ${inked() ? ON_ACCENT_FILL : BUTTON_FILL[variant()]}`}
       style={{ minHeight: height() }}
-      activeStyle={pressed(PRESSED_CONTROL)}
+      activeStyle={pressed("control")}
     >
       <Text
         class={`truncate font-medium ${props.compact ? "text-sm" : "text-base"} ${ink()} group-disabled:text-labels-placeholder`}
       >
         {props.label}
       </Text>
+    </Button>
+  );
+}
+
+export interface TakuPressableProps {
+  children?: JSX.Element;
+  onPress?: () => void;
+  /** How much of the card it is, which says how far it gives. By default a `control`. */
+  size?: TakuPressSize;
+  /** What a press does, where the texts inside do not say it. */
+  accessibilityLabel?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  class?: string;
+}
+
+/** Any shape of your own that answers a press as the buttons do: a photograph, a row, a drawn dial. */
+export function TakuPressable(props: TakuPressableProps): JSX.Element {
+  return (
+    <Button
+      selected={props.selected}
+      disabled={props.disabled}
+      onPress={() => props.onPress?.()}
+      accessibilityLabel={props.accessibilityLabel}
+      class={`${TRANSITION} ${FOCUS_RING} ${props.class ?? ""}`}
+      activeStyle={pressed(props.size ?? "control")}
+      disabledStyle={{ opacity: token("opacity-disabled") }}
+    >
+      {props.children}
     </Button>
   );
 }
@@ -438,7 +486,7 @@ export function TakuChip(props: TakuChipProps): JSX.Element {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       hitSlop={touchSlop(token("size-button-compact"))}
       class={`group min-h-(--size-button-compact) flex-row items-center justify-center rounded-full bg-secondary px-(--space-regular) selected:bg-primary disabled:bg-fills-tag-background ${TRANSITION} ${FOCUS_RING}`}
-      activeStyle={pressed(PRESSED_CONTROL)}
+      activeStyle={pressed("control")}
     >
       <Text
         class="truncate text-sm font-medium text-secondary-foreground group-selected:text-primary-foreground group-disabled:text-labels-placeholder"
@@ -523,31 +571,82 @@ export interface TakuTabsProps {
   onChange: (id: string) => void;
 }
 
-/** Two to four views of the same thing. */
+/** Two to four views of the same thing, over the full width. */
 export function TakuTabs(props: TakuTabsProps): JSX.Element {
+  return <SegmentTrack items={props.items} value={props.value} onChange={props.onChange} even />;
+}
+
+export interface TakuSegmentedProps {
+  items: TakuTabItem[];
+  value: string;
+  onChange: (id: string) => void;
+  /** What is chosen: "Size". */
+  accessibilityLabel?: string;
+}
+
+/** One of two to five short options, each as wide as its word: a size, a unit, a range. */
+export function TakuSegmented(props: TakuSegmentedProps): JSX.Element {
+  return <SegmentTrack items={props.items} value={props.value} onChange={props.onChange} accessibilityLabel={props.accessibilityLabel} />;
+}
+
+/**
+ * Labels with one fill that travels to the selected one. The fill and the labels in its ink are a layer over the
+ * others, seen through one clip: a label the fill is half way across is in both colors, split where the edge is.
+ */
+function SegmentTrack(props: TakuSegmentedProps & { even?: boolean }): JSX.Element {
+  const track = signal(0);
+  const cells = signal<Record<string, { left: number; width: number }>>({});
+  const cell = () => `min-h-(--size-button-compact) items-center justify-center ${props.even ? "flex-1 px-(--space-small)" : "shrink px-(--space-standard)"}`;
+  const label = "truncate text-sm font-medium";
+  const night = () => colorScheme() === "dark";
+  const opening = () => {
+    const at = cells()[props.value];
+    return at && track() > 0 ? `inset(0px ${track() - at.left - at.width}px 0px ${at.left}px round ${token("radius-full")}px)` : undefined;
+  };
   return (
-    <Tabs
-      class="flex-row rounded-full bg-secondary p-(--space-tight)"
-      indicatorClass="inset-y-(--space-tight) rounded-full bg-backgrounds-primary"
-    >
-      <Each of={props.items} key={(item) => item.id}>
-        {(item) => (
-          <Tab
-            selected={item().id === props.value}
-            onPress={() => {
-              if (item().id !== props.value) props.onChange(item().id);
-            }}
-            hitSlop={touchSlop(token("size-button-compact"))}
-            class={`group min-h-(--size-button-compact) flex-1 items-center justify-center rounded-full px-(--space-small) ${FOCUS_RING}`}
-            activeStyle={{ opacity: token("opacity-pressed") }}
-          >
-            <Text class="truncate text-sm font-medium text-muted-foreground group-selected:text-foreground">
-              {item().label}
-            </Text>
-          </Tab>
-        )}
-      </Each>
-    </Tabs>
+    <View class={`rounded-full bg-secondary p-(--space-tight) ${props.even ? "" : "self-start"}`} accessibilityLabel={props.accessibilityLabel}>
+      <Tabs class="flex-row">
+        <Each of={props.items} key={(item) => item.id}>
+          {(item) => (
+            <Tab
+              selected={item().id === props.value}
+              onPress={() => {
+                if (item().id !== props.value) props.onChange(item().id);
+              }}
+              hitSlop={touchSlop(token("size-button-compact"))}
+              class={`${cell()} rounded-full ${TRANSITION} ${FOCUS_RING}`}
+              activeStyle={pressed("control")}
+            >
+              <Text class={`${label} text-muted-foreground`}>{item().label}</Text>
+            </Tab>
+          )}
+        </Each>
+      </Tabs>
+      <View
+        testID="segment-ink"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        onLayout={({ bounds }) => track.set(bounds.size.width)}
+        class="absolute inset-(--space-tight) flex-row"
+        style={{
+          pointerEvents: "none",
+          opacity: opening() ? 1 : 0,
+          backgroundColor: token(night() ? "primary" : "backgrounds-primary"),
+          clipPath: opening() ?? "none",
+          transitionProperty: "clip-path",
+          transitionDuration: reduceMotion() ? 0 : 300,
+          transitionTimingFunction: "cubic-bezier(0.3, 0, 0.1, 1)",
+        }}
+      >
+        <Each of={props.items} key={(item) => item.id}>
+          {(item) => (
+            <View class={cell()} onLayout={({ bounds }) => cells.update((all) => ({ ...all, [item().id]: { left: bounds.origin.x, width: bounds.size.width } }))}>
+              <Text class={label} style={{ color: token(night() ? "primary-foreground" : "foreground") }}>{item().label}</Text>
+            </View>
+          )}
+        </Each>
+      </View>
+    </View>
   );
 }
 
@@ -740,6 +839,279 @@ export function TakuProgress(props: TakuProgressProps): JSX.Element {
   );
 }
 
+/** One place of a text that turns: what passes through its window, the character it ends on last. */
+interface Reel {
+  strip: string[];
+  /** Which of [strip] is in the window. */
+  at: AnimatedValue;
+}
+
+/** The characters of the next text, each with what was in its place. A character that is the same stands still. */
+type Places = (from: string, to: string) => { was: string; now: string }[];
+
+const isDigit = (character: string | undefined) => character !== undefined && /\d/.test(character);
+/** A number and what stands around it: "$", "1,234", " GB". */
+const numeral = (text: string) => {
+  const [, before = "", number = "", after = ""] = /^(\D*)([^]*?)(\D*)$/.exec(text) ?? [];
+  return { before, number, after };
+};
+
+/** Digits are paired from the last one on. A currency, a separator or a unit is printed beside the reels and never turns. */
+const digitPlaces: Places = (from, to) => {
+  const [old, next] = [numeral(from), numeral(to)];
+  const still = (text: string) => [...text].map((now) => ({ was: now, now }));
+  const digits = [...next.number].map((now, index) => {
+    const was = old.number[index - next.number.length + old.number.length];
+    return { was: isDigit(now) ? (isDigit(was) ? was! : "") : now, now };
+  });
+  return [...still(next.before), ...digits, ...still(next.after)];
+};
+
+/** A code turns character by character; a text of another length is another word and turns as one. */
+const characterPlaces: Places = (from, to) => {
+  const [old, next] = [[...from], [...to]];
+  return old.length === next.length ? next.map((now, index) => ({ was: old[index]!, now })) : [{ was: from, now: to }];
+};
+
+interface ReelsProps {
+  text: string;
+  /** What stood here before the component did. */
+  from?: string;
+  places: Places;
+  duration: number;
+  easing: Easing;
+  /** Milliseconds between one changed place and the next. */
+  stagger?: number;
+  /** Whether the change is less than what was: it turns the other way. */
+  falls?: (from: string, to: string) => boolean;
+  class: string;
+  /** At rest the text is made smaller where it does not fit; one that long is not turned. */
+  fit?: boolean;
+}
+
+/**
+ * A text whose places turn from what they were to what they are, and pass nothing in between. At rest it is
+ * plain text. A change while it turns joins the reels that turn, so nothing jumps.
+ */
+function Reels(props: ReelsProps): JSX.Element {
+  const turning = signal<{ reels: Reel[]; falls: boolean } | undefined>(undefined);
+  const height = signal(0);
+  const resting = signal(untracked(() => (props.from && isNew() ? props.from : props.text)));
+  let shown = untracked(resting);
+  let latest = 0;
+  let delay = shown === untracked(() => props.text) ? 0 : UNVEILED_MS;
+  effect(() => {
+    const [next, laidOut] = [props.text, height() > 0];
+    untracked(() => {
+      if (next === shown) return;
+      const turns = shown !== "" && !reduceMotion() && !(props.fit && next.length > FITS);
+      // How far a place turns is known once the text it starts from has been laid out.
+      if (turns && !laidOut) return;
+      const [from, running, turn] = [shown, turning(), ++latest];
+      const rest = () => {
+        resting.set(next);
+        turning.set(undefined);
+      };
+      shown = next;
+      if (!turns) return rest();
+      const places = props.places(from, next);
+      const moves: Promise<unknown>[] = [];
+      const reels = places.map(({ was, now }, index): Reel => {
+        const before = running?.reels.at(index - places.length);
+        const reel = before && before.strip.at(-1) === was ? before : { strip: [was], at: createAnimatedValue(0) };
+        if (now === was) return reel;
+        const strip = [...reel.strip, now];
+        moves.push(reel.at.timing(strip.length - 1, { duration: props.duration, easing: props.easing, delay: delay + (props.stagger ?? 0) * moves.length }));
+        return { strip, at: reel.at };
+      });
+      delay = 0;
+      if (moves.length === 0) return rest();
+      turning.set({ reels, falls: running?.falls ?? props.falls?.(from, next) ?? false });
+      void Promise.all(moves).then(() => {
+        if (turn === latest) rest();
+      });
+    });
+  });
+  return (
+    <If
+      when={turning()}
+      else={
+        <Text
+          adjustsFontSizeToFit={props.fit}
+          minimumFontScale={props.fit ? 0.5 : undefined}
+          onLayout={({ bounds }) => height.set(bounds.size.height)}
+          class={`${props.fit ? "self-stretch truncate text-center" : "shrink"} ${props.class}`}
+        >
+          {resting()}
+        </Text>
+      }
+    >
+      {(now) => (
+        <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ maskImage: REEL_WINDOW }}>
+          {now().reels.map((reel) => <ReelWindow {...reel} height={height()} falls={now().falls} class={props.class} />)}
+        </View>
+      )}
+    </If>
+  );
+}
+
+/** Characters that fit beside another side of a card in the largest text they are set in. */
+const FITS = 6;
+/** Characters come and go through a soft edge, above and below where any character reaches. */
+const REEL_WINDOW = "linear-gradient(transparent, black 12%, black 88%, transparent)";
+
+/** A space at the edge of a text has no width, and here each character is a text. */
+const unbroken = (text: string) => text.replaceAll(" ", "\u00a0");
+
+function ReelWindow(props: Reel & { height: number; falls: boolean; class: string }): JSX.Element {
+  const last = props.strip.length - 1;
+  const away = props.falls ? -props.height : props.height;
+  return (
+    <View>
+      {props.strip.map((text, slot) => (
+        // The one it ends on holds the place open, the others pass over it.
+        <View
+          class={slot === last ? "" : "absolute top-(--space-none) left-(--space-none)"}
+          style={last === 0 ? undefined : { transform: [{ translateY: props.at.interpolate({ inputRange: [slot - 1, slot, slot + 1], outputRange: [away, 0, -away] }) }] }}
+        >
+          <Text class={props.class}>{unbroken(text)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A number that can be counted through: no sign, no thousands. */
+const COUNTED = /^(\D*?)(\d+)(?:\.(\d+))?([^\d.,]*)$/;
+const counted = (text: string) => {
+  const [, before = "", whole, fraction = "", after = ""] = COUNTED.exec(text) ?? [];
+  return whole === undefined || /[-−]$/.test(before) ? undefined : { before, after, decimals: fraction.length, last: Number(whole + fraction), value: Number(`${whole}.${fraction}`) };
+};
+/** A step of one takes 280 ms, one of sixty or more 620. */
+const countingTime = (distance: number) => 280 + 340 * Math.min(1, Math.log(Math.max(1, Math.abs(distance))) / Math.log(60));
+
+interface CounterProps {
+  text: string;
+  class: string;
+  /** How long a change takes, where something else moves with the number. */
+  duration?: number;
+}
+
+/**
+ * A measurement, which goes through every value on its way as the thing it measures did. All places are turned
+ * by one value and carry as a counter's do. One that cannot be counted through turns digit by digit.
+ */
+function Counter(props: CounterProps): JSX.Element {
+  const direct = signal(untracked(() => counted(props.text)) === undefined);
+  const turning = signal<{ at: AnimatedValue; decimals: number; places: number } | undefined>(undefined);
+  const height = signal(0);
+  let shown = untracked(() => props.text);
+  let latest = 0;
+  effect(() => {
+    const next = props.text;
+    untracked(() => {
+      if (next === shown) return;
+      const [old, now, running, turn] = [counted(shown), counted(next), turning(), ++latest];
+      const counts = old && now && old.decimals === now.decimals;
+      shown = next;
+      direct.set(!counts);
+      if (!counts || reduceMotion()) return turning.set(undefined);
+      const at = running?.at ?? createAnimatedValue(old.last);
+      const places = Math.max(running?.places ?? 0, String(old.last).length, String(now.last).length, now.decimals + 1);
+      turning.set({ at, decimals: now.decimals, places });
+      void at.timing(now.last, { duration: props.duration ?? countingTime(now.value - old.value), easing: LAND }).then(() => {
+        if (turn === latest) turning.set(undefined);
+      });
+    });
+  });
+  const written = () => {
+    const now = counted(props.text)!;
+    return { ...now, digits: String(now.last).padStart(now.decimals + 1, "0") };
+  };
+  return (
+    <If when={!direct()} else={<Reels text={props.text} places={digitPlaces} duration={320} easing={LAND} class={props.class} />}>
+      <If when={turning()} else={<Text onLayout={({ bounds }) => height.set(bounds.size.height)} class={`shrink ${props.class}`}>{props.text}</Text>}>
+        {(now) => (
+          <View accessible accessibilityLabel={props.text} class="flex-row overflow-hidden" style={{ maskImage: REEL_WINDOW }}>
+            <If when={written().before}>
+              <Text class={props.class}>{unbroken(written().before)}</Text>
+            </If>
+            {Array.from({ length: now().places }, (_, index) => now().places - 1 - index).map((place) => (
+              <>
+                <Wheel at={now().at} place={place} leads={place > now().decimals} ends={written().digits.at(-1 - place) ?? ""} height={height()} class={props.class} />
+                <If when={place === now().decimals && place > 0}>
+                  <Text class={props.class}>.</Text>
+                </If>
+              </>
+            ))}
+            <If when={written().after}>
+              <Text class={props.class}>{unbroken(written().after)}</Text>
+            </If>
+          </View>
+        )}
+      </If>
+    </If>
+  );
+}
+
+/** The digits of one place. It turns with the last place, and any other only while the one below it carries. */
+function Wheel(props: { at: AnimatedValue; place: number; leads: boolean; ends: string; height: number; class: string }): JSX.Element {
+  const worth = 10 ** props.place;
+  const below = props.at.mod(worth);
+  const turned: AnimatedNode = props.place === 0 ? props.at : props.at.sub(below).div(worth).add(below.interpolate({ inputRange: [worth - 1, worth], outputRange: [0, 1] }));
+  return (
+    <View style={{ opacity: props.leads ? props.at.interpolate({ inputRange: [worth - 1, worth], outputRange: [0, 1] }) : 1 }}>
+      <Text class={`${props.class} opacity-0`}>{props.ends}</Text>
+      <View class="absolute top-(--space-none) -inset-x-(--space-standard) items-center" style={{ transform: [{ translateY: turned.mod(10).mul(-props.height) }] }}>
+        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((digit) => <Text class={props.class}>{String(digit)}</Text>)}
+      </View>
+    </View>
+  );
+}
+
+export interface TakuRollingNumberProps {
+  /** With what belongs to it: 72, "¥18,000", "23°". */
+  value: string | number;
+  /**
+   * `direct`, for what is counted or paid: only the digits that change turn, straight to what they are now.
+   * `continuous`, for what is measured, a temperature, a charge, a share: it goes through the values between.
+   */
+  mode?: "direct" | "continuous";
+  /** The text's own classes, by default the display face in the size of a tile's number. */
+  class?: string;
+}
+
+/** A number that turns to its next value. At rest it is plain text. */
+export function TakuRollingNumber(props: TakuRollingNumberProps): JSX.Element {
+  const { strong } = inks();
+  const look = () => props.class ?? `font-display text-3xl tracking-tight ${strong()}`;
+  const text = () => String(props.value);
+  // What a number is does not change while it is shown.
+  if (untracked(() => props.mode) === "continuous") return <Counter text={text()} class={look()} />;
+  return <Reels text={text()} places={digitPlaces} duration={320} easing={LAND} falls={isLess} class={look()} />;
+}
+
+const isLess = (from: string, to: string) => Number(to.replace(/[^\d.]/g, "")) < Number(from.replace(/[^\d.]/g, ""));
+
+export interface TakuTextRollProps {
+  /** A code, a time or a word or two: "C48", "18:40", "Boarding". */
+  text: string;
+  /** What it was before the card was there: the first time the card is shown, it turns from that. */
+  from?: string;
+  /** The text's own classes. */
+  class?: string;
+}
+
+/** A short text whose characters turn, one after the other, to what they are now. The ones that stay stand still. */
+export function TakuTextRoll(props: TakuTextRollProps): JSX.Element {
+  const { strong } = inks();
+  return <CodeReels text={props.text} from={props.from} class={props.class ?? `text-base ${strong()}`} />;
+}
+
+function CodeReels(props: Pick<ReelsProps, "text" | "from" | "class" | "fit">): JSX.Element {
+  return <Reels text={props.text} from={props.from} places={characterPlaces} duration={280} easing={[0.25, 0.1, 0.2, 1]} stagger={28} fit={props.fit} class={props.class} />;
+}
+
 export type TakuMotionEnter = "fadeIn" | "fadeInUp" | "scaleIn";
 
 export interface TakuMotionProps {
@@ -780,9 +1152,11 @@ export interface TakuMetricProps {
   size?: "md" | "lg" | "xl";
   /** Only for a number that is itself the news. */
   tone?: "default" | "brand" | "destructive";
+  /** How a new value is reached, see `TakuRollingNumber`: `continuous` for what is measured. */
+  mode?: TakuRollingNumberProps["mode"];
 }
 
-/** The one number a card is about. */
+/** The number a card is about, which turns to its next value. */
 export function TakuMetric(props: TakuMetricProps): JSX.Element {
   const { onAccent, strong, quiet } = inks();
   const ink = () => (!onAccent() && METRIC_INK[props.tone ?? "default"]) || strong();
@@ -792,7 +1166,7 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
         <Text class={`text-sm ${quiet()}`}>{props.label}</Text>
       </If>
       <View class="flex-row items-baseline gap-(--space-extra-tight)">
-        <Text class={`shrink font-display tracking-tighter ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`}>{String(props.value)}</Text>
+        <TakuRollingNumber value={props.value} mode={props.mode} class={`font-display tracking-tighter ${METRIC_SIZE[props.size ?? "lg"]} ${ink()}`} />
         <If when={props.unit}>
           <Text class={`text-base ${strong()}`}>{props.unit}</Text>
         </If>
@@ -808,6 +1182,8 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
 interface Side {
   above?: string;
   value: string;
+  /** What [value] was, where the card says that it changed: it turns from that and is brought out. */
+  before?: string;
   below: (string | undefined)[];
 }
 
@@ -824,12 +1200,22 @@ function Sides(props: { from: Side; to: Side; children: JSX.Element }): JSX.Elem
 
 function SideColumn(props: Side): JSX.Element {
   const { soft, quiet } = inks();
+  const emphasis = createMotion();
+  let brought = untracked(() => (isNew() ? props.before : props.value));
+  effect(() => {
+    if (props.before === undefined || props.value === brought) return;
+    const delay = brought === props.before ? 200 + UNVEILED_MS : 200;
+    brought = props.value;
+    void emphasis.play({ keyframes: { scale: [1, 1.06, 1] }, duration: 320, delay });
+  });
   return (
     <View class="flex-1 items-center gap-(--space-tight)">
       <If when={props.above}>
         <Text class={`truncate text-base ${quiet()}`}>{props.above}</Text>
       </If>
-      <Text adjustsFontSizeToFit minimumFontScale={0.5} class={`self-stretch truncate text-center font-display text-4xl ${soft()}`}>{props.value}</Text>
+      <View class="items-center self-stretch" style={{ transform: emphasis.transform }}>
+        <CodeReels text={props.value} from={props.before} fit class={`font-display text-4xl ${soft()}`} />
+      </View>
       {props.below.filter(Boolean).map((line) => (
         <Text class={`text-center text-xs tabular-nums ${soft()}`}>{line}</Text>
       ))}
@@ -903,7 +1289,7 @@ export function TakuRoute(props: TakuRouteProps): JSX.Element {
         <TakuPill
           leading={props.leading ?? <TakuPlane />}
           title={[props.from.code, locale().startsWith("en") ? "to" : "→", props.to.code].join(" ")}
-          subtitle={[props.from.date ?? props.from.time, props.duration, props.status, props.meta].filter(Boolean).join(" · ")}
+          subtitle={[[props.from.date ?? props.from.time, props.duration].filter(Boolean).join(" "), props.status, props.meta].filter(Boolean).join(", ")}
         />
       ) : props.variant === "tile" ? (
         <TakuSceneCard class="aspect-square" scene={props.scene} title={props.carrier ?? props.number} icon={mark()} trailing={props.carrier ? props.number : undefined}>
@@ -932,15 +1318,24 @@ const side = (stop: TakuRouteStop): Side => ({
   below: [dayAndPlace(stop), stop.detail],
 });
 
+/** The way is drawn from the first stop to the last, once, when the card is new. */
+const createRouteReveal = () => createEntrance(600, [0.45, 0, 0.2, 1]);
+
 function RouteWay(props: TakuRouteProps & { said: string }): JSX.Element {
   const { strong, soft, quiet, fill } = inks();
+  const reveal = createRouteReveal();
   return (
     <View accessible accessibilityLabel={props.said} class="gap-(--space-small)">
       <Sides from={side(props.from)} to={side(props.to)}>
-        <Text class={`truncate text-sm ${quiet()}`}>{props.number ?? ""}</Text>
+        <TakuTextRoll text={props.number ?? ""} class={`truncate text-sm ${quiet()}`} />
         <Canvas
           class="h-(--space-relaxed) w-full"
-          draw={(cx, { width, height }) => drawArc(cx, width, height, props.progress, props.icon ?? "plane", fill("primary"), fill("brand"))}
+          draw={(cx, { width, height }) => {
+            cx.beginPath();
+            cx.rect(0, 0, reveal.mul(width), height);
+            cx.clip();
+            drawArc(cx, width, height, props.progress, props.icon ?? "plane", fill("primary"), fill("brand"));
+          }}
         />
         <View class="items-center">
           <Text class={`text-center text-xs tabular-nums ${soft()}`}>{props.duration ?? ""}</Text>
@@ -958,6 +1353,7 @@ function RouteWay(props: TakuRouteProps & { said: string }): JSX.Element {
 
 /** The two stops one below the other, on a dashed line. */
 function RouteTimeline(props: TakuRouteProps & { said: string }): JSX.Element {
+  const reveal = createRouteReveal();
   const stop = (at: TakuRouteStop) => (
     <View class="gap-(--space-extra-tight)">
       <Text class="truncate text-base font-medium tabular-nums text-foreground">{[at.time, at.code].filter(Boolean).join(" ")}</Text>
@@ -970,6 +1366,9 @@ function RouteTimeline(props: TakuRouteProps & { said: string }): JSX.Element {
         class="h-full w-(--space-relaxed)"
         draw={(cx, { width, height }) => {
           const [halo, dot, inset] = [9, 4, 20];
+          cx.beginPath();
+          cx.rect(0, 0, width, reveal.mul(height));
+          cx.clip();
           cx.fillStyle = cx.strokeStyle = token("labels-placeholder");
           for (const y of [inset, height - inset]) {
             cx.globalAlpha = 0.48;
@@ -1001,7 +1400,7 @@ function RouteFooter(props: Pick<TakuRouteProps, "fact" | "action">): JSX.Elemen
   return (
     <>
       <View class="shrink">
-        <Text class="truncate font-display text-2xl tracking-tight text-foreground">{props.fact?.value ?? ""}</Text>
+        <TakuRollingNumber value={props.fact?.value ?? ""} class="font-display text-2xl tracking-tight text-foreground" />
         <If when={props.fact?.label}>
           <Text class="truncate text-sm text-muted-foreground">{props.fact?.label}</Text>
         </If>
@@ -1089,11 +1488,11 @@ export interface TakuChangeProps {
 /** Something that is now something else: a gate, a price, a time. On a `TakuCard tone="accent"` when it cannot wait. */
 export function TakuChange(props: TakuChangeProps): JSX.Element {
   const { quiet } = inks();
-  const part = (change: TakuChangeSide): Side => ({ above: change.label, value: change.value, below: [change.detail] });
+  const part = (change: TakuChangeSide, before?: string): Side => ({ above: change.label, value: change.value, before, below: [change.detail] });
   const said = (change: TakuChangeSide) => [change.label, change.value, change.detail].filter(Boolean).join(" ");
   return (
     <View accessible accessibilityLabel={[`${said(props.from)} → ${said(props.to)}`, props.title, props.note].filter(Boolean).join(", ")}>
-      <Sides from={part(props.from)} to={part(props.to)}>
+      <Sides from={part(props.from)} to={part(props.to, props.from.value)}>
         <Text class={`truncate text-sm ${quiet()}`}>{props.title ?? ""}</Text>
         <TakuIcon name="arrow-right" />
         <Text class={`truncate text-xs tabular-nums ${quiet()}`}>{props.note ?? ""}</Text>
@@ -1122,15 +1521,20 @@ export interface TakuMatrixCellProps {
 /** One dot of a grid the user fills in: a habit's day, a seat, a slot. Put a row of them in `flex-row justify-between`. */
 export function TakuMatrixCell(props: TakuMatrixCellProps): JSX.Element {
   const tone = () => props.tone ?? "primary";
+  const impulse = createMotion();
   return (
-    <Checkbox
+    <View style={{ transform: impulse.transform }}>
+      <Checkbox
       checked={props.checked}
       disabled={props.disabled}
-      onChange={() => props.onPress?.()}
+      onChange={({ checked }) => {
+        if (checked) void impulse.play({ keyframes: { scale: [1, 0.9, 1.1, 1] }, duration: 260, easing: [0.3, 0, 0.2, 1] });
+        props.onPress?.();
+      }}
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={(token("size-button-comfortable") - token("size-button-default")) / 2}
       class={`group items-center justify-center rounded-full ${TRANSITION} ${FOCUS_RING}`}
-      activeStyle={{ transform: [{ scale: PRESSED_CELL }] }}
+      activeStyle={pressed("control")}
       disabledStyle={{ opacity: token("opacity-disabled") }}
       indicatorClass={`size-(--size-button-default) items-center justify-center rounded-full bg-secondary ${CELL_OPEN[tone()]} ${CELL_CHECKED[tone()]} ${TRANSITION}`}
       indicator={props.label !== undefined ? (
@@ -1152,6 +1556,7 @@ export function TakuMatrixCell(props: TakuMatrixCellProps): JSX.Element {
         />
       )}
     />
+    </View>
   );
 }
 
@@ -1304,12 +1709,17 @@ export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
   const roomy = () => size() >= token("space-screen") * 1.5;
   const shown = () => props.display ?? String(Math.round(percent(props.value)));
   const unit = () => props.unit ?? (props.display === undefined ? "%" : undefined);
-  // It starts at its value and sweeps only to a new one.
-  const swept = createAnimatedValue(percent(props.value));
+  // It starts at its value and sweeps only to a new one, in the time its number takes to count there.
+  let from = untracked(() => percent(props.value));
+  const swept = createAnimatedValue(from);
+  const time = signal(countingTime(0));
   effect(() => {
     const to = percent(props.value);
+    if (to === from) return;
+    time.set(countingTime(to - from));
+    from = to;
     if (reduceMotion()) swept.set(to);
-    else void swept.timing(to, { duration: 240, easing: SETTLE });
+    else void swept.timing(to, { duration: untracked(time), easing: LAND });
   });
   return (
     <View
@@ -1340,7 +1750,7 @@ export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
         }}
       />
       <View class="flex-row items-baseline gap-(--space-micro)">
-        <Text class={`font-display tracking-tight ${roomy() ? "text-4xl" : "text-xl"} ${strong()}`}>{shown()}</Text>
+        <Counter text={shown()} duration={time()} class={`font-display tracking-tight ${roomy() ? "text-4xl" : "text-xl"} ${strong()}`} />
         <If when={unit()}>
           <Text class={`${roomy() ? "text-sm" : "text-xs"} ${soft()}`}>{unit()}</Text>
         </If>
@@ -1362,6 +1772,36 @@ export interface TakuDotGridProps {
 
 /** How wide a dot is, as a share of the way from one to the next. */
 const DOT_SHARE = 0.44;
+/** How far a dot swells on its way in. */
+const DOT_SWELL = 1.3;
+const DOT_FILL_MS = 180;
+const DOT_STEP_MS = 34;
+/** From the first dot of a change to the last. */
+const DOT_SPREAD_MS = 420;
+
+/**
+ * What a drawing in dots shows now and what it showed before, with a clock in milliseconds that runs once from
+ * one to the other: when the card is new, from [nothing], and at every later change of [value].
+ */
+function createChange<T>(value: () => T, nothing: T, duration: number): () => { from: T; to: T; clock: AnimatedValue } {
+  const clock = createAnimatedValue(duration);
+  const first = untracked(value);
+  const change = signal({ from: isNew() ? nothing : first, to: first, clock });
+  const run = (delay: number) => {
+    clock.set(0);
+    void clock.timing(duration, { duration, delay, easing: "linear" });
+  };
+  if (change().from !== first) run(UNVEILED_MS);
+  effect(() => {
+    const to = value();
+    untracked(() => {
+      if (to === change().to) return;
+      change.set({ from: reduceMotion() ? to : change().to, to, clock });
+      if (!reduceMotion()) run(0);
+    });
+  });
+  return change;
+}
 
 /** Each part of a whole as a dot: the days of a plan, the sessions of a course, 41 of 100. */
 export function TakuDotGrid(props: TakuDotGridProps): JSX.Element {
@@ -1369,8 +1809,10 @@ export function TakuDotGrid(props: TakuDotGridProps): JSX.Element {
   const total = () => Math.max(1, Math.round(props.total ?? 100));
   const columns = () => Math.max(1, Math.round(props.columns ?? 20));
   const rows = () => Math.ceil(total() / columns());
-  /** The length of a line of [count] dots from edge to edge, in steps from one dot to the next. */
-  const steps = (count: number) => count - 1 + DOT_SHARE;
+  /** The length of a line of [count] dots from edge to edge, in steps from one dot to the next. The outer ones have room to swell. */
+  const steps = (count: number) => count - 1 + DOT_SHARE * DOT_SWELL;
+  const goal = () => Math.min(total(), Math.max(0, Math.round(props.value)));
+  const change = createChange(goal, 0, DOT_FILL_MS + DOT_SPREAD_MS);
   return (
     <Canvas
       accessible
@@ -1380,14 +1822,29 @@ export function TakuDotGrid(props: TakuDotGridProps): JSX.Element {
       style={{ aspectRatio: steps(columns()) / steps(rows()) }}
       draw={(cx, { width, height }) => {
         const dot = Math.min(width / steps(columns()), height / steps(rows())) * DOT_SHARE;
-        const across = (width - dot) / Math.max(1, columns() - 1);
-        const down = (height - dot) / Math.max(1, rows() - 1);
-        const now = Math.round(props.value) - 1;
-        for (let index = 0; index < total(); index++) {
-          cx.fillStyle = index < now ? fill("primary") : index === now ? fill("brand") : token("secondary");
+        const edge = (dot * DOT_SWELL) / 2;
+        const across = (width - 2 * edge) / Math.max(1, columns() - 1);
+        const down = (height - 2 * edge) / Math.max(1, rows() - 1);
+        const { from, to, clock } = change();
+        const place = (index: number, radius: number | AnimatedNode) => {
           cx.beginPath();
-          cx.arc((index % columns()) * across + dot / 2, Math.floor(index / columns()) * down + dot / 2, dot / 2, 0, Math.PI * 2);
+          cx.arc((index % columns()) * across + edge, Math.floor(index / columns()) * down + edge, radius, 0, Math.PI * 2);
           cx.fill();
+        };
+        // One dot after the other, closer together where there are many of them.
+        const step = Math.min(DOT_STEP_MS, DOT_SPREAD_MS / Math.max(1, Math.abs(to - from)));
+        for (let index = 0; index < total(); index++) {
+          const turn = to > from ? index - from : from - 1 - index;
+          const changes = turn >= 0 && turn < Math.abs(to - from);
+          if (index >= to || changes) {
+            cx.fillStyle = token("secondary");
+            place(index, dot / 2);
+          }
+          if (index >= Math.max(from, to) || (index >= to && !changes)) continue;
+          cx.fillStyle = fill(index === to - 1 ? "brand" : "primary");
+          const start = turn * step;
+          const inputRange = [start, start + DOT_FILL_MS * 0.6, start + DOT_FILL_MS];
+          place(index, changes ? clock.interpolate({ inputRange, outputRange: to > from ? [0, edge, dot / 2] : [dot / 2, dot * 0.2, 0] }) : dot / 2);
         }
       }}
     />
@@ -1407,6 +1864,29 @@ const DOT_GLYPHS: Record<TakuDotGlyphName, string[]> = {
   leaf: ["......####", "...#######", "..########", ".#####.###", ".###..####", ".###..####", ".##.#####.", "..#.####..", ".#........", "#........."],
 };
 
+const GLYPH_STEP_MS = 12;
+/** The last dot sets off after the ones before it have left and is there 200 ms later. */
+const GLYPH_ENTER_MS = 270;
+
+/** Where a dot stands, in tenths of the glyph, and how high up the sign it is, from 0 to 100. */
+interface GlyphDot {
+  x: number;
+  y: number;
+  height: number;
+}
+
+/** The dots of a sign by where they are, which is how two signs know the ones they share. */
+function glyphDots(name: TakuDotGlyphName | undefined): Map<string, GlyphDot> {
+  const rows = name === undefined ? [] : DOT_GLYPHS[name];
+  const dots = new Map<string, GlyphDot>();
+  rows.forEach((row, line) => [...row].forEach((dot, column) => {
+    if (dot !== "#") return;
+    const [x, y] = [(10 - row.length) / 2 + column + 0.5, (10 - rows.length) / 2 + line + 0.5];
+    dots.set(`${x} ${y}`, { x, y, height: ((rows.length - line - 0.5) * 100) / rows.length });
+  }));
+  return dots;
+}
+
 export interface TakuDotGlyphProps {
   name: TakuDotGlyphName;
   /** By default 40, to lead a pill; 32 in a row of hours, 64 beside a large number. */
@@ -1420,22 +1900,29 @@ export interface TakuDotGlyphProps {
 export function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element {
   const { fill } = inks();
   const size = () => props.size ?? token("size-button-default");
+  const change = createChange<TakuDotGlyphName | undefined>(() => props.name, undefined, GLYPH_ENTER_MS + GLYPH_STEP_MS * 18);
   return (
     <Canvas
       style={{ width: size(), height: size() }}
-      draw={(cx, { width, height }) => {
-        const rows = DOT_GLYPHS[props.name];
+      draw={(cx, { width }) => {
+        const { from, to, clock } = change();
+        const [before, after] = [glyphDots(from), glyphDots(to)];
         const pitch = width / 10;
-        const [left, top] = [(width - rows[0]!.length * pitch) / 2, (height - rows.length * pitch) / 2];
+        const full = pitch * 0.38;
         cx.fillStyle = fill(props.tone ?? "primary");
-        rows.forEach((row, y) => {
-          cx.globalAlpha = props.level === undefined || ((rows.length - y - 0.5) * 100) / rows.length <= percent(props.level) ? 1 : 0.24;
-          [...row].forEach((dot, x) => {
-            if (dot !== "#") return;
-            cx.beginPath();
-            cx.arc(left + (x + 0.5) * pitch, top + (y + 0.5) * pitch, pitch * 0.38, 0, Math.PI * 2);
-            cx.fill();
-          });
+        const place = ({ x, y, height }: GlyphDot, radius: number | AnimatedNode) => {
+          cx.globalAlpha = props.level === undefined || height <= percent(props.level) ? 1 : 0.24;
+          cx.beginPath();
+          cx.arc(x * pitch, y * pitch, radius, 0, Math.PI * 2);
+          cx.fill();
+        };
+        // A dot both signs have stays; the others leave, and new ones follow from the top left.
+        before.forEach((dot, key) => {
+          if (!after.has(key)) place(dot, clock.interpolate({ inputRange: [0, 130], outputRange: [full, 0] }));
+        });
+        after.forEach((dot, key) => {
+          const start = (from === undefined ? 0 : 70) + (dot.x + dot.y) * GLYPH_STEP_MS;
+          place(dot, before.has(key) ? full : clock.interpolate({ inputRange: [start, start + 140, start + 200], outputRange: [0, full * 1.15, full] }));
         });
       }}
     />
@@ -1475,7 +1962,7 @@ export function TakuPill(props: TakuPillProps): JSX.Element {
           accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
           class={`${look()} ${TRANSITION} ${FOCUS_RING}`}
           style={inset()}
-          activeStyle={pressed(PRESSED_CONTROL)}
+          activeStyle={pressed("tile")}
         >
           <PillContent title={props.title} subtitle={props.subtitle} leading={props.leading} trailing={props.trailing} />
         </Button>
@@ -1502,7 +1989,7 @@ function PillContent(props: Pick<TakuPillProps, "title" | "subtitle" | "leading"
         </If>
       </View>
       {typeof props.trailing === "string" ? (
-        <Text class={`font-display text-2xl tracking-tight ${strong()}`}>{props.trailing}</Text>
+        <TakuRollingNumber value={props.trailing} class={`font-display text-2xl tracking-tight ${strong()}`} />
       ) : props.trailing}
     </>
   );
@@ -1529,7 +2016,7 @@ export function TakuStatRow(props: TakuStatRowProps): JSX.Element {
           <If when={props.detail}>
             <Text class={`text-xs tabular-nums ${quiet()}`}>{props.detail}</Text>
           </If>
-          <Text class={`text-right text-base font-medium tabular-nums ${strong()}`}>{String(props.value)}</Text>
+          <TakuRollingNumber value={props.value} class={`text-right text-base font-medium tabular-nums ${strong()}`} />
         </View>
       </View>
       <If when={props.progress !== undefined}>
