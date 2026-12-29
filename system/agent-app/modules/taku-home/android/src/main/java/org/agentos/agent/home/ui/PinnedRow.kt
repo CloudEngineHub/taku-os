@@ -128,7 +128,7 @@ fun Pill(
   val type = TakuTheme.type
   val pin = card.pin
   Box(modifier.semantics { contentDescription = "${card.app}: ${pin.label} ${pin.value ?: ""}".trim() }) {
-    GlassSurface(backdrop, Modifier.height(TakuSize.pill).longPressOver(onTap = onTap, onLongPress = onLongPress), shape = CircleShape) {
+    GlassSurface(backdrop, Modifier.height(TakuSize.pill).longPressOver(onTap = onTap, onLongPress = onLongPress).cardRim(CircleShape), shape = CircleShape) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TakuSpacing.md),

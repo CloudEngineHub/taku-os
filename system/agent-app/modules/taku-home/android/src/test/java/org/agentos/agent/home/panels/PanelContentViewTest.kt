@@ -1,5 +1,6 @@
 package org.agentos.agent.home.panels
 
+import android.content.res.Configuration
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -15,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
+import org.agentos.agent.home.R
 import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.shared.nsh.NshGenUiHostView
 import org.agentos.agent.shared.nsh.NshProject
@@ -46,12 +48,12 @@ class PanelContentViewTest {
     PanelDetail.parse(JSONObject("""{"panel":{"panelId":"p1","matterId":"m1","title":"Weather"},
       "sourceState":{"state":"current"},"capabilities":{"canContinue":$canContinue}}""")), body)
 
-  private fun project(revision: Int = 1) = PanelBody.Project(NshProject.parse(JSONObject(
-    """{"presentationRef":"$REF","projectId":"taku.test","projectRevision":$revision,"artifactKey":"key"}"""))!!, "Words.")
+  private fun project(revision: Int = 1, words: String = "Words.") = PanelBody.Project(NshProject.parse(JSONObject(
+    """{"presentationRef":"$REF","projectId":"taku.test","projectRevision":$revision,"artifactKey":"key"}"""))!!, words)
 
   private fun show(next: PanelContent) {
     content = next
-    controller.get().setContent { TakuTheme { content?.let { PanelContentView(it, "Directory title", 0.dp, 0.dp) { retries++ } } } }
+    controller.get().setContent { TakuTheme { content?.let { PanelContentView(it, "Directory title", null, 0.dp, 0.dp) { retries++ } } } }
     settle()
   }
 
@@ -90,6 +92,31 @@ class PanelContentViewTest {
     settle()
     assertTrue(!shows("Words."))
     assertNotNull(host())
+  }
+
+  @Test fun aProjectWithoutWordsIsCalledUnavailableOnlyOnceItHasFailed() {
+    val failure = controller.get().getString(R.string.panel_unavailable)
+    show(ready(project(words = "")))
+    assertTrue(!shows(failure) && !shows("Try again"))
+    host()!!.listener!!.onWaiting(REF)
+    settle()
+    assertTrue(!shows(failure))
+    host()!!.listener!!.onFailed(REF, "RUNTIME_ERROR", null)
+    settle()
+    assertTrue(shows(failure) && shows("Try again"))
+  }
+
+  @Test fun theThemeFollowsTheSystemWhileTheActivityStays() {
+    var dark: Boolean? = null
+    controller.get().setContent { TakuTheme { dark = TakuTheme.colors.isDark } }
+    settle()
+    assertEquals(false, dark)
+    val night = Configuration(controller.get().resources.configuration).apply {
+      uiMode = uiMode and Configuration.UI_MODE_NIGHT_MASK.inv() or Configuration.UI_MODE_NIGHT_YES
+    }
+    controller.get().window.decorView.dispatchConfigurationChanged(night)
+    settle()
+    assertEquals(true, dark)
   }
 
   @Test fun theProjectGetsTheHeightItMeasuresWithinThePageLimit() {

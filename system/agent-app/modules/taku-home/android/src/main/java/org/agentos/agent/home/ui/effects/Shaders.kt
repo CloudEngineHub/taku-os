@@ -5,6 +5,7 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.Color
 
 /**
  * AGSL ports of the Figma effects. All coordinates are layer-local pixels; every shader
@@ -12,12 +13,17 @@ import androidx.annotation.RequiresApi
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 object Shaders {
-  /** The assistant glass's blurred scene, refracted edge and bright rim, on a rounded menu. */
-  fun menuGlass(width: Float, height: Float, density: Float): RenderEffect {
+  /** How much of the light's rim is seen: a dark glass with the full one reads as gray. */
+  private fun rimLight(dark: Boolean) = if (dark) 0.4f else 1f
+
+  /** The assistant glass's blurred scene, refracted edge and bright rim, on a rounded menu tinted with [ground]. */
+  fun menuGlass(width: Float, height: Float, density: Float, ground: Color, dark: Boolean): RenderEffect {
     val shader = RuntimeShader("""
       uniform shader content;
       uniform float2 size;
       uniform float density;
+      uniform half3 ground;
+      uniform float rimLight;
       half4 main(float2 p) {
         float radius = 26.0 * density;
         float2 q = abs(p - size * 0.5) - (size * 0.5 - radius);
@@ -25,15 +31,20 @@ object Shaders {
         float2 normal = normalize(max(q, 0.001)) * sign(p - size * 0.5);
         float edge = clamp(1.0 + sd / (12.0 * density), 0.0, 1.0);
         float2 at = clamp(p - normal * edge * edge * 5.0 * density, float2(0.5), size - 0.5);
-        // A SurfaceView is a transparent hole in the scene; a pale ground keeps it from reading as black.
+        // A SurfaceView is a transparent hole in the scene; the ground keeps it from reading as black.
         half4 c = content.eval(at);
-        half3 col = c.rgb + half3(0.95) * (1.0 - c.a);
-        col = mix(col, half3(0.97, 0.98, 1.0), 0.24);
+        half3 col = c.rgb + ground * (1.0 - c.a);
+        col = mix(col, ground, 0.24);
         float rim = exp(-abs(sd + 0.8 * density) / (0.65 * density));
-        col = mix(col, half3(1.0), rim * 0.4);
+        col = mix(col, half3(1.0), rim * 0.4 * rimLight);
         return half4(col, 1.0);
       }
-    """).apply { setFloatUniform("size", width, height); setFloatUniform("density", density) }
+    """).apply {
+      setFloatUniform("size", width, height)
+      setFloatUniform("density", density)
+      setFloatUniform("ground", ground.red, ground.green, ground.blue)
+      setFloatUniform("rimLight", rimLight(dark))
+    }
     return RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"), gaussian(8f * density))
   }
   /**
@@ -137,6 +148,7 @@ object Shaders {
     uniform float4 glowR;
     uniform float4 glowG;
     uniform half3 canvas;
+    uniform float rimLight;
 
     half4 faded(float2 p) {
       half4 c = content.eval(clamp(p, float2(0.5), size - 0.5));
@@ -175,14 +187,14 @@ object Shaders {
       col.b = refracted(p - n * (bend - disp)).b;
       // 4 % milky fill: #E3E3E3@64 % → #FFF@80 % → #FFF top→bottom of the ellipse.
       float gy = clamp((p.y - (ellipse.y - ellipse.w)) / (2.0 * ellipse.w), 0.0, 1.0);
-      half3 tint = mix(canvas, half3(1.0), smoothstep(0.0, 0.5, gy));
+      half3 tint = mix(canvas, half3(1.0), smoothstep(0.0, 0.5, gy) * rimLight);
       float tintA = 0.04 * mix(0.64, 1.0, smoothstep(0.0, 1.0, gy));
       col = mix(col, tint, tintA);
       // Specular rim lit from the top (light angle 0°, intensity 1).
       float light = clamp(-n.y, 0.0, 1.0);
       float rim = 1.0 - smoothstep(0.0, 1.2 * density, inside);
-      col += half3(rim * (0.12 + 0.5 * light));
-      col += half3((1.0 - smoothstep(0.0, depth, inside)) * light * 0.05);
+      col += half3(rim * (0.12 + 0.5 * light) * rimLight);
+      col += half3((1.0 - smoothstep(0.0, depth, inside)) * light * 0.05 * rimLight);
       // Prismatic glow (expanded only): yellow, blue, red additive; green normal.
       if (expand > 0.001) {
         half3 glow = half3(0.984, 1.0, 0.0) * blob(p, glowY) * 0.30
@@ -225,7 +237,7 @@ object Shaders {
   /** [ellipse] = cx, cy, rx, ry in region pixels. Glow blobs: cx, cy, σx, σy. */
   fun bottomGlass(
     width: Float, height: Float, fadeHeight: Float, density: Float,
-    ellipse: FloatArray, expand: Float, glows: Array<FloatArray>, blurSigmaBottom: Float, fade: androidx.compose.ui.graphics.Color,
+    ellipse: FloatArray, expand: Float, glows: Array<FloatArray>, blurSigmaBottom: Float, fade: Color, dark: Boolean,
   ): RenderEffect {
     val glass = RuntimeShader(BOTTOM_GLASS).apply {
       setFloatUniform("size", width, height)
@@ -237,6 +249,7 @@ object Shaders {
       setFloatUniform("glowY", glows[0]); setFloatUniform("glowB", glows[1])
       setFloatUniform("glowR", glows[2]); setFloatUniform("glowG", glows[3])
       setFloatUniform("canvas", fade.red, fade.green, fade.blue)
+      setFloatUniform("rimLight", rimLight(dark))
     }
     val blur = progressiveBlur(width, height, 0f, 0f, fadeHeight, blurSigmaBottom)
     return RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(glass, "content"), blur)
@@ -315,7 +328,7 @@ object Shaders {
     private val shader = RuntimeShader(VOICE_BACKDROP)
     fun effect(
       width: Float, height: Float, density: Float, appear: Float, auroraTop: Float, ellipse: FloatArray,
-      blobs: Array<FloatArray>, colors: List<androidx.compose.ui.graphics.Color>, glow: Float, canvas: androidx.compose.ui.graphics.Color, blurSigma: Float,
+      blobs: Array<FloatArray>, colors: List<Color>, glow: Float, canvas: Color, blurSigma: Float,
     ): RenderEffect {
       shader.setFloatUniform("size", width, height)
       shader.setFloatUniform("density", density)

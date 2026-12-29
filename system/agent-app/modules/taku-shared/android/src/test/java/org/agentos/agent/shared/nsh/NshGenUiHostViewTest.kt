@@ -386,7 +386,7 @@ class NshGenUiHostViewTest {
   @Test fun aChatCardFollowsTheWindowsColorWhileItStaysMounted() {
     val tint = 0xE0000000.toInt()
     val opaque = 0xFF121212.toInt()
-    fun show() = host.show(card, NshSurface.CHAT, NshSurface.CHAT.groundInChat(chatDark = true))
+    fun show() = host.show(card, NshSurface.CHAT, NshSurface.CHAT.groundInChat(chatDark = true, systemDark = false))
     val follow: () -> Unit = { show(); settle() }
     ChatWindowGround.paint(activity.window, tint)
     show()
@@ -421,11 +421,12 @@ class NshGenUiHostViewTest {
 
   @Test fun aPreviewOfHomeInChatLooksAsHomeDoes() {
     ChatWindowGround.paint(activity.window, 0xFF121212.toInt())
-    for (surface in listOf(NshSurface.PANELS, NshSurface.FEED)) for (chatDark in listOf(true, false)) {
-      assertEquals(CardGround(HomeAppearance.DARK, Color.TRANSPARENT), surface.groundInChat(chatDark))
+    val window = 0xFF121212.toInt()
+    for (surface in listOf(NshSurface.PANELS, NshSurface.FEED)) for (chatDark in listOf(true, false)) for (systemDark in listOf(true, false)) {
+      assertEquals(CardGround(systemDark, window), surface.groundInChat(chatDark, systemDark))
     }
-    assertEquals(CardGround(dark = true, argb = 0xFF121212.toInt()), NshSurface.CHAT.groundInChat(chatDark = true))
-    assertFalse(NshSurface.CHAT.groundInChat(chatDark = false).dark)
+    assertEquals(CardGround(dark = true, argb = window), NshSurface.CHAT.groundInChat(chatDark = true, systemDark = false))
+    assertFalse(NshSurface.CHAT.groundInChat(chatDark = false, systemDark = true).dark)
   }
 
   private fun outdated() = reply(MOUNT_REPLY) { putBoolean("ok", false); putString("code", InlineRenderContract.ARTIFACT_OUTDATED) }
@@ -629,7 +630,8 @@ class NshGenUiHostViewTest {
     assertTrue(cardSurface === first)
     host.show(card, NshSurface.PANELS, ground)
     assertFalse(cardSurface === first)
-    assertTrue("a panel's surface is on top", layerOf(cardSurface) > 0 && below < 0)
+    assertEquals("below the window, as every card, so Home's controls and edges stay over it", below, layerOf(cardSurface))
+    assertTrue(below < 0)
   }
 
   @Test fun theVeilLeavesTouchesToTheSurface() {
@@ -673,13 +675,14 @@ class NshGenUiHostViewTest {
     assertVeiled("the fade of the card before it is over")
   }
 
-  @Test fun onlyAHoleInTheWindowIsVeiled() {
-    host.show(card, NshSurface.PANELS, CardGround(dark = false, argb = Color.TRANSPARENT))
-    assertUnveiled("a panel's surface is on top")
+  @Test fun everyCardIsVeiledUntilItDrawsUnlessWhatIsBehindIsToBeSeen() {
     host.show(card, NshSurface.PANELS, ground)
-    assertUnveiled("whatever its ground")
+    assertVeiled("a panel")
     host.show(card, NshSurface.FEED, ground)
-    assertVeiled("the surface is placed again, below the veil")
+    assertVeiled("a card of the Feed")
+    val night = CardGround(dark = true, argb = 0xFF1B1B1B.toInt())
+    host.show(card, NshSurface.FEED, night)
+    assertVeiled("mounted again for the night", night.argb)
     host.show(card, NshSurface.FEED, CardGround(dark = false, argb = Color.TRANSPARENT))
     assertUnveiled("what is behind is to be seen")
   }

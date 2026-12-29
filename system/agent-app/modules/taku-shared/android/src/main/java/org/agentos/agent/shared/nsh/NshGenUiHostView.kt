@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -78,7 +79,6 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
   private data class Shown(val project: NshProject, val surface: NshSurface, val ground: CardGround, val grantsJson: String) {
     /** Everything but the data and the color behind, which a mounted project takes without mounting again. */
     val mountKey get() = Triple(project.copy(paramsJson = ""), surface, ground.dark)
-    val surfaceOnTop get() = surface == NshSurface.PANELS
   }
 
   /**
@@ -187,12 +187,15 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       refused = false
       shown = next
       placeSurface(next)
+      groundSurface()
       conceal()
       maybeMount(force = false)
       return
     }
     shown = next
     if (previous.ground != next.ground) {
+      // Not at every shade a card passes as it scrolls over the wallpaper: a new buffer each time would cost frames.
+      if (Color.alpha(previous.ground.argb) != Color.alpha(next.ground.argb)) groundSurface()
       if (mount?.drawn == true) veil.setBackgroundColor(next.ground.argb) else conceal()
       sendToSession(MSG_GROUND, next.ground::writeTo)
     }
@@ -317,14 +320,13 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     listener?.onMounted(current.identity.presentationRef, current.identity.key)
   }
 
-  /** A surface on top cuts no hole, and what is behind a transparent ground is to be seen. */
+  /** What is behind a transparent ground is to be seen. */
   private fun conceal() {
-    val current = shown ?: return
-    val ground = current.ground.argb
+    val ground = shown?.ground?.argb ?: return
     veil.animate().cancel()
     veil.setBackgroundColor(ground)
     veil.alpha = 1f
-    veil.visibility = if (current.surfaceOnTop || Color.alpha(ground) == 0) GONE else VISIBLE
+    veil.visibility = if (Color.alpha(ground) == 0) GONE else VISIBLE
   }
 
   /** Where the user turned animations off, the platform gives this no duration and the card is there at once. */
@@ -488,7 +490,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     if (owner == surfaceCard) return
     removeSurface()
     surfaceCard = owner
-    val placed = newSurface(card.surfaceOnTop)
+    val placed = newSurface()
     surfaceView = placed
     addView(placed, 0)
     // React Native lets no layout request through, and the size of this view may never change again.
@@ -508,9 +510,20 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     removeView(removed)
   }
 
-  private fun newSurface(onTop: Boolean) = SurfaceView(context).apply {
-    // The order is read when the surface view attaches.
-    setZOrderOnTop(onTop)
+  /**
+   * Paints the surface view's own layer, which lies below the card's, in an opaque ground. The card's layer
+   * belongs to another process and can be gone or too small while the window still has the hole: when this view
+   * leaves the window, no veil is drawn any more, and the hole would show black.
+   */
+  private fun groundSurface() {
+    val ground = shown?.ground?.argb ?: return
+    val holder = surfaceView?.holder?.takeIf { surfaceReady } ?: return
+    val canvas = holder.lockCanvas() ?: return
+    canvas.drawColor(if (Color.alpha(ground) == 255) ground else Color.TRANSPARENT, PorterDuff.Mode.SRC)
+    holder.unlockCanvasAndPost(canvas)
+  }
+
+  private fun newSurface() = SurfaceView(context).apply {
     holder.setFormat(PixelFormat.TRANSLUCENT)
     setBackgroundColor(Color.TRANSPARENT)
     isClickable = true
@@ -530,12 +543,14 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     override fun surfaceCreated(holder: SurfaceHolder) {
       if (source !== surfaceView) return
       surfaceReady = true
+      groundSurface()
       attempts = Attempts()
       maybeMount(force = true)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
       if (source !== surfaceView || width <= 0 || height <= 0) return
+      groundSurface()
       if (mount != null) sendRelayout(width, height) else maybeMount(force = false)
     }
 

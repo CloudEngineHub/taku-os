@@ -31,8 +31,9 @@ class StewardSessionActivity : AppCompatActivity(), DefaultHardwareBackBtnHandle
     super.onCreate(savedInstanceState)
     WindowCompat.setDecorFitsSystemWindows(window, false)
     WindowCompat.getInsetsController(window, window.decorView).apply {
-      isAppearanceLightStatusBars = true
-      isAppearanceLightNavigationBars = true
+      val light = !resources.configuration.isNightModeActive
+      isAppearanceLightStatusBars = light
+      isAppearanceLightNavigationBars = light
     }
     val container = FrameLayout(this)
     // React draws under the status and navigation bars (safe-area insets); only the keyboard

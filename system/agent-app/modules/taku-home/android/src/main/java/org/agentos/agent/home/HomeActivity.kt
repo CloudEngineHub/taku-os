@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.MotionEvent
@@ -12,9 +11,8 @@ import android.view.ViewConfiguration
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.appcompat.app.AppCompatActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -45,6 +43,7 @@ import org.agentos.agent.home.panels.PanelNavigation
 import org.agentos.agent.home.feed.FeedRepository
 import org.agentos.agent.home.design.Backdrop
 import org.agentos.agent.home.design.TakuTheme
+import org.agentos.agent.home.design.drawBehindSystemBars
 import org.agentos.agent.home.ui.HomeController
 import org.agentos.agent.home.ui.HomeScreen
 import org.agentos.agent.home.ui.PAGE_HOME
@@ -110,10 +109,7 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge(
-      statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-      navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-    )
+    drawBehindSystemBars(resources.configuration.isNightModeActive)
     super.onCreate(savedInstanceState)
     if (rejectAssistantLaunch(intent)) return
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
@@ -139,9 +135,14 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
       val feedList = rememberLazyListState()
       val homeScroll = rememberScrollState()
       val metrics = resources.displayMetrics
-      val backdrop by produceState<Backdrop?>(null) {
+      // The activity stays when the system changes its appearance (uiMode in the manifest); the composition follows.
+      val dark = isSystemInDarkTheme()
+      LaunchedEffect(dark) { drawBehindSystemBars(dark) }
+      val backdrop by produceState<Backdrop?>(null, dark) {
+        // Not the other appearance's: the canvas stands in for the moment it takes.
+        value = null
         value = withContext(Dispatchers.Default) {
-          runCatching { Backdrop.load(applicationContext, IntSize(metrics.widthPixels, metrics.heightPixels), 16f * metrics.density) }.getOrNull()
+          runCatching { Backdrop.load(applicationContext, IntSize(metrics.widthPixels, metrics.heightPixels), 16f * metrics.density, dark) }.getOrNull()
         }
       }
       LaunchedEffect(homeSignal) {
@@ -234,7 +235,7 @@ class HomeActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler {
       val assistantState by controller.assistant.state.collectAsStateWithLifecycle()
       val browsing = !controller.backTargetOpen && assistantState.entry == org.agentos.agent.home.assistant.EntryMode.None
       LaunchedEffect(browsing) { setSideEdgesOwned(browsing) }
-      TakuTheme { HomeScreen(controller, backdrop, pager, feedList, homeScroll, gestures) }
+      TakuTheme(dark) { HomeScreen(controller, backdrop, pager, feedList, homeScroll, gestures) }
     }
   }
 

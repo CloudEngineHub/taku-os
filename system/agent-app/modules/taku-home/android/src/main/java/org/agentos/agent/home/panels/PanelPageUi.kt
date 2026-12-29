@@ -30,7 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -40,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -50,6 +54,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.agentos.agent.home.R
+import org.agentos.agent.home.design.Backdrop
 import org.agentos.agent.home.design.ButtonSize
 import org.agentos.agent.home.design.ButtonStyle
 import org.agentos.agent.home.design.TakuButton
@@ -59,6 +64,7 @@ import org.agentos.agent.home.design.TakuTheme
 import org.agentos.agent.home.ui.NshBodyHeight
 import org.agentos.agent.home.ui.NshBodyState
 import org.agentos.agent.home.ui.NshProjectBody
+import org.agentos.agent.home.ui.projectGround
 import org.agentos.agent.shared.nsh.NshProject
 import org.agentos.agent.shared.nsh.NshSurface
 import org.agentos.agent.shared.panels.PanelConversation
@@ -73,7 +79,7 @@ import java.util.UUID
  */
 @Composable
 fun PanelPage(
-  panelId: String, title: String, mounted: Boolean, selected: Boolean, top: Dp, bottom: Dp, modifier: Modifier = Modifier,
+  panelId: String, title: String, mounted: Boolean, selected: Boolean, backdrop: Backdrop?, top: Dp, bottom: Dp, modifier: Modifier = Modifier,
 ) {
   Box(modifier.fillMaxSize()) {
     if (!mounted) return@Box
@@ -100,7 +106,7 @@ fun PanelPage(
         followMatter(context, followed, page::update)
       }
     }
-    PanelContentView(page.content, title, top, bottom) {
+    PanelContentView(page.content, title, backdrop, top, bottom) {
       page.startOver()
       attempt++
     }
@@ -109,8 +115,8 @@ fun PanelPage(
 
 /** [title] is the directory's, shown until the panel itself is read. */
 @Composable
-internal fun PanelContentView(content: PanelContent, title: String, top: Dp, bottom: Dp, onRetry: () -> Unit) {
-  if (content is PanelContent.Ready) return ReadyPanel(content, title, top, bottom, onRetry)
+internal fun PanelContentView(content: PanelContent, title: String, backdrop: Backdrop?, top: Dp, bottom: Dp, onRetry: () -> Unit) {
+  if (content is PanelContent.Ready) return ReadyPanel(content, title, backdrop, top, bottom, onRetry)
   Column(Modifier.fillMaxSize().padding(top = top, bottom = bottom)) {
     PanelTitle(title)
     Column(
@@ -130,7 +136,7 @@ internal fun PanelContentView(content: PanelContent, title: String, top: Dp, bot
 }
 
 @Composable
-private fun ReadyPanel(content: PanelContent.Ready, title: String, top: Dp, bottom: Dp, onRetry: () -> Unit) {
+private fun ReadyPanel(content: PanelContent.Ready, title: String, backdrop: Backdrop?, top: Dp, bottom: Dp, onRetry: () -> Unit) {
   val (detail, body) = content
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = top, bottom = bottom + TakuSpacing.lg),
@@ -143,8 +149,8 @@ private fun ReadyPanel(content: PanelContent.Ready, title: String, top: Dp, bott
       sourceText(detail)?.let { Notice(it) }
       if (detail.updateRejected) Notice(rejectedUpdateText(detail))
       when (body) {
-        is PanelBody.Project -> PanelProject(body.project, body.fallbackText)
-        is PanelBody.Matter -> MatterBody(body.matter)
+        is PanelBody.Project -> PanelProject(body.project, body.fallbackText, backdrop)
+        is PanelBody.Matter -> MatterBody(body.matter, backdrop)
         PanelBody.Unavailable -> {
           Notice(stringResource(R.string.panel_unavailable))
           RetryButton(onRetry)
@@ -159,34 +165,41 @@ private fun ReadyPanel(content: PanelContent.Ready, title: String, top: Dp, bott
 }
 
 @Composable
-private fun PanelProject(project: NshProject, fallbackText: String) {
+private fun PanelProject(project: NshProject, fallbackText: String, backdrop: Backdrop?) {
   // Kept across revisions and page unmounts, so the page does not jump while the project mounts.
   var height by rememberSaveable(project.presentationRef) { mutableStateOf(NshBodyHeight.PANEL.initialDp) }
   var attempt by remember(project.presentationRef) { mutableIntStateOf(0) }
+  // Its surface lies below the window, so Home's button and bottom edge stay over it, on one color of the wallpaper there.
+  var area by remember { mutableStateOf(Rect.Zero) }
+  val ground = projectGround(Color.Transparent, backdrop) { area }
   key(attempt) {
     NshProjectBody(
       project = project,
       surface = NshSurface.PANELS,
-      behind = Color.Transparent,
+      behind = ground,
       // A panel's project changes through its conversation; it has no actions of its own on Home.
       actions = null,
       onContentHeight = { measured -> NshBodyHeight.PANEL.next(height, measured)?.let { height = it } },
-      modifier = Modifier.fillMaxWidth().height(height.dp),
+      modifier = Modifier.fillMaxWidth().height(height.dp)
+        .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()) }
+        .clip(RoundedCornerShape(TakuRadius.card)),
     ) { state ->
-      PanelText(fallbackText.ifBlank { stringResource(R.string.panel_unavailable) })
-      if (state == NshBodyState.FAILED) RetryButton { attempt++ }
+      val failed = state == NshBodyState.FAILED
+      if (fallbackText.isNotBlank()) PanelText(fallbackText) else if (failed) PanelText(stringResource(R.string.panel_unavailable))
+      if (failed) RetryButton { attempt++ }
     }
   }
 }
 
 @Composable
-private fun MatterBody(matter: PanelMatter) {
+private fun MatterBody(matter: PanelMatter, backdrop: Backdrop?) {
   val project = matter.project
   if (project != null && matter.phase == PanelMatter.Phase.SETTLED) {
-    PanelProject(project, matter.text.ifEmpty { matter.title })
+    PanelProject(project, matter.text.ifEmpty { matter.title }, backdrop)
   } else {
     if (matter.title.isNotEmpty()) BasicText(matter.title, style = TakuTheme.type.bodyLgMedium)
-    PanelText(matter.text.ifEmpty { stringResource(R.string.panel_unavailable) })
+    if (matter.text.isNotEmpty()) PanelText(matter.text)
+    else if (matter.phase != PanelMatter.Phase.UPDATING) PanelText(stringResource(R.string.panel_unavailable))
   }
   when (matter.phase) {
     PanelMatter.Phase.SETTLED -> Unit

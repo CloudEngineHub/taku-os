@@ -110,6 +110,7 @@ fun CardMenu(target: MenuTarget, controller: HomeController, backdrop: Backdrop?
 private fun PinnedCardPreview(card: FeedCard, height: Float?, backdrop: Backdrop?, onHeight: (Float) -> Unit) {
   var area by remember { mutableStateOf(Rect.Zero) }
   val control = card.surface == CardSurface.CONTROL
+  val shape = if (control) CircleShape else RoundedCornerShape(TakuRadius.card)
   val pad = if (control) TakuSpacing.xs else TakuSpacing.md
   val fill = TakuTheme.colors.surfaceCard
   val hasProject = remember(card) { card.project != null }
@@ -119,8 +120,9 @@ private fun PinnedCardPreview(card: FeedCard, height: Float?, backdrop: Backdrop
       .fillMaxWidth()
       .onGloballyPositioned { area = Rect(it.positionInRoot(), it.size.toSize()) }
       .height(if (control) TakuSize.pill else ((height ?: card.initialBodyHeight()).dp + pad * 2))
-      .clip(if (control) CircleShape else RoundedCornerShape(TakuRadius.card))
+      .clip(shape)
       .background(ground)
+      .cardRim(shape)
       .clickable(remember { MutableInteractionSource() }, indication = null) { }
       .padding(pad),
   ) {

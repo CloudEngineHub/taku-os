@@ -61,7 +61,7 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         buildId = buildId,
       ),
       surface,
-      surface.groundInChat(chatDark),
+      surface.groundInChat(chatDark, systemDark = context.applicationContext.resources.configuration.isNightModeActive),
       grantsJson,
     )
   }

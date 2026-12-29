@@ -271,6 +271,7 @@ fun CardFrame(
         if (backdrop != null && !hasProject) with(backdrop) { drawBlurredAt(area.topLeft) }
         drawRect(ground)
       }
+      .then(if (fill == Color.Transparent) Modifier else Modifier.cardRim(shape))
       .then(if (onLongPress != null) Modifier.longPressOver(enabled = !leaving, onTap = onTap) { onLongPress() } else Modifier)
       .semantics { contentDescription = "${card.app}: ${card.summary}" }
       .padding(cardPadding(card.surface)),
