@@ -456,11 +456,13 @@ class SnapshotContract(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
             return p
-        write('.gitignore', '*.apk\nout/\n')
+        write('.gitignore', '*.apk\nout/\n/system/audio-engine/prebuilt/\n/system/audio-engine/models/rom-files.mk\n')
         write('image/app-kit-files.txt', '')
         write('image/app-kit-native.py', 'def stage(root, destination):\n    return []\n')
         write('image/runtime-assets.lock.json', '{"assets":[]}')
         write('system/assistant/markdown-dependencies.json', '{"assets":[]}')
+        write('system/audio-engine/models/rom-files.mk', 'fixture audio model mapping')
+        write('system/audio-engine/prebuilt/Android.bp', 'fixture voice package')
         write('system/audio-engine/rom-input-lock.json', '{"sourceInputs":{},"assets":[]}')
         write('system/audio-engine/prepare-rom.py', 'def validate_inputs(root, lock):\n    return lock["assets"]\n')
         # This fixture exercises the independent IME source/JNI gate; the UI
@@ -484,6 +486,8 @@ class SnapshotContract(unittest.TestCase):
         manifest = json.loads((folder / 'input-manifest.json').read_text())
         self.assertEqual(manifest['digest'], digest)
         self.assertIn('system/inputmethod/prebuilt/TakuInputMethod.apk', [r['path'] for r in manifest['files']])
+        self.assertEqual((folder / 'system/audio-engine/models/rom-files.mk').read_text(), 'fixture audio model mapping')
+        self.assertEqual((folder / 'system/audio-engine/prebuilt/Android.bp').read_text(), 'fixture voice package')
         self.assertEqual((folder / 'system/inputmethod/prebuilt/TakuInputMethod.apk').read_bytes(), b'fixture APK')
         self.assertEqual((folder / 'system/inputmethod/jni/prebuilt/libtest.so').read_bytes(), b'fixture native')
 

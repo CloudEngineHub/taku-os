@@ -119,6 +119,9 @@ For a full image, prepare the Google app dependency with
 input requires `chrome.apk`; the other apps have pinned download sources). Build and seal
 the current Audio app using `bash system/audio-engine/build.sh --with-tts` followed by
 `python3 system/audio-engine/prepare-rom.py --write-lock` with the configured JDK/SDK.
+For a standalone Pixel snapshot, also run `python3 scripts/prepare-memory-vectors.py`.
+Keep the generated audio makefile and voice blueprint with the pinned prebuilts.
+The standalone and nightly snapshots both seal these inputs before building.
 Review the resulting lock, then use the image controller below. Missing or altered inputs
 fail the build/verification instead of silently omitting apps. The existing Google-app
 layer remains `internal-test-only`; this change does not publish a new OTA or emulator image.

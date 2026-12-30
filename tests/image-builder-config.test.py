@@ -178,15 +178,23 @@ class BuilderIsolation(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
+        # Generated inputs are intentionally absent from the Git listing.
+        generated = ['system/audio-engine/models/rom-files.mk', 'system/audio-engine/prebuilt/Android.bp',
+                     'system/memory/downloads/assets/embed/model.onnx', 'system/memory/downloads/assets/embed/tokenizer.bin']
+        for name in generated:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('fixture ' + name)
         native_tool = 'system/localapp-installer/prebuilt/native/aapt2'
         staged = self.root / native_tool
         staged.parent.mkdir(parents=True)
         staged.write_bytes(b'fixture locked tool')
         listing = ('\0'.join(files) + '\0').encode()
-        with mock.patch.multiple(builder, ROOT=self.root, OUT=self.out), \
-                mock.patch.object(builder.subprocess, 'check_output', return_value=listing), \
-                mock.patch.object(builder.runpy, 'run_path', return_value={'validate_inputs': mock.Mock(),
-                                   'stage': mock.Mock(return_value=[native_tool])}) as validator:
+        # Keep nightly_pipeline's Core integrator on the real runpy module.
+        validator = mock.Mock(return_value={'validate_inputs': mock.Mock(),
+                                            'stage': mock.Mock(return_value=[native_tool])})
+        with mock.patch.multiple(builder, ROOT=self.root, OUT=self.out, runpy=mock.Mock(run_path=validator)), \
+                mock.patch.object(builder.subprocess, 'check_output', return_value=listing):
             snapshot, _ = builder.snapshot()
         self.assertEqual(validator.call_args_list, [
             mock.call(str(self.root / 'image/agent_ui.py')),
@@ -195,6 +203,7 @@ class BuilderIsolation(unittest.TestCase):
         ])
         records = json.loads((snapshot / 'input-manifest.json').read_text())['files']
         paths = {record['path'] for record in records}
+        self.assertTrue(set(generated).issubset(paths))
         self.assertIn('tooling/app-kit/menu-app/build.sh', paths)
         self.assertIn('tooling/app-kit/build-native.sh', paths)
         self.assertIn('image/build-config.json', paths)
