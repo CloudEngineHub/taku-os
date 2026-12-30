@@ -201,13 +201,13 @@ class UserActivationRootTest {
     assertNull(root.takeActivation())
   }
 
-  /** [steps] from 50, 50; the button claims the gesture after the ones in [claims], or lets go of it. */
-  private fun drag(vararg steps: Pair<Float, Float>, claims: Map<Int, Boolean> = emptyMap(), givesBack: Boolean = true): Int {
+  /** [steps] from 50, [fromY]; the button claims the gesture after the ones in [claims], or lets go of it. */
+  private fun drag(vararg steps: Pair<Float, Float>, claims: Map<Int, Boolean> = emptyMap(), givesBack: Boolean = true, fromY: Float = 50f): Int {
     var given = 0
     root.onPageScroll = if (givesBack) ({ given++ }) else null
     button.isClickable = true
     val at = SystemClock.uptimeMillis()
-    fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(at, at, action, 50f + x, 50f + y, 0).let { root.dispatchTouchEvent(it); it.recycle() }
+    fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(at, at, action, 50f + x, fromY + y, 0).let { root.dispatchTouchEvent(it); it.recycle() }
     send(MotionEvent.ACTION_DOWN, 0f, 0f)
     steps.forEachIndexed { step, (x, y) ->
       claims[step]?.let { claim -> button.setOnTouchListener { view, _ -> view.parent.requestDisallowInterceptTouchEvent(claim); false } }
@@ -407,6 +407,48 @@ class UserActivationRootTest {
         assertEquals("it goes on", 1, dragList(*toTheEnd, 0f to towards * 8 * far, 0f to towards * 9 * far))
         assertEquals(end, list.scrollY)
       }
+    }
+  }
+
+  /** A list 300 px high with [first] in it and [second] below, each 200 px high. It comes to its end after 100 px. */
+  private fun showListOfTwo(first: View, second: View): NshList = showList(NshList(activity), 400, 400, FrameLayout(activity).apply {
+    addView(first, FrameLayout.LayoutParams(400, 200))
+    addView(second, FrameLayout.LayoutParams(400, 200).apply { topMargin = 200 })
+  })
+
+  @Test fun aListThatIsScrolledUnderTheFingerHasNoPartInItsDrag() {
+    val far = slop + 1f
+    fun inner() = View(activity).apply { minimumWidth = 1000; minimumHeight = 1000 }
+    for (menu in listOf(null, { })) {
+      root.onLongPress = menu
+      val below = NshList(activity).apply { addView(inner()) }
+      val list = showListOfTwo(NshRow(activity).apply { addView(inner()) }, below)
+      val toTheEnd = arrayOf(0f to -far, 0f to -3 * far, 0f to -3 * far - 110)
+      assertEquals("the list around both only comes to its end", 0, drag(*toTheEnd, fromY = 180f))
+      assertEquals(100, list.scrollY)
+      assertTrue("the one below is now where the finger came down", below.top - list.scrollY < 180 && below.canScrollVertically(1))
+      list.scrollTo(0, 0)
+      assertEquals("it goes on", 1, drag(*toTheEnd, 0f to -4 * far - 110, 0f to -5 * far - 110, fromY = 180f))
+      assertEquals(100, list.scrollY)
+      assertEquals(0, below.scrollY)
+    }
+  }
+
+  @Test fun aListThatLetGoOfADragHasNoPartInItWhenTheFingerGoesBack() {
+    val far = slop + 1f
+    for (menu in listOf(null, { })) {
+      root.onLongPress = menu
+      val inner = NshList(activity).apply { addView(View(activity).apply { minimumWidth = 400; minimumHeight = 1000 }) }
+      val list = showListOfTwo(View(activity), inner)
+      list.scrollTo(0, 60)
+      inner.scrollTo(0, 800)
+      val backToTheTop = arrayOf(0f to -far, 0f to -3 * far, 0f to 110f)
+      assertEquals("the list around it only comes back to its top", 0, drag(*backToTheTop, fromY = 150f))
+      assertEquals(0, list.scrollY)
+      list.scrollTo(0, 60)
+      assertEquals("it goes on", 1, drag(*backToTheTop, 0f to 110 + far, 0f to 110 + 2 * far, fromY = 150f))
+      assertEquals(0, list.scrollY)
+      assertEquals("the one that let go is where it was", 800, inner.scrollY)
     }
   }
 

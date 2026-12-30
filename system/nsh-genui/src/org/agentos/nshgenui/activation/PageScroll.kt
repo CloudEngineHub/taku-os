@@ -18,10 +18,8 @@ internal class PageScroll(private val touchSlopPx: Int) {
     /** The finger came down on something that goes with it. */
     var onFollower = false
         private set
-    var downX = 0f
-        private set
-    var downY = 0f
-        private set
+    private var downX = 0f
+    private var downY = 0f
     private var lastX = 0f
     private var lastY = 0f
     /** Which way the finger went last. */
@@ -31,6 +29,9 @@ internal class PageScroll(private val touchSlopPx: Int) {
     /** The event followed last took the finger on in its direction, and not mostly across it. */
     var goesOn = false
         private set
+
+    /** The finger has left the slop, and the gesture has its direction. */
+    val hasSetOff get() = direction != null
 
     /** The page scrolls with the gesture followed so far as soon as nothing in the card claims it. */
     val takesUpright get() = undecided && direction == Direction.UPRIGHT

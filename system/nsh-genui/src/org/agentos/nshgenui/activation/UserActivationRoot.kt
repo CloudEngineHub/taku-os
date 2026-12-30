@@ -48,6 +48,11 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
      * claim: NSH leaves it to Android's own scrolling, which claims the touch and never lets go of it, not even at its end.
      */
     private var passedOn = false
+    /**
+     * The views the finger came down on, as far as they still have a part in its gesture. They are kept, not looked up
+     * again: a list that scrolls brings others to where the finger came down, and the gesture is none of theirs.
+     */
+    private var touched = emptyList<View>()
     /** The finger that is down has been still so far. */
     private var held: MotionEvent? = null
     /**
@@ -78,6 +83,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
             longPressed = false
             wasClaimed = false
             passedOn = false
+            touched = viewsUnder(event)
         }
         if (longPressed) return true
         followHold(event)
@@ -87,19 +93,24 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
             recordActivation()
             onTap?.invoke()
         }
-        pageScroll.follow(event) { isTouched(followsFinger) }
+        pageScroll.follow(event) { touched.any(followsFinger) }
         // Asked before the event is scrolled by, as NSH asks a list: one that only comes to its end with it still follows it.
-        val aroundIsAtEnd = passedOn && pageScroll.goesOn && !isTouched(pageScroll::isFollowedBy)
+        val aroundIsAtEnd = passedOn && pageScroll.goesOn && !isFollowed()
         val hadClaim = claimed
         val handled = super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_MOVE && hadClaim && !claimed) passedOn = true
+        if (event.actionMasked == MotionEvent.ACTION_MOVE && hadClaim && !claimed) {
+            passedOn = true
+            // What let go hears no more of the gesture, even if the finger comes back to where it had more to show.
+            if (pageScroll.hasSetOff) touched = touched.filter(pageScroll::isFollowedBy)
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN && held != null) listClaim = dropClaims(this)
         val giveBack = onPageScroll
-        val isKept = !aroundIsAtEnd && (claimed || wasClaimed && isTouched(pageScroll::isFollowedBy))
+        val isKept = !aroundIsAtEnd && (claimed || wasClaimed && isFollowed())
         if (giveBack != null && pageScroll.begins(isKept)) {
             endCardTouch(event)
             giveBack()
         }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touched = emptyList()
         return handled
     }
 
@@ -114,17 +125,18 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     override fun canScrollHorizontally(direction: Int): Boolean =
         (onPageScroll != null && pageScroll.takesSideways) || super.canScrollHorizontally(direction)
 
-    /** Whether the finger came down on a view of the card that [has] what is asked. */
-    private fun isTouched(has: (View) -> Boolean): Boolean {
+    /** Whether something the finger came down on has more to show the way it goes. What the card has since removed or hidden has not. */
+    private fun isFollowed(): Boolean = touched.any { it.isShown && pageScroll.isFollowedBy(it) }
+
+    private fun viewsUnder(event: MotionEvent): List<View> {
         val origin = Point()
         val seen = Rect()
         getGlobalVisibleRect(seen, origin)
-        val x = origin.x + pageScroll.downX.toInt()
-        val y = origin.y + pageScroll.downY.toInt()
-        fun isIn(group: ViewGroup): Boolean = (0 until group.childCount).map(group::getChildAt).any { view ->
-            view.visibility == VISIBLE && (has(view) && view.getGlobalVisibleRect(seen) && seen.contains(x, y) || view is ViewGroup && isIn(view))
-        }
-        return isIn(this)
+        val x = origin.x + event.x.toInt()
+        val y = origin.y + event.y.toInt()
+        fun visibleIn(group: ViewGroup): List<View> = (0 until group.childCount).map(group::getChildAt).filter { it.visibility == VISIBLE }
+            .flatMap { view -> if (view is ViewGroup) visibleIn(view) + view else listOf(view) }
+        return visibleIn(this).filter { it.getGlobalVisibleRect(seen) && seen.contains(x, y) }
     }
 
     private fun followHold(event: MotionEvent) {
@@ -178,6 +190,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
         cancel.action = MotionEvent.ACTION_CANCEL
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
+        touched = emptyList()
     }
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
@@ -199,6 +212,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(watchBeforeDraw)
         stopHold()
+        touched = emptyList()
         latest.set(null)
         super.onDetachedFromWindow()
     }
