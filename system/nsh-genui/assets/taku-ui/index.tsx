@@ -196,7 +196,7 @@ export interface TakuIconProps {
 /** A small glyph in the ink of the text beside it. */
 export function TakuIcon(props: TakuIconProps): JSX.Element {
   const { fill } = inks();
-  return <Glyph name={props.name} size={props.size ?? token("space-standard")} ink={fill("primary")} />;
+  return <Glyph name={props.name} size={sized(props.size, token("space-standard"))} ink={fill("primary")} />;
 }
 
 /** Whether [name] is drawn. A card is not type checked, and one with a name of its own has no icon. */
@@ -247,6 +247,18 @@ interface Brand {
 const wording = (value: unknown): string => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
 /** What a card is handed is often an empty string where nothing is known, which takes no room here. */
 const given = (value: unknown) => wording(value).trim() || undefined;
+/** What a card is handed as a number: one, or a text that is one. */
+const amount = (value: unknown): number | undefined => {
+  const number = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? number : undefined;
+};
+/** How large a card asks for something to be, or [usual] where that is no length: "sm", 0, less than nothing, without end. */
+const sized = (asked: unknown, usual: number): number => {
+  const size = amount(asked);
+  return size !== undefined && size > 0 ? size : usual;
+};
+/** What a card is handed to call: nothing, where it is no function. */
+const handler = <T extends (event: never) => void>(value: T | undefined): T | undefined => (typeof value === "function" ? value : undefined);
 
 const plainName = (name: string) => wording(name).trim().toLowerCase().replace(/\s+/g, " ");
 /** "Delta" and "Delta Air Lines", and "国泰航空公司", but not a name that only has another in it. */
@@ -274,7 +286,7 @@ export interface TakuBrandMarkProps {
 
 /** The mark of an airline, a shop or a service, for a title row. The name stands beside it in words. */
 export function TakuBrandMark(props: TakuBrandMarkProps): JSX.Element {
-  return <Mark name={props.name} size={props.size ?? token("space-standard")} corner="rounded-full" />;
+  return <Mark name={props.name} size={sized(props.size, token("space-standard"))} corner="rounded-full" />;
 }
 
 function Mark(props: { name: string; size: number; corner: string }): JSX.Element {
@@ -2172,7 +2184,7 @@ function createSweep(value: () => number) {
 export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
   const { strong, soft, fill } = inks();
   const half = () => props.variant === "half";
-  const size = () => props.size ?? token("space-spacious") * 3;
+  const size = () => sized(props.size, token("space-spacious") * 3);
   const roomy = () => size() >= token("space-screen") * 1.5;
   const shown = () => props.display ?? String(Math.round(percent(props.value)));
   const unit = () => props.unit ?? (props.display === undefined ? "%" : undefined);
@@ -2336,7 +2348,7 @@ export interface TakuDotGlyphProps {
 /** A sign made of dots: the weather, health, the home, sports, a trip, a charge. Say in words what it stands for. */
 export function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element {
   const { fill } = inks();
-  const size = () => props.size ?? token("size-button-default");
+  const size = () => sized(props.size, token("size-button-default"));
   const change = createChange<TakuDotGlyphName | undefined>(() => props.name, undefined, GLYPH_ENTER_MS + GLYPH_STEP_MS * 18);
   return (
     <Canvas
@@ -2494,12 +2506,12 @@ const MOST_AVATARS = 4;
 export function TakuAvatars(props: TakuAvatarsProps): JSX.Element {
   const all = () => listed(props.items).filter((one) => one.image || given(one.name));
   const shown = () => (all().length > MOST_AVATARS ? all().slice(0, MOST_AVATARS - 1) : all());
-  const size = () => props.size ?? token("size-button-default");
+  const size = () => sized(props.size, token("size-button-default"));
   const large = () => size() >= token("space-large");
   const corner = () => (props.shape === "square" ? "rounded-(--radius-small)" : "rounded-full");
   // The edge that tells one from the next, in the color of the page.
   const ring = () => (all().length > 1 ? token(large() ? "space-extra-tight" : "space-micro") : token("space-none"));
-  const inner = () => size() - 2 * ring();
+  const inner = () => Math.max(1, size() - 2 * ring());
   const cell = (index: number) => ({
     width: size(),
     height: size(),
@@ -2564,12 +2576,12 @@ export function TakuListRow(props: TakuListRowProps): JSX.Element {
       ) : photo() ? (
         <PhotoLines photo={photo()!} title={props.title} meta={props.meta} detail={props.detail} tag={props.tag} trailing={props.trailing} />
       ) : (
-        <PlainLines title={props.title} meta={props.meta} detail={props.detail} tag={props.tag} leading={props.leading} trailing={props.trailing ?? (props.onPress ? <OpenSign /> : undefined)} />
+        <PlainLines title={props.title} meta={props.meta} detail={props.detail} tag={props.tag} leading={props.leading} trailing={props.trailing ?? (handler(props.onPress) ? <OpenSign /> : undefined)} />
       )}
     </>
   );
-  const row = () => (props.onPress ? (
-    <TakuPressable size="tile" accessibilityLabel={said()} onPress={() => props.onPress?.()} class={look()}>{content()}</TakuPressable>
+  const row = () => (handler(props.onPress) ? (
+    <TakuPressable size="tile" accessibilityLabel={said()} onPress={() => handler(props.onPress)?.()} class={look()}>{content()}</TakuPressable>
   ) : (
     <View class={look()}>{content()}</View>
   ));
@@ -2632,7 +2644,7 @@ type RowParts = Pick<TakuListRowProps, "title" | "meta" | "detail" | "body" | "l
 
 function RowEnd(props: Pick<TakuListRowProps, "trailing">): JSX.Element {
   const { quiet } = inks();
-  return <>{typeof props.trailing === "string" || typeof props.trailing === "number" ? <Text class={`text-sm tabular-nums ${quiet()}`}>{wording(props.trailing)}</Text> : props.trailing}</>;
+  return <>{typeof props.trailing === "string" || typeof props.trailing === "number" ? <Text class={`shrink truncate text-sm tabular-nums ${quiet()}`} style={{ maxWidth: "50%" }}>{wording(props.trailing)}</Text> : props.trailing}</>;
 }
 
 function RowTag(props: { label: string }): JSX.Element {
@@ -2648,9 +2660,9 @@ function RowTag(props: { label: string }): JSX.Element {
 function RowTitle(props: Pick<TakuListRowProps, "title" | "meta"> & { class: string }): JSX.Element {
   const { quiet } = inks();
   return (
-    <View class="shrink flex-row items-baseline gap-(--space-small)">
+    <View class="flex-row items-baseline gap-(--space-small)">
       <Text class={`shrink font-medium ${props.class}`}>{wording(props.title)}</Text>
-      <If when={given(props.meta)}>{(meta) => <Text class={`text-sm tabular-nums ${quiet()}`}>{meta()}</Text>}</If>
+      <If when={given(props.meta)}>{(meta) => <Text class={`truncate text-sm tabular-nums ${quiet()}`} style={{ maxWidth: "60%" }}>{meta()}</Text>}</If>
     </View>
   );
 }
@@ -2660,7 +2672,8 @@ function PlainLines(props: RowParts): JSX.Element {
   return (
     <View class="min-h-(--space-screen) flex-row items-center gap-(--space-regular) p-(--space-regular)">
       {props.leading && !isPicture(props.leading) ? props.leading : undefined}
-      <View class="flex-1">
+      {/* However long the end of the line is, some of the title is read. */}
+      <View class="min-w-(--space-extra-large) flex-1">
         <If when={given(props.tag)}>{(tag) => <View class="pb-(--space-tight)"><RowTag label={tag()} /></View>}</If>
         <RowTitle title={props.title} meta={props.meta} class={`line-clamp-2 text-sm ${strong()}`} />
         <If when={given(props.detail)}>{(detail) => <Text class={`truncate text-sm tabular-nums ${quiet()}`}>{detail()}</Text>}</If>
@@ -2700,8 +2713,8 @@ function MessageLines(props: Omit<RowParts, "tag" | "detail">): JSX.Element {
       {props.leading && isPicture(props.leading) ? <TakuAvatars items={[{ name: props.title, image: props.leading }]} size={token("space-large")} shape="square" /> : props.leading}
       {/* The name's capitals, not its line, are level with the top of the picture. */}
       <View class="flex-1 gap-(--space-extra-tight)" style={{ marginTop: -token("space-tight") }}>
-        <View class="flex-row items-baseline justify-between gap-(--space-small)">
-          <RowTitle title={props.title} meta={props.meta} class={`truncate text-base ${strong()}`} />
+        <View class="flex-row items-baseline gap-(--space-small)">
+          <View class="flex-1"><RowTitle title={props.title} meta={props.meta} class={`truncate text-base ${strong()}`} /></View>
           <RowEnd trailing={props.trailing} />
         </View>
         <Text class={`text-sm ${soft()}`}>{wording(props.body)}</Text>
@@ -2804,7 +2817,7 @@ export function TakuCheckRow(props: TakuCheckRowProps): JSX.Element {
       disabled={props.disabled}
       onChange={({ checked }) => {
         if (checked) tick.play();
-        props.onChange?.({ checked });
+        handler(props.onChange)?.({ checked });
       }}
       accessibilityLabel={wording(props.label)}
       hitSlop={reach()}
@@ -2864,8 +2877,8 @@ export function TakuWeekStrip(props: TakuWeekStripProps): JSX.Element {
         <Each of={listed(props.days)}>
           {(day, index) => {
             const chosen = () => index() === props.selected;
-            return props.onChange ? (
-              <Button selected={chosen()} accessibilityLabel={said(day())} onPress={() => props.onChange?.({ index: index() })}
+            return handler(props.onChange) ? (
+              <Button selected={chosen()} accessibilityLabel={said(day())} onPress={() => handler(props.onChange)?.({ index: index() })}
                 hitSlop={{ left: token("space-tight"), right: token("space-tight"), top: token("space-tight"), bottom: token("space-tight") }}
                 class={`${column} ${TRANSITION} ${FOCUS_RING}`} activeStyle={pressed("control")}>
                 {lines(day, chosen)}
@@ -2879,12 +2892,6 @@ export function TakuWeekStrip(props: TakuWeekStripProps): JSX.Element {
     </View>
   );
 }
-
-/** What a card is handed as a number: one, or a text that is one. */
-const amount = (value: unknown): number | undefined => {
-  const number = typeof value === "string" && value.trim() ? Number(value) : value;
-  return typeof number === "number" && Number.isFinite(number) ? number : undefined;
-};
 
 export interface TakuDotTrendProps {
   /** In order; the last is now, and takes the brand color. The newest are shown: 20 in a half-width card, 45 in a full one. */
@@ -3003,7 +3010,7 @@ export function TakuRings(props: TakuRingsProps): JSX.Element {
   const rings = () => listed(props.rings).slice(0, MOST_RINGS);
   const share = (index: number) => percent(amount(rings()[index]?.value));
   const sweeps = Array.from({ length: MOST_RINGS }, (_, index) => createSweep(() => share(index)).swept);
-  const size = () => props.size ?? token("space-extra-large") * 3;
+  const size = () => sized(props.size, token("space-extra-large") * 3);
   const paint = (index: number) => (index === 0 ? fill("brand") : index === 1 ? fill("primary") : onAccent() ? faded(fill("primary"), 0.64) : token("muted-foreground"));
   const ink = (index: number): string => token(onAccent() ? "labels-on-ink" : index === 0 ? "accent-foreground" : "primary-foreground");
   return (
@@ -3093,8 +3100,8 @@ export function TakuRangeScale(props: TakuRangeScaleProps): JSX.Element {
           }
         }}
       />
-      <View class="flex-row justify-between">
-        {ends().map((end) => <Text class={`text-sm ${quiet()}`}>{end}</Text>)}
+      <View class="flex-row justify-between gap-(--space-small)">
+        {ends().map((end) => <Text class={`shrink truncate text-sm ${quiet()}`} style={{ maxWidth: "50%" }}>{end}</Text>)}
       </View>
     </View>
   );
@@ -3134,7 +3141,7 @@ export function TakuPhotoStack(props: TakuPhotoStackProps): JSX.Element {
   const place = (index: number) => (index - front() + items().length) % items().length;
   const bring = (index: number) => {
     own.set(index);
-    props.onChange?.({ index });
+    handler(props.onChange)?.({ index });
   };
   return (
     <View class="grid items-center justify-items-center">
@@ -3199,7 +3206,7 @@ export interface TakuCoverProps {
 
 /** What music comes in: a sleeve with its record half out, or the record itself. */
 export function TakuCover(props: TakuCoverProps): JSX.Element {
-  const size = () => props.size ?? token("space-screen");
+  const size = () => sized(props.size, token("space-screen"));
   const picture = (side: () => number) => (
     <If when={props.image} else={<Letters name={props.name} size={side()} />}>
       {(image) => <Image src={image()} fadeDuration={0} class="size-full object-cover" />}

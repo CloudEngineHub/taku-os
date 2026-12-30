@@ -339,6 +339,68 @@ function LooseCharts() {
   );
 }
 
+/** Sizes a model writes that are no length. */
+const NO_SIZES: Record<string, unknown> = { word: "sm", none: 0, less: -8, endless: Infinity, unknown: NaN, empty: "" };
+function LooseSizes() {
+  const loose = (size: unknown) => ({ size }) as { size?: number };
+  const pair = [{ name: "Kim" }, { name: "Lee" }];
+  const all = (size: { size?: number }) => (
+    <>
+      <TakuCover name="Blue Train" {...size} />
+      <TakuCover record name="Kind of Blue" {...size} />
+      <TakuAvatars items={pair} {...size} />
+      <TakuAvatars items={["A", "B", "C", "D", "E"].map((name) => ({ name }))} {...size} />
+      <TakuRings rings={[{ value: 40, label: "Move", icon: "flame" }]} {...size} />
+      <TakuIcon name="heart" {...size} />
+      <TakuBrandMark name="Mary" {...size} />
+      <TakuBrandMark name="Slack" {...size} />
+      <TakuRingGauge value={40} {...size} />
+      <TakuDotGlyph name="sun" {...size} />
+    </>
+  );
+  return (
+    <TakuSurface>
+      <View testID="usual" class="items-start">{all({})}</View>
+      {Object.entries(NO_SIZES).map(([name, size]) => <View testID={`size-${name}`} class="items-start">{all(loose(size))}</View>)}
+      <View testID="size-1" class="items-start">{all({ size: 1 })}</View>
+      <Text>all of it stands</Text>
+    </TakuSurface>
+  );
+}
+
+/** Callbacks a model writes that are no function. */
+function LooseCallbacks() {
+  const loose = (attributes: object) => attributes;
+  return (
+    <TakuSurface>
+      <TakuListRow title="Row" {...loose({ onPress: "open" })} />
+      <TakuCheckRow label="Tick" checked={false} {...loose({ onChange: "tick" })} />
+      <TakuWeekStrip days={[{ label: "Mon", date: 30 }]} {...loose({ onChange: {} })} />
+      <TakuPhotoStack items={["Ada", "Bo"].map((name) => ({ image: picture, name }))} {...loose({ onChange: true })} />
+      <Text>all of it stands</Text>
+    </TakuSurface>
+  );
+}
+
+const LONG = "这是一段在窄卡片里放不下的很长的中文说明文字";
+/** Long texts at the ends of a line, in a card of half the width. */
+function Narrow() {
+  return (
+    <TakuSurface>
+      <View testID="narrow" class="gap-(--space-small)" style={{ width: 158 }}>
+        <View testID="plain"><TakuListRow title="评审会议" trailing={LONG} leading={<TakuAvatars items={[{ name: "Kim" }]} />} /></View>
+        <View testID="photo"><TakuListRow title="祇园" tag="第一天" trailing={LONG} leading={picture} /></View>
+        <View testID="message"><TakuListRow title="Mary" meta={LONG} body="内容" leading={picture} /></View>
+        <View testID="everything"><TakuListRow title={LONG} meta={LONG} trailing={LONG} body="内容" leading={picture} /></View>
+        <View testID="scale"><TakuRangeScale value={3} labels={["低", LONG]} /></View>
+        <View testID="long-scale"><TakuRangeScale value={3} labels={[LONG, LONG]} /></View>
+      </View>
+      <View testID="wide"><TakuListRow title="Al" meta="Yesterday 10:42" trailing="#Product" body="What it says" leading={picture} /></View>
+      <View class="flex-row"><Text class="text-sm tabular-nums">Yesterday 10:43</Text></View>
+    </TakuSurface>
+  );
+}
+
 /** Steps on the brand color. */
 function UrgentSteps() {
   return <TakuCard tone="accent"><TakuSteps current={1} items={[{ label: "Sent" }, { label: "Near" }, { label: "There" }]} /></TakuCard>;
@@ -363,4 +425,4 @@ function Signs() {
   );
 }
 
-mount(host.params.rows === "loose" ? LooseRows : host.params.rows === "urgent" ? UrgentSteps : host.params.rows === "charts" ? Charts : host.params.rows === "loose charts" ? LooseCharts : host.params.rows ? Rows : host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
+mount(host.params.rows === "loose" ? LooseRows : host.params.rows === "urgent" ? UrgentSteps : host.params.rows === "charts" ? Charts : host.params.rows === "loose charts" ? LooseCharts : host.params.rows === "loose sizes" ? LooseSizes : host.params.rows === "loose callbacks" ? LooseCallbacks : host.params.rows === "narrow" ? Narrow : host.params.rows ? Rows : host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);

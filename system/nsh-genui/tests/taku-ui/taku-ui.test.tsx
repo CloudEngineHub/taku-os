@@ -1145,6 +1145,63 @@ describe("charts and media", () => {
   });
 });
 
+describe("what a model hands over that a card cannot use", () => {
+  const given = (what: string) => open("./App.tsx", { platform: "android", width: 380, height: 9600, host: { params: { surface: "chat", rows: what, entered: true } } });
+  type Node = ReturnType<Awaited<ReturnType<typeof given>>["layoutTree"]>[number];
+  const within = (node: Node): Node[] => [node, ...node.children.flatMap(within)];
+  const named = (app: Awaited<ReturnType<typeof given>>, id: string) => app.layoutTree().flatMap(within).find((node) => node.testID === id)!;
+
+  test("a size that is no length is the usual one", async () => {
+    const app = await given("loose sizes");
+    const sizes = (id: string) => within(named(app, id)).map(({ type, frame }) => [type, frame.width, frame.height]);
+    const usual = sizes("usual");
+    expect(usual.length).toBeGreaterThan(20);
+    for (const name of ["word", "none", "less", "endless", "unknown", "empty"]) expect(sizes(`size-${name}`)).toEqual(usual);
+  });
+
+  test("nothing in the smallest avatar, cover or ring is less than nothing", async () => {
+    const app = await given("loose sizes");
+    const smallest = named(app, "size-1");
+    for (const { frame } of within(smallest)) {
+      for (const length of [frame.x, frame.y, frame.width, frame.height]) expect(Number.isFinite(length)).toBe(true);
+      expect(Math.min(frame.width, frame.height)).toBeGreaterThanOrEqual(0);
+    }
+    // The count of those there is no room for is written as large as the avatar is inside its edge.
+    const { fontSize, lineHeight } = app.spanStyle("id:size-1 >> text:+2");
+    expect(fontSize).toBeGreaterThan(0);
+    expect(lineHeight).toBe(1);
+  });
+
+  test("what is no function is not called, and what would lead there is not pressed", async () => {
+    const app = await given("loose callbacks");
+    expect(app.accessibility("label:Row")).toBe(null);
+    expect(app.accessibility("label:Mon 30")?.role ?? null).toBe(null);
+    await app.press("label:Tick");
+    const { width, height } = app.layout("id:photo-0")!;
+    await app.press("label:Bo", { position: { x: width * 0.93, y: height / 2 } });
+    expect(app.viewStyle("id:photo-1")?.backgroundColor).toBe(color("card"));
+    expect(app.texts()).toContain("all of it stands");
+  });
+
+  test("long texts at the ends of a line are cut there, and leave room for what is beside them", async () => {
+    const app = await given("narrow");
+    for (const id of ["plain", "photo", "message", "everything", "scale", "long-scale"]) {
+      const row = named(app, id);
+      for (const { frame } of within(row)) {
+        expect(frame.x).toBeGreaterThanOrEqual(row.frame.x);
+        expect(frame.x + frame.width).toBeLessThanOrEqual(row.frame.x + row.frame.width + 0.5);
+      }
+    }
+    for (const title of ["评审会议", "祇园", "Mary"]) expect(app.layout(`text:${title}`)!.width).toBeGreaterThan(app.spanStyle(`text:${title}`).fontSize);
+    // One there is room for keeps all of its width.
+    expect(app.layout("text:低")!.width).toBeGreaterThan(0);
+    const [title, meta, end] = ["Al", "Yesterday 10:42", "#Product"].map((text) => app.layout(`text:${text}`)!);
+    expect(meta!.width).toBe(app.layout("text:Yesterday 10:43")!.width);
+    expect(Math.round(meta!.x - title!.x - title!.width)).toBe(8);
+    expect(end!.x).toBeGreaterThan(meta!.x + meta!.width);
+  });
+});
+
 describe("signs made of dots", () => {
   /** The 37 icons of the design's page by their grid, with how many dots each has. */
   const nine = {
