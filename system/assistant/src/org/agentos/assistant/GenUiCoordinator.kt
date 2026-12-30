@@ -62,8 +62,15 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val composer = GenUiCardComposer(lock, ledger, askModel, ::compileDesign, account, clock)
     private val leases = GenUiLeases()
     private val images = GenUiImages(imageCache, File(rootDir, "images"), CardImageOwnership(account), clock)
-    /** By build, the Feed presentations whose card is on its way to Home, which has yet to say which publication it is. */
-    private val publishing = HashMap<String, String>()
+    private val publications = GenUiPublications(
+        lock, builds, bindings, { saveJson(buildsFile, builds) }, { saveJson(bindingsFile, bindings) },
+        mapOf(FEED to HomeFeedDestination(::callHome), PANELS to PanelsDestination { PanelRegistry.get(context) }), later, clock,
+    )
+
+    // Last, and under the lock: what goes on from here runs on another thread and needs everything above.
+    init {
+        synchronized(lock) { publications.resume() }
+    }
 
     /**
      * Who calls, as the provider that admitted the call knows it and never as the request says. Everything
@@ -324,9 +331,24 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         }
     }
 
+    /**
+     * Compiles a project once for its request and, unless Chat or its caller shows it, has it shown. A build
+     * that compiled and is not shown is a failure, and the same request again only tries to show that build.
+     */
     private fun buildsSubmit(ownerKey: String, input: JSONObject): JSONObject {
+        val built = submittedBuild(ownerKey, input)
+        if (!built.has(GenUiPublications.PUBLISH)) return built
+        val buildId = built.getString("buildId")
+        publications.publishIfCurrent(buildId)
+        val build = synchronized(lock) { GenUiPublications.view(builds.getJSONObject(buildId)) }
+        if (built.has("replayed")) build.put("replayed", true)
+        val publish = build.getJSONObject(GenUiPublications.PUBLISH)
+        if (publish.getString(GenUiPublications.STATUS) != GenUiPublications.PUBLISHED) throw GenUiUnpublished(publish.getString(GenUiPublications.CODE), build)
+        return build
+    }
+
+    private fun submittedBuild(ownerKey: String, input: JSONObject): JSONObject {
         val requestId = input.optString("requestId").trim()
-        val rawPresentationRef = input.optString("presentationRef").trim()
         val destination = destination(input)
         val presentationRef = destination.ref
         if (requestId.isEmpty() || presentationRef.isEmpty()) throw IOException("INVALID_ARGUMENT")
@@ -381,28 +403,53 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             leases.take(project, buildId)
         }
 
-        try {
-            val out = try {
-                val outcome = compile(project) { put("buildId", buildId).put("minify", minify) }
-                synchronized(lock) {
-                    val build = builds.getJSONObject(buildId)
-                    val stillWanted = build.optString("state") in UNDER_WAY
-                    finishBuild(build, project, outcome)
-                    if (stillWanted && outcome is Compilation.Done && !presentationRef.startsWith(REMINDER_CARDS)) {
-                        // From the same moment on, so that no receipt of an earlier card is settled in between.
-                        if (publishesCard(input, presentationRef)) publishing[buildId] = presentationRef
-                        bind(ownerKey, presentationRef, build, params, fallbackText, cardLayout(input), GenUiPin.asked(input))
-                    }
-                    saveJson(buildsFile, builds)
-                    JSONObject(build.toString())
+        val out = try {
+            val outcome = compile(project) { put("buildId", buildId).put("minify", minify) }
+            val surface = if (outcome is Compilation.Done) publishedOn(input, presentationRef) else null
+            // Asked outside the lock, and before the presentation is bound to what is to replace it.
+            val shown = surface?.let { publications.shown(it, place(it, input, presentationRef)) }
+            synchronized(lock) {
+                val build = builds.getJSONObject(buildId)
+                val stillWanted = build.optString("state") in UNDER_WAY
+                finishBuild(build, project, outcome)
+                if (stillWanted && outcome is Compilation.Done && !presentationRef.startsWith(REMINDER_CARDS)) {
+                    val previous = bindings.optJSONObject(presentationRef)
+                    val candidate = candidate(previous, build, params, fallbackText, cardLayout(input), GenUiPin.asked(input))
+                    if (surface == null) putBinding(ownerKey, presentationRef, GenUiBinding.next(previous, candidate), previous)
+                    else publications.intend(build, surface, publication(surface, input, presentationRef, project, build, candidate), candidate, shown)
                 }
-            } finally {
-                synchronized(lock) { leases.release(project, buildId) }
+                if (!build.has(GenUiPublications.PUBLISH)) saveJson(buildsFile, builds)
+                JSONObject(build.toString())
             }
-            if (out.optString("state") == "compiled") present(input, rawPresentationRef, destination, project, out)
-            return out
         } finally {
-            synchronized(lock) { publishing -= buildId }
+            synchronized(lock) { leases.release(project, buildId) }
+        }
+        if (out.optString("state") == "compiled" && presentationRef.startsWith("chat:")) presentInTurn(destination, out)
+        return out
+    }
+
+    /** Where, besides Chat, a build for [presentationRef] is to be shown; null when its caller does that, or nobody. */
+    private fun publishedOn(input: JSONObject, presentationRef: String): String? = when {
+        publishesCard(input, presentationRef) -> FEED
+        presentationRef.startsWith("panel:") -> PANELS
+        else -> null
+    }?.takeIf { place(it, input, presentationRef).isNotEmpty() }
+
+    /** What [surface] calls the presentation. */
+    private fun place(surface: String, input: JSONObject, presentationRef: String): String =
+        if (surface == FEED) presentationRef.removePrefix("feed:") else input.getString("presentationRef").trim().removePrefix("panel:").trim()
+
+    /** What is sent to [surface] to have [build] shown there, in the frame of the [candidate] made of it. */
+    private fun publication(surface: String, input: JSONObject, presentationRef: String, project: JSONObject, build: JSONObject, candidate: JSONObject): JSONObject {
+        val place = place(surface, input, presentationRef)
+        val title = project.optString("purpose").ifBlank { null }
+        val text = input.optString("fallbackText").ifBlank { null }
+        val request = JSONObject().put(GenUiDestination.PLACE, place)
+        return if (surface == FEED) {
+            request.put("card", feedCard(place, title ?: place, text ?: title ?: place, candidate, GenUiBinding.reference(build).put("presentationRef", presentationRef).put("params", input.optJSONObject("params") ?: JSONObject())))
+        } else {
+            request.put("title", title ?: text ?: place).put("originThreadId", input.optString("threadId").trim())
+                .put("project", GenUiBinding.reference(build))
         }
     }
 
@@ -560,14 +607,14 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         saveJson(projectsFile, projects)
     }
 
-    private fun bind(ownerKey: String, ref: String, build: JSONObject, params: JSONObject?, fallbackText: String, layout: JSONObject?, pin: JSONObject?) {
-        val previous = bindings.optJSONObject(ref)
+    /** [build] as a presentation is bound to it, with what is not said taken from its [previous] version. */
+    private fun candidate(previous: JSONObject?, build: JSONObject, params: JSONObject?, fallbackText: String, layout: JSONObject?, pin: JSONObject?): JSONObject {
         val candidate = JSONObject(build.toString())
             .put("params", params ?: previous?.optJSONObject("params") ?: JSONObject())
             .put("fallbackText", fallbackText.ifEmpty { previous?.optString("fallbackText", "").orEmpty() })
         (layout ?: previous?.optJSONObject("layout"))?.let { candidate.put("layout", it) }
         (pin ?: previous?.optJSONObject("pin"))?.let { candidate.put("pin", it) }
-        putBinding(ownerKey, ref, GenUiBinding.next(previous, candidate), previous)
+        return candidate
     }
 
     /** The frame Home is asked to give a Feed card, or null when [input] does not say. What Home does not know becomes the plain full card. */
@@ -585,54 +632,19 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         saveJson(bindingsFile, bindings)
     }
 
-    /** Shows a compiled build where its presentation lives, and says in [out] where that is. */
-    private fun present(input: JSONObject, rawPresentationRef: String, destination: Destination, project: JSONObject, out: JSONObject) {
-        val presentationRef = destination.ref
-        val originThread = input.optString("threadId", "").trim()
-        val fallbackText = input.optString("fallbackText", "")
-        val purpose = project.optString("purpose")
-        if (rawPresentationRef.startsWith("chat:")) {
-            // A new version of an earlier turn's card also shows under the answer of the turn that made it.
-            destination.turnRef?.let { targetRef ->
-                synchronized(lock) {
-                    val srcBinding = bindings.optJSONObject(presentationRef)
-                    if (srcBinding != null && targetRef != presentationRef) {
-                        bindings.put(targetRef, JSONObject(srcBinding.toString()).put("presentationRef", targetRef))
-                        saveJson(bindingsFile, bindings)
-                    }
+    /** A new version of an earlier turn's card also shows under the answer of the turn that made it. [out] says where that is. */
+    private fun presentInTurn(destination: Destination, out: JSONObject) {
+        destination.turnRef?.let { targetRef ->
+            synchronized(lock) {
+                val srcBinding = bindings.optJSONObject(destination.ref)
+                if (srcBinding != null && targetRef != destination.ref) {
+                    bindings.put(targetRef, JSONObject(srcBinding.toString()).put("presentationRef", targetRef))
+                    saveJson(bindingsFile, bindings)
                 }
-                out.put("presentationRef", targetRef)
             }
-            out.put("surface", "chat")
-        } else if (rawPresentationRef.startsWith("panel:")) {
-            val rawPanelId = rawPresentationRef.removePrefix("panel:").trim()
-            if (rawPanelId.isEmpty()) return
-            runCatching {
-                val panel = PanelRegistry.get(context).upsertNshPanel(
-                    rawPanelId = rawPanelId,
-                    rawTitle = purpose.ifBlank { fallbackText.ifBlank { rawPanelId } },
-                    originThreadId = originThread,
-                    project = out,
-                )
-                out.put("panelId", panel.getJSONObject("panel").getString("panelId"))
-                out.put("surface", "panels")
-            }
-        } else if (publishesCard(input, presentationRef)) {
-            val cardId = presentationRef.removePrefix("feed:")
-            if (cardId.isEmpty()) return
-            runCatching {
-                publishFeedCard(
-                    cardId = cardId,
-                    title = purpose.ifBlank { cardId },
-                    summary = fallbackText.ifBlank { purpose.ifBlank { cardId } },
-                    presentationRef = presentationRef,
-                    build = out,
-                    params = input.optJSONObject("params") ?: JSONObject(),
-                )
-                out.put("feedCardId", cardId)
-                out.put("surface", "feed")
-            }
+            out.put("presentationRef", targetRef)
         }
+        out.put("surface", "chat")
     }
 
     /** Whether [request] ended in a failure that was not its project's, so the same request compiles again. */
@@ -810,39 +822,26 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         leases.projects().forEach(live::add)
     }
 
-    /** Publishes [build] as a card of its own and binds it to the publication Home answers with. */
-    private fun publishFeedCard(cardId: String, title: String, summary: String, presentationRef: String, build: JSONObject, params: JSONObject) {
+    /** [project] as a card of its own on the Home Feed, with the layout and the pin of [candidate]. */
+    private fun feedCard(cardId: String, title: String, summary: String, candidate: JSONObject, project: JSONObject): JSONObject {
         val now = clock()
-        val (layout, pin) = synchronized(lock) {
-            val bound = bindings.optJSONObject(presentationRef)
-            listOf("layout", "pin").map { part -> bound?.optJSONObject(part)?.let { JSONObject(it.toString()) } }
-        }
-        val card = JSONObject()
+        return JSONObject()
             .put("schema", "taku.feed-card/1")
             .put("id", cardId)
             .put("source", JSONObject().put("id", "agent").put("app", "Taku"))
-            .put("layout", layout ?: JSONObject().put("span", PLAIN_SPAN).put("surface", PLAIN_SURFACE))
+            .put("layout", candidate.optJSONObject("layout") ?: JSONObject().put("span", PLAIN_SPAN).put("surface", PLAIN_SURFACE))
             .put("rank", 1.5 + now * 1e-14)
             .put("createdAt", now)
             .put("pinned", false)
             .put("summary", summary.trim().take(200).ifBlank { cardId })
-            .put("pin", GenUiPin.of(pin, title, summary))
-            .put(
-                "ui",
-                JSONObject()
-                    .put("catalog", "taku-nsh-1")
-                    .put("project", GenUiBinding.reference(build).put("presentationRef", presentationRef).put("params", params)),
-            )
+            .put("pin", GenUiPin.of(candidate.optJSONObject("pin"), title, summary))
+            .put("ui", JSONObject().put("catalog", "taku-nsh-1").put("project", project))
             .put("actions", JSONObject())
-        val answer = callRenderHostEnvelope(HOME_FEED_AUTHORITY, "feed/publish", JSONObject().put("card", card))
-        if (!answer.optBoolean("ok", false)) throw IOException(answer.optString("code", "HOME_FEED_UNAVAILABLE"))
-        val publication = answer.optJSONObject("result")?.optString("publication").orEmpty()
-        if (publication.isEmpty()) return
-        synchronized(lock) {
-            val bound = bindings.optJSONObject(presentationRef) ?: return
-            if (GenUiBinding.names(bound, build)) GenUiBinding.publish(bound, publication) else GenUiBinding.notePublication(bound, publication)
-            saveJson(bindingsFile, bindings)
-        }
+    }
+
+    private fun callHome(method: String, input: JSONObject): JSONObject {
+        val answer = callRenderHostEnvelope(HOME_FEED_AUTHORITY, method, input)
+        return if (answer.optString("code") == "RENDER_HOST_UNAVAILABLE" || answer.optBoolean(UNANSWERED, false)) answer.put("code", HomeFeedDestination.UNAVAILABLE) else answer
     }
 
     private fun buildsList(ownerKey: String, input: JSONObject): JSONObject {
@@ -861,7 +860,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 if (b.optString("ownerKey") != ownerKey) continue
                 val builtFor = b.optString("presentationRef")
                 if (presentationRef.isNotEmpty() && builtFor != presentationRef && !(ofConversation && builtFor.startsWith("$presentationRef:"))) continue
-                rows.add(JSONObject(b.toString()))
+                rows.add(GenUiPublications.view(b))
             }
         }
         rows.sortByDescending { it.optLong("createdAt", 0L) }
@@ -879,7 +878,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         return synchronized(lock) {
             val b = builds.optJSONObject(buildId) ?: throw IOException("BUILD_NOT_FOUND")
             if (b.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-            JSONObject(b.toString())
+            GenUiPublications.view(b)
         }
     }
 
@@ -922,7 +921,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         }
         if (shouldForward) callRenderHostEnvelope(COMPILER_AUTHORITY, "cancel", JSONObject().put("buildId", buildId))
         return synchronized(lock) {
-            JSONObject(builds.getJSONObject(buildId).toString())
+            GenUiPublications.view(builds.getJSONObject(buildId))
         }
     }
 
@@ -1043,7 +1042,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             val repeated = boundView(ownerKey, ref)?.let { GenUiBinding.settled(it, receiptId) } == true
             settled = when {
                 repeated -> Settled(APPLIED)
-                ref in publishing.values -> Settled(RETRY)
+                publications.underWay(ref) -> Settled(RETRY)
                 outcome == "adopted" -> adopt(ownerKey, ref, input, signedIn)
                 else -> settle(ownerKey, ref, input, outcome == "drawn", JSONObject().put("code", input.optString("code", "RUNTIME_ERROR")).put("message", input.optString("message")))
             }
@@ -1380,6 +1379,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         const val COMPILER_AUTHORITY = "org.agentos.nshgenui.compiler"
         const val HOST_AUTHORITY = "org.agentos.nshgenui.host"
         private const val HOME_FEED_AUTHORITY = "org.agentos.agent.home-feed"
+        private const val FEED = "feed"
+        private const val PANELS = "panels"
         const val TARGET_ABI = "arm64-v8a"
         const val HOST_INTERFACE = "taku.genui/1"
         private const val REMINDER_CARDS = "feed:rec.connector."

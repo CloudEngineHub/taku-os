@@ -84,12 +84,22 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         return result
     }
 
+    /** The record of the panel [rawPanelId] names; null when the user has none. */
+    @Throws(Exception::class)
+    fun nshPanel(rawPanelId: String): JSONObject? = runtime.state { store.get("panel_records", nshPanelUuid(rawPanelId)) }
+
+    /**
+     * Shows [project] on the panel [rawPanelId] names, once: the build it shows already changes nothing.
+     * [replaces] is the `sourceVersion` the panel is to have, 0 for a new one; at any other a later version
+     * stays, and so does the user's choice to have the panel no more.
+     */
     @Throws(Exception::class)
     fun upsertNshPanel(
         rawPanelId: String,
         rawTitle: String,
         originThreadId: String,
         project: JSONObject,
+        replaces: Long,
     ): JSONObject {
         val rawSlug = rawPanelId.trim()
         val panelId = nshPanelUuid(rawSlug)
@@ -99,11 +109,17 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         val thread = originThreadId.trim().ifBlank { "nsh-genui" }
         val now = System.currentTimeMillis()
         val shown = nshReference(JSONObject().put("presentationRef", "panel:$panelId").put("slug", rawSlug), project)
+        var changed = false
         val result = runtime.state(true) {
+            val existing = store.get("panel_records", panelId)
+            if (existing?.optJSONObject("nshGenUi")?.optString("buildId") == project.getString("buildId")) {
+                return@state JSONObject().put("panel", existing).put("listRevision", revision())
+            }
+            expect(existing?.optLong("sourceVersion", 0L) ?: 0L, replaces)
+            changed = true
             if (legacyKey.isNotEmpty() && legacyKey != panelId && store.get("panel_records", legacyKey) != null) {
                 store.remove("panel_records", legacyKey)
             }
-            val existing = store.get("panel_records", panelId)
             val record = if (existing != null) {
                 val existingThread = existing.optString("originThreadId", "")
                 val nextThread = if (thread != "nsh-genui") thread else existingThread.ifBlank { "nsh-genui" }
@@ -135,7 +151,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
             val rev = advance()
             JSONObject().put("panel", record).put("listRevision", rev)
         }
-        services.notifyDirectory()
+        if (changed) services.notifyDirectory()
         return result
     }
 

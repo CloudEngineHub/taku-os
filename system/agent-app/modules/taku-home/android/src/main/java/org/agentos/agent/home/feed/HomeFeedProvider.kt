@@ -65,7 +65,7 @@ class HomeFeedProvider : ContentProvider() {
           repo.reorderPins(ids, ORIGIN)
         }
         "feed/publish" -> repo.publishCard(p.optJSONObject("card") ?: throw FeedException("INVALID_ARGUMENT", "card is required"), ORIGIN,
-          if (p.has("unlessRemovedSince")) p.getLong("unlessRemovedSince") else null)
+          if (p.has("unlessRemovedSince")) p.getLong("unlessRemovedSince") else null, if (p.has("replaces")) p.getString("replaces") else null)
         "feed/retract" -> repo.retract(id(p), ORIGIN)
         "feed/action" -> runBlocking {
           val values = if (!p.has("values")) JSONObject() else p.optJSONObject("values")

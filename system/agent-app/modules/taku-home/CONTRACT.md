@@ -274,7 +274,11 @@ earlier dismissed cards. `feed/restore`, replacement `feed/publish`, and `feed/r
 clear the relevant dismissal. A publisher that numbers its publications (`card.revision`)
 passes `unlessRemovedSince`, the oldest revision whose removal it would not know of yet;
 if the user removed that publication or a later one, `feed/publish` answers `CARD_REMOVED`
-and changes nothing. A restored or replaced card is no longer a leaving
+and changes nothing. A publisher that may have to repeat itself, as Taku Assistant does for the builds it
+publishes, passes `replaces`, the `publication` its card takes the place of (`""` for none), with a card that names its
+`ui.project.buildId`. The build the card shows already is then answered with the publication it is and changes
+nothing; a card that is any other publication by now, or was retracted, answers `VERSION_CONFLICT` and stays as it is.
+A restored or replaced card is no longer a leaving
 animation item, and appears at most once in the GUI and `feed/list` snapshot.
 
 `feed/list` returns `eventCursor` with the Feed snapshot, captured under the same

@@ -33,7 +33,7 @@ public final class ReminderCardDataTest {
     /** The compiler and the Home Feed as providers. */
     private static final class Providers extends ContentResolver {
         final Map<String, JSONObject> cards = new HashMap<>();
-        int compiled;
+        int compiled, published;
 
         @Override public String answer(String authority, String method, String argument) {
             JSONObject request = new JSONObject(argument);
@@ -43,6 +43,7 @@ public final class ReminderCardDataTest {
                 return ok(GenUiToolchain.INSTANCE.stamp(new JSONObject().put("artifactKey", request.getString("artifactKey"))));
             } else if (method.equals("feed/publish")) {
                 cards.put(request.getJSONObject("card").getString("id"), request.getJSONObject("card"));
+                return ok(new JSONObject().put("publication", "home:" + ++published));
             } else if (method.equals("feed/retract")) {
                 cards.remove(request.getString("id"));
             } else if (method.equals("feed/connector-actions")) {

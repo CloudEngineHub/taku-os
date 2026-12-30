@@ -49,8 +49,11 @@ internal object GenUiBinding {
         return confirmed(binding) && (publication.isEmpty() || binding.optString(DRAWN_AS) == publication)
     }
 
+    /** The latest publication known of this presentation; empty when none is. */
+    fun newest(binding: JSONObject): String = binding.optString(NEWEST).ifEmpty { binding.optString("publication") }
+
     /** Whether something was published here after [publication], so that a receipt for it comes too late. */
-    fun overtaken(binding: JSONObject, publication: String) = precedes(publication, binding.optString(NEWEST).ifEmpty { binding.optString("publication") })
+    fun overtaken(binding: JSONObject, publication: String) = precedes(publication, newest(binding))
 
     /** Home counts publications up within one series; two of different series are not ordered. */
     private fun precedes(one: String, other: String): Boolean {
@@ -88,6 +91,11 @@ internal object GenUiBinding {
         val stable = if (confirmed(previous) && !same) version(previous) else stable(previous)
         for (field in LASTING) if (previous.has(field)) next.put(field, previous.get(field))
         return next.put(CONFIRMED, same).apply { if (stable != null && !same) put(STABLE, stable) }
+    }
+
+    /** [previous] again, whole, in place of [candidate], which was never shown. */
+    fun restore(previous: JSONObject, candidate: JSONObject) = JSONObject(previous.toString()).also { restored ->
+        for (field in LASTING) if (candidate.has(field)) restored.put(field, candidate.get(field))
     }
 
     fun confirm(binding: JSONObject) {

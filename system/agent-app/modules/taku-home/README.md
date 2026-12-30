@@ -202,7 +202,7 @@ content call --uri $U --method feed/reset --arg '{}'
 | `feed/reorder-pins` | `ids` = permutation of the `pins` shown by `feed/list` (stored pins that do not resolve right now, e.g. a source page not loaded yet, keep their place) | `pins` |
 | `feed/action` | `id`, `actionId`, optional `values` (state path → JSON value), optional `revision` (the `card.revision` the action was chosen on; `CARD_CHANGED` if another one replaced it) | `eventCursor`, `effect` (`ask-taku`, `open-app`, `open-url`, `dismiss`, `none`), and details |
 | `feed/ask-taku` | `id` | `eventCursor`; opens the conversation with the card as an editable draft |
-| `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`), optional `unlessRemovedSince` (a `card.revision`) | `id`, `replaced` |
+| `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`), optional `unlessRemovedSince` (a `card.revision`), optional `replaces` (a `publication`, `""` for none; see `CONTRACT.md`) | `id`, `replaced`, `publication` |
 | `feed/generate` | exactly one of `prompt` (description) or `card` (full parsed `taku.feed-card/1`) | fresh `id`, `replaced:false`, actual `model` for description success |
 | `feed/retract` | `id` of an Agent card | `retracted` |
 | `feed/reset` | – | clears pins, removals, and Agent cards, reloads sources, preserves event history |

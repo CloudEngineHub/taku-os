@@ -5,7 +5,8 @@
 # it deletes, how the Agent designs a card for a system service, the shape a card is published in,
 # that the model has to say where a card goes, that each turn of a conversation has a card of its own,
 # whose pictures a project may name and how they reach the compiler, that an operation is sent once and only to
-# the version it was meant for, and that a repeated or stopped submit finds the build it was given.
+# the version it was meant for, that a repeated or stopped submit finds the build it was given, and that a
+# compiled build reaches the Home Feed or its Panel once, also after a failure or a restart.
 set -euo pipefail
 cd "$(python3 -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0")/../.."
 source scripts/android-env.sh
@@ -72,12 +73,12 @@ mkdir -p "$OUTPUT/genui/fakes"
 "$JDK/bin/javac" --release 17 -cp "$ANDROID_JAR" -d "$OUTPUT/genui/fakes" $(find "$GENUI/fakes" -name '*.java')
 compile_jvm "$OUTPUT/genui/classes" "$OUTPUT/genui/fakes:$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" \
   "$GENUI"/org/agentos/assistant/{AgentGatewayProtocol,PanelRegistry,NativeClient,TakuAuthManager}.kt \
-  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiDesignLedger,GenUiBinding,CardImages,GenUiImages,GenUiLeases,GenUiReceipts,GenUiRetention,PanelProtocol,RetriedWork,TaskRuntime}.kt \
+  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiDesignLedger,GenUiBinding,CardImages,GenUiImages,GenUiLeases,GenUiReceipts,GenUiPublications,GenUiDestinations,GenUiRetention,PanelProtocol,RetriedWork,TaskRuntime}.kt \
   system/agent-app/contract/genui/org/agentos/genui/{GenUiToolchain,GenUiPin,RenderTarget}.kt \
   "$GENUI/org/agentos/lab/PhoneNativeTools.java" \
   system/assistant/broker/org/agentos/lab/PhoneGenUi.java \
-  "$GENUI"/org/agentos/lab/{ReminderCardDataTest,OutdatedProjectsTest,CandidateProjectsTest,UnusedProjectsTest,ComposedCardsTest,CardLayoutTest,CardPinTest,CardPlaceTest,ChatTurnCardsTest,ProjectImagesTest,CardDeliveryTest,TurnSubmissionsTest}.java
-for test in ReminderCardDataTest OutdatedProjectsTest CandidateProjectsTest UnusedProjectsTest ComposedCardsTest CardLayoutTest CardPinTest CardPlaceTest ChatTurnCardsTest ProjectImagesTest CardDeliveryTest TurnSubmissionsTest; do
+  "$GENUI"/org/agentos/lab/{ReminderCardDataTest,OutdatedProjectsTest,CandidateProjectsTest,UnusedProjectsTest,ComposedCardsTest,CardLayoutTest,CardPinTest,CardPlaceTest,ChatTurnCardsTest,ProjectImagesTest,CardDeliveryTest,TurnSubmissionsTest,PublicationsTest}.java
+for test in ReminderCardDataTest OutdatedProjectsTest CandidateProjectsTest UnusedProjectsTest ComposedCardsTest CardLayoutTest CardPinTest CardPlaceTest ChatTurnCardsTest ProjectImagesTest CardDeliveryTest TurnSubmissionsTest PublicationsTest; do
   "$JDK/bin/java" -cp "$OUTPUT/genui/fakes:$OUTPUT/genui/classes:$OUTPUT/classes:$JSON_JAR:$KOTLIN_LIB/kotlin-stdlib.jar:$ANDROID_JAR" \
     "org.agentos.lab.$test" | tee -a "$OUTPUT/result.txt"
 done

@@ -92,21 +92,21 @@ internal object GenUiRetention {
 
     /** Builds and receipts are history: they are only read back shortly after they were made. */
     fun dropHistory(builds: JSONObject, receipts: JSONObject, now: Long): Boolean {
-        val dropped = drop(builds) { id, build -> id != REQUESTS && build.optString("state") !in UNDER_WAY && old(build.optLong("updatedAt"), now) }
+        val dropped = drop(builds) { id, build -> id != REQUESTS && build.optString("state") !in UNDER_WAY && !GenUiPublications.unsettled(build) && old(build.optLong("updatedAt"), now) }
         val forgotten = builds.optJSONObject(REQUESTS)?.let { requests ->
             drop(requests) { _, request -> if (request.has("buildId")) !builds.has(request.getString("buildId")) else old(request.optLong("cancelledAt"), now) }
         } == true
         return drop(receipts) { _, receipt -> !GenUiReceipts.underWay(receipt) && old(receipt.optLong("createdAt"), now) } || dropped || forgotten
     }
 
-    /** What the bindings show and return to, and what was built within [BUNDLE_GRACE_MS]. */
+    /** What the bindings show and return to, also when a build on its way is not taken, and what was built within [BUNDLE_GRACE_MS]. */
     fun addStored(live: GenUiReferences, bindings: JSONObject, builds: JSONObject, now: Long) {
-        for (binding in bindings.keys().asSequence().mapNotNull(bindings::optJSONObject)) {
+        val built = builds.keys().asSequence().filter { it != REQUESTS }.mapNotNull(builds::optJSONObject).toList()
+        for (binding in bindings.keys().asSequence().mapNotNull(bindings::optJSONObject) + built.mapNotNull(GenUiPublications::previous)) {
             live.add(binding)
             GenUiBinding.stable(binding)?.let(live::add)
         }
-        builds.keys().asSequence().filter { it != REQUESTS }.mapNotNull(builds::optJSONObject)
-            .filter { it.optLong("updatedAt") >= now - BUNDLE_GRACE_MS }.forEach(live::add)
+        built.filter { GenUiPublications.unsettled(it) || it.optLong("updatedAt") >= now - BUNDLE_GRACE_MS }.forEach(live::add)
     }
 
     /** Projects stored before their use was recorded count from when they were made. */

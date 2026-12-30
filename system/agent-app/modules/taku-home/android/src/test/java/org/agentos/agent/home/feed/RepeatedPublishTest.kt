@@ -1,0 +1,79 @@
+package org.agentos.agent.home.feed
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** A publisher that does not know whether Home heard it says which publication it replaces and asks again. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+class RepeatedPublishTest {
+  private val id = "gate"
+
+  private fun feed() = FeedRepository(RuntimeEnvironment.getApplication(), emptyList(), composeBody = { throw AssertionError("no design") })
+
+  private fun card(build: String, say: String = build) = JSONObject("""
+    {"schema":"taku.feed-card/1","id":"$id","source":{"id":"agent","app":"Taku"},"summary":"$say","createdAt":7,
+     "pin":{"label":"Gate","icon":{"kind":"pixel","glyph":"plane"}},
+     "ui":{"catalog":"taku-nsh-1","project":{"projectId":"plan","projectRevision":1,"artifactKey":"art-$build","buildId":"$build"}}}
+  """)
+
+  private fun FeedRepository.publish(build: String, replaces: String?, say: String = build) = publishCard(card(build, say), FeedOrigin.AGENT, replaces = replaces)
+  private fun FeedRepository.head() = snapshot().getString("eventCursor")
+  private fun refusal(publish: () -> Unit) = assertThrows(FeedException::class.java) { publish() }.code
+
+  @Test fun theSameBuildAgainIsTheSamePublication() {
+    val feed = feed()
+    val first = feed.publish("one", "")
+    val head = feed.head()
+    assertTrue(first.similarTo(feed.publish("one", "", say = "told again")))
+    assertEquals("no event", head, feed.head())
+    assertEquals("one", feed.card(id)!!.summary)
+
+    val second = feed.publish("two", first.getString("publication"))
+    assertTrue(second.getBoolean("replaced"))
+    val restarted = feed()
+    assertTrue("also after a restart", second.similarTo(restarted.publish("two", first.getString("publication"))))
+    assertEquals(second.getString("publication"), restarted.head())
+  }
+
+  @Test fun aLateBuildReplacesNothing() {
+    val feed = feed()
+    val first = feed.publish("one", "").getString("publication")
+    val newer = feed.publishCard(card("two"), FeedOrigin.AGENT).getString("publication")
+    val head = feed.head()
+    for (replaces in listOf(first, "")) assertEquals("VERSION_CONFLICT", refusal { feed.publish("late", replaces) })
+    assertEquals("VERSION_CONFLICT", refusal { feed.publish("one", "") })
+    assertEquals(listOf(newer, head), listOf(feed.card(id)!!.publication, feed.head()))
+
+    feed.retract(id, FeedOrigin.AGENT)
+    assertEquals("a card that was withdrawn stays withdrawn", "VERSION_CONFLICT", refusal { feed.publish("late", newer) })
+    assertNull(feed.card(id))
+  }
+
+  @Test fun aBuildThatIsToldAgainDoesNotBringARemovedCardBack() {
+    val feed = feed()
+    feed.publish("one", "")
+    feed.remove(id, FeedOrigin.GUI)
+    feed.publish("one", "")
+    assertTrue(feed.isRemoved(id))
+  }
+
+  @Test fun everyOtherPublisherPublishesEachTime() {
+    val feed = feed()
+    val first = feed.publish("one", null).getString("publication")
+    val second = feed.publish("one", null)
+    assertTrue(second.getBoolean("replaced") && second.getString("publication") != first)
+    val unnamed = card("one").apply { getJSONObject("ui").getJSONObject("project").remove("buildId") }
+    assertEquals("INVALID_ARGUMENT", refusal { feed.publishCard(unnamed, FeedOrigin.AGENT, replaces = "") })
+  }
+
+  private fun JSONObject.similarTo(other: JSONObject) = listOf("id", "replaced", "publication").all { get(it) == other.get(it) }
+}

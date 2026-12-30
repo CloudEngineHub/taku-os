@@ -355,6 +355,11 @@ public final class AgentOpenAccessProvider extends ContentProvider {
         } catch (ComposerState.RevisionConflict conflict) {
             out.putString("result", error("DRAFT_REVISION_CONFLICT", conflict.getRevision()).toString());
             return out;
+        } catch (GenUiUnpublished unpublished) {
+            JSONObject env = error(unpublished.getCode());
+            try { env.put("details", unpublished.getDetails()); } catch (Exception ignored) { }
+            out.putString("result", env.toString());
+            return out;
         } catch (TakuServiceBridge.ServiceFailure svcFailure) {
             String code = svcFailure.getCode();
             if (code == null || !code.matches("[A-Z][A-Z_]{2,80}")) code = "SOURCE_UNAVAILABLE";

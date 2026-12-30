@@ -71,6 +71,26 @@ public final class MatterRuntimeConcurrencyTest {
     private static void rejects(String code,Checked action) throws Exception {
         try {action.run();throw new AssertionError("Expected "+code);}catch(IOException expected) {check(code.equals(expected.getMessage()),"Expected "+code+", got "+expected.getMessage());}
     }
+    private static JSONObject nshBuild(String build,long revision) throws Exception {
+        return new JSONObject().put("projectId","plan").put("projectRevision",revision).put("artifactKey","art-"+build).put("buildId",build);
+    }
+    private static void anNshPanelTakesABuildOnceAndInItsTurn() throws Exception {
+        Fixture f=new Fixture();String slug="trip";
+        check(f.panels.nshPanel(slug)==null,"A panel nobody made has a record");
+        JSONObject made=f.panels.upsertNshPanel(slug,"Trip",THREAD,nshBuild("one",7),0);
+        check(made.getJSONObject("panel").getLong("sourceVersion")==7&&f.panels.nshPanel(slug).getJSONObject("nshGenUi").getString("buildId").equals("one"),"A first build did not make the panel");
+        check(f.panels.upsertNshPanel(slug,"Trip",THREAD,nshBuild("one",7),0).similar(made),"The same build again changed the panel or its answer");
+        rejects("VERSION_CONFLICT",()->f.panels.upsertNshPanel(slug,"Late",THREAD,nshBuild("late",8),0));
+        JSONObject next=f.panels.upsertNshPanel(slug,"Trip 2",THREAD,nshBuild("two",9),7);
+        long list=next.getLong("listRevision");
+        check(next.getJSONObject("panel").getLong("sourceVersion")==9&&list==made.getLong("listRevision")+1,"An update did not count once");
+        Fixture restarted=new Fixture(f.context);
+        check(restarted.panels.upsertNshPanel(slug,"Trip 2",THREAD,nshBuild("two",9),7).getLong("listRevision")==list,"A restart made the same build another version");
+        rejects("VERSION_CONFLICT",()->restarted.panels.upsertNshPanel(slug,"Late",THREAD,nshBuild("one",7),7));
+        restarted.panels.call("unpin",new JSONObject().put("panelId",next.getJSONObject("panel").getString("panelId")).put("expectedListRevision",list).put("requestId",UUID.randomUUID().toString()));
+        rejects("VERSION_CONFLICT",()->restarted.panels.upsertNshPanel(slug,"Trip 3",THREAD,nshBuild("three",10),9));
+        check(restarted.panels.nshPanel(slug)==null,"A late build brought back a panel the user removed");
+    }
     private static void primaryAdmissionAndPreferences() throws Exception {
         Fixture f=new Fixture();JSONObject partial=primary("primary",1,"streaming","Known first row");
         f.runtime.setReplyReader(input->new JSONObject().put("ok",true).put("reply",partial));
@@ -841,7 +861,7 @@ public final class MatterRuntimeConcurrencyTest {
 
     public static void main(String[] args) throws Exception {
         dispatchInterleaving();sequencedPreflightInterleaving();scheduledInterleaving();retentionAndReplay();sourceRetention();inFlightSourceInterleaving();pinCommitRace();boundedCommandHistory();archiveFailureOrdering();notifications();
-        primaryAdmissionAndPreferences();oldPrimarySnapshotBackfill();
+        anNshPanelTakesABuildOnceAndInItsTurn();primaryAdmissionAndPreferences();oldPrimarySnapshotBackfill();
         reservedPrimaryNamespace();primaryCapabilityRevocation();
         panelDirectoryAndRetries();sharedStateAndPublication();rejectedAndLateCompletions();presetChecklistStartsTicked();migrationAndUnknownDelivery();
         preSubmissionRecovery();multibyteLegacyMigration();

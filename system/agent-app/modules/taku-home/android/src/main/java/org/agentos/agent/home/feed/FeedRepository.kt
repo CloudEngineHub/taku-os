@@ -543,13 +543,25 @@ class FeedRepository internal constructor(
     return JSONObject().put("pins", JSONArray(ids))
   }
 
-  /** [unlessRemovedSince]: see [FeedPreferences.publishing]. */
-  fun publishCard(cardJson: JSONObject, origin: FeedOrigin, unlessRemovedSince: Long? = null): JSONObject {
+  /**
+   * [unlessRemovedSince]: see [FeedPreferences.publishing]. A publisher that may have to repeat itself says which
+   * publication its card [replaces], "" for none. The build the card shows already is then not published again but
+   * answered as it was, and a card that is any other publication by now stays as it is.
+   */
+  fun publishCard(cardJson: JSONObject, origin: FeedOrigin, unlessRemovedSince: Long? = null, replaces: String? = null): JSONObject {
     val parsed = FeedCard.parse(cardJson, forcedSource = "agent")
     if (parsed.id.startsWith(MemoryFeed.PREFIX)) throw FeedException("ID_CONFLICT", "Reserved Memory invitation")
     val card: FeedCard
     val replaced: Boolean
     synchronized(lock) {
+      if (replaces != null) {
+        val buildId = parsed.body?.optString("buildId").orEmpty().ifEmpty { throw FeedException("INVALID_ARGUMENT", "replaces needs a card with ui.project.buildId") }
+        val current = published[parsed.id]
+        if (current?.body?.optString("buildId") == buildId) {
+          return JSONObject().put("id", current.id).put("replaced", replaces.isNotEmpty()).put("publication", current.publication)
+        }
+        if (current?.publication.orEmpty() != replaces) throw FeedException("VERSION_CONFLICT", "${parsed.id} was published again")
+      }
       val next = parsed.withFittingBody(published[parsed.id]?.body)
       if (loaded.containsKey(next.id)) throw FeedException("ID_CONFLICT", "${next.id} belongs to source ${loaded[next.id]?.sourceId}")
       replaced = next.id in published

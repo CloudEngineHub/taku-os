@@ -239,6 +239,8 @@ class AgentGatewayProvider : ContentProvider() {
             }
         } catch (conflict: ComposerState.RevisionConflict) {
             error(output, "DRAFT_REVISION_CONFLICT", conflict.revision)
+        } catch (unpublished: GenUiUnpublished) {
+            output.putString("result", JSONObject().put("ok", false).put("code", unpublished.code).put("message", unpublished.code).put("details", unpublished.details).toString())
         } catch (failure: Exception) {
             val code = failure.message
             val normalized = if (code != null && java.util.regex.Pattern.matches("[A-Z][A-Z_]{2,80}", code)) code else "RUNTIME_UNAVAILABLE"
