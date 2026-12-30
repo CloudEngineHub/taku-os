@@ -45,6 +45,13 @@ An archived conversation can be read, which neither lists it nor makes it curren
 a message submitted to it is queued and then fails, so the app restores one before it sends to it, and an agent
 has to as well.
 
+Codex knows only its own conversations. One of another runtime (ACP) is archived, restored and deleted by its marker
+in `thread-availability`, which already decides whether the list shows it; asking Codex about it found no record, so
+an archive did nothing and a deleted conversation came back with the next listing. Nor does its runtime hear
+of the removal, so cancelling one of its members interrupts the turn that member is running. The same marker keeps an
+archived one from being pinned or given a turn. While Codex cannot start, both lists (`threads/list`, with and without
+`archived`) hold the conversations of the other runtimes; with none of those they fail with Codex's error.
+
 When an in-progress archive upgrades to delete, the original record's target and revision persist immediately, and the next attempt reads the new target.
 An old attempt's verification or late response cannot overwrite the revision, revoke deletion, or close the record early. Operations already sent to Codex
 may finish after a local timeout; later attempts act on the actual state.

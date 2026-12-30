@@ -587,9 +587,14 @@ final class RuntimeManager {
     static JSONObject control(JSONObject input) { throw new AssertionError("Unexpected runtime control"); }
     static JSONObject createAcpThread() { throw new AssertionError("Unexpected ACP thread"); }
     static boolean hasAcpHistory() { return false; }
+    static SessionRemovals.State acpRemovalState(String threadId) { throw new AssertionError("Unexpected ACP removal"); }
+    static java.util.List<JSONObject> archivedAcpThreads() { return java.util.List.of(); }
     static void restoreAcpThreads() {}
     static boolean readyForThread(String threadId) { return isAnyRuntimeReady(); }
     static JSONObject readAcpThread(String threadId) { throw new AssertionError("Unexpected ACP read"); }
+    static void requireAvailableAcpThread(String threadId) { throw new AssertionError("Unexpected ACP check"); }
+    /** No ACP turn runs here. */
+    static void stopAcpTurn(String threadId) {}
     static JSONObject controlAcpTurn(String method, JSONObject params) {
         if (method.equals("turn/steer") && acpThreads.contains(params.optString("threadId"))) return new JSONObject();
         throw new AssertionError("Unexpected ACP control");

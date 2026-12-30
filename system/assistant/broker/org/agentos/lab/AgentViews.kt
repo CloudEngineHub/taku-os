@@ -110,7 +110,8 @@ internal class AgentViews {
             snapshot(id)
         }
 
-        private fun existing(id: String): JSONObject? {
+        /** What is known of [id]: the live projection, or else the last one saved. */
+        fun existing(id: String): JSONObject? {
             if (!id.matches(Regex("[a-f0-9-]{36}"))) throw IOException("Invalid conversation identifier")
             rawThreads[id]?.let { return JSONObject(it.toString()) }
             threads[id]?.let { return JSONObject(it.toString()) }

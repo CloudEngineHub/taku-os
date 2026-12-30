@@ -12,7 +12,7 @@ final class SessionRemovalRuntime {
     static synchronized void initialize() throws Exception {
         if (store != null) return;
         DedicatedScreens screens = DedicatedScreensOnDevice.shared();
-        SessionRemovals value = new SessionRemovals(new File("/data/local/agentos/session-removals"),
+        SessionRemovals value = new SessionRemovals(new File(TaskBroker.ROOT.getParentFile(), "session-removals"),
                 new SessionRemovals.Backend() {
                     public Set<String> family(String root) throws Exception {
                         Set<String> result = screens.removalFamily(root);
@@ -22,18 +22,26 @@ final class SessionRemovalRuntime {
                     }
                     public JSONArray resources(Set<String> sessions) throws Exception { return screens.removalResources(sessions); }
                     public SessionRemovals.State state(String root) throws Exception {
+                        if (!RuntimeManager.isCodexThread(root)) return RuntimeManager.acpRemovalState(root);
                         SessionRemovals.State result = PhoneSubAgents.removalState(NativeBridge::askCleanupCodex, root);
                         if (result == SessionRemovals.State.ARCHIVED) NativeBridge.threadAvailability(root, "archived");
                         return result;
                     }
                     public void apply(String root, String target) throws Exception {
-                        if (target.equals("restore")) { unarchive(root); return; }
-                        NativeBridge.askCleanupCodex("thread/" + target, new JSONObject().put("threadId", root));
+                        boolean codex = RuntimeManager.isCodexThread(root);
+                        if (target.equals("restore")) {
+                            if (codex) unarchive(root); else NativeBridge.threadAvailability(root, "current");
+                            return;
+                        }
+                        if (codex) NativeBridge.askCleanupCodex("thread/" + target, new JSONObject().put("threadId", root));
                         NativeBridge.threadAvailability(root, target.equals("delete") ? "deleted" : "archived");
                         ProactiveEvents.purgeShared(root);
                     }
                     public void cancel(String session) throws Exception {
-                        screens.removalCancelled(session); NativeBridge.cancelRemovedSession(session); AgentViews.remove(session);
+                        screens.removalCancelled(session);
+                        // Codex ends a turn along with its conversation; the other runtimes are not told of the removal.
+                        RuntimeManager.stopAcpTurn(session);
+                        NativeBridge.cancelRemovedSession(session); AgentViews.remove(session);
                     }
                     public void cleanup(JSONObject resource) throws Exception { screens.cleanupRemoval(resource); }
                     public void settled(String root, String target, Set<String> sessions) throws Exception {
@@ -43,7 +51,8 @@ final class SessionRemovalRuntime {
                             case "archive": ThreadActivity.pinToTop(root, false, System.currentTimeMillis()); break;
                             case "restore":
                                 NativeBridge.threadAvailability(root, "current");
-                                AgentViews.saveMetadata(readThread(root));
+                                if (RuntimeManager.isCodexThread(root)) AgentViews.saveMetadata(readThread(root));
+                                else RuntimeManager.restoreAcpThreads();
                                 AgentViews.index();
                         }
                     }

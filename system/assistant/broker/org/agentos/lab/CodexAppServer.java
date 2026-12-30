@@ -6,6 +6,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /** Version-pinned stdio client; owned by TaskBroker, never a second scheduler. */
@@ -1019,13 +1020,18 @@ public final class CodexAppServer implements AutoCloseable {
                     server.freshThreads.put(result.getJSONObject("thread").getString("id"), new FreshThread(result));
                 }
             } else if ("thread/list".equals(method) && params.optBoolean("archived")) {
-                result = new JSONObject().put("data", AgentViews.rows(threadPage(shared(), true))).put("source", "app-server");
+                JSONArray page = new JSONArray();
+                List<JSONObject> others = RuntimeManager.archivedAcpThreads();
+                listCodex(() -> !others.isEmpty(), codex -> {
+                    JSONArray archived = threadPage(codex, true);
+                    for (int i = 0; i < archived.length(); i++) page.put(archived.getJSONObject(i));
+                });
+                for (JSONObject thread : others) page.put(thread);
+                result = new JSONObject().put("data", AgentViews.rows(page)).put("source", "app-server");
                 SessionRemovalRuntime.filter(result);
                 FeedTurns.filterThreads(result);
             } else if ("thread/list".equals(method)) {
-                // Opening an ACP chat must remain possible even when Codex is offline.
-                try {
-                    CodexAppServer codex = shared();
+                listCodex(RuntimeManager::hasAcpHistory, codex -> {
                     JSONArray data = threadPage(codex, false);
                     for (int i = 0; i < data.length(); i++) {
                         JSONObject row = data.getJSONObject(i);
@@ -1036,9 +1042,7 @@ public final class CodexAppServer implements AutoCloseable {
                             id -> codex.call("thread/read", new JSONObject().put("threadId", id).put("includeTurns", false)).getJSONObject("thread"),
                             codex.modelProvider()))
                         AgentViews.saveMetadata(pinned);
-                } catch (Exception unavailable) {
-                    if (!RuntimeManager.hasAcpHistory()) throw unavailable;
-                }
+                });
                 RuntimeManager.restoreAcpThreads();
                 AgentViews.index();
                 result = new JSONObject(TaskBroker.read(new File(AgentViews.ROOT, "threads.json")));
@@ -1116,6 +1120,17 @@ public final class CodexAppServer implements AutoCloseable {
         TaskBroker.write(new File(directory, "done"), "control");
     }
 
+    private interface CodexList { void add(CodexAppServer codex) throws Exception; }
+
+    /**
+     * Codex's part of a conversation list. While Codex cannot start, the conversations of the other
+     * runtimes are the list and stay within reach; with none of those, its failure is the answer.
+     */
+    private static void listCodex(BooleanSupplier others, CodexList list) throws Exception {
+        try { list.add(shared()); }
+        catch (Exception unavailable) { if (!others.getAsBoolean()) throw unavailable; }
+    }
+
     private static JSONArray threadPage(CodexAppServer codex, boolean archived) throws Exception {
         return codex.call("thread/list", new JSONObject()
                 .put("cwd", "/data/local/agentos/work").put("limit", 100).put("archived", archived)
@@ -1125,8 +1140,10 @@ public final class CodexAppServer implements AutoCloseable {
 
     private static void requireLive(CodexAppServer server, String id) throws Exception {
         if (SessionRemovalRuntime.pending(id) || FeedTurns.hidden(id)) throw new IOException("THREAD_UNAVAILABLE");
-        if (!RuntimeManager.isCodexThread(id)) RuntimeManager.readAcpThread(id);
-        else if (PhoneSubAgents.removalState(server::call, id) != SessionRemovals.State.ACTIVE)
+        if (!RuntimeManager.isCodexThread(id)) {
+            RuntimeManager.requireAvailableAcpThread(id);
+            RuntimeManager.readAcpThread(id);
+        } else if (PhoneSubAgents.removalState(server::call, id) != SessionRemovals.State.ACTIVE)
             throw new IOException("THREAD_UNAVAILABLE");
     }
 
