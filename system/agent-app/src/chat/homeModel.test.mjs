@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {latestRequest, listTime, matchingChats, recentTime, shortDate} from './homeModel.ts';
+import {latestRequest, listTime, matchingChats, recentTime, shortDate, taskAtWork, taskOrder} from './homeModel.ts';
 
 const threads = [
   {id: 'a', title: 'Weekend ideas', preview: 'Outdoor', updatedAt: 1793975562},
@@ -45,4 +45,19 @@ test('a Task row shows the latest request, else the first, and search reads both
   assert.equal(latestRequest(row), 'Check the flight on Nov 2');
   assert.equal(latestRequest({...row, lastUserText: ''}), 'Plan Kyoto');
   assert.deepEqual(matchingChats([...threads, row], 'flight').map(t => t.id), ['c']);
+});
+
+test('a Task is at work by its followed status, or by the list when it is too old to be followed', () => {
+  const row = {id: 'c', title: '', preview: '', updatedAt: 1};
+  assert.equal(taskAtWork(row, 'inProgress'), true);
+  assert.equal(taskAtWork({...row, working: true}, 'needsYou'), false);
+  assert.equal(taskAtWork({...row, working: true}, 'done'), false);
+  assert.equal(taskAtWork({...row, working: true}, undefined), true);
+  assert.equal(taskAtWork(row, undefined), false);
+});
+
+test('pinned Tasks come first by their latest activity; the rest keep the order of the list', () => {
+  const row = (id, activityAt, pinnedToTop) => ({id, activityAt, pinnedToTop});
+  const rows = [row('new', 9, false), row('old-pin', 1, true), row('older', 5, false), row('new-pin', 7, true)];
+  assert.deepEqual(taskOrder(rows).map(({id}) => id), ['new-pin', 'old-pin', 'new', 'older']);
 });

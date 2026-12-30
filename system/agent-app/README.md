@@ -106,7 +106,33 @@ it works and up otherwise, with no badge when idle. The badge comes from the Tas
 Task: the title the model wrote from its first request (the first request itself until then), the
 time of its latest activity (clock today, weekday this week, then the date) or its live status, the
 user's latest message, and an orange dot while a reply is unread. The search field along the
-bottom filters Tasks by title, first and latest message. Titles, latest messages and read marks
+bottom filters Tasks by title, first and latest message. A long press on a Task (TalkBack: its
+long-press action) lifts the row into a card and opens its menu: Pin to top (Unpin once pinned),
+Archive, which is off while the Task is at work, and Delete, which asks first. Whether it is at work
+is asked of the Task as the menu opens. Taku Bot has no menu; a long press on it does nothing. Pinned Tasks come first, with a pin
+before the time, and their status is followed however old they are. A pin goes to `thread/pinToTop/set`,
+Archive and Delete to `sessions/removals` (`native/sessionRemovals.ts`), the same entries agents use;
+removing the open Task returns to TAKU. A change shows at once and is taken back if the broker refuses
+it (`hooks/taskEditor.ts`). The broker cleans up after an archive as soon as it has it, so the app holds one
+back for 6 seconds, while a pill over the search field offers Undo, which puts the Task back in the list and
+leaves the open conversation the one it is: another archive, closing the sidebar or
+leaving the app sends it at once, a Task that has started working again by then stays, and an app killed
+before that has archived nothing. Archiving and restoring one Task reach the broker in the order they were asked
+for, each once the one before is done; a delete only waits until the broker has answered the one before, whose place
+it takes. The rows move with any change of the list (`chat/useListMotion.ts`):
+one that goes fades before the others close up (280 ms), one that comes fades in once there is room, one that
+changes its order among the others does both rather than pass over them, and a pinned Task's card flies to its new
+place (340 ms), hiding what it crosses, or, when that is out of sight, fades where it is. With the system's
+animations off they only fade. A row starts from its old place in the very frame the list changes in
+(`native/RowMotion.tsx`), which React Native's native driver does not promise. The dark (`chat/ChatDim.tsx`) and the
+blur (`EdgeBlur` `rampMs`) come and go with the menu and pass from it to the confirmation of a delete, which is drawn
+in the sidebar's own window (`chat/SidebarDialog.tsx`): opening a Modal would hold the menu's way out up.
+Archived Tasks stay behind an "Archived" entry with their number at the end of the list, which is not there
+while nothing is archived: a tap opens them in place, the latest used first, and scrolls them into view. Their
+menu has Unarchive, which returns the Task to its place by time, and Delete. A tap reads one; a message to it
+brings it back first. The list is the broker's (`manageAssistant threads/list` with `archived: true`), read when
+the sidebar opens and after each change made here.
+Titles, latest messages and read marks
 come from the broker (`listThreads`, `markThreadRead`; agents use `manageAssistant threads/list`
 and `thread/markRead`). New task closes the sidebar and shows an empty page at once; its first message
 creates the thread, so leaving without sending adds nothing to Tasks. That thread is never TAKU's, even

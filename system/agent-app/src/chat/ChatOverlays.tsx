@@ -19,7 +19,8 @@ type Language = 'en' | 'zh';
 export type MenuItem = {key: string; label: string; icon?: ChromeIconName; destructive?: boolean; dividerBefore?: boolean; disabled?: boolean; selected?: boolean; onPress: () => void};
 
 /** The glass menu's corners (Rounded/3xl); its backdrop blur follows them. */
-const MENU_RADIUS = 24;
+export const MENU_RADIUS = 24;
+export const MENU_WIDTH = 182;
 
 /**
  * 182 dp glass card, 8 dp padding, 24 dp corners; 20 dp icon + Body/lg rows, a Surface/200 rule
@@ -192,7 +193,7 @@ const styles = themedStyles(() => StyleSheet.create({
   header: {position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16},
   headerTitle: {position: 'absolute', left: 72, right: 72, textAlign: 'center'},
   headerSpacer: {width: 40, height: 40},
-  menu: {width: 182, padding: 8, gap: 4, borderRadius: MENU_RADIUS, backgroundColor: chatColors.glass, overflow: 'hidden'},
+  menu: {width: MENU_WIDTH, padding: 8, gap: 4, borderRadius: MENU_RADIUS, backgroundColor: chatColors.glass, overflow: 'hidden'},
   menuRow: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 8, borderRadius: 9999},
   divider: {height: 1, backgroundColor: chatColors.fillControl},
   iconSpace: {width: 20, height: 20},
