@@ -855,9 +855,8 @@ class AgentGatewayProvider : ContentProvider() {
                 // An installed app's own icon as a card's brand or app logo; not installed fails like any missing image.
                 bytes = appIcon(parts[1])
             } else if (parts.size == 3 && parts[0] == "media" && (parts[1] == "crop" || parts[1] == "cache") && Regex("[a-f0-9]{64}").matches(parts[2])) {
-                // A card image the agent cropped or fetched (broker CardMedia), as a re-encoded JPEG.
-                val file = java.io.File(java.io.File(java.io.File(TaskRuntime.ROOT, "card-media"), parts[1]), parts[2] + ".jpg")
-                if (!file.isFile || file.length() > 4_000_000) throw IOException("MEDIA_UNAVAILABLE")
+                val file = cardImage(parts[1], parts[2])
+                if (file == null || file.length() > 4_000_000) throw IOException("MEDIA_UNAVAILABLE")
                 bytes = file.readBytes()
             } else throw IOException("UNKNOWN_RESOURCE")
             return openPipeHelper(uri, getType(uri), null, bytes) { output, _, _, _, data ->
@@ -895,6 +894,10 @@ class AgentGatewayProvider : ContentProvider() {
         return AgentGatewayProtocol.figurineDelivery(chatProblem, app?.metaData?.getString(AgentGatewayProtocol.LOCAL_APP_RECEIPTS),
             ComposerState.userError(context!!, callerUid))
     }
+
+    /** A card image the agent cropped or fetched, as the broker's CardMedia re-encoded it: a PNG where parts of it are clear. */
+    private fun cardImage(kind: String, id: String): java.io.File? = java.io.File(java.io.File(TaskRuntime.ROOT, "card-media"), kind)
+        .let { directory -> listOf("jpg", "png").map { java.io.File(directory, "$id.$it") } }.firstOrNull(java.io.File::isFile)
 
     /** [packageName]'s launcher icon drawn at 96 px as a PNG. */
     private fun appIcon(packageName: String): ByteArray {
@@ -1055,7 +1058,8 @@ class AgentGatewayProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String {
         val path = uri.path!!
-        return if (path.startsWith("/preview/") || path.startsWith("/attachment/") || path.startsWith("/sent/") || path.startsWith("/media/")) "image/jpeg"
+        return if (path.startsWith("/preview/") || path.startsWith("/attachment/") || path.startsWith("/sent/")) "image/jpeg"
+            else if (path.startsWith("/media/")) "image/*"
             else if (path.startsWith("/app-icon/")) "image/png"
             else if (path.startsWith("/audio/")) "audio/mp4"
             else if (path.startsWith("/events/") || path.startsWith("/matter-events/") || path.startsWith("/audio-transcript/")) "application/x-ndjson"

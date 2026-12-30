@@ -1456,7 +1456,7 @@ final class NativeBridge {
   if(matchesTool(tool,"run_shortcut"))return "Allow running Shortcut "+(args==null?"":args.optString("shortcutId"))+" (revision "+(args==null?"":args.optInt("revision"))+")? It can act in the held app on this exact screen allocation, contact websites, show notifications or read the clipboard.";
   if(matchesTool(tool,"prepare_foreground_draft"))return "Allow preparing a draft in the current conversation input field without sending it?";
   if(matchesTool(tool,"understand_video"))return "Allow sending this video link and question to the configured cloud video analysis service?";
-  if(matchesTool(tool,"fetch_card_image"))return "Allow opening this web page to get a picture for the card? The address leaves the device.";
+  if(matchesTool(tool,"fetch_card_image"))return "Allow getting a picture for the card from this web address? The address leaves the device.";
   if(matchesTool(tool,"food_delivery")){
    String app="doordash".equals(args.optString("platform"))?"DoorDash":"Uber Eats";
    return FoodDeliveryTool.launchesApp(args)

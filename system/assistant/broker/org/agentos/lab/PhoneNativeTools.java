@@ -152,11 +152,12 @@ final class PhoneNativeTools {
     new JSONObject().put("box",new JSONObject().put("type","array").put("minItems",4).put("maxItems",4).put("items",new JSONObject().put("type","number").put("minimum",0).put("maximum",1280)))
       .put("packageName",string(256)),"box"));
   tools.put(tool("fetch_card_image",
-    "Get a photo for a public entity in a card (a hotel, landmark, restaurant or product) from that entity's own public page:"
-      + " pageUrl is the https page your facts came from; imageUrl is optional and used only when that page shows it, otherwise the page's cover image is taken."
-      + " Returns {image:'taku-media://cache/<hash>',source} for the image field of a data record. Never use it for private content, people or search-result pages."
+    "Get a picture for a card from a public https address: with pageUrl, the page your facts came from, the photo of an entity on it (a hotel, landmark, restaurant or product):"
+      + " imageUrl when that page shows it, otherwise the page's cover image. With imageUrl alone, that still PNG, JPEG or WebP file itself, such as a brand's logo; at most 2 MiB."
+      + " Returns {image:'taku-media://cache/<id>',format:'jpg'|'png',width,height,source}. In a genui project, image is the imageRef of an asset whose path ends in that format;"
+      + " in a data record, it goes in the image field. Never use it for private content, people or search-result pages."
       + " The address leaves the device, so read-only conversations cannot fetch and ask conversations show it to the user first.",
-    new JSONObject().put("pageUrl",string(2048)).put("imageUrl",string(2048)).put("entity",string(120)),"pageUrl","entity"));
+    new JSONObject().put("pageUrl",string(2048)).put("imageUrl",string(2048)).put("entity",string(120)),"entity"));
   tools.put(tool("notebook_recall",
     "Read-only lookup of screenshots the user explicitly saved in Taku Notebook. Use this for a saved item such as a restaurant or a motion reference."
     + " For the latest saved restaurant, use category Restaurants and omit query. Category must match the full label."
@@ -640,7 +641,9 @@ final class PhoneNativeTools {
   if(name.equals("media_playback"))return SpotifyApproval.toolReply(MediaPlayback.read(args),null);
   if(name.equals("fetch_card_image")){
    String setting=TaskBroker.command("/system/bin/settings","get","secure",CardMedia.FETCH_SETTING).trim();
-   try{return text(CardMedia.fetch(args,!"0".equals(setting)).toString());}
+   java.util.function.BooleanSupplier cancelled=()->!NativeBridge.phoneTurnActive(p);
+   TakuServices services=TakuServices.shared();
+   try{return text(CardMedia.fetch(args,!"0".equals(setting),services.cardImageOwner(),services::downloadPublic,cancelled).toString());}
    catch(IOException refused){return failure(refused.getMessage()==null?"IMAGE_FETCH_FAILED":refused.getMessage());}
   }
   if(name.equals("notebook_recall")){

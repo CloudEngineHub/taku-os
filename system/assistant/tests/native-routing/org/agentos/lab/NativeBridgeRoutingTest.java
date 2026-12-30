@@ -752,6 +752,8 @@ public final class NativeBridgeRoutingTest {
                 .put("sessionId", "fixture-session").put("documentId", "fixture-document");
         NativeBridge.setPhonePermission(thread, "readOnly");
         NativeBridge.request(server, call(19200, thread, turn, "taku_phone__fetch_card_image", page));
+        NativeBridge.request(server, call(19208, thread, turn, "taku_phone.fetch_card_image", new JSONObject().put("imageUrl", CARD_PAGE + "/logo.png").put("entity", "Park")));
+        check(!server.replies.get(19208).getBoolean("success"), "Read-only opens no picture's own address either");
         NativeBridge.request(server, call(19201, thread, turn, "surf", inspect));
         check(!server.replies.get(19200).getBoolean("success") && !server.replies.get(19201).getBoolean("success")
                 && PhoneNativeTools.executions.get() == before, "Read-only blocks model-chosen fetches and Surf manifest requests");
@@ -768,6 +770,14 @@ public final class NativeBridgeRoutingTest {
                 && PhoneNativeTools.executions.get() == before + 1, "Ask exposes the exact URL arguments before dispatch");
         NativeBridge.respond(key(thread), new JSONObject().put("decision", "decline"));
         check(!server.replies.get(19203).getBoolean("success"), "Declining does not fetch");
+
+        JSONObject file = new JSONObject().put("imageUrl", CARD_PAGE + "/logo.png?for=me").put("entity", "Park");
+        NativeBridge.request(server, call(19207, thread, turn, "taku_phone.fetch_card_image", file));
+        queued = NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
+        check(queued.getJSONArray("approvalDetails").toList().contains("imageUrl: " + CARD_PAGE + "/logo.png?for=me")
+                && PhoneNativeTools.executions.get() == before + 1, "A picture's own address is shown whole before it is opened");
+        NativeBridge.respond(key(thread), new JSONObject().put("decision", "decline"));
+        check(!server.replies.get(19207).getBoolean("success"), "Declining it fetches nothing");
 
         NativeBridge.request(server, call(19204, thread, turn, "taku_phone.fetch_card_image", page));
         NativeBridge.setPhonePermission(thread, "readOnly");
