@@ -21,10 +21,11 @@ public final class CardPlaceTest {
             JSONObject answer = PhoneGenUi.execute(submit(none));
             String said = answer.getString("text");
             check(!answer.getBoolean("success") && said.startsWith("INVALID_ARGUMENT"), "refused: " + answer);
-            for (String place : new String[] {"presentationRef", "feed:<slug>", "panel:<slug>", "chat:<threadId>:<turnId>"})
+            for (String place : new String[] {"presentationRef", "chat:<threadId>", "panel:<slug>"})
                 check(said.contains(place), "the model is told what to give: " + said);
+            check(!said.contains("feed:"), "the Home Feed is no place for an answer: " + said);
         }
-        for (String place : new String[] {"feed:soup", "panel:soup", "chat:t:1"}) {
+        for (String place : new String[] {"panel:soup", "chat:t", "chat:t:1"}) {
             try {
                 check(PhoneGenUi.execute(submit(place)) == null, "there is no device to answer here");
             } catch (IOException sent) {

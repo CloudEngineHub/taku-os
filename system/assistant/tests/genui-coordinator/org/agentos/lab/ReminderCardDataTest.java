@@ -155,5 +155,14 @@ public final class ReminderCardDataTest {
         JSONObject view = coordinator.call("genui/views/get", new JSONObject().put("presentationRef", "feed: soup of the day"), OWNER);
         check(soup.getString("feedCardId").equals("soup-of-the-day") && providers.cards.containsKey("soup-of-the-day")
                 && view.getString("presentationRef").equals("feed:soup-of-the-day") && view.getJSONObject("params").getString("dish").equals("soup"), "an ordinary card: " + view);
+
+        // The Feed takes no card from a conversation, however the ref is written; a build that publishes none is no card.
+        JSONObject fromChat = new JSONObject().put("threadId", "thread").put("turnId", "turn").put("expectedProjectRevision", 0).put("project", files);
+        int shown = providers.cards.size();
+        for (String ref : List.of("feed:weather", " feed: weather "))
+            check(refusal(() -> coordinator.call("genui/builds/submit", new JSONObject(fromChat.toString()).put("requestId", "chat" + ref).put("presentationRef", ref), OWNER))
+                    .equals("FEED_NOT_FROM_CHAT") && providers.cards.size() == shown, "refused: [" + ref + "]");
+        check(coordinator.call("genui/builds/submit", new JSONObject(fromChat.toString()).put("requestId", "compiled").put("presentationRef", "feed:weather").put("skipAutoPublish", true), OWNER)
+                .getString("state").equals("compiled") && providers.cards.size() == shown, "compiled for a publisher of the Feed, and not shown");
     }
 }

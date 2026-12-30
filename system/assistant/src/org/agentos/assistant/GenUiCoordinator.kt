@@ -275,6 +275,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         if (presentationRef.startsWith(REMINDER_CARDS) && !input.optBoolean("skipAutoPublish", false)) {
             throw IOException("RESERVED_PRESENTATION")
         }
+        // The Feed is an inbox of events. Its publishers name no conversation; whoever does is answering one.
+        if (publishesCard(input, presentationRef) && input.optString("threadId").isNotBlank()) throw IOException("FEED_NOT_FROM_CHAT")
         if (!input.has("expectedProjectRevision")) throw IOException("INVALID_ARGUMENT")
         val expectedRevision = input.optLong("expectedProjectRevision", -1L)
         if (expectedRevision < 0L) throw IOException("INVALID_ARGUMENT")

@@ -1,7 +1,6 @@
 package org.agentos.lab;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -10,15 +9,11 @@ import org.json.JSONObject;
 
 /**
  * Broker-registered model tool (`genui`) for discovering, reusing, compiling, opening,
- * inspecting, and operating on-device NSH TSX GenUI projects on Home Feed, Panels, and, where the user
- * asks for it, in Chat.
+ * inspecting, and operating on-device NSH TSX GenUI projects in Chat and on Panels. The Home Feed is filled
+ * from events by {@link FeedAgent} and the system's own services, never from a conversation.
  */
 final class PhoneGenUi {
     private static final String OPEN_ACCESS_URI = "content://org.agentos.assistant.open-access";
-    /** What Home draws on a pill. The coordinator's {@code GenUiPin} takes the same ones; CardPinTest compares them. */
-    static final List<String> PIN_GLYPHS = List.of(
-        "bag", "bolt", "book", "bowl", "calendar", "car", "chat", "check", "cloud", "cup", "dumbbell", "heart", "home",
-        "list", "lock", "moon", "music", "photo", "pin", "plane", "spark", "sun", "timer", "train", "trophy", "wallet");
     private static final Map<String, String> ACTIVE_TURN_BUILDS = new ConcurrentHashMap<>();
 
     private PhoneGenUi() {}
@@ -41,13 +36,6 @@ final class PhoneGenUi {
                     .put("dispatch_operation")
                     .put("get_receipt")))
             .put("presentationRef", new JSONObject().put("type", "string").put("maxLength", 200))
-            .put("layout", new JSONObject().put("type", "object").put("properties", new JSONObject()
-                .put("span", new JSONObject().put("type", "string").put("enum", new JSONArray().put("full").put("half")))
-                .put("surface", new JSONObject().put("type", "string").put("enum", new JSONArray().put("card").put("control").put("media")))))
-            .put("pin", new JSONObject().put("type", "object").put("properties", new JSONObject()
-                .put("label", new JSONObject().put("type", "string").put("maxLength", 24))
-                .put("value", new JSONObject().put("type", "string").put("maxLength", 12))
-                .put("glyph", new JSONObject().put("type", "string").put("enum", new JSONArray(PIN_GLYPHS)))))
             .put("query", new JSONObject().put("type", "string").put("maxLength", 200))
             .put("cursor", new JSONObject().put("type", "string").put("maxLength", 64))
             .put("projectId", new JSONObject().put("type", "string").put("maxLength", 128))
@@ -67,14 +55,12 @@ final class PhoneGenUi {
 
         return PhoneNativeTools.tool(
             "genui",
-            "Discover, reuse, compile on-device, inspect, and interact with global NSH TSX GenUI on the user's Home Feed and Panels. "
+            "Discover, reuse, compile on-device, inspect, and interact with NSH TSX GenUI in Chat and on the user's Panels. "
                 + "Every submit_project names its place in presentationRef, and submitting publishes or updates it there: "
-                + "'feed:<slug>' for something to see at a glance and act on soon (a flight today, a delivery, a score, the weather, one number); "
-                + "'panel:<slug>' for something the user keeps and comes back to (a tracker, a plan, a dashboard, a calculator), with several parts. "
-                + "Use 'chat:<threadId>' only when the user explicitly asks to have it inside the conversation. "
-                + "A Feed card also takes layout {span, surface}: full/card is the ordinary card; half/card a square tile for one number; "
-                + "control a capsule 64 high for one TakuPill; media has no frame or inset, for a flight, a trip or the sky on a scene, an accent card, or a picture to the edge. "
-                + "Say in pin {label, value, glyph} what is left of the card once the user pins it as a pill: a name of a few words ('HND → KIX', '东京预算'), the one value worth it ('18:20'), and the glyph of its subject. "
+                + "'chat:<threadId>' is the default, for every card that answers the user; make it without being asked wherever UI shows the answer better than sentences (weather, a flight, a comparison, prices, a schedule). "
+                + "'panel:<slug>' is a collection of cards on one subject that the user keeps and comes back to (a trip, a plan, a tracker, a dashboard): "
+                + "add a card there when it belongs in one or when the user asks, by submitting the same {projectId, projectRevision} again, and tell the user which Panel it was added to. "
+                + "A conversation cannot add to the Home Feed: Taku's Feed agent fills it from events, and 'feed:<slug>' is refused with FEED_NOT_FROM_CHAT. "
                 + "Do NOT call open_build for these; Taku shows them by itself. "
                 + "Before authoring a new NSH TSX project, call find_projects to reuse a matching owner project revision. "
                 + "Submit complete snapshots (entry, files, optional assets, purpose, inputContract, operationContract, reusable) or reuse {projectId, projectRevision}.\n"
@@ -112,12 +98,12 @@ final class PhoneGenUi {
                 payload.put("projectRevision", args.optLong("projectRevision", -1L));
                 break;
             case "submit_project":
-                // A card goes only where it was asked for; Chat is one of the places and not the one for the rest.
+                // The model names the place each time: a card for a Panel must not land in Chat by omission.
                 String place = args.opt("presentationRef") instanceof String given ? given.trim() : "";
                 if (place.isEmpty()) {
                     return PhoneNativeTools.failure("INVALID_ARGUMENT: submit_project needs presentationRef, the place of the card: "
-                        + "feed:<slug> for the Home Feed or panel:<slug> for Panels; "
-                        + "chat:<threadId>:<turnId> only when the user explicitly asks to have it in the conversation");
+                        + "chat:<threadId> for a card that answers the user in this conversation, "
+                        + "or panel:<slug> for a Panel the user keeps");
                 }
                 method = "genui/builds/submit";
                 preassignedBuildId = "bld-" + UUID.randomUUID().toString().substring(0, 12);
@@ -131,8 +117,6 @@ final class PhoneGenUi {
                 if (args.has("derivedFrom")) payload.put("derivedFrom", args.getJSONObject("derivedFrom"));
                 if (args.has("params")) payload.put("params", args.getJSONObject("params"));
                 if (args.has("fallbackText")) payload.put("fallbackText", args.optString("fallbackText", ""));
-                if (args.has("layout")) payload.put("layout", args.opt("layout"));
-                if (args.has("pin")) payload.put("pin", args.opt("pin"));
                 break;
             case "list_builds":
                 method = "genui/builds/list";

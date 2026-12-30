@@ -109,9 +109,8 @@ public final class CardPinTest {
         is("moon 晚安", pinned("sleep", "晚安", new JSONObject().put("label", "a name far longer than a pill has room for").put("value", "more than 12 characters").put("glyph", "moon")));
         is("spark 晚安", pinned("night", "晚安", new JSONObject().put("glyph", "rocket")));
 
-        check(List.copyOf(GenUiPin.INSTANCE.getGLYPHS()).equals(PhoneGenUi.PIN_GLYPHS), "the tool offers what is taken");
         String home = Files.readString(HOME_GLYPHS);
-        for (String glyph : PhoneGenUi.PIN_GLYPHS) {
+        for (String glyph : GenUiPin.INSTANCE.getGLYPHS()) {
             check(pinned("any", "x", new JSONObject().put("glyph", glyph)).startsWith(glyph + " "), glyph + " is taken");
             check(glyph.equals("sun") || home.contains('"' + glyph + "\" to listOf("), "Home draws " + glyph);
         }
