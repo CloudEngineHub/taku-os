@@ -526,19 +526,22 @@ final class FeedAgent implements Connectors.Reminders {
     }
 
     /**
-     * The design example's source. Everything the card says comes from its params, so the same project
-     * draws the next card like it without another compile.
+     * The design example's source: one card with a shape of its own, a mark, a deadline set large, how a
+     * whole divides and a quote. Everything it says comes from its params, so the same project draws the
+     * next card like it without another compile.
      */
     static final String EXAMPLE_SOURCE = """
             import { host, mount, signal, Text, View } from "nsh";
-            import { TakuButton, TakuCard, TakuSurface } from "taku-ui";
+            import { TakuBrandMark, TakuButton, TakuCard, TakuIcon, TakuMetric, TakuMotion, TakuSegmentedBar, TakuSurface, type TakuSegment } from "taku-ui";
 
             interface Params {
               app?: string;
-              time?: string;
-              title?: string;
+              received?: string;
+              headline?: string;
               sender?: string;
               quote?: string;
+              due?: { value: string; unit?: string; label?: string };
+              parts?: TakuSegment[];
               suggestion?: string;
               actions?: Record<string, { label: string }>;
             }
@@ -551,7 +554,7 @@ final class FeedAgent implements Connectors.Reminders {
               host.on("taku.data", (update: { data?: Params }) => {
                 if (update?.data) card.set(update.data);
               });
-              host.call("taku.ready", { state: { title: card().title ?? "" }, operations: [] });
+              host.call("taku.ready", { state: { headline: card().headline ?? "" }, operations: [] });
               const press = (actionId: string) => {
                 error.set("");
                 host.call("taku.action", { actionId }).then(
@@ -561,20 +564,40 @@ final class FeedAgent implements Connectors.Reminders {
               };
               return (
                 <TakuSurface>
-                  <TakuCard title={card().title} subtitle={[card().app, card().time].filter(Boolean).join(" · ")}>
+                  <TakuCard
+                    title={card().app}
+                    icon={<TakuBrandMark name={card().app ?? ""} />}
+                    trailing={<Text class="text-xs text-muted-foreground">{card().received ?? ""}</Text>}
+                    gap={16}
+                  >
+                    <View class="flex-row items-end justify-between gap-4">
+                      <Text class="flex-1 text-xl font-semibold text-foreground">{card().headline ?? ""}</Text>
+                      {card().due ? <TakuMetric value={card().due?.value ?? ""} unit={card().due?.unit} label={card().due?.label} tone="brand" size="lg" /> : null}
+                    </View>
                     {card().quote ? (
-                      <View class="gap-1 rounded-md bg-muted p-3">
-                        <Text class="text-xs font-medium text-muted-foreground">{card().sender ?? ""}</Text>
-                        <Text class="text-sm text-foreground">{card().quote ?? ""}</Text>
+                      <TakuMotion enter="fadeInUp">
+                        <View class="flex-row gap-3 rounded-xl bg-muted p-3">
+                          <View class="w-1 rounded-full bg-accent" />
+                          <View class="flex-1 gap-1">
+                            <Text class="text-xs font-medium text-muted-foreground">{card().sender ?? ""}</Text>
+                            <Text class="text-base text-foreground">{card().quote ?? ""}</Text>
+                          </View>
+                        </View>
+                      </TakuMotion>
+                    ) : null}
+                    {card().parts?.length ? <TakuSegmentedBar segments={card().parts ?? []} legend height={64} /> : null}
+                    {card().suggestion ? (
+                      <View class="flex-row items-center gap-2">
+                        <TakuIcon name="sparkles" />
+                        <Text class="flex-1 text-sm text-foreground">{card().suggestion ?? ""}</Text>
                       </View>
                     ) : null}
-                    {card().suggestion ? <Text class="text-sm text-foreground">{card().suggestion ?? ""}</Text> : null}
                     <View class="flex-row gap-2">
                       {BUTTONS.filter((id) => card().actions?.[id]).map((id) => (
                         <View class="flex-1">
                           <TakuButton
                             label={card().actions?.[id]?.label ?? id}
-                            variant={id === "go" ? "brand" : "secondary"}
+                            variant={id === "go" ? "primary" : "secondary"}
                             onPress={() => press(id)}
                           />
                         </View>
@@ -592,9 +615,12 @@ final class FeedAgent implements Connectors.Reminders {
     static final JSONObject DESIGN;
     static {
         try {
-            JSONObject params = new JSONObject().put("app", "Gmail").put("time", "Today 5:00 PM").put("title", "Acme needs the revised quote today")
-                    .put("sender", "Ada Lovelace").put("quote", "Could you send the revised quote before 5pm?")
-                    .put("suggestion", "Suggested reply: Hi Ada, I'll send the revised quote by 4pm today.");
+            JSONObject params = new JSONObject().put("app", "Gmail").put("received", "2:10 PM").put("headline", "Acme needs the revised quote")
+                    .put("sender", "Ada Lovelace").put("quote", "Could you send the revised quote before 5pm? We split the $48k as design 30, build 18.")
+                    .put("due", new JSONObject().put("value", "5:00").put("unit", "PM").put("label", "Due today"))
+                    .put("parts", new JSONArray().put(new JSONObject().put("value", 30).put("label", "Design").put("detail", "$30k"))
+                            .put(new JSONObject().put("value", 18).put("label", "Build").put("detail", "$18k").put("tone", "brand")))
+                    .put("suggestion", "Hi Ada, I'll send the revised quote by 4pm today.");
             JSONObject actions = new JSONObject()
                     .put("open", new JSONObject().put("label", "Open").put("intent", new JSONObject().put("type", "open-url").put("url", "https://mail.google.com/mail/#all/18f0a1b2c3d4e5f6")))
                     .put("go", new JSONObject().put("label", "Reply").put("intent", new JSONObject().put("type", "reply-email").put("app", "gmail")
@@ -603,8 +629,9 @@ final class FeedAgent implements Connectors.Reminders {
             DESIGN = new JSONObject()
                     .put("guide", "A card's body is an NSH TSX project (taku-nsh-1) that feed compiles on the phone: project {files:{\"App.tsx\": source}} and params, the data it draws. "
                             + "Write the source for a kind of card and keep the text in params, so it can be used again: publish answers with the project's {projectId, projectRevision}, and the cards list names each card's; "
-                            + "pass that as project with new params, and nothing is compiled. The example's source suits most cards. "
-                            + "Keep it short: the app's name, a title, at most one quote or a few facts, and one row of at most two buttons. "
+                            + "pass that as project with new params, and nothing is compiled. "
+                            + "The look is yours: decide the colors, the layout, the density and how much a card says from what it is about, and draw it with any of "
+                            + "taku-ui, Canvas, Plot and motion. The example is one card of many, there for how params, actions and updates are wired; design another shape where the content has another. "
                             + "A button calls host.call(\"taku.action\", {actionId}) from its onPress, only when the user presses it, with an ID declared in actions {id: {label (max 32), intent}}; "
                             + "the labels reach the source as host.params.actions. "
                             + "Intents: open-url (https, the item in its app), open-app {package, uri?}, ask-taku {prompt} (Taku continues the task, "
@@ -615,10 +642,13 @@ final class FeedAgent implements Connectors.Reminders {
                             + "The task service adds the card's ID, source, rank, creation time and pin; its showAt and expiresAt are yours (cardTiming).")
                     .put("rules", GenUiGuide.RULES)
                     .put("data", "host.on(\"taku.data\", ({data}) => ...) receives new params when the card is published again.")
-                    .put("components", new JSONArray().put("TakuSurface: the root").put("TakuCard {title, subtitle, trailing}: Home draws its frame")
-                            .put("TakuButton {label, onPress, variant: primary|brand|secondary|ghost|destructive, disabled, loading, compact}").put("TakuBadge {label, tone: neutral|brand|positive|warning|destructive}")
-                            .put("TakuKeyValue {label, value, accent}").put("TakuSectionHeader {title, detail}").put("TakuDivider")
-                            .put("Classes for your own Text and View: text-xs|sm|base|xl, font-medium|semibold, text-foreground, text-muted-foreground, bg-muted, rounded-md, p-3, flex-row, flex-1"))
+                    .put("components", new JSONArray().put("TakuSurface: the root").put("TakuCard {title, subtitle, icon, trailing, tone: default|accent|subtle}: Home draws its frame")
+                            .put("A place or a moment: TakuSceneCard {scene: sky|sunset|emerald|aurora, title, icon, trailing} with one TakuGlassFrame {footer}; TakuRoute for a flight, train or ride; TakuChange {from, to, title, note} for what is now something else")
+                            .put("Numbers: TakuMetric {value, unit, label, detail, size, tone}, TakuRollingNumber {value}, TakuRingGauge {value, label}, TakuSegmentedBar {segments, total, legend, variant}, TakuDotGrid {value, total, accessibilityLabel}, TakuProgress {value, tone}, TakuStatRow {label, value, detail, progress}")
+                            .put("Signs: TakuBrandMark {name}, TakuIcon {name}, TakuDotGlyph {name}, TakuBadge {label, tone: neutral|brand|positive|warning|destructive}")
+                            .put("Controls: TakuButton {label, onPress, variant: primary|brand|secondary|ghost|destructive, disabled, loading, compact}, TakuPressable, TakuChip, TakuSegmented, TakuSlider, TakuSwitch")
+                            .put("Text: TakuKeyValue {label, value, accent}, TakuSectionHeader {title, detail}, TakuDivider, TakuTextRoll {text, from}; TakuMotion {enter} brings a part in once")
+                            .put("Classes for your own Text and View: text-xs|sm|base|xl, font-medium|semibold, text-foreground, text-muted-foreground, bg-muted, bg-accent, rounded-md|lg|xl|full, p-3, gap-2, flex-row, flex-1"))
                     .put("example", new JSONObject().put("action", "publish").put("item", "gmail:18f0a1b2c3d4e5f6")
                             .put("state", "18f0a1b2c3d4e5f6m2").put("score", 0.8).put("title", "Acme needs the revised quote today")
                             .put("summary", "Ada asks for the revised quote before 5pm.").put("dueAt", "2026-12-17T17:00:00+08:00")

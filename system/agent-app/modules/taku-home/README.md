@@ -341,9 +341,11 @@ python3 system/agent-app/modules/taku-home/scripts/verify-feed-events.py --seria
 ```
 
 The [device verification script](scripts/verify-feed-events.py) publishes and
-generates more than 100 cards through each path, replays 75 actions with selected
-values, and exercises cursor recovery. `--gui` also changes a real card control and
-presses its button. It records evidence in `--out`. This command mutates Feed state
+generates more than 100 `taku-nsh-1` cards through each path, replays 75 actions with
+selected values, exercises cursor recovery, and checks that the retired `taku-feed-1`
+format is refused. The cards' NSH project ([`feed-acceptance`](../../../nsh-genui/examples/feed-acceptance/App.tsx))
+is compiled on the device. `--gui` also waits for a real card to be drawn, changes its
+control and presses its button. It records evidence in `--out`. This command mutates Feed state
 on its target emulator. Supply the explicit serial of an isolated AVD.
 
 ## Generate a new Feed card

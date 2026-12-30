@@ -32,11 +32,29 @@
         "buildId": "bld-proj-1",
         "params": {
           "app": "Gmail",
-          "quote": "Could you send the revised quote before 5pm?",
+          "quote": "Could you send the revised quote before 5pm? We split the $48k as design 30, build 18.",
           "sender": "Ada Lovelace",
-          "suggestion": "Suggested reply: Hi Ada, I'll send the revised quote by 4pm today.",
-          "time": "Today 5:00 PM",
-          "title": "Acme needs the revised quote today",
+          "due": {
+            "unit": "PM",
+            "label": "Due today",
+            "value": "5:00"
+          },
+          "suggestion": "Hi Ada, I'll send the revised quote by 4pm today.",
+          "parts": [
+            {
+              "label": "Design",
+              "detail": "$30k",
+              "value": 30
+            },
+            {
+              "tone": "brand",
+              "label": "Build",
+              "detail": "$18k",
+              "value": 18
+            }
+          ],
+          "received": "2:10 PM",
+          "headline": "Acme needs the revised quote",
           "actions": {
             "go": {"label": "Reply"},
             "open": {"label": "Open"}
