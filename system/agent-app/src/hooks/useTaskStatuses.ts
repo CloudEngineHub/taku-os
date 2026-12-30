@@ -11,7 +11,8 @@ import {createTaskFollower} from './taskFollower';
  * [ids] are the Tasks to follow, newest first; they are read only while [following], which is while
  * the main conversation is on screen and has finished loading. [session] is the open conversation:
  * when it is one of those Tasks, its live state goes onto the board directly, so returning to TAKU
- * never shows that Task as it was before the visit.
+ * never shows that Task as it was before the visit. A session whose state has not arrived says
+ * nothing: what the board knows stays.
  */
 export function useTaskStatuses(ids: readonly string[], following: boolean, session: SessionView | null): {
   board: TaskBoard;
@@ -36,8 +37,10 @@ export function useTaskStatuses(ids: readonly string[], following: boolean, sess
     follower.follow(followed ? followed.split('\n') : []);
     return () => follower.stop();
   }, [follower, following, followed]);
+  // Said again to a round that has just begun to follow it.
   useEffect(() => {
-    if (session?.id) follower.observe(session.id, sessionTaskState(session));
-  }, [follower, session]);
+    const state = session && sessionTaskState(session);
+    if (state) follower.observe(session.id, state);
+  }, [follower, session, following, followed]);
   return {board, answer: follower.answer};
 }

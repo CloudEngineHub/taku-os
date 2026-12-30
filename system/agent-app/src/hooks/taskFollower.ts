@@ -25,7 +25,7 @@ export interface TaskFollower {
   /** Stops reading. What is known is kept until the next [follow] reads it again. */
   stop(): void;
   /** The open conversation's own state, which the chat already follows live. */
-  observe(id: string, state: TaskState | null): void;
+  observe(id: string, state: TaskState): void;
   /**
    * Sends the user's choice to the Task's pending request. Resolves true once the gateway
    * accepted it; the Task is read again either way, so the board shows what is actually true.

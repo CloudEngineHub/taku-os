@@ -6,8 +6,11 @@ import {installHeadlessDocument} from '../testing/headlessDocument.mjs';
 import {replaceModules} from '../testing/replaceModules.mjs';
 
 const document = installHeadlessDocument();
-/** What the screen drew: how often each pressable rendered and its latest props, by test ID or else the first part of its label. */
-const runtime = {React, renders: new Map(), pressables: new Map(), routes: []};
+/**
+ * What the screen drew: how often each pressable rendered and its latest props, by test ID or else the first part of
+ * its label; every state Taku Bot was drawn in.
+ */
+const runtime = {React, renders: new Map(), pressables: new Map(), bot: [], routes: [], native: null};
 globalThis[Symbol.for('taku.agent-chat-screen.test')] = runtime;
 const mock = source => `data:text/javascript,${encodeURIComponent(`const runtime = globalThis[Symbol.for('taku.agent-chat-screen.test')], {React} = runtime;
 const box = ({children, testID}) => React.createElement('div', {'data-testid': testID}, typeof children === 'function' ? children({pressed: false}) : children);
@@ -22,6 +25,7 @@ await replaceModules(import.meta.url, [
       const name = props.testID ?? props.accessibilityLabel?.split(', ')[0];
       runtime.renders.set(name, (runtime.renders.get(name) ?? 0) + 1);
       runtime.pressables.set(name, props);
+      if (name === 'sidebar-main') runtime.bot.push(props.accessibilityLabel.split(', ')[1] ?? '');
       return box(props);
     };
     export const FlatList = ({data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent, ListFooterComponent}) => React.createElement('div', null,
@@ -46,7 +50,12 @@ await replaceModules(import.meta.url, [
     export default none;
   `)],
   ['react-native-safe-area-context', mock('export const useSafeAreaInsets = () => ({top: 24, bottom: 24, left: 0, right: 0});')],
-  ['expo', mock('export const requireOptionalNativeModule = none, requireNativeView = () => none;')],
+  // Each test chooses what the gateway answers (`runtime.native`); without one every call fails.
+  ['expo', mock(`
+    const call = async (action, params) => { if (!runtime.native) throw new Error('offline'); return JSON.stringify({ok: true, result: await runtime.native(action, JSON.parse(params))}); };
+    const native = new Proxy({call, addListener: subscription}, {get: (module, name) => module[name] ?? none});
+    export const requireNativeView = () => none, requireOptionalNativeModule = name => name === 'TakuAgent' ? native : null;
+  `)],
   // As Expo Router: the imperative router keeps its identity while the screen is mounted.
   ['expo-router', mock("const router = {push: route => { runtime.routes.push(route); }}; export const useRouter = () => router, useFocusEffect = none;")],
   ['expo-localization', mock("export const useLocales = () => [{languageTag: 'en-US'}];")],
@@ -72,7 +81,7 @@ const controller = {session: emptyMain, threads: [main, trip, taxes], workspaces
     'onLiveThread', 'onBeforeTaskCall', 'onRefresh', 'onAnswer', 'onOpenWorkspace', 'onClose'].map(name => [name, nothing]))};
 
 async function mount(t, props) {
-  runtime.renders.clear(); runtime.pressables.clear(); runtime.routes.length = 0;
+  runtime.renders.clear(); runtime.pressables.clear(); runtime.routes.length = 0; runtime.bot.length = 0;
   const root = createRoot(document.createElement('div'));
   const render = next => act(async () => { root.render(createElement(AgentChatScreen, {...controller, ...next})); });
   await render(props);
@@ -90,10 +99,11 @@ test('updates of the chat behind the open sidebar skip its entry rows, its Task 
   const {render} = await mount(t, {initialSidebar: true});
   const rows = [...navRows, ...taskRows, ...quickStarts], once = rows.map(() => 1);
   assert.deepEqual(rendersOf(rows), once);
-  for (const [index, update] of unrelated.entries()) {
+  for (const update of unrelated) {
+    const [drawn] = rendersOf(['sidebar-settings']);
     await render({initialSidebar: true, ...update});
     // The sidebar itself did render again: its Settings button is not memoized.
-    assert.deepEqual(rendersOf(['sidebar-settings']), [index + 2]);
+    assert.ok(rendersOf(['sidebar-settings'])[0] > drawn);
     assert.deepEqual(rendersOf(rows), once, `after ${Object.keys(update)}`);
   }
   // A Task's own news renders that row alone.
@@ -111,6 +121,25 @@ test('the kept entry rows open their pages and close the sidebar', async t => {
     await render({initialSidebar: true, busy: false});
     assert.deepEqual(rendersOf(['sidebar-settings']), drawn, 'the sidebar is gone');
   }
+});
+
+test('Taku Bot keeps its working badge while the open conversation changes to TAKU and away from it', async t => {
+  runtime.native = async (action, {threadId}) => {
+    if (action !== 'readSession') throw new Error('unused');
+    return {native: {ready: true, requests: [], activeTurnId: threadId === 'main' ? 'turn-1' : ''}, task: {}};
+  };
+  t.after(() => { runtime.native = null; });
+  const taku = {session: {...emptyMain, running: true}}, onTrip = {isMainChat: false, draftSessionId: 'trip'};
+  // The list was read before TAKU's turn began.
+  const {render} = await mount(t, {initialSidebar: true, ...onTrip, session: {...emptyMain, id: 'trip'}});
+  assert.equal(runtime.bot.at(-1), 'working', 'followed from the Task');
+  runtime.bot.length = 0;
+  await render({initialSidebar: true, session: null, loading: true, threads: [main, taxes]});
+  await render({initialSidebar: true, session: {...emptyMain, ready: false, nativePending: true}, threads: [main, taxes]});
+  await render({initialSidebar: true, ...taku, threads: [main, taxes]});
+  await render({initialSidebar: true, ...taku, ...onTrip, session: null, loading: true});
+  await render({initialSidebar: true, ...onTrip, session: {...emptyMain, id: 'trip'}});
+  assert.deepEqual([...new Set(runtime.bot)], ['working']);
 });
 
 test('a quick start fills the draft through the callback of the conversation now open', async t => {

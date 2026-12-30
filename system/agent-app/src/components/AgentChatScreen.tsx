@@ -537,10 +537,10 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const {mainThread, taskThreads} = useMemo(() => partitionThreads(props.threads ?? [], resolvedPrimaryId), [props.threads, resolvedPrimaryId]);
   const sidebarOpen = layer?.kind === 'sidebar';
   // TAKU follows the newest Tasks' status while it is on screen; the open sidebar follows its longer
-  // list, on a Task's page too, and there also TAKU itself, whose Taku Bot it shows (R02: a TAKU turn
+  // list, on a Task's page too, and also TAKU itself, whose Taku Bot it shows (R02: a TAKU turn
   // that ended under the open sidebar kept the working badge until the sidebar was opened again).
-  const mainId = sidebarOpen && !isMainChat ? mainThread?.id ?? '' : '';
-  const followMain = !!mainId;
+  // On TAKU's own page too: leaving it or coming back, its status is known before a session says it.
+  const mainId = sidebarOpen ? mainThread?.id ?? '' : '';
   const followedTasks = useMemo(() => [...(mainId ? [mainId] : []),
     ...taskThreads.slice(0, sidebarOpen ? DRAWER_TASKS : STRIP_TASKS).map(thread => thread.id)], [taskThreads, sidebarOpen, mainId]);
   const visible = props.visible ?? true;
@@ -549,13 +549,13 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   // Taku Bot in the sidebar: the main conversation working, or holding a reply the user has not read.
   // Its live status, when followed, is newer than the list's: the badge leaves "working" as the turn
   // ends, and the list read that follows (below) brings its unread reply.
-  const mainBotState: TakuBotState = takuBotState({isMainChat, running: !!props.session?.running, listed: mainThread,
-    live: followMain ? tasks.board.states[mainId]?.status : undefined});
+  const mainBotState: TakuBotState = takuBotState({isMainChat, running: isMainChat && props.session?.ready ? props.session.running : undefined,
+    listed: mainThread, live: tasks.board.states[mainId]?.status});
   const pinned = useMemo(() => pinnedTasks(taskThreads, tasks.board), [taskThreads, tasks.board]);
   // A followed Task that stops working may have left an unread reply: its card needs the list's word.
   // So does TAKU followed from a Task's page, once the turn the list saw working has ended.
   const finishedTasks = followedTasks.filter(id => ['done', 'failed'].includes(tasks.board.states[id]?.status ?? '')
-    && (id !== mainThread?.id || !!mainThread.working)).join(',');
+    && (id !== mainThread?.id || !isMainChat && !!mainThread.working)).join(',');
   // What the event bus proposes: read while a conversation is on screen, like the Task statuses.
   const proactive = useProactiveProposals(visible && !props.loading);
   const {onOpenHistory, onStartMainAfresh} = props;
