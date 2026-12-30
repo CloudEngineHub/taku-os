@@ -57,8 +57,9 @@ class CompilerProvider : ContentProvider() {
             return out.apply { putString("result", err("PERMISSION_DENIED", "Caller is not trusted")) }
         }
         val identity = Binder.clearCallingIdentity()
-        val assetFiles = assetFiles(extras)
+        val assetFiles = LinkedHashMap<String, ParcelFileDescriptor>()
         try {
+            takeAssetFiles(extras, assetFiles)
             val payload = if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg)
             val resultJson = when (method) {
                 "capabilities" -> handleCapabilities(ctx)
@@ -74,16 +75,19 @@ class CompilerProvider : ContentProvider() {
         } catch (e: Exception) {
             out.putString("result", err("INTERNAL_ERROR", e.message ?: e.javaClass.simpleName))
         } finally {
-            assetFiles.values.forEach(ParcelFileDescriptor::close)
+            for (file in assetFiles.values) runCatching { file.close() }
             Binder.restoreCallingIdentity(identity)
         }
         return out
     }
 
-    /** Files that come beside a request, by their path in the project: a picture is too large for the request itself. */
-    private fun assetFiles(extras: Bundle?): Map<String, ParcelFileDescriptor> {
-        val files = extras?.getBundle(ASSET_FILES) ?: return emptyMap()
-        return files.keySet().mapNotNull { path -> files.getParcelable(path, ParcelFileDescriptor::class.java)?.let { path to it } }.toMap()
+    /**
+     * Files that come beside a request, by their path in the project: a picture is too large for the request
+     * itself. Each is in [taken] as soon as it is open, so that the caller closes it even when a later one is damaged.
+     */
+    private fun takeAssetFiles(extras: Bundle?, taken: MutableMap<String, ParcelFileDescriptor>) {
+        val files = extras?.getBundle(ASSET_FILES) ?: return
+        for (path in files.keySet()) files.getParcelable(path, ParcelFileDescriptor::class.java)?.let { taken[path] = it }
     }
 
     /** An open file is the only way a caller names one: no path or URI is ever opened for it here. */

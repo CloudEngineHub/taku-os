@@ -71,7 +71,7 @@ mkdir -p "$OUTPUT/genui/fakes"
 "$JDK/bin/javac" --release 17 -cp "$ANDROID_JAR" -d "$OUTPUT/genui/fakes" $(find "$GENUI/fakes" -name '*.java')
 compile_jvm "$OUTPUT/genui/classes" "$OUTPUT/genui/fakes:$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" \
   "$GENUI"/org/agentos/assistant/{PanelRegistry,NativeClient,TakuAuthManager}.kt \
-  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiDesignLedger,GenUiBinding,GenUiImages,GenUiLeases,GenUiRetention,RetriedWork,TaskRuntime}.kt \
+  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiDesignLedger,GenUiBinding,CardImages,GenUiImages,GenUiLeases,GenUiRetention,RetriedWork,TaskRuntime}.kt \
   system/agent-app/contract/genui/org/agentos/genui/{GenUiToolchain,GenUiPin}.kt \
   "$GENUI/org/agentos/lab/PhoneNativeTools.java" \
   system/assistant/broker/org/agentos/lab/PhoneGenUi.java \

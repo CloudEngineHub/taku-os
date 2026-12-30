@@ -57,7 +57,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val ledger = GenUiDesignLedger(loadJson(designsFile), { saveJson(designsFile, it) })
     private val composer = GenUiCardComposer(lock, ledger, askModel, ::compileDesign, account, clock)
     private val leases = GenUiLeases()
-    private val images = GenUiImages(imageCache, File(rootDir, "images"), account, clock)
+    private val images = GenUiImages(imageCache, File(rootDir, "images"), CardImageOwnership(account), clock)
     /** By build, the Feed presentations whose card is on its way to Home, which has yet to say which publication it is. */
     private val publishing = HashMap<String, String>()
 
@@ -331,15 +331,16 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         // Reused by reference, or a new or derived source.
         val reusing = !projectInput.has("files") && projectInput.has("projectId") && projectInput.has("projectRevision")
 
-        // Pictures are read outside the lock, and only for a submit that is welcome so far.
+        // Pictures are read and their account is asked for outside the lock, and only for a submit that is welcome so far.
         var pictures: GenUiImages.Resolved? = null
-        if (!reusing && GenUiImages.named(projectInput.optJSONObject("assets"))) {
-            val origin = synchronized(lock) {
+        if (reusing || GenUiImages.named(projectInput.optJSONObject("assets"))) {
+            val stored = synchronized(lock) {
                 admitted(ownerKey, requestId, requestHash, presentationRef, expectedRevision)?.let { return it }
-                input.optJSONObject("derivedFrom")?.let { requestedProject(ownerKey, it.optString("projectId").trim(), it.optLong("projectRevision", -1L)) }
+                (if (reusing) projectInput else input.optJSONObject("derivedFrom"))
+                    ?.let { requestedProject(ownerKey, it.optString("projectId").trim(), it.optLong("projectRevision", -1L)) }
                     ?.optJSONObject("assets")?.let { JSONObject(it.toString()) }
             }
-            pictures = images.resolve(projectInput.getJSONObject("assets"), origin)
+            if (reusing) stored?.let(images::requireOwn) else pictures = images.resolve(projectInput.getJSONObject("assets"), stored)
         }
 
         val buildId: String
@@ -608,6 +609,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         leases.awaitPruned()
         val pictures = try {
             images.open(project.optJSONObject("assets") ?: JSONObject())
+        } catch (denied: CardImageOwnership.Denied) {
+            return Compilation.Failed(denied.message!!, "The project's pictures belong to another Taku account")
         } catch (_: IOException) {
             return Compilation.Failed("STORAGE_UNAVAILABLE", "The project's pictures cannot be read")
         }
@@ -1322,7 +1325,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 }
             }
 
-        private fun signedInAccount(context: Context): String = try {
+        /** Names who is signed in to Taku; empty when nobody is. */
+        fun signedInAccount(context: Context): String = try {
             TakuAuthManager.get(context).localAccountSubject
         } catch (_: Exception) {
             ""

@@ -44,6 +44,12 @@ const SHAPES = {
   quote: [".........", "..##..##.", ".###.###.", ".###.###.", "..##..##.", "...#...#.", "..#...#..", ".........", "........."],
 };
 
+/**
+ * Where the first row and column of a sign stand, in tenths of its frame, when not where its grid puts them: the
+ * design draws the storm and the three charges from 1.5 of 40, not from 2.
+ */
+const ORIGINS: { [shape in keyof typeof SHAPES]?: number } = { bolt: 0.375 };
+
 /** What the design's page writes below a shape that has another name here. */
 const LABELS = {
   clear: "sun", cloudy: "cloud", storm: "bolt", "clear-night": "moon", activity: "heart", "air-quality": "leaf", heating: "flame",
@@ -80,10 +86,11 @@ export function dotSign(name: DotSignName | undefined): DotSign {
   const charge = CHARGES[name as keyof typeof CHARGES];
   const shape = charge ? "bolt" : (LABELS[name as keyof typeof LABELS] ?? name);
   const rows = SHAPES[shape as keyof typeof SHAPES] ?? [];
+  const first = (places: number) => ORIGINS[shape as keyof typeof SHAPES] ?? (10 - places) / 2 + 0.5;
   const dots = new Map<string, Dot>();
   rows.forEach((row, line) => [...row].forEach((dot, column) => {
     if (dot !== "#") return;
-    const [x, y] = [(10 - row.length) / 2 + column + 0.5, (10 - rows.length) / 2 + line + 0.5];
+    const [x, y] = [first(row.length) + column, first(rows.length) + line];
     dots.set(`${x} ${y}`, { x, y, height: ((rows.length - line - 0.5) * 100) / rows.length });
   }));
   return { dots, ...(charge ?? { level: 100, tone: "primary" }) };

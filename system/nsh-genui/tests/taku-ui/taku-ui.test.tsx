@@ -904,8 +904,9 @@ describe("signs made of dots", () => {
       for (const [name, count] of Object.entries(icons)) {
         const dots = [...dotSign(name as DotSignName).dots.values()];
         expect(`${name} ${dots.length}`).toBe(`${name} ${count}`);
-        // Of ten places the middles are halves; nine stand on the whole numbers between them.
-        for (const { x, y } of dots) for (const place of [x, y]) expect(place % 1).toBe(grid === 10 ? 0.5 : 0);
+        // Of ten places the middles are halves; nine stand on the whole numbers between them. The bolt starts at 1.5 of 40.
+        const middle = name === "bolt" || name.startsWith("power-") ? 0.375 : grid === 10 ? 0.5 : 0;
+        for (const { x, y } of dots) for (const place of [x, y]) expect(place % 1).toBe(middle);
       }
     }
     expect(Object.keys(nine).length + Object.keys(ten).length).toBe(37);
@@ -921,13 +922,21 @@ describe("signs made of dots", () => {
     }
   });
 
+  test("the storm and the three charges start where the design draws them", () => {
+    for (const name of ["storm", "power-low", "power-medium", "power-high"] as const) {
+      const dots = [...dotSign(name).dots.values()];
+      // The first row's dot is in the sixth column, and the first dot of a row in the second; 4 of 40 lie between two.
+      expect([Math.min(...dots.map(({ x }) => x)) * 4, Math.min(...dots.map(({ y }) => y)) * 4]).toEqual([1.5 + 4, 1.5]);
+    }
+  });
+
   test("a charge is the bolt, lit from below in the color of its state", () => {
     for (const [name, tone, lit, rows] of [["power-low", "brand", 10, 4], ["power-medium", "warning", 18, 5], ["power-high", "positive", 33, 8]] as const) {
       const sign = dotSign(name);
       const bright = [...sign.dots.values()].filter(({ height }) => height <= sign.level);
       expect(at(name)).toEqual(at("bolt"));
       expect([sign.tone, bright.length, new Set(bright.map(({ y }) => y)).size]).toEqual([tone, lit, rows]);
-      expect(Math.min(...bright.map(({ y }) => y))).toBe(10.5 - rows);
+      expect(Math.min(...bright.map(({ y }) => y))).toBe(10.375 - rows);
     }
     for (const [token, hue] of [["accents-brand", "#ff5a1fff"], ["status-warning", "#ffc53dff"], ["status-positive", "#64ce74ff"]] as const) {
       for (const mode of ["light", "dark"] as const) expect(color(token, mode)).toBe(hue);

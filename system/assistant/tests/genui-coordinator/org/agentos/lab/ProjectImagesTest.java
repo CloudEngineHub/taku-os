@@ -83,6 +83,8 @@ public final class ProjectImagesTest {
         final RenderHost host = new RenderHost();
         final ArrayDeque<Runnable> background = new ArrayDeque<>();
         String account = ADA;
+        /** Who is signed in from the moment a build is recorded, which is after its pictures were taken; null for no change. */
+        String accountWhileBuilding;
         long now = System.currentTimeMillis();
         private int submissions;
         GenUiCoordinator coordinator = start();
@@ -91,7 +93,11 @@ public final class ProjectImagesTest {
 
         GenUiCoordinator start() {
             return new GenUiCoordinator(new Context(root.toFile(), host), (delay, work) -> { background.add(work); return Unit.INSTANCE; },
-                    request -> { throw new UnsupportedOperationException(); }, () -> account, () -> now, cache.toFile());
+                    request -> { throw new UnsupportedOperationException(); }, this::signedIn, () -> now, cache.toFile());
+        }
+
+        private String signedIn() {
+            return accountWhileBuilding != null && Files.exists(root.resolve("nsh-genui/builds.json")) ? accountWhileBuilding : account;
         }
 
         /** What the broker's CardMedia leaves behind for a picture {@code account} fetched. */
@@ -201,6 +207,59 @@ public final class ProjectImagesTest {
         }
     }
 
+    private static void aStoredProjectIsReusedByItsAccountOnly() throws Exception {
+        try (Phone phone = new Phone()) {
+            byte[] cover = picture(14, 100);
+            JSONObject build = phone.submit("assets/cover.jpg", phone.fetched(ADA, cover, "jpg"));
+            JSONObject reused = new JSONObject().put("projectId", build.getString("projectId")).put("projectRevision", 1);
+            for (String account : new String[] {BOB, ""}) {
+                phone.account = account;
+                JSONObject request = phone.request(new JSONObject()).put("project", reused);
+                refused(() -> phone.submit(request), "PERMISSION_DENIED");
+                check(phone.host.requests == 1 && !Files.readString(phone.root.resolve("nsh-genui/builds.json")).contains(request.getString("requestId")), "no build is made of it");
+            }
+            phone.account = ADA;
+            check(phone.submit(phone.request(new JSONObject()).put("project", reused)).getString("state").equals("compiled"), "its own account uses it again");
+            check(phone.host.requests == 2 && Arrays.equals(phone.host.files.get("assets/cover.jpg"), cover), "with its picture");
+
+            phone.account = BOB;
+            JSONObject plain = phone.submit(phone.request(new JSONObject().put("assets/logo.png", "aWNvbg==")));
+            phone.account = ADA;
+            JSONObject shared = new JSONObject().put("projectId", plain.getString("projectId")).put("projectRevision", 1);
+            check(phone.submit(phone.request(new JSONObject()).put("project", shared)).getString("state").equals("compiled"), "a project without fetched pictures is anyone's on this phone");
+        }
+    }
+
+    private static void aStoredProjectWaitsForItsAccountToBeCompiledAgain() throws Exception {
+        try (Phone phone = new Phone()) {
+            byte[] cover = picture(15, 100);
+            JSONObject build = phone.submit("assets/cover.jpg", phone.fetched(ADA, cover, "jpg"));
+            JSONObject lost = new JSONObject().put("projectId", build.getString("projectId")).put("projectRevision", 1)
+                    .put("artifactKey", build.getString("artifactKey")).put("missing", true);
+            phone.account = BOB;
+            phone.coordinator.call("genui/projects/recompile", lost, OWNER);
+            while (!phone.background.isEmpty()) phone.background.remove().run();
+            check(phone.host.requests == 1, "the picture is not given out while another account is signed in");
+            phone.account = ADA;
+            JSONObject answer = phone.coordinator.call("genui/projects/recompile", lost, OWNER);
+            check(answer.getBoolean("recompiling"), "the project was not given up");
+            while (!phone.background.isEmpty()) phone.background.remove().run();
+            check(phone.host.requests == 2 && Arrays.equals(phone.host.files.get("assets/cover.jpg"), cover), "and compiles once its own is back");
+        }
+    }
+
+    private static void anAccountThatChangesDuringASubmitGetsNothing() throws Exception {
+        try (Phone phone = new Phone()) {
+            JSONObject request = phone.request(named("assets/cover.jpg", phone.fetched(ADA, picture(16, 100), "jpg")));
+            phone.accountWhileBuilding = BOB;
+            JSONObject build = phone.submit(request);
+            check(build.getString("state").equals("failed") && build.getJSONObject("diagnostics").getString("code").equals("PERMISSION_DENIED"), "the build says why: " + build);
+            check(phone.host.requests == 0, "the compiler is not asked");
+            phone.accountWhileBuilding = null;
+            check(phone.submit(request).getString("state").equals("compiled"), "the same request works for its own account");
+        }
+    }
+
     private static void aPictureThatIsGoneLeavesAGrayOne() throws Exception {
         try (Phone phone = new Phone()) {
             String expired = phone.fetched(ADA, picture(5, 100), "jpg"), damaged, legacy, evicted;
@@ -264,6 +323,9 @@ public final class ProjectImagesTest {
         theSamePictureIsTheSameBundle();
         aProjectOutlivesTheCache();
         aPictureBelongsToItsAccount();
+        aStoredProjectIsReusedByItsAccountOnly();
+        aStoredProjectWaitsForItsAccountToBeCompiledAgain();
+        anAccountThatChangesDuringASubmitGetsNothing();
         aPictureThatIsGoneLeavesAGrayOne();
         onlyAReferenceIsTaken();
         aPictureGoesWithItsLastProject();

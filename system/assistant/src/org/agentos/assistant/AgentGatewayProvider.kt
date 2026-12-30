@@ -43,6 +43,7 @@ import org.json.JSONObject
 /** Signed ordinary-UID UI to system-owned runtime boundary. */
 class AgentGatewayProvider : ContentProvider() {
     private val admission = GatewayAdmission()
+    private val cardImages = CardImages(File(TaskRuntime.ROOT, "card-media"), CardImageOwnership { GenUiCoordinator.signedInAccount(context!!) })
     private val streams = LinkedHashMap<String, SessionStream>()
     private val streamExpiry = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "agent-stream-expiry").apply { isDaemon = true }
@@ -855,9 +856,7 @@ class AgentGatewayProvider : ContentProvider() {
                 // An installed app's own icon as a card's brand or app logo; not installed fails like any missing image.
                 bytes = appIcon(parts[1])
             } else if (parts.size == 3 && parts[0] == "media" && (parts[1] == "crop" || parts[1] == "cache") && Regex("[a-f0-9]{64}").matches(parts[2])) {
-                val file = cardImage(parts[1], parts[2])
-                if (file == null || file.length() > 4_000_000) throw IOException("MEDIA_UNAVAILABLE")
-                bytes = file.readBytes()
+                bytes = cardImages.read(parts[1], parts[2])
             } else throw IOException("UNKNOWN_RESOURCE")
             return openPipeHelper(uri, getType(uri), null, bytes) { output, _, _, _, data ->
                 try {
@@ -894,10 +893,6 @@ class AgentGatewayProvider : ContentProvider() {
         return AgentGatewayProtocol.figurineDelivery(chatProblem, app?.metaData?.getString(AgentGatewayProtocol.LOCAL_APP_RECEIPTS),
             ComposerState.userError(context!!, callerUid))
     }
-
-    /** A card image the agent cropped or fetched, as the broker's CardMedia re-encoded it: a PNG where parts of it are clear. */
-    private fun cardImage(kind: String, id: String): java.io.File? = java.io.File(java.io.File(TaskRuntime.ROOT, "card-media"), kind)
-        .let { directory -> listOf("jpg", "png").map { java.io.File(directory, "$id.$it") } }.firstOrNull(java.io.File::isFile)
 
     /** [packageName]'s launcher icon drawn at 96 px as a PNG. */
     private fun appIcon(packageName: String): ByteArray {

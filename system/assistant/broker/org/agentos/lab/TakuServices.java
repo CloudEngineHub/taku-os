@@ -3311,6 +3311,8 @@ final class TakuServices {
             conn.setConnectTimeout(Math.min(rules.connectMs(), remainingMs));
             conn.setReadTimeout(Math.min(rules.readMs(), remainingMs));
             conn.setInstanceFollowRedirects(false);
+            // Left out, Android names the phone's model and build to the resolver.
+            conn.setRequestProperty("User-Agent", rules.userAgent());
             conn.setRequestProperty("Accept", "application/dns-json");
             int status = conn.getResponseCode();
             if (status != 200) throw new Failure("DOWNLOAD_FAILED", "DNS-over-HTTPS lookup returned HTTP " + status);

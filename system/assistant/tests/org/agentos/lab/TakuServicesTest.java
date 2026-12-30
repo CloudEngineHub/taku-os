@@ -2835,8 +2835,8 @@ public final class TakuServicesTest {
         private final SocketFactory sockets;
         private final Runnable beforeSocket;
         private final Map<String, String> headers = new HashMap<>();
-        /** The names of the headers the download asked to send. */
-        Set<String> told = Set.of();
+        /** The headers the download asked to send. */
+        Map<String, List<String>> told = Map.of();
         private SSLSocket tls;
         private InputStream body;
         private int status;
@@ -2852,7 +2852,7 @@ public final class TakuServicesTest {
         @Override
         public void connect() throws IOException {
             if (connected) return;
-            told = Set.copyOf(getRequestProperties().keySet());
+            told = Map.copyOf(getRequestProperties());
             Socket raw = sockets.createSocket();
             if (beforeSocket != null) beforeSocket.run();
             raw.connect(new InetSocketAddress(address, 443), getConnectTimeout());
@@ -3205,7 +3205,8 @@ public final class TakuServicesTest {
             check(proxy.connects.equals(List.of(doh, cdn, doh, models)), "each hop is looked up and tunnelled to its own checked address: " + proxy.connects);
             for (SocketFactoryHttps conn : opened) {
                 boolean resolver = conn.getURL().getHost().equals("1.1.1.1");
-                check(conn.told.equals(resolver ? Set.of("Accept") : Set.of("Accept", "User-Agent")), "nothing else is told: " + conn.told);
+                check(conn.told.equals(Map.of("User-Agent", List.of("TakuOS-CardImage/1.0"), "Accept", List.of(resolver ? "application/dns-json" : "image/jpeg, image/png, image/webp"))),
+                        "the resolver and the host are told the same general name and nothing else: " + conn.told);
                 check(conn.getConnectTimeout() == 2000 && conn.getReadTimeout() == 3000 && !conn.getInstanceFollowRedirects(), "short waits and no redirect of its own");
             }
 

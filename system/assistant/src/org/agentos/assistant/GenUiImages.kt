@@ -9,8 +9,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Base64
+import org.agentos.assistant.CardImageOwnership.Companion.sha256
 
 /**
  * The pictures a project names instead of carrying: `assets {"assets/cover.jpg": {"imageRef": ...}}`, with a
@@ -24,8 +24,7 @@ import java.util.Base64
 internal class GenUiImages(
     private val cache: File,
     private val snapshots: File,
-    /** Names who is signed in to Taku; empty when nobody is. */
-    private val account: () -> String,
+    private val ownership: CardImageOwnership,
     private val clock: () -> Long,
 ) {
     /** [assets] as the project is stored with them, and in [warnings] the pictures that were not to be had. */
@@ -39,7 +38,7 @@ internal class GenUiImages(
      * reference of another account, or a malformed one, is refused.
      */
     fun resolve(assets: JSONObject, origin: JSONObject?): Resolved {
-        val owner = account().let { if (it.isEmpty()) "" else sha256(it.toByteArray(StandardCharsets.UTF_8)) }
+        val owner = ownership.current()
         val stored = JSONObject()
         val warnings = JSONArray()
         var named = 0
@@ -53,7 +52,7 @@ internal class GenUiImages(
             val id = CACHED.matchEntire(ref)?.groupValues?.get(1) ?: throw IOException("INVALID_IMAGE_REF")
             if (++named > MAX_IMAGES) throw IOException("TOO_MANY_IMAGES")
             val format = FORMATS[path.substringAfterLast('/').substringAfterLast('.', "").lowercase()] ?: throw IOException("IMAGE_FORMAT_MISMATCH")
-            val picture = cached(id, owner)
+            val picture = cached(id)
             if (picture != null && picture.format != format) throw IOException("IMAGE_FORMAT_MISMATCH")
             val image = JSONObject().put(REFERENCE, ref).put("format", format).put("account", owner)
             val kept = if (picture == null) origin?.let { keptBy(it, image) } else null
@@ -70,8 +69,15 @@ internal class GenUiImages(
         return Resolved(stored, warnings)
     }
 
-    /** The files of [assets] as the compiler takes them beside its request; null when no picture is named. The caller closes them. */
+    /** Refuses the stored [assets] when one of their pictures was fetched for another account than the one signed in now. */
+    fun requireOwn(assets: JSONObject) = images(assets).forEach { (_, image) -> ownership.require(image.getString("account")) }
+
+    /**
+     * The files of [assets] as the compiler takes them beside its request; null when no picture is named. The
+     * caller closes them. Pictures of another account are refused.
+     */
     fun open(assets: JSONObject): Files? {
+        requireOwn(assets)
         val opened = LinkedHashMap<String, ParcelFileDescriptor>()
         try {
             for ((path, image) in images(assets)) {
@@ -101,7 +107,7 @@ internal class GenUiImages(
     }
 
     /** Null when the cache has no such picture any more. */
-    private fun cached(id: String, owner: String): Picture? {
+    private fun cached(id: String): Picture? {
         val meta = try {
             JSONObject(File(cache, "$id.json").readText(StandardCharsets.UTF_8))
         } catch (_: IOException) {
@@ -111,7 +117,7 @@ internal class GenUiImages(
         }
         // Pictures fetched by earlier versions say nothing of an account; they are for data records only.
         val fetchedFor = meta.opt("owner") as? String ?: return null
-        if (fetchedFor != owner) throw IOException("PERMISSION_DENIED")
+        ownership.require(fetchedFor)
         val format = meta.optString("format")
         if (meta.optLong("expiresAt") <= clock() || format !in FORMATS.values) return null
         val bytes = try {
@@ -192,8 +198,6 @@ internal class GenUiImages(
         }
 
         private fun placeholder(format: String) = Picture(Base64.getDecoder().decode(if (format == "png") GRAY_PNG else GRAY_JPEG), format)
-
-        private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
         private const val GRAY_PNG = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR42mO4SSJgGNUwqmH4agAAFXuLH+GRldYAAAAASUVORK5CYII="
         private const val GRAY_JPEG =
