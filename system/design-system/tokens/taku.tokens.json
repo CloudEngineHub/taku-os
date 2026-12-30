@@ -1965,6 +1965,53 @@
           }
         }
       }
+    },
+    "glow": {
+      "$description": "The light behind a flag, from its left edge to its right: why something is shown (Figma Panel Components, Message Card, 2646:25326). The same in both appearances, with labels.on-attention on it.",
+      "1": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.8157,
+            0.8706,
+            0.949
+          ],
+          "hex": "#D0DEF2"
+        }
+      },
+      "2": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9059,
+            0.8667,
+            0.9137
+          ],
+          "hex": "#E7DDE9"
+        }
+      },
+      "3": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9961,
+            0.8667,
+            0.8431
+          ],
+          "hex": "#FEDDD7"
+        }
+      },
+      "4": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9882,
+            0.9451,
+            0.8941
+          ],
+          "hex": "#FCF1E4"
+        }
+      }
     }
   },
   "font": {

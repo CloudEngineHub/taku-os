@@ -101,6 +101,10 @@
     <color name="taku_ds_scene_aurora_high">#FF050B1E</color>
     <color name="taku_ds_scene_aurora_middle">#FF0F3948</color>
     <color name="taku_ds_scene_aurora_low">#FF217A66</color>
+    <color name="taku_ds_glow_1">#FFD0DEF2</color>
+    <color name="taku_ds_glow_2">#FFE7DDE9</color>
+    <color name="taku_ds_glow_3">#FFFEDDD7</color>
+    <color name="taku_ds_glow_4">#FFFCF1E4</color>
     <color name="taku_ds_glass_surface">#26000000</color>
     <color name="taku_ds_glass_rim">#29FFFFFF</color>
     <color name="taku_ds_glass_highlight">#3DFFFFFF</color>

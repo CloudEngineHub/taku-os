@@ -1,8 +1,9 @@
 import { host, mount, signal, Text, token, View } from "nsh";
 import { DOT_SIGN_NAMES } from "./.taku-deps/taku-ui/dots";
+import picture from "./.taku-deps/taku-ui/media/plane.svg";
 import {
-  TAKU_UI_VERSION, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput,
-  TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuPressable, TakuProgress, TakuRingGauge, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens,
+  TAKU_UI_VERSION, TakuAvatars, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuCheckRow, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput, TakuListRow,
+  TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuPressable, TakuProgress, TakuRingGauge, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSteps, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens, TakuWeekStrip,
 } from "taku-ui";
 import type { TakuDotGlyphName } from "taku-ui";
 
@@ -241,6 +242,63 @@ function Handed() {
   );
 }
 
+/** Rows, steps, ticks and a week, as the cards of the design's Panel page are made of them. */
+function Rows() {
+  const log = signal<string[]>([]);
+  const did = (what: string) => log.update((all) => [...all, what]);
+  const loose = (attributes: object) => attributes;
+  const step = signal(1);
+  const packed = signal(false);
+  const day = signal(0);
+  const people = ["Kim", "Alex", "Mary"].map((name) => ({ name }));
+  const week = ["S", "M", "T", "W", "T", "F", "S"].map((label, index) => ({ label, date: 21 + index, marked: index === 3 }));
+  const stages = (["Cooking", "Packed", "On the way", "Home"] as const).map((label, index) => ({ label, icon: (["chef-hat", "package", "truck", "home"] as const)[index] }));
+  return (
+    <TakuSurface>
+      <View testID="message"><TakuListRow flag="Relevant" title="Mary" meta="10:42" trailing="#Product" body="What it says" leading={picture} /></View>
+      <View testID="stop"><TakuListRow step={1} steps={2} tag="Day 1" title="Gion" detail="Tea at 15:00" leading={picture} trailing={<TakuAvatars size={16} items={people} />} /></View>
+      <View testID="final"><TakuListRow step={2} steps={2} title="Nara" /></View>
+      <View testID="meeting"><TakuListRow title="Scope review" detail="6:30 PM" leading={<TakuAvatars items={people} />} onPress={() => did("open")} /></View>
+      <View testID="many" class="flex-row"><TakuAvatars items={["A", "B", "C", "D", "E", "F"].map((name) => ({ name }))} /></View>
+      <TakuButton label="Next" onPress={() => step.set(step() + 1)} />
+      <TakuSteps current={step()} items={stages} />
+      <TakuCheckRow label="Luggage" checked={packed()} onChange={({ checked }) => { packed.set(checked); did(`luggage ${checked}`); }} />
+      <TakuCheckRow label="Closed" checked={false} disabled onChange={() => did("closed")} />
+      <TakuWeekStrip title="Nov 2026" days={week} selected={day()} onChange={({ index }) => { day.set(index); did(`day ${index}`); }} />
+      <TakuWeekStrip days={[{ label: "Mon", date: 30 }]} />
+      <TakuButton iconOnly icon="arrow-up-right" label="Open it" onPress={() => did("round")} />
+      <TakuButton iconOnly compact icon="close" label="Close it" />
+      <TakuButton icon="sparkles" label="Ask Taku" />
+      <TakuButton iconOnly label="No such icon" {...loose({ icon: "rocket" })} />
+      <View testID="small" class="flex-row"><TakuMetric size="xs" align="center" value="148" detail="Heart" /><TakuMetric size="sm" value="72" /><TakuMetric value="955" {...loose({ size: "huge" })} /></View>
+      <View testID="marks" class="flex-row">{["Slack", "Figma", "Google Calendar", "Instagram", "TikTok", "X", "Mary"].map((name) => <View testID={name}><TakuBrandMark name={name} /></View>)}</View>
+      <Text>{`did ${log().join(", ")}`}</Text>
+    </TakuSurface>
+  );
+}
+
+/** The same, given what a model writes and nothing on the phone checks. */
+function LooseRows() {
+  const loose = (attributes: object) => attributes;
+  return (
+    <TakuSurface>
+      <TakuAvatars {...loose({ items: undefined }) as { items: [] }} />
+      <TakuAvatars {...loose({ items: [null, "Ada", { name: 7 }, {}] }) as { items: [] }} />
+      <TakuListRow {...loose({ title: 42, meta: false, detail: 8, step: "x" }) as { title: string }} />
+      <TakuSteps {...loose({ items: "none", current: 1 }) as { items: []; current: number }} />
+      <TakuSteps {...loose({ items: [{ label: "Sent", icon: "rocket" }, { label: 2 }, null], current: undefined }) as { items: []; current: number }} />
+      <TakuCheckRow {...loose({ label: 3, checked: undefined }) as { label: string; checked: boolean }} />
+      <TakuWeekStrip {...loose({ days: {}, selected: 9 }) as { days: [] }} />
+      <Text>all of it stands</Text>
+    </TakuSurface>
+  );
+}
+
+/** Steps on the brand color. */
+function UrgentSteps() {
+  return <TakuCard tone="accent"><TakuSteps current={1} items={[{ label: "Sent" }, { label: "Near" }, { label: "There" }]} /></TakuCard>;
+}
+
 /** One trip, by whoever [host] says runs it. */
 function Carried() {
   return <TakuRoute variant="card" from={{ code: "HND" }} to={{ code: "KIX" }} carrier={String(host.params.carrier)} brand={host.params.brand as string | undefined} />;
@@ -260,4 +318,4 @@ function Signs() {
   );
 }
 
-mount(host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
+mount(host.params.rows === "loose" ? LooseRows : host.params.rows === "urgent" ? UrgentSteps : host.params.rows ? Rows : host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);

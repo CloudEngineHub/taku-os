@@ -510,7 +510,7 @@ NSH_ROLES = {
     'chart-4': 'color.accents.yellow',
     'chart-5': 'color.accents.red',
 }
-NSH_COLOR_GROUPS = ('labels', 'backgrounds', 'separators', 'fills', 'overlays', 'accents', 'status', 'storage', 'scene')
+NSH_COLOR_GROUPS = ('labels', 'backgrounds', 'separators', 'fills', 'overlays', 'accents', 'status', 'storage', 'scene', 'glow')
 # The steps of NSH's `rounded-*` and `text-*` classes, so ordinary classes land on this scale.
 NSH_RADIUS_STEPS = {'sm': 'small-elements', 'md': 'medium-elements', 'lg': 'compact-cards', 'xl': 'cards-and-menus',
                     '2xl': 'multiline-composer', '3xl': 'sheets'}
@@ -519,6 +519,8 @@ NSH_TEXT_STEPS = {'xs': 'body.12', 'sm': 'body.14', 'base': 'body.16', 'lg': 'bo
 NSH_SIZES = ('button.', 'touch-target', 'toggle.medium.', 'field.height', 'list-row.min-height', 'status-dot', 'dialog.width', 'divider')
 # The glyphs a card's title or row may need. Every card has them inside, so not the whole set.
 NSH_ICON_NAMES = ('arrow-right', 'check', 'clock', 'file-attachment', 'home', 'locate', 'lock', 'map', 'photos', 'wifi')
+# Those a card calls by another name than Figma.
+NSH_ICON_ALIASES = {'arrow-up-right': 'arrow-top-right', 'sparkles': 'ai'}
 # Tailwind's font roles; `font-sans` is also what text without one has.
 NSH_FONTS = {'sans': 'body', 'display': 'display', 'mono': 'mono'}
 
@@ -551,13 +553,14 @@ def nsh_theme(tokens):
 
 
 def nsh_icons(icons):
-    """One path per glyph; a translated or even-odd one does not fit that form."""
+    """One path per glyph; a translated one, or one with a hole cut by the even-odd rule, does not fit that form."""
     def path(name):
         icon = icons['icons'][name]
-        if any(icon['translate']) or any(p['evenOdd'] for p in icon['paths']):
+        if any(icon['translate']) or any(p['evenOdd'] and p['d'].count('M') > 1 for p in icon['paths']):
             raise TokenError('Icon %s is not a plain path' % name)
         return ''.join(p['d'] for p in icon['paths'])
-    return json.dumps({'grid': icons['grid'], 'paths': {name: path(name) for name in NSH_ICON_NAMES}}, indent=2) + '\n'
+    names = {**{name: name for name in NSH_ICON_NAMES}, **NSH_ICON_ALIASES}
+    return json.dumps({'grid': icons['grid'], 'paths': {name: path(names[name]) for name in sorted(names)}}, indent=2) + '\n'
 
 
 def icons_ts(icons):

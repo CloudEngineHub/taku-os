@@ -1,6 +1,8 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import { dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
+import glyphs from "./.taku-deps/taku-ui/icons.json";
+import lines from "./.taku-deps/taku-ui/lines.json";
 import manifest from "./.taku-deps/taku-ui/package.json";
 import { alike, along, countingTime, eased, evenly, evens, extents, inset, LAND, numeral, type Place, turnTo, TURN_MS } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
@@ -883,6 +885,152 @@ describe("taku-ui", () => {
     // One for each carrier and name; the trip that names no carrier has a plane, and the one with a logo that.
     expect(app.count("id:brand-mark")).toBe(4);
     for (const said of ["own logo", "HC", "JR", "小"]) expect(app.texts()).toContain(said);
+  });
+});
+
+describe("rows and small parts", () => {
+  const rows = (options: { colorScheme?: "light" | "dark"; locale?: string } = {}, what = "all") => open("./App.tsx", { platform: "android", height: 4800, ...options, host: { params: { surface: "chat", rows: what, entered: true } } });
+  const length = (name: keyof typeof theme.cssVars.theme) => parseFloat(String(theme.cssVars.theme[name]));
+
+  test("a row takes its form from what it is given", async () => {
+    const app = await rows();
+    for (const said of ["Relevant", "Mary", "10:42", "#Product", "What it says", "Day 1", "Gion", "Tea at 15:00"]) expect(app.texts()).toContain(said);
+    // A line is 64 high at least, and a picture makes a row 82 and what is around it.
+    expect(app.layout("id:meeting")!.height).toBe(length("space-screen"));
+    expect(app.layout("id:stop")!.height).toBe(82 + 2 * length("space-tight") + length("space-small"));
+    expect(app.layout("text:What it says")!.y).toBeGreaterThan(app.layout("text:Mary")!.y);
+    expect(app.layout("text:What it says")!.x).toBe(app.layout("text:Mary")!.x);
+  });
+
+  test("the stops of an order are numbered, and the last one ends the line", async () => {
+    const app = await rows();
+    const [first, last] = [app.layout("id:stop")!, app.layout("id:final")!];
+    expect(app.layout("text:Gion")!.x).toBeGreaterThan(first.x + 18 + length("space-small"));
+    expect(app.layout("text:Nara")!.x).toBe(last.x + 18 + length("space-small") + length("space-regular"));
+    // Only a row that another follows has the way to it below.
+    expect(last.height).toBe(length("space-screen"));
+  });
+
+  test("a row that leads somewhere is pressed as a whole and says all it shows", async () => {
+    const app = await rows();
+    await app.press("label:Scope review, 6:30 PM");
+    expect(app.texts()).toContain("did open");
+  });
+
+  test("avatars overlap, say every name, and count those there is no room for", async () => {
+    const app = await rows();
+    expect(app.count("label:Kim, Alex, Mary")).toBe(2);
+    expect(app.count("label:A, B, C, D, E, F")).toBe(1);
+    expect(app.texts()).toContain("+3");
+    expect(app.texts()).not.toContain("D");
+    // Three and a count of 40, each 16 over the one before it.
+    expect(app.layout("label:A, B, C, D, E, F")!.width).toBe(4 * 40 - 3 * 16);
+  });
+
+  test("steps show what is done, what is now and what is to come, in light and dark", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await rows({ colorScheme: mode });
+      const looks = (at: number) => {
+        for (let index = 0; index < 4; index++) {
+          expect(app.viewStyle(`id:step-${index}`)?.backgroundColor).toBe(color(index < at ? "primary" : index === at ? "accent" : "secondary", mode));
+        }
+        expect(app.spanStyle("text:Cooking").color).toBe(color("foreground", mode));
+      };
+      looks(1);
+      expect(app.spanStyle("text:Packed").color).toBe(color("accents-brand", mode));
+      expect(app.spanStyle("text:On the way").color).toBe(color("muted-foreground", mode));
+      expect(app.count("label:Step 2 of 4, Packed")).toBe(1);
+      await app.press("label:Next");
+      await app.wait(400);
+      looks(2);
+      expect(app.spanStyle("text:Packed").color).toBe(color("foreground", mode));
+      await app.press("label:Next");
+      await app.press("label:Next");
+      await app.press("label:Next");
+      looks(4);
+      expect(app.count("label:All 4 steps done")).toBe(1);
+    }
+  });
+
+  test("steps are said in the user's language", async () => {
+    const app = await rows({ locale: "zh-CN" });
+    expect(app.count("label:第 2 步，共 4 步，Packed")).toBe(1);
+  });
+
+  test("a line of a list is ticked over its whole width, and what is done is struck through", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await rows({ colorScheme: mode });
+      expect(app.accessibility("label:Luggage")?.checked).toBe("false");
+      expect(app.spanStyle("text:Luggage").color).toBe(color("foreground", mode));
+      expect(app.layout("label:Luggage")!.height).toBe(length("space-section"));
+      await app.press("text:Luggage");
+      expect(app.accessibility("label:Luggage")?.checked).toBe("true");
+      expect(app.spanStyle("text:Luggage").color).toBe(color("muted-foreground", mode));
+      expect(app.enabled("label:Closed")).toBe(false);
+      expect(app.texts()).toContain("did luggage true");
+    }
+  });
+
+  test("a week fills the day that is chosen, and says which have something on", async () => {
+    const app = await rows();
+    expect(app.spanStyle("text:21").color).toBe(color("accent-foreground"));
+    await app.press("label:W 24 has events");
+    expect(app.texts()).toContain("did day 3");
+    expect(app.spanStyle("text:21").color).toBe(color("foreground"));
+    expect(app.spanStyle("text:24").color).toBe(color("accent-foreground"));
+    // One that reports no choice only shows its days.
+    expect(app.count("label:Mon 30")).toBe(1);
+  });
+
+  test("a button of an icon alone is round and named, and one whose icon does not exist keeps its label", async () => {
+    const app = await rows();
+    for (const [label, size] of [["Open it", "size-button-comfortable"], ["Close it", "size-button-compact"]] as const) {
+      const { width, height } = app.layout(`label:${label}`)!;
+      expect([width, height]).toEqual([length(size), length(size)]);
+      expect(app.texts()).not.toContain(label);
+    }
+    await app.press("label:Open it");
+    expect(app.texts()).toContain("did round");
+    for (const label of ["Ask Taku", "No such icon"]) expect(app.texts()).toContain(label);
+    expect(app.layout("text:Ask Taku")!.x - app.layout("label:Ask Taku")!.x).toBeGreaterThan(length("space-standard") * 2);
+  });
+
+  test("a small number has a size of its own, and one of no known size is as large as usual", async () => {
+    const app = await rows();
+    for (const [value, size] of [["148", "text-xl"], ["72", "text-2xl"], ["955", "text-5xl"]] as const) expect(app.spanStyle(`text:${value}`).fontSize).toBe(length(size));
+    expect(app.spanStyle("text:Heart").fontSize).toBe(length("text-xs"));
+    const [value, detail] = [app.layout("text:148")!, app.layout("text:Heart")!];
+    expect(Math.abs(value.x + value.width / 2 - detail.x - detail.width / 2)).toBeLessThan(1);
+  });
+
+  test("a known service has its mark, and anybody else their first letter", async () => {
+    const app = await rows();
+    const marks = app.texts().slice(app.texts().indexOf("Heart"));
+    expect(marks.filter((text) => ["S", "F", "GC", "I", "T"].includes(text))).toEqual([]);
+    expect(marks).toContain("M");
+  });
+
+  test("every icon a card can name is drawn, once", () => {
+    for (const name of ["chef-hat", "package", "truck"]) expect(Object.hasOwn(lines.paths, name)).toBe(true);
+    for (const name of ["sparkles", "arrow-up-right"]) expect(Object.hasOwn(glyphs.paths, name)).toBe(true);
+    // A line drawing would be found first and hide the filled one.
+    expect(Object.keys(lines.paths).filter((name) => Object.hasOwn(glyphs.paths, name))).toEqual([]);
+  });
+
+  test("what a model hands over that is no list, name or number does not break a card", async () => {
+    const app = await rows({}, "loose");
+    for (const said of ["all of it stands", "42", "8", "Sent", "2", "3"]) expect(app.texts()).toContain(said);
+    expect(app.count("label:7")).toBe(1);
+    expect(app.count("label:Step 1 of 2, Sent")).toBe(1);
+  });
+
+  test("steps on the brand color stand out from it", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await rows({ colorScheme: mode }, "urgent");
+      ["accent-foreground", "accent-foreground", "secondary"].forEach((fill, index) => expect(app.viewStyle(`id:step-${index}`)?.backgroundColor).toBe(color(fill as "secondary", mode)));
+      expect(app.spanStyle("text:Near").color).toBe(color("accent-foreground", mode));
+      expect(app.count("label:Step 2 of 3, Near")).toBe(1);
+    }
   });
 });
 

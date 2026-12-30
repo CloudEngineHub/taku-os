@@ -158,6 +158,12 @@ const lightColors = {
       low: "#EAF7E5",
     },
   },
+  glow: {
+    "1": "#D0DEF2",
+    "2": "#E7DDE9",
+    "3": "#FEDDD7",
+    "4": "#FCF1E4",
+  },
 } as const;
 
 const darkColors = {
@@ -316,6 +322,12 @@ const darkColors = {
       middle: "#0F3948",
       low: "#217A66",
     },
+  },
+  glow: {
+    "1": "#D0DEF2",
+    "2": "#E7DDE9",
+    "3": "#FEDDD7",
+    "4": "#FCF1E4",
   },
 } as const;
 

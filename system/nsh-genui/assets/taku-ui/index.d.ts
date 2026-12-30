@@ -59,13 +59,13 @@ export interface TakuSurfaceProps {
  * Text inside takes its color, where text outside any surface is black in light and dark alike.
  */
 export declare function TakuSurface(props: TakuSurfaceProps): JSX.Element;
-export type TakuIconName = "plane" | "train" | "car" | "map" | "locate" | "home" | "bed" | "utensils" | "coffee" | "bag" | "wallet" | "coins" | "budget" | "tag" | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell" | "dumbbell" | "heart" | "droplet" | "flame" | "moon" | "sun" | "cloud" | "bolt" | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "close";
+export type TakuIconName = "plane" | "train" | "car" | "map" | "locate" | "home" | "bed" | "utensils" | "coffee" | "bag" | "chef-hat" | "package" | "truck" | "wallet" | "coins" | "budget" | "tag" | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell" | "dumbbell" | "heart" | "droplet" | "flame" | "moon" | "sun" | "cloud" | "bolt" | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "arrow-up-right" | "close";
 export interface TakuIconProps {
     name: TakuIconName;
     /** By default 16, as beside a card's title. */
     size?: number;
 }
-/** A small line glyph in the ink of the text beside it. */
+/** A small glyph in the ink of the text beside it. */
 export declare function TakuIcon(props: TakuIconProps): JSX.Element;
 export interface TakuBrandMarkProps {
     /** As people say it: "Air Canada", "国泰航空", "Starbucks". A name that is not known gets its first letters. */
@@ -73,7 +73,7 @@ export interface TakuBrandMarkProps {
     /** By default 16, as beside a card's title. */
     size?: number;
 }
-/** The round mark of an airline, a shop or a service, for a title row. The name stands beside it in words. */
+/** The mark of an airline, a shop or a service, for a title row. The name stands beside it in words. */
 export declare function TakuBrandMark(props: TakuBrandMarkProps): JSX.Element;
 /** A picture of the project's own, imported ("./assets/logo.png"), or anything drawn. */
 export type TakuLogo = ImageAsset | JSX.Element;
@@ -118,15 +118,19 @@ export declare function TakuGlassFrame(props: TakuGlassFrameProps): JSX.Element;
 /** `primary` is the one action a card is for; the others stay quiet. `brand` is only for what cannot wait. */
 export type TakuButtonVariant = "primary" | "brand" | "secondary" | "ghost" | "destructive";
 export interface TakuButtonProps {
-    /** What happens, in one to three words: "Reply", "Pay $12". */
+    /** What happens, in one to three words: "Reply", "Pay $12". With `iconOnly` it is what a screen reader says. */
     label: string;
     onPress?: () => void;
+    /** Before the label: `sparkles` for what Taku does. */
+    icon?: TakuIconName;
+    /** A round button of the icon alone, 48 wide, for what everybody knows by its sign. */
+    iconOnly?: boolean;
     /** By default `primary`, also where a card names one that does not exist. */
     variant?: TakuButtonVariant;
     disabled?: boolean;
     /** Its action is running: it takes no presses and screen readers say it is busy. Say so in `label` ("Sending…"). */
     loading?: boolean;
-    /** 32 high instead of 40; it still takes presses over the full touch target. */
+    /** 32 high instead of 40, and 32 wide with `iconOnly`; it still takes presses over the full touch target. */
     compact?: boolean;
     accessibilityLabel?: string;
 }
@@ -307,7 +311,10 @@ export interface TakuMetricProps {
     label?: string;
     /** What it means or compares with, below. */
     detail?: string;
-    size?: "md" | "lg" | "xl";
+    /** By default `lg`. `xl` for a card that is only this; `sm` in a half-width card; `xs` for one of four in a two by two. */
+    size?: "xs" | "sm" | "md" | "lg" | "xl";
+    /** `center` where several stand in columns. */
+    align?: "start" | "center";
     /** Only for a number that is itself the news. */
     tone?: "default" | "brand" | "destructive";
     /** How a new value is reached, see `TakuRollingNumber`: `continuous` for what is measured. */
@@ -502,3 +509,83 @@ export interface TakuStatRowProps {
 }
 /** One line of a list of amounts: names share a left edge and values a right one. */
 export declare function TakuStatRow(props: TakuStatRowProps): JSX.Element;
+export interface TakuAvatar {
+    name: string;
+    image?: ImageAsset;
+}
+export interface TakuAvatarsProps {
+    /** People, or the services something is from. Without a picture, a known service has its mark and any other name its first letters. */
+    items: TakuAvatar[];
+    /** By default 40; 16 for the marks of sources. */
+    size?: number;
+    /** `square` is one sender's picture in a message. */
+    shape?: "round" | "square";
+}
+/** Who is in it, or where it is from: one, or up to four that overlap. */
+export declare function TakuAvatars(props: TakuAvatarsProps): JSX.Element;
+export interface TakuListRowProps {
+    title: string;
+    /** Beside the title, quieter: "10:42". */
+    meta?: string;
+    /** One line below the title. */
+    detail?: string;
+    /** Several lines below the title: what a message says. */
+    body?: string;
+    /** An imported photograph, which makes it a row with a large picture, or a `TakuAvatars`, a `TakuIcon`. */
+    leading?: TakuLogo;
+    /** A small label above the title: "Day 1". */
+    tag?: string;
+    /** Why it is shown, on the row's corner with a spark: "Relevant". */
+    flag?: string;
+    /** On the right edge: a word, or a `TakuAvatars`. */
+    trailing?: JSX.Element;
+    /** Its place in an order of [steps]: a rail with its number runs before it. */
+    step?: number;
+    steps?: number;
+    onPress?: () => void;
+}
+/** One of a list that is more than an amount: a message, a meeting, a stop of a trip. What it is given decides its form. */
+export declare function TakuListRow(props: TakuListRowProps): JSX.Element;
+export interface TakuStep {
+    label: string;
+    icon?: TakuIconName;
+}
+export interface TakuStepsProps {
+    /** Two to five, in order. */
+    items: TakuStep[];
+    /** Which one is now, counted from 0; `items.length` when all are done. */
+    current: number;
+}
+/** Where something is on its way through a few stages: an order, an application, a repair. */
+export declare function TakuSteps(props: TakuStepsProps): JSX.Element;
+export interface TakuCheckRowProps {
+    label: string;
+    checked: boolean;
+    onChange?: (event: {
+        checked: boolean;
+    }) => void;
+    disabled?: boolean;
+}
+/** One line of a list to tick: what is to do on the left, its box on the right. */
+export declare function TakuCheckRow(props: TakuCheckRowProps): JSX.Element;
+export interface TakuWeekDay {
+    /** "M", "一". */
+    label: string;
+    date: string | number;
+    /** Something is on that day. */
+    marked?: boolean;
+}
+export interface TakuWeekStripProps {
+    /** "Nov 2026". */
+    title?: string;
+    /** Seven, in the order of the user's week. */
+    days: TakuWeekDay[];
+    /** Which of them is filled, counted from 0: today, or the day the user chose. */
+    selected?: number;
+    /** Without it the days are not pressable. */
+    onChange?: (event: {
+        index: number;
+    }) => void;
+}
+/** One week of a calendar, with what is on in it as dots. */
+export declare function TakuWeekStrip(props: TakuWeekStripProps): JSX.Element;

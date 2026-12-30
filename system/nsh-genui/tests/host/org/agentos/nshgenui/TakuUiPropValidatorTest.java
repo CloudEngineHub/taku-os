@@ -46,6 +46,24 @@ public final class TakuUiPropValidatorTest {
         isRefused("import * as ui from 'taku-ui';\n<ui.TakuButton />", "<ui.TakuButton> needs \"label\"");
     }
 
+    /** The rows and small parts of a card: one attribute that is not theirs, and all that a card gives them. */
+    private static void rowsAndSmallParts() {
+        String imports = "import { TakuAvatars, TakuButton, TakuCheckRow, TakuListRow, TakuMetric, TakuSteps, TakuWeekStrip } from \"taku-ui\";\n";
+        isRefused(imports + "<TakuListRow title=\"Mary\" subtitle=\"10:42\" />", "<TakuListRow> has no \"subtitle\"", "body", "leading");
+        isRefused(imports + "<TakuListRow body={text} />", "needs \"title\"");
+        passes(imports + "<TakuListRow title=\"Mary\" meta=\"10:42\" detail={a} body={b} leading={c} tag=\"Day 1\" flag=\"Relevant\" trailing=\"#Product\" step={1} steps={3} onPress={open} />");
+        isRefused(imports + "<TakuAvatars people={people} />", "has no \"people\"", "needs \"items\"");
+        passes(imports + "<TakuAvatars items={people} size={32} shape=\"square\" />");
+        isRefused(imports + "<TakuSteps items={stages} step={2} />", "has no \"step\"", "needs \"current\"");
+        passes(imports + "<TakuSteps items={stages} current={2} />");
+        isRefused(imports + "<TakuCheckRow label=\"Pack\" checked onPress={toggle} />", "has no \"onPress\"");
+        passes(imports + "<TakuCheckRow label=\"Pack\" checked={packed()} disabled onChange={({ checked }) => packed.set(checked)} />");
+        isRefused(imports + "<TakuWeekStrip days={days} today={0} />", "has no \"today\"");
+        passes(imports + "<TakuWeekStrip title=\"Nov 2026\" days={days} selected={0} onChange={choose} />");
+        passes(imports + "<TakuButton icon=\"sparkles\" iconOnly label=\"Ask\" />");
+        passes(imports + "<TakuMetric value={72} size=\"xs\" align=\"center\" />");
+    }
+
     private static void whatIsNotTheLibrarysPasses() {
         passes(IMPORTS + "<TakuButton {...pay} />");
         passes(IMPORTS + "<TakuButton key={id} data-id=\"3\" label=\"Pay\" />");
@@ -79,6 +97,7 @@ public final class TakuUiPropValidatorTest {
         validator = new TakuUiPropValidator(Files.readString(MODULE.resolve("assets/taku-ui/index.d.ts")));
         aFlightWithAnInventedProp();
         namesTheRightProp();
+        rowsAndSmallParts();
         whatIsNotTheLibrarysPasses();
         theCardsOfTheRepositoryPass();
         System.out.println("TakuUiPropValidatorTest passed");

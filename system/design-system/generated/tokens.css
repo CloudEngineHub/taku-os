@@ -101,6 +101,10 @@
   --taku-scene-aurora-high: #7DB2EC;
   --taku-scene-aurora-middle: #A8DED6;
   --taku-scene-aurora-low: #EAF7E5;
+  --taku-glow-1: #D0DEF2;
+  --taku-glow-2: #E7DDE9;
+  --taku-glow-3: #FEDDD7;
+  --taku-glow-4: #FCF1E4;
   --taku-glass-surface: #FFFFFF26;
   --taku-glass-rim: #FFFFFF66;
   --taku-glass-highlight: #FFFFFFA3;
@@ -459,6 +463,10 @@
     --taku-scene-aurora-high: #050B1E;
     --taku-scene-aurora-middle: #0F3948;
     --taku-scene-aurora-low: #217A66;
+    --taku-glow-1: #D0DEF2;
+    --taku-glow-2: #E7DDE9;
+    --taku-glow-3: #FEDDD7;
+    --taku-glow-4: #FCF1E4;
     --taku-glass-surface: #00000026;
     --taku-glass-rim: #FFFFFF29;
     --taku-glass-highlight: #FFFFFF3D;
@@ -571,6 +579,10 @@
   --taku-scene-aurora-high: #050B1E;
   --taku-scene-aurora-middle: #0F3948;
   --taku-scene-aurora-low: #217A66;
+  --taku-glow-1: #D0DEF2;
+  --taku-glow-2: #E7DDE9;
+  --taku-glow-3: #FEDDD7;
+  --taku-glow-4: #FCF1E4;
   --taku-glass-surface: #00000026;
   --taku-glass-rim: #FFFFFF29;
   --taku-glass-highlight: #FFFFFF3D;
@@ -682,6 +694,10 @@
   --taku-scene-aurora-high: #7DB2EC;
   --taku-scene-aurora-middle: #A8DED6;
   --taku-scene-aurora-low: #EAF7E5;
+  --taku-glow-1: #D0DEF2;
+  --taku-glow-2: #E7DDE9;
+  --taku-glow-3: #FEDDD7;
+  --taku-glow-4: #FCF1E4;
   --taku-glass-surface: #FFFFFF26;
   --taku-glass-rim: #FFFFFF66;
   --taku-glass-highlight: #FFFFFFA3;
