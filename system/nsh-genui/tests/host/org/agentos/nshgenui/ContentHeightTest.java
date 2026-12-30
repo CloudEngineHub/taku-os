@@ -45,6 +45,15 @@ public final class ContentHeightTest {
         check(1100, surface(1100, box(0, 1100, leaf(0, 60), leaf(1000, 1100))), "and it stays there");
     }
 
+    /** Chat mounts a card in 360 dp and once cut it off at 560, with its buttons. */
+    private static void aChatCardIsAsHighAsItsContent() {
+        int first = Math.round(360 * DENSITY);
+        for (int dp : new int[] {800, 1200}) {
+            int high = Math.round(dp * DENSITY);
+            check(high, settle(first, host -> box(0, host, box(0, high, leaf(0, 60), leaf(high - 126, high)))), dp + " dp");
+        }
+    }
+
     private static void aLowCardTakesNoMoreThanItNeeds() {
         check(356, surface(HOST, box(0, 356, leaf(0, 356))), "a flight");
         check(356, surface(356, box(0, 356, leaf(0, 356))), "and it stays there");
@@ -144,6 +153,7 @@ public final class ContentHeightTest {
 
     public static void main(String[] args) {
         aHighCardIsNotCutToItsFirstHeight();
+        aChatCardIsAsHighAsItsContent();
         aLowCardTakesNoMoreThanItNeeds();
         whatReachesOutOfItsParentsCounts();
         thePaddingBelowIsTheOneAbove();

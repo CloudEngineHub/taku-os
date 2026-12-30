@@ -28,6 +28,15 @@ const NativeSurface: React.ComponentType<NativeSurfaceProps> | null = (() => {
   }
 })();
 
+const MIN_HEIGHT = 80;
+/**
+ * The highest a card is drawn, in dp. The Feed and Panels keep the limits Home gives them (`NshBodyHeight`). Chat scrolls
+ * and a card in it is as high as its content: a lower limit cuts off the buttons at its end. Its own limit is only for
+ * the graphics memory, for a project that never stops growing: a card is one texture, and 2000 dp stay below the
+ * 8192 px every GPU takes on the densest screens (4 px per dp).
+ */
+const MAX_HEIGHT = {feed: 640, panels: 840, chat: 2000};
+
 export function NshGenUiSurface({
   project,
   surface,
@@ -47,7 +56,6 @@ export function NshGenUiSurface({
   const paramsJson = useMemo(() => JSON.stringify(project?.params ?? {}), [project?.params]);
 
   const projectKey = `${project?.presentationRef ?? ''}|${project?.artifactKey ?? ''}|${project?.buildId ?? project?.projectRevision ?? 0}`;
-  const maxHeight = surface === 'panels' ? 840 : surface === 'chat' ? 560 : 640;
   // Another card or revision in this view gets its own attempt.
   const mountStatus = mount?.key === projectKey ? mount.status : 'mounting';
   const resolvedHeight = measured?.key === projectKey ? measured.height : height;
@@ -94,7 +102,7 @@ export function NshGenUiSurface({
           onContentSize={(e) => {
             const raw = e.nativeEvent.height;
             if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-              const clamped = Math.max(80, Math.min(maxHeight, Math.ceil(raw)));
+              const clamped = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT[surface], Math.ceil(raw)));
               setMeasured((prev) =>
                 prev && prev.key === projectKey && Math.abs(prev.height - clamped) < 2
                   ? prev

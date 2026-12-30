@@ -447,6 +447,13 @@ class NshGenUiHostViewTest {
     assertEquals(listOf("height feed:a 240", "waiting feed:a"), events)
   }
 
+  /** What of it there is room for is up to the owner. */
+  @Test fun aHighCardTellsAllOfItsHeight() {
+    val density = activity.resources.displayMetrics.density
+    for (dp in listOf(800, 1200)) reply(CONTENT_SIZE) { putInt("heightPx", (dp * density).toInt()) }
+    assertEquals(listOf("height feed:a 800", "height feed:a 1200"), events)
+  }
+
   @Test fun newDataIsPushedWithoutMountingAgain() {
     val before = mounts.size
     host.show(card.copy(paramsJson = """{"n":2}"""), NshSurface.FEED, ground)
@@ -805,6 +812,22 @@ class NshGenUiHostViewTest {
     callbacks.forEach { it.surfaceDestroyed(surfaceOfCard.holder) }
     nextFrame()
     assertEquals("its session is over", nothing, cardSurface.clipBounds)
+  }
+
+  /** Chat's list goes on under the title row and the composer, where its edges blur away. */
+  @Test fun aCardThatIsScrolledUnderAnEdgeEndsThere() {
+    fun seenBetween(top: Int, bottom: Int): Rect? {
+      host.showRows(top, bottom)
+      nextFrame()
+      return leftOfTheLayer()
+    }
+    assertEquals("amid the list", whole, seenBetween(-500, 900))
+    assertNull("which cuts off nothing", host.visiblePart)
+    assertEquals("half under the title row", Rect(0, 130, 400, 300), seenBetween(130, 1530))
+    assertEquals("half under the composer", Rect(0, 0, 400, 90), seenBetween(-1300, 90))
+    assertEquals("higher than what is between them", Rect(0, 40, 400, 260), seenBetween(40, 260))
+    assertNull("gone under the title row", seenBetween(300, 1700))
+    assertNull("not yet out from under the composer", seenBetween(-1400, -5))
   }
 
   /** The platform shows a new layer and one of a new size as large as its view, before it tells of either. */

@@ -58,3 +58,18 @@ test('a card that cannot be compiled leaves its summary, and its next revision i
   assert.equal(runtime.natives, 1);
   assert.equal(view.text(), '');
 });
+
+test('a card in Chat is as high as its content, and the Feed and Panels keep their limits', async t => {
+  const view = await mount(t);
+  const drawn = async height => {
+    await act(async () => runtime.native.onContentSize({nativeEvent: {height}}));
+    return runtime.native.style.at(-1).height;
+  };
+  assert.equal(runtime.native.style.at(-1).height, 360, 'until it is measured');
+  for (const height of [300, 800, 1200]) assert.equal(await drawn(height), height);
+  assert.equal(await drawn(9000), 2000, 'a project that never stops growing stays one texture');
+  for (const [surface, limit] of [['feed', 640], ['panels', 840]]) {
+    await view.render({surface});
+    assert.equal(await drawn(1200), limit);
+  }
+});

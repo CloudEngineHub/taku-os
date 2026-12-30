@@ -191,6 +191,16 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       postInvalidateOnAnimation()
     }
 
+  /** Leaves what is between two rows of this view, in its own pixels, as the [visiblePart]. */
+  fun showRows(top: Int, bottom: Int) {
+    val part = Rect(0, top.coerceAtLeast(0), width, bottom.coerceAtMost(height))
+    visiblePart = when {
+      part.top == 0 && part.bottom == height -> null
+      part.isEmpty -> Rect()
+      else -> part
+    }
+  }
+
   /** What is behind the shown card; see [sceneryMoved]. */
   var scenery: Scenery? = null
     set(value) {

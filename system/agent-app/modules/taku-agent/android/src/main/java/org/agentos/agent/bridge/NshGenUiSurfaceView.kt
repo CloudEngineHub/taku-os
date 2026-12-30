@@ -1,6 +1,9 @@
 package org.agentos.agent.bridge
 
 import android.content.Context
+import android.graphics.Rect
+import android.view.ViewParent
+import android.view.ViewTreeObserver
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -29,6 +32,15 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
 
   private val host = NshGenUiHostView(context)
   private val onWindowPainted: () -> Unit = ::update
+  private var edges: EdgeBlurView? = null
+  /** The conversation blurs and fades under the title row and the composer. The card is a layer of its own and ends there. */
+  private val endAtTheEdges = ViewTreeObserver.OnPreDrawListener {
+    edges?.let { edges ->
+      val top = Rect().also { edges.offsetDescendantRectToMyCoords(this, it) }.top
+      host.showRows(edges.sharpFrom - top, edges.sharpTo - top)
+    }
+    true
+  }
 
   init {
     addView(host, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -37,11 +49,16 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     ChatWindowGround.follow(onWindowPainted)
+    edges = generateSequence(parent, ViewParent::getParent).filterIsInstance<EdgeBlurView>().firstOrNull()
+    // Before the host's own, which the platform attaches next: it cuts the card off in the frame that is about to be drawn.
+    viewTreeObserver.addOnPreDrawListener(endAtTheEdges)
     update()
   }
 
   override fun onDetachedFromWindow() {
     ChatWindowGround.unfollow(onWindowPainted)
+    viewTreeObserver.removeOnPreDrawListener(endAtTheEdges)
+    edges = null
     super.onDetachedFromWindow()
   }
 
