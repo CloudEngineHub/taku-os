@@ -44,6 +44,8 @@ private class NshClaim(private val scroller: View, private val horizontal: Boole
   private var claiming = false
   private var owning = false
   private var yielded = false
+  /** What is in the list has claimed the touch, which is then not the list's to give away. */
+  var childClaimed = false
 
   /** Whether the list gave the touch away: it no longer sees it. */
   fun givesAway(e: MotionEvent): Boolean {
@@ -57,6 +59,7 @@ private class NshClaim(private val scroller: View, private val horizontal: Boole
         claimX = e.x
         claimY = e.y
         owning = false
+        childClaimed = false
         claiming = listOf(1, -1).any { if (horizontal) scroller.canScrollHorizontally(it) else scroller.canScrollVertically(it) }
         if (claiming) scroller.parent.requestDisallowInterceptTouchEvent(true)
       }
@@ -73,6 +76,7 @@ private class NshClaim(private val scroller: View, private val horizontal: Boole
         val slop = ViewConfiguration.get(scroller.context).scaledTouchSlop
         if (abs(dx) <= slop && abs(dy) <= slop) return false
         claiming = false
+        if (childClaimed) return false
         val scrolls = if (horizontal) abs(dx) > abs(dy) && hasMore(dx) else abs(dy) > abs(dx) && hasMore(dy)
         if (!scrolls && aroundTakes(dx, dy)) return letGo()
         owning = true
@@ -104,6 +108,7 @@ private inline fun MotionEvent.cancelled(give: (MotionEvent) -> Unit) = MotionEv
 
 private class NshList(activity: Activity) : ScrollView(activity) {
   private val claim = NshClaim(this, horizontal = false)
+  override fun requestDisallowInterceptTouchEvent(disallow: Boolean) { claim.childClaimed = disallow; super.requestDisallowInterceptTouchEvent(disallow) }
   override fun dispatchTouchEvent(e: MotionEvent): Boolean {
     if (!claim.givesAway(e)) return super.dispatchTouchEvent(e)
     e.cancelled { super.dispatchTouchEvent(it) }
@@ -113,6 +118,7 @@ private class NshList(activity: Activity) : ScrollView(activity) {
 
 private class NshRow(activity: Activity) : HorizontalScrollView(activity) {
   private val claim = NshClaim(this, horizontal = true)
+  override fun requestDisallowInterceptTouchEvent(disallow: Boolean) { claim.childClaimed = disallow; super.requestDisallowInterceptTouchEvent(disallow) }
   override fun dispatchTouchEvent(e: MotionEvent): Boolean {
     if (!claim.givesAway(e)) return super.dispatchTouchEvent(e)
     e.cancelled { super.dispatchTouchEvent(it) }
@@ -196,9 +202,9 @@ class UserActivationRootTest {
   }
 
   /** [steps] from 50, 50; the button claims the gesture after the ones in [claims], or lets go of it. */
-  private fun drag(vararg steps: Pair<Float, Float>, claims: Map<Int, Boolean> = emptyMap()): Int {
+  private fun drag(vararg steps: Pair<Float, Float>, claims: Map<Int, Boolean> = emptyMap(), givesBack: Boolean = true): Int {
     var given = 0
-    root.onPageScroll = { given++ }
+    root.onPageScroll = if (givesBack) ({ given++ }) else null
     button.isClickable = true
     val at = SystemClock.uptimeMillis()
     fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(at, at, action, 50f + x, 50f + y, 0).let { root.dispatchTouchEvent(it); it.recycle() }
@@ -218,7 +224,35 @@ class UserActivationRootTest {
     assertEquals(1, drag(far / 2 to -far))
     assertNull("and activates nothing", root.takeActivation())
     assertEquals("a tap is the card's", 0, drag(0f to slop / 2f))
-    assertEquals("and so is what sets off sideways", 0, drag(far to far / 2, far to 5 * far))
+  }
+
+  @Test fun aFingerThatGoesSidewaysTurnsThePageOnce() {
+    val far = slop + 1f
+    button.setOnClickListener { presses++ }
+    assertEquals("to the next one", 1, drag(-far to 0f, -5 * far to 0f))
+    assertEquals("or the one before, also with an unsteady finger", 1, drag(far to far / 2, 5 * far to far))
+    settle()
+    assertFalse("the button it set off from is let go of", button.isPressed)
+    assertEquals(0, presses)
+    assertNull("and nothing is activated", root.takeActivation())
+    assertEquals("a tap is the card's", 0, drag(slop / 2f to 0f))
+    assertEquals("and a slider that follows the finger keeps it", 0, drag(far to 0f, 5 * far to 0f, claims = mapOf(0 to true)))
+  }
+
+  /** The button is let go of before the page has the touch, or both would have it. */
+  @Test fun theCardsTouchEndsBeforeThePageHasIt() {
+    tellOfHolds()
+    root.onPageScroll = { told += "page" }
+    for ((x, y) in listOf(5 * slop to 0, -5 * slop to 0, 0 to 5 * slop, 0 to -5 * slop)) {
+      told.clear()
+      send(MotionEvent.ACTION_DOWN)
+      hold(200)
+      send(MotionEvent.ACTION_MOVE, x = 50f + x, y = 50f + y)
+      hold(1000)
+      send(MotionEvent.ACTION_UP, x = 50f + x, y = 50f + y)
+      settle()
+      assertEquals("$x, $y", listOf("cancel", "page"), told)
+    }
   }
 
   @Test fun whatTheCardFollowsItselfScrollsNoPage() {
@@ -261,7 +295,21 @@ class UserActivationRootTest {
     assertEquals("it comes to its end under the finger", 1, drag(0f to -far, 0f to -3 * far, 0f to -5 * far, 0f to -7 * far))
     assertEquals(700, list.scrollY)
     assertEquals("and is still there", 1, drag(0f to -far, 0f to -3 * far))
+    list.scrollTo(0, 0)
+    assertEquals("it is back at its top before the finger is where it came down", 1, drag(0f to -far, 0f to -5 * far, 0f to -far / 2, 0f to -far / 4))
+    assertEquals(0, list.scrollY)
+    list.scrollTo(0, 350)
+    assertEquals("nor does it follow anything sideways", 1, drag(far to 0f, 3 * far to 1f))
+    assertEquals(350, list.scrollY)
     assertEquals("nothing was pressed", 0, presses)
+  }
+
+  @Test fun aListThatIsScrolledKeepsAFingerThatGoesSidewaysAfterwards() {
+    val list = showList(NshList(activity), 400, 1000)
+    val far = slop + 1f
+    assertEquals(0, drag(0f to -far, 0f to -2 * far, 9 * far to -2 * far - 1))
+    list.scrollTo(0, 700 - slop)
+    assertEquals("also at its end", 0, drag(0f to -far, 0f to -2 * far, 9 * far to -2 * far - 1))
   }
 
   @Test fun aRowThatScrollsSidewaysGivesThePageWhatGoesUpOrDown() {
@@ -272,9 +320,62 @@ class UserActivationRootTest {
     assertEquals(0, row.scrollX)
     assertEquals("what goes sideways is its own", 0, drag(-far to 0f, -3 * far to far))
     assertTrue(row.scrollX > 0)
+  }
+
+  @Test fun aRowGivesThePageBesideItWhatItCannotFollowSideways() {
+    val row = showList(NshRow(activity), 1000, 300)
+    val far = slop + 1f
+    row.scrollTo(300, 0)
+    assertEquals("it has more on both sides", 0, drag(-far to 0f, -3 * far to 0f))
+    assertTrue(row.scrollX > 300)
+    row.scrollTo(300, 0)
+    assertEquals(0, drag(far to 0f, 3 * far to 0f))
+    assertTrue(row.scrollX < 300)
     row.scrollTo(0, 0)
-    assertEquals("also past its edge with an unsteady finger", 0, drag(3 * far to 0f, 3 * far + 1 to 3f, -3 * far to 3f))
-    assertTrue("and it follows the finger back", row.scrollX > 0)
+    assertEquals("it is at its left edge", 1, drag(far to 0f, 3 * far to 3f))
+    assertEquals("from where it goes the other way", 0, drag(-far to 0f, -3 * far to 0f))
+    row.scrollTo(600 - slop, 0)
+    assertEquals("it comes to its right edge under the finger", 1, drag(-far to 0f, -3 * far to 0f, -5 * far to 0f, -7 * far to 0f))
+    assertEquals(600, row.scrollX)
+    assertEquals("and is still there", 1, drag(-far to 0f, -3 * far to 0f))
+    assertEquals("nothing was pressed", 0, presses)
+  }
+
+  @Test fun aRowInAListGivesThePageOnlyWhatNeitherFollows() {
+    val row = NshRow(activity).apply { addView(View(activity).apply { minimumWidth = 1000; minimumHeight = 1000 }) }
+    val list = showList(NshList(activity), 400, 1000, row)
+    val far = slop + 1f
+    // With a menu to open, the list's claim is set aside while the finger is still; without one it stands from the start.
+    for (menu in listOf(null, { })) {
+      root.onLongPress = menu
+      row.scrollTo(0, 0)
+      assertEquals("the row has more", 0, drag(-far to 0f, -3 * far to 0f))
+      assertTrue(row.scrollX > 0)
+      row.scrollTo(0, 0)
+      assertEquals("the row is at its edge, and the list goes the other way", 1, drag(far to 0f, 3 * far to 0f))
+      list.scrollTo(0, 0)
+      assertEquals("the list has more", 0, drag(0f to -far, 0f to -3 * far, 0f to -5 * far))
+      assertTrue(list.scrollY > 0)
+      list.scrollTo(0, 0)
+      assertEquals("the list is at its top", 1, drag(0f to far, 0f to 3 * far))
+    }
+  }
+
+  @Test fun aListInARowGivesThePageOnlyWhatNeitherFollows() {
+    val list = NshList(activity).apply { addView(View(activity).apply { minimumWidth = 1000; minimumHeight = 1000 }) }
+    val row = showList(NshRow(activity), 1000, 300, list)
+    val far = slop + 1f
+    for (menu in listOf(null, { })) {
+      root.onLongPress = menu
+      row.scrollTo(0, 0)
+      assertEquals("the row has more", 0, drag(-far to 0f, -3 * far to 0f, -5 * far to 0f))
+      assertTrue(row.scrollX > 0)
+      row.scrollTo(600, 0)
+      assertEquals("the row is at its edge", 1, drag(-far to 0f, -3 * far to 0f))
+      assertEquals("the list has more", 0, drag(0f to -far, 0f to -3 * far))
+      assertTrue(list.scrollY > 0)
+      list.scrollTo(0, 0)
+    }
   }
 
   @Test fun aListKeepsItsTouchWhereNoWindowTakesItBack() {
@@ -287,14 +388,22 @@ class UserActivationRootTest {
       released = released || root.canScrollVertically(-1)
     }
     assertFalse(released)
+
+    val row = showList(NshRow(activity), 1000, 300)
+    assertEquals("and a row past its edge", 0, drag(3f * slop to 0f, 3f * slop + 1 to 3f, -3f * slop to 3f, givesBack = false))
+    assertTrue("follows the finger back", row.scrollX > 0)
   }
 
   @Test fun theRootOnlyStandsForThePageWhileAFingerScrolls() {
     root.onPageScroll = {}
     assertFalse(root.canScrollVertically(1))
+    assertFalse(root.canScrollHorizontally(1))
     drag(0f to slop + 1f)
-    assertFalse(root.canScrollVertically(1))
-    assertFalse(root.canScrollVertically(-1))
+    drag(slop + 1f to 0f)
+    for (direction in listOf(1, -1)) {
+      assertFalse(root.canScrollVertically(direction))
+      assertFalse(root.canScrollHorizontally(direction))
+    }
   }
 
   @Test fun aFlickThatEndsBeforeThePageHasItClicksNothing() {
@@ -475,7 +584,11 @@ class UserActivationRootTest {
   }
 
   private fun sliderRow() = FrameLayout(activity).apply {
-    addView(View(activity).apply { claimsLikeAControl() }, FrameLayout.LayoutParams(400, 100))
+    val track = View(activity).apply { claimsLikeAControl() }
+    addView(track, FrameLayout.LayoutParams(400, 100))
+    // As the render service has it from NSH, for what a script moves with the finger.
+    val others = root.followsFinger
+    root.followsFinger = { it === track || others(it) }
   }
 
   /** A row 100 px high with a slider in it, and a button below, in a list. */
@@ -508,6 +621,47 @@ class UserActivationRootTest {
     settle()
     assertEquals("and one that sets off slowly", emptyList<String>(), told)
     assertEquals(0, list.scrollY)
+  }
+
+  /** The slider's claim comes from its script, and the finger may have set off by then. */
+  @Test fun aSliderKeepsAFingerThatIsFasterThanItsScript() {
+    val alone = FrameLayout(activity).apply {
+      addView(sliderRow(), FrameLayout.LayoutParams(400, 100))
+      addView(View(activity).apply { isClickable = true }, FrameLayout.LayoutParams(400, 200).apply { topMargin = 100 })
+    }
+    for (inAList in listOf(false, true)) {
+      if (inAList) showSliderInAList() else { showInCard(alone); tellOfHolds() }
+      told.clear()
+      root.onPageScroll = { told += "page" }
+      for (towards in listOf(1, -1)) for (heldMs in listOf(0L, 600L)) {
+        send(MotionEvent.ACTION_DOWN, x = 200f)
+        if (heldMs > 0) hold(heldMs)
+        send(MotionEvent.ACTION_MOVE, x = 200f + towards * 2 * slop)
+        send(MotionEvent.ACTION_MOVE, x = 200f + towards * 6 * slop, y = 50f + slop)
+        hold(1000)
+        send(MotionEvent.ACTION_UP, x = 200f + towards * 6 * slop, y = 50f + slop)
+        settle()
+        assertEquals("in a list: $inAList, towards $towards after $heldMs ms", emptyList<String>(), told)
+      }
+      send(MotionEvent.ACTION_DOWN, x = 200f, y = 200f)
+      send(MotionEvent.ACTION_MOVE, x = 200f - 2 * slop, y = 200f)
+      send(MotionEvent.ACTION_UP, x = 200f - 2 * slop, y = 200f)
+      settle()
+      assertEquals("in a list: $inAList, beside it the page has the finger", listOf("page"), told)
+    }
+  }
+
+  @Test fun aSliderThatIsScrolledAwayKeepsNoFinger() {
+    val list = showSliderInAList()
+    root.onPageScroll = { told += "page" }
+    list.scrollTo(0, 100)
+    settle()
+    told.clear()
+    send(MotionEvent.ACTION_DOWN, x = 200f)
+    send(MotionEvent.ACTION_MOVE, x = 200f - 2 * slop)
+    send(MotionEvent.ACTION_UP, x = 200f - 2 * slop)
+    settle()
+    assertEquals(listOf("page"), told)
   }
 
   @Test fun aButtonBesideASliderInAListIsHeldLikeAnyOther() {

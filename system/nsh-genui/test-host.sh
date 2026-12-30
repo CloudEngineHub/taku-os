@@ -55,4 +55,9 @@ painted=$(sed -n 's/.*PAINTED = setOf(\(.*\))$/\1/p' "$module/src/org/agentos/ns
 measured=$(sed -n 's/.*const val [A-Z]* = "\(.*\)"$/\1/p' "$module/src/org/agentos/nshgenui/ContentHeight.kt" | tr '.' '/')
 [ -n "$painted" ] && [ "$(wc -w <<< "$measured")" -eq 2 ]
 for name in $painted $measured; do grep -qx "$name.class" "$work/runtime-classes" || { echo "The pinned NSH runtime has no $name" >&2; exit 1; }; done
+# So is what tells that a view goes with the finger.
+touch_event=$(sed -n 's/.*TOUCH_EVENT = \([0-9]*\)$/\1/p' "$module/src/org/agentos/nshgenui/FingerFollowers.kt")
+"$JDK/bin/javap" -p -c -cp "$work/nsh.jar" com.longbridge.nsh.Box com.longbridge.nsh.TouchTracker > "$work/touches"
+grep -qx '  long events;' "$work/touches" && grep -A1 "bipush  *$touch_event\$" "$work/touches" | grep -q 'Mounter.wants:(II)Z' \
+  || { echo "The pinned NSH runtime does not tell of touches by event ${touch_event:-?} of its Box" >&2; exit 1; }
 if [ -n "${NSH_CLI:-}" ]; then python3 -B "$module/tests/check-tsx.py"; fi

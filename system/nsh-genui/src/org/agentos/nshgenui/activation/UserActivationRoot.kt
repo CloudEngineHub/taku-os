@@ -1,6 +1,8 @@
 package org.agentos.nshgenui.activation
 
 import android.content.Context
+import android.graphics.Point
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -23,8 +25,8 @@ import kotlin.math.hypot
  * The root of a card's own window. Only this window sees a whole gesture: the app around it hands
  * the touch over as soon as the finger is down. The root therefore decides here whether the user
  * activated the card, and [takeActivation] gives that out once. For the same reason it decides whether the user
- * scrolls the page the card is on, or holds the card for its menu. The card's part in such a gesture is over:
- * [onPageScroll] gives the touch back, and after [onLongPress] nobody gets the rest of it.
+ * scrolls the page the card is on or turns to the next one, or holds the card for its menu. The card's part in such a
+ * gesture is over: [onPageScroll] gives the touch back, and after [onLongPress] nobody gets the rest of it.
  */
 internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     /** Null where the window around the card cannot get a touch back. */
@@ -32,11 +34,15 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     /** Null where nothing is done with it, and the card keeps a touch however long it is held. */
     var onLongPress: (() -> Unit)? = null
     var onTap: (() -> Unit)? = null
+    /** Whether a view goes with a finger that moves sideways on it, though it may not have claimed the touch yet. */
+    var followsFinger: (View) -> Boolean = { false }
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val taps = TapRecognizer(touchSlop)
     private val pageScroll = PageScroll(touchSlop)
     /** A view in the card asked for the touch, if only until it knows where the finger goes. */
     private var claimed = false
+    /** One did since the finger came down, and may have let go of it for a list around it, which claims it with the next move. */
+    private var wasClaimed = false
     /** The finger that is down has been still so far. */
     private var held: MotionEvent? = null
     /**
@@ -65,6 +71,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             longPressed = false
+            wasClaimed = false
         }
         if (longPressed) return true
         followHold(event)
@@ -74,11 +81,11 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
             recordActivation()
             onTap?.invoke()
         }
-        pageScroll.follow(event)
+        pageScroll.follow(event) { isTouched(followsFinger) }
         val handled = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN && held != null) listClaim = dropClaims(this)
         val giveBack = onPageScroll
-        if (giveBack != null && pageScroll.begins(claimed)) {
+        if (giveBack != null && pageScroll.begins(claimed || wasClaimed && isTouched(pageScroll::isFollowedBy))) {
             endCardTouch(event)
             giveBack()
         }
@@ -91,7 +98,23 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
      * scrolling: at any other time the card would be taken for a scroll container of its own.
      */
     override fun canScrollVertically(direction: Int): Boolean =
-        (onPageScroll != null && pageScroll.takes) || super.canScrollVertically(direction)
+        (onPageScroll != null && pageScroll.takesUpright) || super.canScrollVertically(direction)
+
+    override fun canScrollHorizontally(direction: Int): Boolean =
+        (onPageScroll != null && pageScroll.takesSideways) || super.canScrollHorizontally(direction)
+
+    /** Whether the finger came down on a view of the card that [has] what is asked. */
+    private fun isTouched(has: (View) -> Boolean): Boolean {
+        val origin = Point()
+        val seen = Rect()
+        getGlobalVisibleRect(seen, origin)
+        val x = origin.x + pageScroll.downX.toInt()
+        val y = origin.y + pageScroll.downY.toInt()
+        fun isIn(group: ViewGroup): Boolean = (0 until group.childCount).map(group::getChildAt).any { view ->
+            view.visibility == VISIBLE && (has(view) && view.getGlobalVisibleRect(seen) && seen.contains(x, y) || view is ViewGroup && isIn(view))
+        }
+        return isIn(this)
+    }
 
     private fun followHold(event: MotionEvent) {
         val start = held
@@ -147,6 +170,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         claimed = disallowIntercept
+        if (disallowIntercept) wasClaimed = true
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 

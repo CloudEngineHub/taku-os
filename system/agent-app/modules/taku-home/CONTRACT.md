@@ -121,9 +121,10 @@ these card-body rules do not add network-image rendering to native pin pills.
   would show through that, untouched by the blur, until nothing is left of the menu and the blur (`shownMenu`). The card
   the menu is of is drawn above the page only: the soft edge a blur gives its hole would let the window's background through.
 * The render host is told to end a body once the window is seen without its hole, at most half a second after it left.
-* A touch on a body goes to the body's own window as it begins, with everything that taps or moves sideways. Once it goes up
-  or down and nothing in the body claims it (`PageScroll`), that window gives it back, and the Feed or the Panel scrolls.
-  A list in the body lets go of it at its end, and a row that scrolls sideways at once. What was given back stays in the
+* A touch on a body goes to the body's own window as it begins, with everything that taps. Once it moves and nothing in the
+  body claims it (`PageScroll`), that window gives it back: up or down the Feed or the Panel scrolls, and sideways the
+  desktop turns its page. A list or a row in the body lets go of it at its end, and at once where it goes the other way.
+  What starts sideways on a slider, or on anything else a script moves with the finger, stays the body's (`FingerFollowers`). What was given back stays in the
   host's window until the finger is up, also over another body.
 * Light and dark change in place: the mounted project is told and draws itself anew, with nothing over it meanwhile.
 * The body is as tall as its content measures, between 80 and 480dp, and 280dp until the first measurement. A `half`

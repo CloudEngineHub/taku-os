@@ -9,9 +9,14 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -113,25 +118,45 @@ class PanelContentViewTest {
     assertEquals("as wide as the page leaves room", page - 32 * controller.get().resources.displayMetrics.density, host()!!.width.toFloat(), 1f)
   }
 
-  /** The card's window takes a touch and gives it back once it goes up or down; from there it is as any other here. */
+  private val density get() = controller.get().resources.displayMetrics.density
+
+  /** By so many dp, from within the project. Its window has taken the touch and given it back: from there it is as any other here. */
+  private fun drag(x: Float, y: Float) {
+    val at = SystemClock.uptimeMillis()
+    val from = IntArray(2).also(host()!!::getLocationInWindow).let { (left, top) -> left + 100 * density to top + 150 * density }
+    fun send(action: Int, share: Float) = MotionEvent.obtain(at, SystemClock.uptimeMillis(), action, from.first + x * share * density, from.second + y * share * density, 0)
+      .let { controller.get().window.decorView.dispatchTouchEvent(it); it.recycle() }
+    send(MotionEvent.ACTION_DOWN, 0f)
+    for (step in 1..10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)); send(MotionEvent.ACTION_MOVE, step / 10f) }
+    // The finger rests before it is lifted, so nothing goes on moving once the test is over.
+    settle()
+    send(MotionEvent.ACTION_MOVE, 1f)
+    send(MotionEvent.ACTION_UP, 1f)
+    settle()
+    views().filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
+  }
+
+  @Test fun aDragToTheSideFromWithinTheProjectTurnsTheDesktopsPage() {
+    val pager = PagerState(currentPage = 1) { 3 }
+    controller.get().setContent {
+      TakuTheme {
+        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+          if (page == 1) PanelContentView(ready(project()), "Directory title", backdrop, 0.dp, 0.dp) {} else Box(Modifier.fillMaxSize())
+        }
+      }
+    }
+    settle()
+    fun offset() = pager.currentPage + pager.currentPageOffsetFraction
+    drag(x = 0f, y = -80f)
+    assertEquals("the page itself scrolls", 1f, offset(), 0f)
+    // More than half of the page, which is 320 dp wide: that is where it stays.
+    drag(x = -220f, y = 0f)
+    assertEquals("the next page", 2f, offset(), 0f)
+  }
+
   @Test fun aDragUpFromWithinTheProjectScrollsThePageAndOneToTheSideDoesNot() {
     show(ready(project()))
-    val density = controller.get().resources.displayMetrics.density
     fun top() = IntArray(2).also(host()!!::getLocationInWindow)[1]
-    fun drag(x: Float, y: Float) {
-      val at = SystemClock.uptimeMillis()
-      val from = IntArray(2).also(host()!!::getLocationInWindow).let { (left, top) -> left + 100 * density to top + 150 * density }
-      fun send(action: Int, share: Float) = MotionEvent.obtain(at, SystemClock.uptimeMillis(), action, from.first + x * share * density, from.second + y * share * density, 0)
-        .let { controller.get().window.decorView.dispatchTouchEvent(it); it.recycle() }
-      send(MotionEvent.ACTION_DOWN, 0f)
-      for (step in 1..10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)); send(MotionEvent.ACTION_MOVE, step / 10f) }
-      // The finger rests before it is lifted, so nothing goes on moving once the test is over.
-      settle()
-      send(MotionEvent.ACTION_MOVE, 1f)
-      send(MotionEvent.ACTION_UP, 1f)
-      settle()
-      views().filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
-    }
     val before = top()
     drag(x = 80f, y = 0f)
     assertEquals(before, top())

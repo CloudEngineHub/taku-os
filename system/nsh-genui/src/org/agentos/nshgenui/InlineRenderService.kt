@@ -145,7 +145,7 @@ class InlineRenderService : Service() {
             @Suppress("DEPRECATION")
             SurfaceControlViewHost(displayContext, display, hostToken!!)
         }
-        val root = UserActivationRoot(displayContext)
+        val root = UserActivationRoot(displayContext).apply { followsFinger = FingerFollowers::has }
         val session = RenderHostSession(
             context = displayContext,
             mountId = mount.key,
