@@ -18,13 +18,13 @@ export async function feedGenerationTask(data: FeedGenerationPayload): Promise<v
       {id: data.id, createdAt: data.createdAt},
       args => callAgent('generateUi', {...args, requestId: newRequestId()}),
       {
-        compileProject: async ({presentationRef, entry, files, purpose, params, fallbackText}) => {
+        compileProject: async ({presentationRef, entry, files, assets, purpose, params, fallbackText}) => {
           const request = {
             requestId: newRequestId(),
             presentationRef,
             expectedProjectRevision: 0,
             skipAutoPublish: true,
-            project: {entry, files, purpose, reusable: true},
+            project: {entry, files, ...(assets ? {assets} : {}), purpose, reusable: true},
             ...(params ? {params} : {}),
             fallbackText,
           };

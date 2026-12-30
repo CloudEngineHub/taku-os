@@ -12,7 +12,7 @@ public class ContentProviderClient implements AutoCloseable {
     }
 
     public Bundle call(String method, String argument, Bundle extras) {
-        return new Bundle(resolver.answer(authority, method, argument));
+        return new Bundle(resolver.answer(authority, method, argument, extras));
     }
 
     @Override public void close() {}

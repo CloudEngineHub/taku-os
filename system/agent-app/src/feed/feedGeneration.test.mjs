@@ -74,6 +74,25 @@ test('NSH feed generation compiles TSX source on-device and builds host-owned ta
   assert.deepEqual(prepared.card.actions, sourceReply.actions);
 });
 
+test('the assets of a project reach the compiler as the model named them', async () => {
+  const generate = (assets) => {
+    const compiled = [];
+    const project = {files: {'App.tsx': 'mount(App);'}, assets};
+    return prepareFeedGeneration(
+      {kind: 'prompt', prompt: 'Make card'},
+      context,
+      async () => ({text: JSON.stringify({summary: 'Hotel', project}), model}),
+      {compileProject: async (request) => { compiled.push(request); return nshContent().ui.project; }},
+    ).then(() => compiled[0]);
+  };
+  const assets = {'assets/cover.jpg': {imageRef: `taku-media://cache/${'a'.repeat(64)}`}, 'assets/dot.png': 'aWNvbg=='};
+  assert.deepEqual((await generate(assets)).assets, assets);
+  assert.equal('assets' in (await generate(undefined)), false);
+  for (const bad of ['x', {'a.png': 7}, {'a.png': {url: 'https://example.com/a.png'}}]) {
+    await assert.rejects(generate(bad), rejectWith('INVALID_MODEL_OUTPUT'));
+  }
+});
+
 test('unverified fabricated artifactKey in model output is rejected', async () => {
   const body = nshContent();
   await assert.rejects(

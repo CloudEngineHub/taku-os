@@ -8,10 +8,14 @@ export type GenerateUi = (args: {
   catalogVersion: typeof NSH_FEED_CATALOG;
 }) => Promise<unknown>;
 
+/** By path: a file's base64, or a picture the phone already has (`taku-media://cache/<id>`). */
+export type ProjectAssets = Record<string, string | {imageRef: string}>;
+
 export type CompileNshFeedProject = (args: {
   presentationRef: string;
   entry: string;
   files: Record<string, string>;
+  assets?: ProjectAssets;
   purpose: string;
   params?: Record<string, unknown>;
   fallbackText: string;
@@ -161,6 +165,18 @@ function validateContent(value: unknown, code: ContentError, cardId: string): Co
   return {summary: value.summary, ui: {...ui, project: normalizedProject}, actions};
 }
 
+function projectAssets(value: unknown): ProjectAssets | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) throw new FeedGenerationError('INVALID_MODEL_OUTPUT', 'project.assets must be an object.');
+  const assets: ProjectAssets = {};
+  for (const [path, asset] of Object.entries(value)) {
+    if (typeof asset === 'string') assets[path] = asset;
+    else if (isObject(asset) && typeof asset.imageRef === 'string') assets[path] = {imageRef: asset.imageRef};
+    else throw new FeedGenerationError('INVALID_MODEL_OUTPUT', `Asset ${path} must be base64 or {imageRef}.`);
+  }
+  return assets;
+}
+
 export async function prepareFeedGeneration(
   input: GenerationInput,
   context: GenerationContext,
@@ -246,6 +262,7 @@ export async function prepareFeedGeneration(
       if (!files[entry]) {
         throw new FeedGenerationError('INVALID_MODEL_OUTPUT', `Entry file ${entry} is missing from project.files.`);
       }
+      const assets = projectAssets(parsed.project.assets);
       const purpose = typeof parsed.project.purpose === 'string' && parsed.project.purpose.trim()
         ? parsed.project.purpose.trim()
         : summaryText.slice(0, 80);
@@ -254,6 +271,7 @@ export async function prepareFeedGeneration(
         presentationRef: `feed:${context.id}`,
         entry,
         files,
+        ...(assets ? {assets} : {}),
         purpose,
         ...(params ? {params} : {}),
         fallbackText: summaryText,

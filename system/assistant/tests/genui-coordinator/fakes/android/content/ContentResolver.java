@@ -7,6 +7,9 @@ import android.os.Bundle;
 public abstract class ContentResolver {
     public abstract String answer(String authority, String method, String argument);
 
+    /** A provider that is given more than {@code argument} overrides this one. */
+    public String answer(String authority, String method, String argument, Bundle extras) { return answer(authority, method, argument); }
+
     public final Bundle call(Uri uri, String method, String argument, Bundle extras) {
         return new Bundle(answer(uri.toString().replace("content://", ""), method, argument));
     }

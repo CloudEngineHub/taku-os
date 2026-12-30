@@ -163,6 +163,17 @@ class MediaTest(unittest.TestCase):
 
 
 class PrivacyTest(unittest.TestCase):
+    def test_the_render_host_has_no_way_out(self):
+        """Pictures come to it as open files; it holds no permission at all, and no identity that has one."""
+        manifest = read(MODULE / 'AndroidManifest.xml')
+        self.assertNotRegex(manifest, r'<uses-permission|sharedUserId')
+        for path in KOTLIN.glob('**/*.kt'):
+            self.assertNotRegex(read(path), r'\bjava\.net\.|HttpURLConnection|\bSocket\(', path.name)
+
+    def test_both_sides_name_the_files_beside_a_build_alike(self):
+        name = r'ASSET_FILES = "([^"]+)"'
+        self.assertEqual(re.search(name, read(KOTLIN / 'CompilerProvider.kt')).group(1), re.search(name, read(COORDINATOR.with_name('GenUiImages.kt'))).group(1))
+
     def test_reminders_cards_are_the_same_to_both_sides(self):
         """What such a card says may not outlive it, neither as a binding nor as a saved state."""
         name = r'REMINDER_CARDS = "([^"]+)"'

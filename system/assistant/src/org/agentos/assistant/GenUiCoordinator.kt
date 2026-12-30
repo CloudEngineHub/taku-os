@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import org.agentos.genui.GenUiPin
 import org.agentos.genui.GenUiToolchain
@@ -35,6 +36,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /** Names who is signed in to Taku; empty when nobody is. */
     private val account: () -> String = { "" },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Where the broker keeps the pictures it fetched for cards (CardMedia). */
+    imageCache: File = File(TaskRuntime.ROOT, "card-media/cache"),
 ) {
     private val lock = Any()
     private val rootDir = File(context.filesDir, "nsh-genui").apply { mkdirs() }
@@ -54,6 +57,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val ledger = GenUiDesignLedger(loadJson(designsFile), { saveJson(designsFile, it) })
     private val composer = GenUiCardComposer(lock, ledger, askModel, ::compileDesign, account, clock)
     private val leases = GenUiLeases()
+    private val images = GenUiImages(imageCache, File(rootDir, "images"), account, clock)
     /** By build, the Feed presentations whose card is on its way to Home, which has yet to say which publication it is. */
     private val publishing = HashMap<String, String>()
 
@@ -149,7 +153,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             .put("purpose", rev.optString("purpose"))
             .put("entry", rev.optString("entry", "App.tsx"))
             .put("files", rev.optJSONObject("files") ?: JSONObject())
-            .put("assets", rev.optJSONObject("assets") ?: JSONObject())
+            .put("assets", GenUiImages.declared(rev.optJSONObject("assets") ?: JSONObject()))
             .put("inputContract", rev.optJSONObject("inputContract") ?: JSONObject())
             .put("operationContract", rev.optJSONArray("operationContract") ?: JSONArray())
             .put("requiredCapabilities", rev.optJSONObject("requiredCapabilities") ?: JSONObject())
@@ -291,7 +295,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             }
         }
         try {
-            val outcome = compile(compileRequest(project).put("buildId", buildId))
+            val outcome = compile(project) { put("buildId", buildId) }
             return synchronized(lock) {
                 val build = builds.getJSONObject(buildId)
                 finishBuild(build, project, outcome)
@@ -327,14 +331,23 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         // Reused by reference, or a new or derived source.
         val reusing = !projectInput.has("files") && projectInput.has("projectId") && projectInput.has("projectRevision")
 
+        // Pictures are read outside the lock, and only for a submit that is welcome so far.
+        var pictures: GenUiImages.Resolved? = null
+        if (!reusing && GenUiImages.named(projectInput.optJSONObject("assets"))) {
+            val origin = synchronized(lock) {
+                admitted(ownerKey, requestId, requestHash, presentationRef, expectedRevision)?.let { return it }
+                input.optJSONObject("derivedFrom")?.let { requestedProject(ownerKey, it.optString("projectId").trim(), it.optLong("projectRevision", -1L)) }
+                    ?.optJSONObject("assets")?.let { JSONObject(it.toString()) }
+            }
+            pictures = images.resolve(projectInput.getJSONObject("assets"), origin)
+        }
+
         val buildId: String
         val project: JSONObject
         synchronized(lock) {
-            replayed(ownerKey, requestId, requestHash)?.let { return it }
-            val currentBinding = bindings.optJSONObject(presentationRef)
-            if (currentBinding != null && currentBinding.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
-            if ((currentBinding?.optLong("projectRevision", 0L) ?: 0L) != expectedRevision) throw IOException("VERSION_CONFLICT")
-            project = if (reusing) reusedProject(ownerKey, projectInput) else submittedProject(ownerKey, projectInput, input.optJSONObject("derivedFrom"), minify)
+            admitted(ownerKey, requestId, requestHash, presentationRef, expectedRevision)?.let { return it }
+            project = if (reusing) reusedProject(ownerKey, projectInput)
+                else submittedProject(ownerKey, projectInput, pictures?.assets ?: projectInput.optJSONObject("assets") ?: JSONObject(), input.optJSONObject("derivedFrom"), minify)
             val requestedBuildId = input.optString("buildId").trim()
             buildId = requestedBuildId.takeIf { it.matches(Regex("^bld-[A-Za-z0-9_-]{8,32}$")) && !builds.has(it) }
                 ?: ("bld-" + UUID.randomUUID().toString().take(12))
@@ -343,7 +356,9 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 val earlier = builds.optJSONObject(key)?.takeIf { it.optString("presentationRef") == presentationRef && it.optString("state") in UNDER_WAY } ?: continue
                 earlier.put("state", "superseded").put("updatedAt", clock())
             }
-            builds.put(buildId, buildRecord(buildId, requestId, ownerKey, presentationRef, project))
+            val record = buildRecord(buildId, requestId, ownerKey, presentationRef, project)
+            pictures?.warnings?.takeIf { it.length() > 0 }?.let { record.put("warnings", it) }
+            builds.put(buildId, record)
             val requests = builds.optJSONObject("_requests") ?: JSONObject().also { builds.put("_requests", it) }
             requests.put(requestId, JSONObject().put("ownerKey", ownerKey).put("hash", requestHash).put("buildId", buildId))
             saveJson(buildsFile, builds)
@@ -352,7 +367,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
 
         try {
             val out = try {
-                val outcome = compile(compileRequest(project).put("buildId", buildId).put("minify", minify))
+                val outcome = compile(project) { put("buildId", buildId).put("minify", minify) }
                 synchronized(lock) {
                     val build = builds.getJSONObject(buildId)
                     val stillWanted = build.optString("state") in UNDER_WAY
@@ -377,6 +392,15 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
 
     private fun publishesCard(input: JSONObject, presentationRef: String) = presentationRef.startsWith("feed:") && !input.optBoolean("skipAutoPublish", false)
 
+    /** Under [lock]: refuses a submit that is not the caller's or not up to date; answers one that was made already. */
+    private fun admitted(ownerKey: String, requestId: String, requestHash: String, presentationRef: String, expectedRevision: Long): JSONObject? {
+        replayed(ownerKey, requestId, requestHash)?.let { return it }
+        val currentBinding = bindings.optJSONObject(presentationRef)
+        if (currentBinding != null && currentBinding.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
+        if ((currentBinding?.optLong("projectRevision", 0L) ?: 0L) != expectedRevision) throw IOException("VERSION_CONFLICT")
+        return null
+    }
+
     /** Under [lock]: the build this request already made, unless it ended in what may pass. */
     private fun replayed(ownerKey: String, requestId: String, requestHash: String): JSONObject? {
         val prior = builds.optJSONObject("_requests")?.optJSONObject(requestId) ?: return null
@@ -391,7 +415,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun reusedProject(ownerKey: String, input: JSONObject): JSONObject =
         JSONObject(requestedProject(ownerKey, input.optString("projectId").trim(), input.optLong("projectRevision", -1L)).toString())
 
-    private fun submittedProject(ownerKey: String, input: JSONObject, derivedFrom: JSONObject?, minify: Boolean): JSONObject {
+    private fun submittedProject(ownerKey: String, input: JSONObject, assets: JSONObject, derivedFrom: JSONObject?, minify: Boolean): JSONObject {
         val origin = derivedFrom?.let {
             val projectId = it.optString("projectId").trim()
             val revision = it.optLong("projectRevision", -1L)
@@ -402,8 +426,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val projectId = if (supplied.isNotEmpty() && !isProjectOwnedByOther(supplied, ownerKey)) supplied else "proj-" + UUID.randomUUID().toString().take(12)
         val files = input.optJSONObject("files") ?: throw IOException("INVALID_PROJECT")
         // Deterministic over owner, source & asset digests, settings, deps, compiler, ABI, runtime, host.
-        val artifactKey = computeArtifactKey(ownerKey, input.optString("entry").ifBlank { "App.tsx" }, files, input.optJSONObject("assets") ?: JSONObject(), minify)
-        return projectRecord(ownerKey, projectId, nextRevisionForProject(projectId), artifactKey, input).put("derivedFrom", origin ?: JSONObject.NULL)
+        val artifactKey = computeArtifactKey(ownerKey, input.optString("entry").ifBlank { "App.tsx" }, files, GenUiImages.content(assets), minify)
+        return projectRecord(ownerKey, projectId, nextRevisionForProject(projectId), artifactKey, input).put("assets", assets).put("derivedFrom", origin ?: JSONObject.NULL)
     }
 
     /** A project revision as it is stored once it has compiled. */
@@ -440,13 +464,14 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         .put("createdAt", clock())
         .put("updatedAt", clock())
 
+    /** Everything of [project] that fits in the call; [compile] sends the pictures beside it. */
     private fun compileRequest(project: JSONObject) = JSONObject()
         .put("projectId", project.getString("projectId"))
         .put("projectRevision", project.getLong("projectRevision"))
         .put("artifactKey", project.getString("artifactKey"))
         .put("entry", project.optString("entry", "App.tsx"))
         .put("files", project.optJSONObject("files") ?: JSONObject())
-        .put("assets", project.optJSONObject("assets") ?: JSONObject())
+        .put("assets", GenUiImages.inline(project.optJSONObject("assets") ?: JSONObject()))
         .put("grantedCapabilities", project.optJSONObject("requiredCapabilities") ?: JSONObject())
 
     /**
@@ -574,13 +599,19 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     /**
-     * Has the render host compile [request]; every compilation goes through here. Taku Assistant and the
+     * Has the render host compile [project]; every compilation goes through here. Taku Assistant and the
      * render host are updated apart, and an earlier compiler answers with the bundle it already has. So
      * an answer counts only when it is of this version and, for a bundle, under the key that was asked for.
      */
-    private fun compile(request: JSONObject): Compilation {
+    private fun compile(project: JSONObject, options: JSONObject.() -> Unit): Compilation {
+        val request = compileRequest(project).apply(options)
         leases.awaitPruned()
-        val reply = callRenderHostEnvelope(COMPILER_AUTHORITY, "bundle", request)
+        val pictures = try {
+            images.open(project.optJSONObject("assets") ?: JSONObject())
+        } catch (_: IOException) {
+            return Compilation.Failed("STORAGE_UNAVAILABLE", "The project's pictures cannot be read")
+        }
+        val reply = pictures.use { callRenderHostEnvelope(COMPILER_AUTHORITY, "bundle", request, it?.extras()) }
         val manifest = reply.optJSONObject("result")?.takeIf { reply.optBoolean("ok", false) }
         val code = reply.optString("code", "COMPILE_FAILED")
         return when {
@@ -648,7 +679,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         for ((key, project) in outdated) {
             val outcome = try {
                 synchronized(lock) { leases.take(project) }
-                compile(compileRequest(project).put("published", true))
+                compile(project) { put("published", true) }
             } catch (damaged: JSONException) {
                 Compilation.Failed("INVALID_PROJECT", "The stored project is incomplete: ${damaged.message}")
             } finally {
@@ -690,6 +721,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 ledger.drop(home.ids, now - GenUiRetention.RETENTION_MS)
                 val live = liveReferences(home, views, now)
                 if (GenUiRetention.retireProjects(projects, live, now)) saveJson(projectsFile, projects)
+                images.prune(GenUiRetention.images(projects), now - GenUiRetention.BUNDLE_GRACE_MS)
                 if (GenUiRetention.dropHistory(builds, receipts, now)) {
                     saveJson(buildsFile, builds)
                     saveJson(receiptsFile, receipts)
@@ -1151,7 +1183,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         return env.getJSONObject("result")
     }
 
-    private fun callRenderHostEnvelope(authority: String, method: String, args: JSONObject): JSONObject {
+    private fun callRenderHostEnvelope(authority: String, method: String, args: JSONObject, extras: Bundle? = null): JSONObject {
         // Use an unstable ContentProviderClient so terminating the isolated :compiler worker on
         // timeout or cancellation never tears down TakuAssistant (the caller).
         val client = context.contentResolver.acquireUnstableContentProviderClient(authority)
@@ -1160,7 +1192,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 .put("code", "RENDER_HOST_UNAVAILABLE")
                 .put("message", "TakuNshGenUi provider unreachable")
         return try {
-            val reply = client.call(method, args.toString(), null)
+            val reply = client.call(method, args.toString(), extras)
                 ?: return JSONObject()
                     .put("ok", false)
                     .put("code", "RENDER_HOST_UNAVAILABLE")

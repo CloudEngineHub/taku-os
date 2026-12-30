@@ -11,12 +11,13 @@ final class GenUiGuide {
     static final String CATALOG = "taku-nsh-1";
 
     static final String SYNTAX = """
-            - Import primitives from "nsh" ({ host, mount, signal, token, Text, View, Scroll, Canvas, List }) and components from "taku-ui". There is no Pressable: use TakuButton, or TakuPressable around any shape of your own.
+            - Import primitives from "nsh" ({ host, mount, signal, token, Text, View, Image, Scroll, Canvas, List }) and components from "taku-ui". There is no Pressable: use TakuButton, or TakuPressable around any shape of your own.
             - Use class="..." (NEVER className="..."). The root is <TakuSurface>, which gives text its color and the card its inset.
             - End App.tsx with mount(App); an export default alone renders blank.
             - Read a signal with s() and write it with s.set(next) or s.update(fn), never s.value or useState. A component runs once; only JSX expressions that read a signal run again.
             - What the user sets must survive leaving the page: start from host.params?.state and call host.call("taku.state", { state: { ... }, operations: [] }) after every change. The host gives the last state back.
             - Long lists: <List each={rows} estimatedItemSize={44}>{(item) => <Text>{item().label}</Text>}</List>.
+            - A picture is a file of the project, since a card has no network. fetch_card_image answers with { image: "taku-media://cache/...", format: "jpg" }; project.assets names that under a path ending in the format, { "assets/cover.jpg": { "imageRef": "taku-media://cache/..." } }, at most four; the source has import cover from "./assets/cover.jpg" and <Image src={cover} class="w-full h-40 rounded-lg object-cover" accessibilityLabel="..." />. A reference is good for a day; a picture that is gone is drawn as plain gray and named in the build's warnings. Without a reference, or a tool to get one, draw the card without the picture: never write a web address of one into the source.
             - Charts: import { Plot, Bar, Grid, PlotAxis } from "nsh/base/plot"; <Plot data={rows} xScale={{ type: "band", paddingInner: 0.3, paddingOuter: 0.2 }} yScale={{ type: "linear", domain: [lo, hi] }} style={{ height: 180 }}><Bar value="temp" cornerRadii={4} style={{ fill: token("chart-1") }} /><PlotAxis placement="bottom" /><PlotAxis placement="left" /></Plot>.
             - Motion runs on the UI thread, and the components bring theirs: give them the new value and do not animate it yourself. TakuRollingNumber and TakuTextRoll do it for text of your own. For the rest: TakuMotion for an entrance, class="transition-all duration-200" for a state change, createMotion() with style={m.style} and m.play("shake"), createAnimatedValue(0) with x.spring(1) or x.timing(1, { duration: 300 }) in a style or a Canvas.
             """;

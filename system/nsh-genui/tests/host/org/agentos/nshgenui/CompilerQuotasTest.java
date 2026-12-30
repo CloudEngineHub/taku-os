@@ -39,7 +39,21 @@ public final class CompilerQuotasTest {
         }) refused(BUNDLED, path);
     }
 
+    /** A picture is a file of the project; the source never fetches one. */
+    private static void aSourceImportsNothingFromAfar() {
+        CompilerQuotas.INSTANCE.validateSourceFile("App.tsx", "import cover from \"./assets/cover.jpg\";");
+        for (String source : new String[] {"import cover from \"https://example.com/cover.jpg\";", "import 'http://example.com/a.js';", "const a = await import(\"https://example.com/a.js\");"}) {
+            try {
+                CompilerQuotas.INSTANCE.validateSourceFile("App.tsx", source);
+            } catch (CompilerQuotaException expected) {
+                if (expected.getCode().equals("REMOTE_IMPORT_FORBIDDEN")) continue;
+            }
+            throw new AssertionError(source + " was let through");
+        }
+    }
+
     public static void main(String[] args) {
+        aSourceImportsNothingFromAfar();
         aProjectCannotNameTheLibrarysDirectory();
         aBundleShipsItsOwnAssetsAndTheLibrarys();
         System.out.println("CompilerQuotasTest passed");

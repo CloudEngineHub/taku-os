@@ -77,6 +77,10 @@ internal object GenUiRetention {
         return changed
     }
 
+    /** The pictures the stored projects are compiled with; each goes with the last project that has it. */
+    fun images(projects: JSONObject): Set<String> = projects.keys().asSequence().mapNotNull(projects::optJSONObject)
+        .flatMapTo(HashSet()) { GenUiImages.digests(it.optJSONObject("assets")) }
+
     /** Takes back that [project] was found unused; it has to be found so anew. False when it was not. */
     fun revive(project: JSONObject): Boolean = project.remove(RETIRING_AT) != null
 

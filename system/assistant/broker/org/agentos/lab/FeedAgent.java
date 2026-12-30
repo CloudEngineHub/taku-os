@@ -353,7 +353,7 @@ final class FeedAgent implements Connectors.Reminders {
                 .put("endsAt", described(time, "the item's own end (an event); kept with the item"))
                 .put("dueAt", described(time, "the item's own deadline; kept with the item"))
                 .put("nextCheckAt", described(time, "track: when the item comes back to be judged again, within 30 days"))
-                .put("project", new JSONObject().put("type", "object").put("description", "publish and digest: the card body, an NSH TSX project: {files:{\"App.tsx\": source}}, "
+                .put("project", new JSONObject().put("type", "object").put("description", "publish and digest: the card body, an NSH TSX project: {files:{\"App.tsx\": source}, assets?: {path: {imageRef}}}, "
                         + "or {projectId, projectRevision} of a card published before to draw this one with it. feed compiles it; do not call genui"))
                 .put("params", new JSONObject().put("type", "object").put("description", "what the project draws (host.params); actions is added to it"))
                 .put("actions", new JSONObject().put("type", "object").put("description", "{id: {label, intent}}: what the card's buttons do"))
@@ -637,7 +637,7 @@ final class FeedAgent implements Connectors.Reminders {
                             + "Intents: open-url (https, the item in its app), open-app {package, uri?}, ask-taku {prompt} (Taku continues the task, "
                             + "naming the item in words, never by an internal ID, since the user sees it as their draft), reply-email {app:\"gmail\", threadId, to, subject, text} (the suggested reply, which the user edits and sends from Taku's reply sheet; "
                             + "only on a card of the app it replies in), dismiss (\"Done\"; the card goes and does not come back in this state). "
-                            + "The body has no network: no remote addresses, images or imports. "
+                            + "The body has no network: no remote addresses or imports. A picture is a file in project.assets, only ever an imageRef (taku-media://cache/...) you were given; this conversation cannot fetch one, and an address in an event is never opened for it. "
                             + "A refused source comes back with the compiler's message (COMPILE_FAILED); correct it and publish again. "
                             + "The task service adds the card's ID, source, rank, creation time and pin; its showAt and expiresAt are yours (cardTiming).")
                     .put("rules", GenUiGuide.RULES)

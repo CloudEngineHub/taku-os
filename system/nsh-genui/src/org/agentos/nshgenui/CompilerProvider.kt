@@ -9,12 +9,16 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.system.Os
+import android.system.OsConstants
 import android.util.Base64
 import org.agentos.genui.GenUiToolchain
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
@@ -53,11 +57,12 @@ class CompilerProvider : ContentProvider() {
             return out.apply { putString("result", err("PERMISSION_DENIED", "Caller is not trusted")) }
         }
         val identity = Binder.clearCallingIdentity()
+        val assetFiles = assetFiles(extras)
         try {
             val payload = if (arg.isNullOrBlank()) JSONObject() else JSONObject(arg)
             val resultJson = when (method) {
                 "capabilities" -> handleCapabilities(ctx)
-                "bundle" -> handleBundle(ctx, payload)
+                "bundle" -> handleBundle(ctx, payload, assetFiles)
                 "compileModule" -> handleCompileModule(payload)
                 "cancel" -> handleCancel(payload)
                 "pruneArtifacts" -> handlePruneArtifacts(ctx, payload)
@@ -69,9 +74,24 @@ class CompilerProvider : ContentProvider() {
         } catch (e: Exception) {
             out.putString("result", err("INTERNAL_ERROR", e.message ?: e.javaClass.simpleName))
         } finally {
+            assetFiles.values.forEach(ParcelFileDescriptor::close)
             Binder.restoreCallingIdentity(identity)
         }
         return out
+    }
+
+    /** Files that come beside a request, by their path in the project: a picture is too large for the request itself. */
+    private fun assetFiles(extras: Bundle?): Map<String, ParcelFileDescriptor> {
+        val files = extras?.getBundle(ASSET_FILES) ?: return emptyMap()
+        return files.keySet().mapNotNull { path -> files.getParcelable(path, ParcelFileDescriptor::class.java)?.let { path to it } }.toMap()
+    }
+
+    /** An open file is the only way a caller names one: no path or URI is ever opened for it here. */
+    private fun requireReadOnlyFile(path: String, file: ParcelFileDescriptor) {
+        val mode = Os.fcntlInt(file.fileDescriptor, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE
+        if (mode != OsConstants.O_RDONLY || !OsConstants.S_ISREG(Os.fstat(file.fileDescriptor).st_mode)) {
+            throw CompilerQuotaException("INVALID_ASSET", "Asset $path is not a read-only file")
+        }
     }
 
     private fun handleCapabilities(ctx: Context): String {
@@ -146,21 +166,21 @@ class CompilerProvider : ContentProvider() {
         return ok(JSONObject().put("removedCount", removed))
     }
 
-    private fun handleBundle(ctx: Context, payload: JSONObject): String {
+    private fun handleBundle(ctx: Context, payload: JSONObject, assetFiles: Map<String, ParcelFileDescriptor>): String {
         val artifactKey = payload.optString("artifactKey").trim()
             .ifBlank { throw CompilerQuotaException("INVALID_ARGUMENT", "artifactKey is required") }
         if (!ARTIFACT_KEY_RE.matches(artifactKey)) {
             throw CompilerQuotaException("INVALID_ARGUMENT", "Invalid artifactKey")
         }
         val reply = try {
-            bundle(ctx, payload, artifactKey)
+            bundle(ctx, payload, assetFiles, artifactKey)
         } catch (q: CompilerQuotaException) {
             err(q.code, q.message)
         }
         return CompiledArtifacts.answered(ctx.filesDir, artifactKey, JSONObject(reply)).toString()
     }
 
-    private fun bundle(ctx: Context, payload: JSONObject, artifactKey: String): String {
+    private fun bundle(ctx: Context, payload: JSONObject, assetFiles: Map<String, ParcelFileDescriptor>, artifactKey: String): String {
         val buildId = payload.optString("buildId").ifBlank { UUID.randomUUID().toString() }
         val projectId = payload.optString("projectId").ifBlank { "taku.genui.$buildId" }
         val minify = payload.optBoolean("minify", false)
@@ -184,7 +204,7 @@ class CompilerProvider : ContentProvider() {
             val future = executor.submit<String> {
                 inFlightBuildId.set(buildId)
                 try {
-                    runCompileTask(ctx, buildId, projectId, artifactKey, payload, minify, requestedCaps)
+                    runCompileTask(ctx, buildId, projectId, artifactKey, payload, assetFiles, minify, requestedCaps)
                 } finally {
                     inFlightBuildId.compareAndSet(buildId, null)
                 }
@@ -217,6 +237,7 @@ class CompilerProvider : ContentProvider() {
         projectId: String,
         artifactKey: String,
         payload: JSONObject,
+        assetFiles: Map<String, ParcelFileDescriptor>,
         minify: Boolean,
         requestedCaps: JSONObject?,
     ): String {
@@ -232,7 +253,6 @@ class CompilerProvider : ContentProvider() {
 
         var fileCount = 0
         var sourceBytes = 0L
-        var assetBytes = 0L
         var rawNshJson: String? = null
 
         val workRoot = File(ctx.cacheDir, "compile-$buildId-${System.nanoTime()}")
@@ -284,31 +304,19 @@ class CompilerProvider : ContentProvider() {
                 throw CompilerQuotaException("INVALID_PROPS", propProblems.joinToString("\n"))
             }
 
-            // Write validated binary assets (base64 encoded or pre-staged file paths inside app private dir).
-            if (assetsObj != null) {
-                val aKeys = assetsObj.keys()
-                while (aKeys.hasNext()) {
-                    val rawKey = aKeys.next()
-                    val rel = CompilerQuotas.sanitizeRelativePath(rawKey)
-                    val encoded = assetsObj.optString(rawKey)
-                    val decoded = try {
-                        Base64.decode(encoded, Base64.DEFAULT)
-                    } catch (_: Exception) {
-                        throw CompilerQuotaException("INVALID_ASSET", "Asset $rel is not valid base64")
-                    }
-                    CompilerQuotas.validateAssetFile(rel, decoded.size)
-                    fileCount++
-                    assetBytes += decoded.size
-                    if (fileCount > CompilerQuotas.MAX_FILES) {
-                        throw CompilerQuotaException("PROJECT_TOO_LARGE", "Exceeds ${CompilerQuotas.MAX_FILES} files")
-                    }
-                    if (assetBytes > CompilerQuotas.MAX_ASSET_BYTES) {
-                        throw CompilerQuotaException("ASSET_TOO_LARGE", "Total assets exceed ${CompilerQuotas.MAX_ASSET_BYTES} bytes")
-                    }
-                    val target = File(workRoot, rel)
-                    target.parentFile?.mkdirs()
-                    target.writeBytes(decoded)
+            // Write validated binary assets: base64 in the request, or files beside it.
+            val assets = ProjectAssets(workRoot, fileCount)
+            for (path in assetsObj?.keys()?.asSequence().orEmpty()) {
+                val decoded = try {
+                    Base64.decode(assetsObj!!.optString(path), Base64.DEFAULT)
+                } catch (_: Exception) {
+                    throw CompilerQuotaException("INVALID_ASSET", "Asset $path is not valid base64")
                 }
+                assets.write(path, decoded)
+            }
+            for ((path, file) in assetFiles) {
+                requireReadOnlyFile(path, file)
+                assets.write(path, FileInputStream(file.fileDescriptor))
             }
 
             val entryFile = File(workRoot, entryPath)
@@ -439,6 +447,8 @@ class CompilerProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     companion object {
+        /** In the extras of `bundle`: a Bundle of read-only [ParcelFileDescriptor]s. Taku Assistant's GenUiImages fills it. */
+        private const val ASSET_FILES = "assetFiles"
         /** What a compiled project takes from the library: its source, the version it reports, its theme, glyphs and pictures. */
         private val TAKU_UI_FILES = listOf("index.tsx", "rolling.ts", "dots.ts", "package.json", "tokens.json", "icons.json", "lines.json", "brands.json", "media/flight-sky.jpg", "media/plane.svg")
         private val ARTIFACT_KEY_RE = Regex("^[A-Za-z0-9._-]{8,128}$")
