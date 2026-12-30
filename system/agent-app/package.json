@@ -92,10 +92,10 @@
     },
     "@expo/fingerprint": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.10"
+      "minimatch": "^11.0.25"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.10"
+      "minimatch": "^11.0.25"
     },
     "react-native-svg": {
       "css-select": "7.0.0"
