@@ -148,19 +148,15 @@ final class PhoneNativeTools {
   tools.put(tool("crop_card_image",
     "Cut a picture shown whole on your background screen (a product, hotel, dish or place photo, or a brand logo) for a card's image field."
       + " observe_background first; box is [x, y, width, height] in the same 720x1280 coordinates as tap, tight around the picture only."
-      + " Returns {image:'taku-media://crop/<hash>'} to put in a preset's image field. Never crop text, messages, codes, account or payment details.",
+      + " Returns {image:'taku-media://crop/<hash>'} for the image field of a data record. Never crop text, messages, codes, account or payment details.",
     new JSONObject().put("box",new JSONObject().put("type","array").put("minItems",4).put("maxItems",4).put("items",new JSONObject().put("type","number").put("minimum",0).put("maximum",1280)))
       .put("packageName",string(256)),"box"));
   tools.put(tool("fetch_card_image",
     "Get a photo for a public entity in a card (a hotel, landmark, restaurant or product) from that entity's own public page:"
       + " pageUrl is the https page your facts came from; imageUrl is optional and used only when that page shows it, otherwise the page's cover image is taken."
-      + " Returns {image:'taku-media://cache/<hash>',source} for a preset's image field. Never use it for private content, people or search-result pages."
+      + " Returns {image:'taku-media://cache/<hash>',source} for the image field of a data record. Never use it for private content, people or search-result pages."
       + " The address leaves the device, so read-only conversations cannot fetch and ask conversations show it to the user first.",
     new JSONObject().put("pageUrl",string(2048)).put("imageUrl",string(2048)).put("entity",string(120)),"pageUrl","entity"));
-  tools.put(tool("card_layout_guide",
-    "Read-only. The rules for laying out a composed reply card yourself with element records: bindings, buttons, editable controls and every component's props."
-      + " Taku lays a composed card out automatically from its blocks; call this only when that layout cannot show the answer (a chart, pictures side by side, a custom arrangement) and before writing any element record.",
-    new JSONObject()));
   tools.put(tool("notebook_recall",
     "Read-only lookup of screenshots the user explicitly saved in Taku Notebook. Use this for a saved item such as a restaurant or a motion reference."
     + " For the latest saved restaurant, use category Restaurants and omit query. Category must match the full label."
@@ -642,10 +638,6 @@ final class PhoneNativeTools {
    };return text(result.toString());
   }
   if(name.equals("media_playback"))return SpotifyApproval.toolReply(MediaPlayback.read(args),null);
-  if(name.equals("card_layout_guide")){
-   try{return text(HarnessCatalog.replyContract().getString("layoutGuide"));}
-   catch(Exception unavailable){return failure("REPLY_CONTRACT_UNAVAILABLE");}
-  }
   if(name.equals("fetch_card_image")){
    String setting=TaskBroker.command("/system/bin/settings","get","secure",CardMedia.FETCH_SETTING).trim();
    try{return text(CardMedia.fetch(args,!"0".equals(setting)).toString());}

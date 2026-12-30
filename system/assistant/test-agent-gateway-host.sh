@@ -14,6 +14,7 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
  system/assistant/src/org/agentos/assistant/BackgroundQuestion.java \
  system/assistant/src/org/agentos/assistant/AppBudgetApproval.kt \
  system/assistant/broker/org/agentos/lab/ContentSignals.java \
+ system/assistant/broker/org/agentos/lab/UiCardRequest.kt \
  system/assistant/src/org/agentos/assistant/AssistantAccounts.kt \
  system/assistant/src/org/agentos/assistant/ChatGptLogin.kt \
  system/assistant/src/org/agentos/assistant/AssistantRequests.kt \

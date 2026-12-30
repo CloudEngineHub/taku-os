@@ -100,7 +100,6 @@
       ],
       "expo-localization",
       "./plugins/withTakuBuildTools",
-      "expo-video",
       "expo-asset",
       "expo-splash-screen",
       "expo-status-bar"

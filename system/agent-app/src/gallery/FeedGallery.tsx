@@ -3,7 +3,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {ImageBackground, StyleSheet, Text, View} from 'react-native';
 import {NshGenUiSurface} from '../components/NshGenUiSurface';
 import {setFeedAssetBase} from '../feed/assets';
-import {CardSurfaceContext, CardThemeContext} from '../feed/cardTheme';
+import {CardThemeContext} from '../feed/cardTheme';
 import {FeedStatus, FeedSurface, FeedText} from '../feed/feedVisual';
 import {shell} from '../feed/feedTokens';
 import {extractNshProjectRef, type NshProjectRef} from '../model/nshGenUi';
@@ -16,7 +16,7 @@ type FeedCard = {
 };
 
 /** Dev-only: public/feed-assets is generated from the bundled APK assets by prepare:feed-assets. */
-export const FEED_ASSETS = '/feed-assets';
+const FEED_ASSETS = '/feed-assets';
 
 function useSampleFeed(assetBase: string): {cards: FeedCard[]; error: string} {
   const [state, setState] = useState<{cards: FeedCard[]; error: string}>({cards: [], error: ''});
@@ -40,10 +40,8 @@ function FeedCardBody({card}: {card: FeedCard}) {
   const half = card.layout?.span === 'half';
   return <View style={[styles.body, half && styles.half]}>
     <CardThemeContext.Provider value="light">
-      <CardSurfaceContext.Provider value="feed">
-        {project ? <NshGenUiSurface project={project} surface="feed" height={half ? 180 : 280} fallbackText={card.summary}/>
-          : <View style={styles.summary}><FeedText text={card.summary} tone="secondary"/></View>}
-      </CardSurfaceContext.Provider>
+      {project ? <NshGenUiSurface project={project} surface="feed" height={half ? 180 : 280} fallbackText={card.summary}/>
+        : <View style={styles.summary}><FeedText text={card.summary} tone="secondary"/></View>}
     </CardThemeContext.Provider>
   </View>;
 }

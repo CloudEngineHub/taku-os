@@ -2,9 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {ICONS} from './feedIcons.ts';
 import {IMAGE_REFERENCE} from './imageReference.ts';
-import {splitValue} from './value.ts';
 
 const assetRoot = fileURLToPath(new URL('../../modules/taku-home/android/src/main/assets/feed/', import.meta.url));
 const sample = JSON.parse(readFileSync(`${assetRoot}sample-feed.json`, 'utf8'));
@@ -67,18 +65,3 @@ for (const card of sample.cards) {
     }
   });
 }
-
-test('named feed icons are bundled', () => {
-  for (const path of Object.values(ICONS)) assert.ok(existsSync(assetRoot + path), path);
-});
-
-test('values split digits into display type and letters into units', () => {
-  const show = text => splitValue(text).map(part => `${part.kind[0]}:${part.text}`).join(' ');
-  assert.equal(show('23°'), 'n:23°');
-  assert.equal(show('8h21m'), 'n:8 u:h n:21 u:m');
-  assert.equal(show('31%'), 'n:31 u:%');
-  assert.equal(show('$5.5'), 'n:$5.5');
-  assert.equal(show('4 min'), 'n:4 u: min');
-  assert.equal(show('-3.5°C'), 'n:-3.5° u:C');
-  assert.equal(show(''), '');
-});

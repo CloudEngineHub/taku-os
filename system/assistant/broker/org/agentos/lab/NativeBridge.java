@@ -808,7 +808,7 @@ final class NativeBridge {
    JSONObject thread=result.getJSONObject("thread");String id=thread.getString("id");
    DedicatedScreensOnDevice.shared().observeRemovalThread(thread);
    if(method.equals("thread/start")||method.equals("thread/read")||method.equals("thread/resume"))threadAvailability(id,"current");
-   if((method.equals("thread/read")||method.equals("thread/resume"))&&!MemoryGen.owns(id))AgentViews.prepareReply(id,HarnessCatalog.replyContract(),true);
+   if((method.equals("thread/read")||method.equals("thread/resume"))&&!MemoryGen.owns(id))AgentViews.prepareReply(id,true);
    boolean metadata=method.equals("thread/resume")&&params!=null&&params.optBoolean("excludeTurns")||method.equals("thread/read")&&(params==null||!params.optBoolean("includeTurns"));
    if(metadata)AgentViews.saveMetadata(thread);else AgentViews.save(thread);
    if(method.equals("thread/start"))CodexAppServer.shared.rememberNativeThread(result);
@@ -816,7 +816,7 @@ final class NativeBridge {
    scheduleReferenceGrantRefresh(thread.optJSONArray("turns"), false);
   }
   if(method.equals("thread/turns/list")&&params!=null){
-   String id=params.getString("threadId");if(!MemoryGen.owns(id))AgentViews.prepareReply(id,HarnessCatalog.replyContract(),true);
+   String id=params.getString("threadId");if(!MemoryGen.owns(id))AgentViews.prepareReply(id,true);
    boolean descending=!params.optString("sortDirection","desc").equals("asc"),hasCursor=!params.optString("cursor").isEmpty();
    JSONArray page=result.getJSONArray("data");
    AgentViews.mergeTurnPage(id,page,descending,descending?hasCursor:!hasCursor,params.optString("itemsView").equals("full"));
@@ -1144,7 +1144,7 @@ final class NativeBridge {
     DedicatedScreensOnDevice.shared().asked(params.optString("threadId"),shown.optString(confirmation?"title":"question"),shown.optString("returnTo"));
     queuePhoneCard(event.get("id"),confirmation?"phone/confirmAction":"phone/askUser",snapshot);return;
    }
-   boolean observation=inspectTool||matchesTool(tool,"list_shortcuts")||matchesTool(tool,"vault_list")||tool.endsWith("device_info")||matchesTool(tool,"crop_card_image")||matchesTool(tool,"card_layout_guide")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||matchesTool(tool,"library_search")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_read_video")||matchesTool(tool,"video_provider_status")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"events")&&ProactiveEvents.observation(params.optJSONObject("arguments")))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
+   boolean observation=inspectTool||matchesTool(tool,"list_shortcuts")||matchesTool(tool,"vault_list")||tool.endsWith("device_info")||matchesTool(tool,"crop_card_image")||matchesTool(tool,"screen_status")||matchesTool(tool,"inspect_uber_upcoming")||tool.endsWith("observe_background")||matchesTool(tool,"library_search")||tool.endsWith("memory_search")||tool.endsWith("memory_get")||matchesTool(tool,"notebook_recall")||matchesTool(tool,"notebook_read_video")||matchesTool(tool,"video_provider_status")||matchesTool(tool,"notebook_lists")||matchesTool(tool,"notebook_query")||matchesTool(tool,"apps")||(matchesTool(tool,"matter")&&params.optJSONObject("arguments")!=null&&params.getJSONObject("arguments").optString("action").equals("read"))||(matchesTool(tool,"events")&&ProactiveEvents.observation(params.optJSONObject("arguments")))||(matchesTool(tool,"audio")&&params.optJSONObject("arguments")!=null&&(params.getJSONObject("arguments").optString("action").equals("capabilities")||params.getJSONObject("arguments").optString("operation").equals("status")));
    if(matchesTool(tool,"media_playback"))observation=true;
    // Cards and tracked items on this phone only, and only in the automatic reminders conversation (FeedAgent.tool).
    if(matchesTool(tool,"feed"))observation=true;

@@ -192,7 +192,6 @@ final class WorkspaceExecutionRuntime {static void initialize() {}}
 final class MagpieDecisions { JSONObject control(JSONObject input) { return new JSONObject(); } }
 final class HarnessCatalog {
     static File apk() { return new File("unused-host-test.apk"); }
-    static JSONObject replyContract() { return new JSONObject(); }
 }
 final class ModelConnection {
     static JSONArray catalog() { throw new AssertionError("Model catalog is outside this routing test"); }

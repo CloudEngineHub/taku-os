@@ -14,7 +14,6 @@ else
   [ -f ../audio-engine/out/audio-client.jar ] || bash ../audio-engine/build.sh
 fi
 AUDIO_CP=../audio-engine/out/audio-client.jar
-node ../agent-app/scripts/export-reply-contract.ts
 build_dirs=(out/classes out/dex out/generated)
 if [ "${1:-}" != "--apk-only" ]; then
   build_dirs+=(out/broker-classes out/broker-dex)
@@ -39,7 +38,7 @@ python3 ../../scripts/aosp-test-keys.py "$SIGNING"
 # appearances and icons. Overlays, so its fonts may repeat the identical copies in res/font.
 "$TOOLS/aapt2" compile --dir ../design-system/res -o out/design-system-res.zip
 "$TOOLS/aapt2" compile --dir ../design-system/generated/android/res -o out/design-system-generated.zip
-"$TOOLS/aapt2" link -o out/resources.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java out/generated -A assets -A out/reply-assets out/resources.zip \
+"$TOOLS/aapt2" link -o out/resources.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java out/generated -A assets out/resources.zip \
  --auto-add-overlay -R out/design-system-res.zip -R out/design-system-generated.zip
 compile_jvm out/classes "$ANDROID_JAR:$AUDIO_CP" out/generated/org/agentos/assistant/R.java \
  src/org/agentos/assistant/*.java src/org/agentos/assistant/*.kt broker/org/agentos/lab/UiCardRequest.kt \

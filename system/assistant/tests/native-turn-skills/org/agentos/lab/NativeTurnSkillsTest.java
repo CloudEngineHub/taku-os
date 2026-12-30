@@ -566,7 +566,7 @@ public final class NativeTurnSkillsTest {
             check(!params.has("outputSchema") && params.getJSONArray("input").toString().contains(HIGGSFIELD), "primary chat and selected Higgsfield skill reach turn/start");
             JSONObject current = HarnessContext.read(rig.thread).getJSONObject("current");
             check(current.getJSONObject("environment").getJSONObject("current").getString("backgroundDisplayId").isEmpty(), "Harness accepts missing display");
-            check(current.getJSONObject("replyContract").getString("mode").equals("primary-card"), "event wake retains primary reply contract");
+            check(current.getJSONObject("replyContract").getString("mode").equals("conversation"), "event wake answers like the conversation it woke");
             JSONObject wake = current.getJSONObject("proactiveEvents").getJSONObject("wake");
             check(wake.getString("bindingId").equals(binding.getJSONObject("binding").getString("id"))
                     && wake.getString("bindingInstructions").contains("cap 1"), "owner binding instructions arrive through real context injection");

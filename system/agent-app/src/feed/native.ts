@@ -4,7 +4,6 @@ import {requireOptionalNativeModule} from 'expo';
 type TakuHomeModule = {
   beginFeedGeneration(attemptId: string): boolean;
   completeFeedGeneration(attemptId: string, receiptJson: string): boolean;
-  readAssetText(path: string): string | null;
 };
 
 const nativeModule = requireOptionalNativeModule<TakuHomeModule>('TakuHome');
@@ -17,8 +16,4 @@ export function beginFeedGeneration(attemptId: string): boolean {
 
 export function completeFeedGeneration(attemptId: string, receiptJson: string): boolean {
   return nativeModule?.completeFeedGeneration(attemptId, receiptJson) ?? false;
-}
-
-export function readAssetText(path: string): string | null {
-  try { return nativeModule?.readAssetText(path) ?? null; } catch { return null; }
 }

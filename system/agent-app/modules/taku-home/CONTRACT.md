@@ -99,19 +99,7 @@ Unavailable integrations must say so (`none` + a truthful prompt), never fake su
 
 ### Asset references
 
-Card-body image references accept `asset:feed/<path>` and `https://…`.
-HTTP URLs, including LAN addresses, are rejected without guessing a replacement URL.
-Bundled paths resolve to the APK asset `feed/<path>`. React Native decodes raster images;
-bundled SVG is read through `TakuHome.readAssetText`, and network SVG is fetched and rendered through `SvgAst`.
-SVG URLs use a `.svg` path suffix, optionally followed by a query or fragment.
-Remote SVG requires `image/svg+xml`, an HTTPS final response URL, a 10-second fetch deadline, and at most
-256 Ki characters (also rejects a declared Content-Length above 256 KiB). Only static
-geometry/text, gradients, masks and local fragment references are accepted; entities,
-external references, CSS, scripts, foreignObject and embedded images are rejected.
-Fetch requests redirect rejection, but React Native's XMLHttpRequest-backed fetch may follow
-HTTPS redirects before returning the final URL. Android release network policy blocks HTTP
-downgrades; do not claim that redirect rejection prevents all intermediate HTTPS requests.
-These are rendering checks; a failure uses the existing image error presentation.
+A bundled `asset:feed/<path>` reference resolves to the APK asset `feed/<path>`.
 The developer web gallery may still serve bundled assets from its configured local server.
 The native `source.icon` and `pin.icon.src` metadata retain their separate envelope rules;
 these card-body rules do not add network-image rendering to native pin pills.
@@ -186,7 +174,6 @@ these card-body rules do not add network-image rendering to native pin pills.
 
 | Member | Kind | Notes |
 |---|---|---|
-| `readAssetText(path)` | sync → `string \| null` | UTF-8 text of an APK asset under `feed/` (SVG). |
 | `beginFeedGeneration(attemptId)` | sync → `boolean` | Internal headless-task claim for the exact active ReactContext. |
 | `completeFeedGeneration(attemptId, receiptJson)` | sync → `boolean` | Internal one-shot preparation receipt; never publishes. |
 | `onPanelsChanged` | event `{listRevision}` | A committed Panel directory change, cross-process included. An invalidation token: reread every page, never infer a delta. |

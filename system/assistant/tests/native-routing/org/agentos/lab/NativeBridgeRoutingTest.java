@@ -805,11 +805,11 @@ public final class NativeBridgeRoutingTest {
         start(thread, turn);
         NativeBridge.setPhonePermission(thread, "readOnly");
         int id = 860, before = PhoneNativeTools.executions.get();
-        int guide = id++;
-        NativeBridge.request(server, call(guide, thread, turn, "taku_phone.card_layout_guide", new JSONObject()));
-        awaitReply(server, guide);
+        int status = id++;
+        NativeBridge.request(server, call(status, thread, turn, "taku_phone.screen_status", new JSONObject()));
+        awaitReply(server, status);
         awaitCleanup();
-        check(server.replies.get(guide).getBoolean("success"), "A contained read runs in a read-only conversation");
+        check(server.replies.get(status).getBoolean("success"), "A contained read runs in a read-only conversation");
         JSONObject image = new JSONObject().put("pageUrl", "https://example.org/hotel?d=private").put("entity", "Hotel");
         JSONObject query = new JSONObject().put("query", "my home address is 1 Private Lane");
         for (String tool : new String[]{"fetch_card_image", "public_discussion", "shopping_compare", "dining_place", "dining_nearby", "understand_video", "weather_lookup"}) {

@@ -50,18 +50,9 @@ class TakuHomeModule : Module() {
       FeedGeneration.complete(attemptId, receiptJson, context)
     }
 
-    Function("readAssetText") { path: String ->
-      if (!path.startsWith("feed/") || path.contains("..") || !path.endsWith(".svg")) return@Function null
-      try {
-        context.assets.open(path).bufferedReader().use { it.readText() }
-      } catch (_: java.io.IOException) {
-        null
-      }
-    }
-
     /**
-     * Reopens the Jev or Fal setup page (Figma 2-3 / 2-5) from the chat: a GUI card Jev could not
-     * compose, or dictation that needs a fal key. Answers `{ok}` or `{ok:false, code}`.
+     * Reopens the Jev or Fal setup page (Figma 2-3 / 2-5) from the chat, as for dictation that needs
+     * a fal key. Answers `{ok}` or `{ok:false, code}`.
      */
     Function("openAiSetup") { service: String ->
       try {

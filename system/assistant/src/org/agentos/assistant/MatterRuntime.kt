@@ -248,7 +248,6 @@ internal class MatterRuntime(
         if (request.getString("key") != reply.getString("key")) throw IOException("SOURCE_CHANGED")
         val actions = request.getJSONArray("actions")
         for (i in 0 until actions.length()) if (actions.getJSONObject(i).has("actionRef")) throw IOException("SOURCE_CHANGED")
-        reply.getJSONObject("card").getJSONObject("view").getJSONObject("spec")
     }
 
     internal fun admitPin(prepared: JSONObject): JSONObject {
@@ -1567,7 +1566,7 @@ internal class MatterRuntime(
             if (runtime == null) {
                 runtime = MatterRuntime(context.applicationContext)
                 instance = runtime
-                try { runtime.services.contractHash(); runtime.migrateCards() } catch (_: Exception) { }
+                try { runtime.migrateCards() } catch (_: Exception) { }
                 runtime.recover()
             }
             runtime

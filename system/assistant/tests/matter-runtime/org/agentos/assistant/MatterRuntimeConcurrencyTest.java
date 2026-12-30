@@ -731,7 +731,7 @@ public final class MatterRuntimeConcurrencyTest {
     /** A checklist module's ticks start as its data's done marks, as the app draws them; other choices start empty. */
     private static void presetChecklistStartsTicked() throws Exception {
         Fixture f=new Fixture();
-        JSONObject request=new JSONObject(Files.readString(new File("system/agent-app/src/model/panelReplyFixture.json").toPath())).getJSONObject("card").getJSONObject("request");
+        JSONObject request=new JSONArray(Files.readString(new File("system/agent-app/src/model/savedReplies.json").toPath())).getJSONObject(3).getJSONObject("card").getJSONObject("request");
         JSONObject collections=new CardViewStateStore(f.store).read(new JSONObject().put("matterId",THREAD+"/kyoto").put("baseRequest",request)).getJSONObject("ui").getJSONObject("collections");
         check(collections.getJSONObject("todo-choice").getJSONArray("selectedItemIds").toString().equals("[\"jr\"]"),"card-view did not start a checklist with its done items");
         check(collections.getJSONObject("days-choice").getJSONArray("selectedItemIds").length()==0,"A single choice was seeded");

@@ -14,7 +14,6 @@ import org.json.JSONObject;
 
 /** Read real APK entries through the broker, including every file nested in a skill bundle. */
 public final class HarnessCatalogAssetTest {
-    private static final String CONTRACT = "assets/native/reply-contract.json";
     private static final int SKILL_LIMIT = 256 * 1024;
 
     /** Every prompt that asks for a card takes the rules from {@link GenUiGuide}; the skill's reader gets the same text. */
@@ -63,7 +62,6 @@ public final class HarnessCatalogAssetTest {
                 entry(out, "assets/skills/oversized/SKILL.md", new byte[SKILL_LIMIT + 1]);
                 entry(out, "assets/skills/oversized/references/example.md", new byte[SKILL_LIMIT + 1]);
                 entry(out, "res/raw/oversized.json", new byte[128 * 1024 + 1]);
-                entry(out, CONTRACT, new byte[SKILL_LIMIT + 1]);
             }
             for (Path file : files) {
                 String path = assetPath(skills, file);
@@ -75,8 +73,7 @@ public final class HarnessCatalogAssetTest {
             reject("assets/skills/oversized/SKILL.md");
             reject("assets/skills/oversized/references/example.md");
             reject("res/raw/oversized.json");
-            reject(CONTRACT);
-            System.out.println("PASS: " + files.size() + " real skill files, 256 KiB skill boundary, ordinary asset and contract caps");
+            System.out.println("PASS: " + files.size() + " real skill files, 256 KiB skill boundary, ordinary asset cap");
 
             String cabinet = "assets/skills/taku-sticker-claw/scripts/game/shell.html";
             try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(apk))) {
@@ -85,17 +82,6 @@ public final class HarnessCatalogAssetTest {
             }
             reject(cabinet);
             reject("assets/skills/other/scripts/game/shell.html");
-
-            // The main reply suite also supplies its generated contract. The skill gate needs only a JDK.
-            if (args.length == 2) {
-                byte[] contract = Files.readAllBytes(Path.of(args[1]));
-                try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(apk))) {
-                    entry(out, CONTRACT, contract);
-                }
-                if (!HarnessCatalog.asset(CONTRACT).equals(new String(contract, StandardCharsets.UTF_8)))
-                    throw new AssertionError("Packaged contract was truncated");
-                System.out.println("PASS: actual reply contract (" + contract.length + " bytes)");
-            }
         } finally {
             Files.deleteIfExists(apk);
         }
@@ -122,5 +108,4 @@ public final class HarnessCatalogAssetTest {
 }
 
 final class TaskBroker {static String apk;static String command(String... args){return "package:"+apk;}}
-final class MainReplyStream {static String manifestHash(JSONObject value){throw new UnsupportedOperationException();}}
 final class HarnessStore {static String hash(String value){throw new UnsupportedOperationException();}static String canonical(JSONObject value){throw new UnsupportedOperationException();}}

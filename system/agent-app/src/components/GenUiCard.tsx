@@ -9,7 +9,7 @@ import {MemoryCitations} from './MemoryCitations';
 import {MatterSourceStatus} from './MatterSourceStatus';
 import {FeedButton, FeedStatus, FeedText} from '../feed/feedVisual';
 import {record} from '../model/session';
-import {CardSurfaceContext, CardThemeContext, cardThemeFor} from '../feed/cardTheme';
+import {CardThemeContext, cardThemeFor} from '../feed/cardTheme';
 import {useChatAppearance} from '../chat/chatTheme';
 import {extractNshProjectRef, genuiGetView, type NshProjectRef} from '../model/nshGenUi';
 import {NshGenUiSurface} from './NshGenUiSurface';
@@ -103,58 +103,52 @@ function LiveCard({threadId, presentation, language, active = true, preload = fa
     ], {cancelable: true});
   };
 
-  const content = (
-    <View style={styles.container} testID={`genui-${request.key}`}>
-      {resolvedProject ? (
-        <NshGenUiSurface
-          project={resolvedProject}
-          surface={surface === 'panel' ? 'panels' : 'chat'}
-          fallbackText={readableFallback}
-          compileState={busy ? 'compiling' : presentationFailed ? 'failed' : 'compiled'}
-        />
-      ) : (
-        <View style={styles.legacyFallback} testID="genui-legacy-fallback">
-          {!!request.title && <FeedText text={request.title} variant="body-lg-medium"/>}
-          <FeedText text={readableFallback || t('cardUnavailable')} variant="body-md"/>
-        </View>
-      )}
-      {(busy || presentationFailed) && (
-        <FeedStatus
-          state={presentationFailed ? 'error' : 'pending'}
-          text={t(
-            primary?.lifecycle.phase === 'interrupted'
-              ? 'cardReplyInterrupted'
-              : presentationFailed
-                ? 'cardPresentationFailed'
-                : 'cardUpdating',
-          )}
-        />
-      )}
-      {surface !== 'panel' && active && !preload && primary?.lifecycle.phase === 'completed' && (
-        <MemoryCitations key={primary.id + '/' + primary.revision} reply={primary} language={language}/>
-      )}
-      <MatterSourceStatus meta={card.meta} language={language}/>
-      {surface === 'chat' && pin && (
-        <View style={styles.pinBar}>
-          {pin.panelId ? (
-            <>
-              <FeedButton label={t('openPanel')} variant="secondary" size="md" onPress={() => pinAction(card.openPinned)}/>
-              <FeedButton label={t('unpinPanel')} variant="secondary" size="md" onPress={openPanelMenu}/>
-            </>
-          ) : (
-            <FeedButton label={t('pinPanel')} variant="secondary" size="md" disabled={pinBusy} onPress={() => pinAction(card.pinToPanels)}/>
-          )}
-        </View>
-      )}
-      {!!pinMessage && <FeedStatus state="error" text={pinMessage}/>}
-    </View>
-  );
-
   return (
     <CardThemeContext.Provider value={theme}>
-      <CardSurfaceContext.Provider value={surface}>
-        {content}
-      </CardSurfaceContext.Provider>
+      <View style={styles.container} testID={`genui-${request.key}`}>
+        {resolvedProject ? (
+          <NshGenUiSurface
+            project={resolvedProject}
+            surface={surface === 'panel' ? 'panels' : 'chat'}
+            fallbackText={readableFallback}
+            compileState={busy ? 'compiling' : presentationFailed ? 'failed' : 'compiled'}
+          />
+        ) : (
+          <View style={styles.readable} testID="genui-readable">
+            {!!request.title && !readableFallback.startsWith(request.title) && <FeedText text={request.title} variant="body-lg-medium"/>}
+            <FeedText text={readableFallback || t('cardUnavailable')} variant="body-md" links selectable/>
+          </View>
+        )}
+        {(busy || presentationFailed) && (
+          <FeedStatus
+            state={presentationFailed ? 'error' : 'pending'}
+            text={t(
+              primary?.lifecycle.phase === 'interrupted'
+                ? 'cardReplyInterrupted'
+                : presentationFailed
+                  ? 'cardPresentationFailed'
+                  : 'cardUpdating',
+            )}
+          />
+        )}
+        {surface !== 'panel' && active && !preload && primary?.lifecycle.phase === 'completed' && (
+          <MemoryCitations key={primary.id + '/' + primary.revision} reply={primary} language={language}/>
+        )}
+        <MatterSourceStatus meta={card.meta} language={language}/>
+        {surface === 'chat' && pin && (
+          <View style={styles.pinBar}>
+            {pin.panelId ? (
+              <>
+                <FeedButton label={t('openPanel')} variant="secondary" size="md" onPress={() => pinAction(card.openPinned)}/>
+                <FeedButton label={t('unpinPanel')} variant="secondary" size="md" onPress={openPanelMenu}/>
+              </>
+            ) : (
+              <FeedButton label={t('pinPanel')} variant="secondary" size="md" disabled={pinBusy} onPress={() => pinAction(card.pinToPanels)}/>
+            )}
+          </View>
+        )}
+        {!!pinMessage && <FeedStatus state="error" text={pinMessage}/>}
+      </View>
     </CardThemeContext.Provider>
   );
 }
@@ -166,6 +160,6 @@ export function GenUiCard(props: CardProps) {
 
 const styles = StyleSheet.create({
   container: {gap: spacing[8]},
-  legacyFallback: {gap: spacing[4], paddingVertical: spacing[4]},
+  readable: {gap: spacing[4], paddingVertical: spacing[4]},
   pinBar: {flexDirection: 'row', gap: spacing[8], marginTop: spacing[4]},
 });

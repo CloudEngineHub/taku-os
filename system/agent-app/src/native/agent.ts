@@ -70,9 +70,9 @@ export type AgentAction =
   | 'capture/read' | 'capture/accept' | 'capture/dismiss' | 'capture/request' | 'capture/openConversation' | 'manageAssistant'
   | 'accounts/read' | 'accounts/refresh' | 'accounts/login' | 'accounts/cancel' | 'accounts/keys' | 'accounts/saveKey' | 'accounts/removeKey'
   | 'accounts/agyRead' | 'accounts/agyRefresh' | 'accounts/agySignIn' | 'accounts/agyCancel' | 'accounts/agyCode' | 'accounts/agyUse'
-  | 'decide' | 'generateUi' | 'panels' | 'cardView'
-  | 'mainReply' | 'memoryCitation' | 'readMatter' | 'subscribeMatter' | 'unsubscribeMatter' | 'dispatchMatter' | 'analyzeCameraFrame'
-  | 'audioCapabilities' | 'audioCommand'
+  | 'generateUi' | 'panels'
+  | 'mainReply' | 'memoryCitation' | 'readMatter' | 'subscribeMatter' | 'unsubscribeMatter'
+  | 'audioCapabilities'
   | 'readSystemAi' | 'setSystemAi' | 'bindSystemAi' | 'bindSystemAiModel' | 'reorderSystemAi' | 'restoreSystemAi' | 'deleteSystemAiGroup' | 'openMagpieManagement' | 'pluginManager'
   // Connector page: `{operation: 'list' | 'connect' | 'disconnect', id?}`, see connectors/repository.
   | 'connectors'
@@ -371,28 +371,3 @@ export function subscribeMatter(matterIds: string[], cursor: MatterCursor | unde
   catch (error) { subscription.remove(); throw error; }
   return {remove() { subscription.remove(); native.unsubscribeMatter(id); }};
 }
-
-export interface CameraFrameAnalysis {
-  text: string;
-  model: string;
-  revision: number;
-  frame: null | {x: number; y: number; width: number; height: number; confidence: number; label: string};
-}
-export const analyzeCameraFrame = (params: {image: string; language: 'zh' | 'en'; instruction?: string}) =>
-  callAgent<CameraFrameAnalysis>('analyzeCameraFrame', params);
-
-export interface AudioCommand {
-  matterId: string;
-  requestId: string;
-  operation: 'start' | 'pause' | 'resume' | 'stop' | 'status' | 'summarize';
-  sessionId?: string;
-  purpose?: 'DICTATION' | 'MEDIA_TRANSLATE';
-  language?: string;
-  profileId?: string;
-  targetLanguage?: string;
-  targetPackage?: string;
-  recordAudio?: boolean;
-}
-export const audioCapabilities = () => callAgent<Record<string, unknown>>('audioCapabilities');
-export const audioCommand = (params: AudioCommand) =>
-  callAgent<{receipt?: Record<string, unknown>; source?: Record<string, unknown>}>('audioCommand', {...params});
