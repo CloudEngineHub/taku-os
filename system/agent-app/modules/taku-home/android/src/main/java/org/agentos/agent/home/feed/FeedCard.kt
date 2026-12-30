@@ -154,12 +154,9 @@ data class FeedCard(
         else -> fail("INVALID_CARD", "layout.surface must be card, control or media")
       }
       val ui = raw.optJSONObject("ui") ?: fail("INVALID_CARD", "ui is required")
-      if (ui.optString("catalog") == RETIRED_CATALOG) {
-        // Cards the Feed stored before NSH stay readable until they expire; nothing new comes in.
-        if (!allowLegacyRead) {
-          fail("LEGACY_FORMAT_RETIRED", "Legacy $RETIRED_CATALOG publication is retired; publish ui.catalog=$NSH_CATALOG with an NSH project reference")
-        }
-      } else {
+      // Cards the Feed stored before NSH stay readable until they expire; nothing new comes in.
+      if (!allowLegacyRead) refuseRetired(ui)
+      if (ui.optString("catalog") != RETIRED_CATALOG) {
         if (ui.optString("catalog") != NSH_CATALOG) fail("INVALID_CARD", "ui.catalog must be $NSH_CATALOG")
         if (ui.has("brief")) {
           val brief = ui.opt("brief") as? String
@@ -235,7 +232,9 @@ data class FeedCard(
         }
       }
       val ui = objectAt(input, "ui")!!
-      stringAt(ui, "catalog", true); objectAt(ui, "project"); objectAt(ui, "state", false)
+      stringAt(ui, "catalog", true)
+      refuseRetired(ui)
+      objectAt(ui, "project"); objectAt(ui, "state", false)
       val pin = objectAt(input, "pin")!!
       stringAt(pin, "label"); stringAt(pin, "detail"); stringAt(pin, "value")
       val icon = objectAt(pin, "icon")!!
@@ -253,6 +252,12 @@ data class FeedCard(
       }
       if (DINING_RESERVATION.matches(input.optString("id"))) fail("INVALID_CARD", "reserved dining receipt id")
       return parse(input, forcedSource = "agent")
+    }
+
+    private fun refuseRetired(ui: JSONObject) {
+      if (ui.optString("catalog") == RETIRED_CATALOG) {
+        fail("LEGACY_FORMAT_RETIRED", "Legacy $RETIRED_CATALOG publication is retired; publish ui.catalog=$NSH_CATALOG with an NSH project reference")
+      }
     }
 
     private fun parsePin(o: JSONObject, actions: Map<String, CardAction>): Pin {

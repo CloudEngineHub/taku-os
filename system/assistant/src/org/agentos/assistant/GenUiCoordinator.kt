@@ -207,6 +207,33 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         return trimmed
     }
 
+    /** `chat:<threadId>`: names a conversation, not yet the turn whose answer the card belongs to. */
+    private fun namesConversation(ref: String) = ref.startsWith("chat:") && ':' !in ref.removePrefix("chat:")
+
+    /** Where Chat shows a card submitted for [ref]: under the turn [input] names, else the one under way. Null when neither is known. */
+    private fun chatTurnRef(input: JSONObject, ref: String): String? {
+        val thread = input.optString("threadId").trim().ifEmpty { ref.removePrefix("chat:").substringBefore(':').trim() }
+        val turn = input.optString("turnId").trim().ifEmpty { activeTurns[thread].orEmpty() }
+        return if (thread.isEmpty() || turn.isEmpty()) null else "chat:$thread:$turn"
+    }
+
+    /** The place a submit is for. Each turn has a card of its own, so the revision of an earlier turn's card is no conflict. */
+    private fun submittedRef(input: JSONObject): String {
+        val ref = canonicalPresentationRef(input.optString("presentationRef"))
+        return if (namesConversation(ref)) chatTurnRef(input, ref) ?: ref else ref
+    }
+
+    /** The view [rawRef] names. For a conversation that is the card of the turn under way, else the one that changed last. */
+    private fun viewRef(rawRef: String): String {
+        val ref = canonicalPresentationRef(rawRef)
+        if (!namesConversation(ref)) return ref
+        return synchronized(lock) {
+            chatTurnRef(JSONObject(), ref)?.takeIf(bindings::has)
+                ?: bindings.keys().asSequence().filter { it == ref || it.startsWith("$ref:") }.maxByOrNull { bindings.getJSONObject(it).optLong("updatedAt") }
+                ?: ref
+        }
+    }
+
     /**
      * Automatic reminders cards draw mail and calendar text for one Taku account, while a binding
      * belongs to the Android user and outlives the card. Their data therefore lives only in the card
@@ -268,7 +295,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun buildsSubmit(ownerKey: String, input: JSONObject): JSONObject {
         val requestId = input.optString("requestId").trim()
         val rawPresentationRef = input.optString("presentationRef").trim()
-        val presentationRef = canonicalPresentationRef(rawPresentationRef)
+        val presentationRef = submittedRef(input)
         if (requestId.isEmpty() || presentationRef.isEmpty()) throw IOException("INVALID_ARGUMENT")
         // Automatic reminders cards carry reply actions, times and a revision that only their owner, the
         // task service, publishes; an automatic publication here would replace one with a bare card.
@@ -471,15 +498,11 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /** Shows a compiled build where its presentation lives, and says in [out] where that is. */
     private fun present(input: JSONObject, rawPresentationRef: String, presentationRef: String, project: JSONObject, out: JSONObject) {
         val originThread = input.optString("threadId", "").trim()
-        val originTurn = input.optString("turnId", "").trim()
         val fallbackText = input.optString("fallbackText", "")
         val purpose = project.optString("purpose")
         if (rawPresentationRef.startsWith("chat:")) {
-            val parts = rawPresentationRef.removePrefix("chat:").split(":")
-            val inferredThread = originThread.ifEmpty { parts.firstOrNull().orEmpty().trim() }
-            val effectiveTurn = originTurn.ifEmpty { if (inferredThread.isNotEmpty()) activeTurns[inferredThread].orEmpty() else "" }
-            if (inferredThread.isNotEmpty() && effectiveTurn.isNotEmpty()) {
-                val targetRef = "chat:$inferredThread:$effectiveTurn"
+            // A new version of an earlier turn's card also shows under the answer of the turn that made it.
+            chatTurnRef(input, presentationRef)?.let { targetRef ->
                 synchronized(lock) {
                     val srcBinding = bindings.optJSONObject(presentationRef)
                     if (srcBinding != null && targetRef != presentationRef) {
@@ -725,6 +748,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun buildsList(ownerKey: String, input: JSONObject): JSONObject {
         val rawRef = input.optString("presentationRef").trim()
         val presentationRef = if (rawRef.isNotEmpty()) canonicalPresentationRef(rawRef) else ""
+        val ofConversation = namesConversation(presentationRef)
         val offset = input.optString("cursor").toIntOrNull()?.coerceAtLeast(0) ?: 0
         val limit = input.optInt("limit", 20).coerceIn(1, 50)
         val rows = ArrayList<JSONObject>()
@@ -735,7 +759,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 if (k == "_requests") continue
                 val b = builds.optJSONObject(k) ?: continue
                 if (b.optString("ownerKey") != ownerKey) continue
-                if (presentationRef.isNotEmpty() && b.optString("presentationRef") != presentationRef) continue
+                val builtFor = b.optString("presentationRef")
+                if (presentationRef.isNotEmpty() && builtFor != presentationRef && !(ofConversation && builtFor.startsWith("$presentationRef:"))) continue
                 rows.add(JSONObject(b.toString()))
             }
         }
@@ -831,7 +856,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     private fun viewsGet(ownerKey: String, input: JSONObject): JSONObject {
-        val ref = canonicalPresentationRef(input.optString("presentationRef"))
+        val ref = viewRef(input.optString("presentationRef"))
         if (ref.isEmpty()) throw IOException("INVALID_ARGUMENT")
         val bound = boundView(ownerKey, ref)
         // Someone is about to look at this card: a project whose retries are spent gets another round.
@@ -987,7 +1012,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     private fun viewsPushData(ownerKey: String, input: JSONObject): JSONObject {
-        val ref = canonicalPresentationRef(input.optString("presentationRef"))
+        val ref = viewRef(input.optString("presentationRef"))
         val data = input.optJSONObject("data") ?: throw IOException("INVALID_ARGUMENT")
         if (ref.isEmpty()) throw IOException("INVALID_ARGUMENT")
         val nextRev = synchronized(lock) {
@@ -1010,7 +1035,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     private fun viewsDispatch(ownerKey: String, input: JSONObject): JSONObject {
-        val ref = canonicalPresentationRef(input.optString("presentationRef"))
+        val ref = viewRef(input.optString("presentationRef"))
         val requestId = input.optString("requestId").trim()
         val operationId = input.optString("operationId").trim()
         val expectedProjectRev = input.optLong("projectRevision", -1L)

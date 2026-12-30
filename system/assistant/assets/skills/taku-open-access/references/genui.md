@@ -30,7 +30,7 @@ Every submit names its place in `presentationRef`.
 
 | `presentationRef` | For |
 |---|---|
-| `chat:<threadId>` | **Chat, the default.** Every card that answers the user, right under the answer in that conversation. Nobody has to ask for it to be shown there. |
+| `chat:<threadId>` | **Chat, the default.** Every card that answers the user, right under the answer in that conversation. Nobody has to ask for it to be shown there. Each turn has a card of its own: a submit with its `turnId` (without one, the turn under way) is for `chat:<threadId>:<turnId>`, which the answer returns, and starts at `expectedProjectRevision` 0. `genui/views/*` for `chat:<threadId>` means the card of the turn under way, else the one of the conversation that changed last. |
 | `panel:<slug>` | **Panels.** A collection of cards on one subject that the user keeps and comes back to: a trip, a plan, a tracker, a dashboard, a calculator. The Agent adds a card that belongs in one by itself and says which Panel it was added to, and always adds one when the user asks. |
 | `feed:<slug>` | **Home Feed.** An inbox of events, filled by Taku's Feed agent and the system's own services, which decide what deserves a reminder and when it expires. A conversation cannot add to it: a submit that carries a `threadId` is refused with `FEED_NOT_FROM_CHAT`. |
 

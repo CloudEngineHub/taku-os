@@ -62,6 +62,8 @@ final class HarnessContext {
             Where a card lives (`presentationRef`):
             - Chat, `chat:$CODEX_THREAD_ID`: the default for every card that answers the user. It shows in this
               conversation, right under your answer. Do not ask whether to show it, and do not wait to be told to.
+              Each answer has a card of its own: expectedProjectRevision is 0 for its first version, also when it
+              changes a card of an earlier answer.
             - Panels, `panel:<slug>`: a collection of cards on one subject that the user keeps and comes back to (a trip,
               a plan, a tracker, a dashboard, a calculator). When a card in this conversation belongs in one, add it
               yourself, and always when the user asks for it: submit it for Chat first, then submit the same
@@ -80,6 +82,16 @@ final class HarnessContext {
             - Beside a card, answer in one or two sentences with the point of it; do not repeat what it shows.
 
             """ + GenUiGuide.RULES;
+    private static final String FEED_AGENT = """
+            How to work in this conversation. This replaces every earlier replyContract instruction.
+
+            This is the conversation of Taku's automatic reminders. A message here is a wake with events, not the user
+            speaking, and nobody reads the answer. Decide which events deserve a card on the Home Feed, and make,
+            update and withdraw those cards with `taku_phone.feed` only. Its answer to action="context" holds the
+            events, the rules and how to design a card; it compiles the card's `taku-nsh-1` project itself. Do not
+            call `genui`. Never write a card or its JSON into the answer: end with one short line of prose on what
+            you did.
+            """;
     private static final String DATA_RECORDS = """
 
             Data records. Three kinds of answer are also read as data, and only these are sent as records instead of prose:
@@ -257,11 +269,9 @@ final class HarnessContext {
         }
         JSONObject metrics = new JSONObject();
         JSONObject value=preview(request, metrics);
-        boolean primary=request.optString("replyMode",request.has("conversationId")&&!request.has("outputSchema")?"primary":"disabled").equals("primary");
-        JSONObject replyMode=new JSONObject().put("mode",primary?"conversation":"upstream-schema");
-        replyMode.put("instructions",primary?ANSWER+NSH_GENUI_GUIDANCE+DATA_RECORDS+DINING_CANDIDATES
-                :"Follow the caller's outputSchema or realtime protocol in this turn; do not make cards or emit @taku.reply records.");
-        value.put("replyContract",replyMode);
+        String replyMode=request.optString("replyMode",request.has("conversationId")&&!request.has("outputSchema")?"primary":"disabled");
+        boolean primary=replyMode.equals("primary");
+        value.put("replyContract",replyContract(replyMode));
         append(server,thread,"context-update",value,HarnessStore.auditSnapshot(value));
         // Timing and provided IDs are local audit data. Changing latency must not
         // invalidate the model's context cache. A supplied ID is not a citation.
@@ -270,6 +280,15 @@ final class HarnessContext {
         // Only once the update is confirmed in the thread are its buffered events counted as delivered.
         ProactiveEvents.surfacedShared(thread,value.optJSONObject("proactiveEvents"),request.optString("id"));
         AgentViews.prepareReply(thread,primary,metrics.optJSONArray("provided"));
+    }
+    private static JSONObject replyContract(String replyMode) throws Exception {
+        return switch(replyMode) {
+            case "primary" -> new JSONObject().put("mode","conversation")
+                    .put("instructions",ANSWER+NSH_GENUI_GUIDANCE+DATA_RECORDS+DINING_CANDIDATES);
+            case "feedAgent" -> new JSONObject().put("mode","automatic-reminders").put("instructions",FEED_AGENT);
+            default -> new JSONObject().put("mode","upstream-schema")
+                    .put("instructions","Follow the caller's outputSchema or realtime protocol in this turn; do not make cards or emit @taku.reply records.");
+        };
     }
     private static void append(CodexAppServer server,String thread,String kind,JSONObject value, JSONObject audit) throws Exception {
         JSONObject state=session(thread);

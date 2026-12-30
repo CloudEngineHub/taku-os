@@ -509,6 +509,34 @@ public final class NativeTurnSkillsTest {
             check(rig.requests("skills/list").size() == 3, "legacy run adds no duplicate discovery RPC");
         }
     }
+    /** One queued turn of a conversation, and the replyContract its model was given. */
+    private static JSONObject replyContract(Rig rig, String id, JSONObject request) throws Exception {
+        int before = rig.requests("thread/inject_items").size();
+        File task = new File(rig.root, id);
+        task.mkdirs();
+        CodexAppServer.run(task, request.put("id", id).put("conversationId", rig.thread).put("prompt", "fixture"));
+        check(TaskBroker.read(new File(task, "done")).equals("completed"), id + " completes");
+        return injectedContext(rig, before).getJSONObject("replyContract");
+    }
+
+    /** The Feed agent's turns run in a conversation too, but make cards with another tool and for another place. */
+    private static void automaticRemindersAreNoChat() throws Exception {
+        try (Rig rig = new Rig(true, "")) {
+            List<String> chatOnly = List.of("`genui` tool: that is the only way to show UI", "The Home Feed is not yours to fill", "submit_project", "@taku.reply/1");
+            JSONObject chat = replyContract(rig, "chat-turn", new JSONObject());
+            check(chat.getString("mode").equals("conversation"), "a chat turn answers in the conversation");
+            for (String rule : chatOnly) check(chat.getString("instructions").contains(rule), "a chat turn is told: " + rule);
+
+            JSONObject reminders = replyContract(rig, "feed-turn", new JSONObject().put("feedAgent", true));
+            String told = reminders.getString("instructions");
+            check(reminders.getString("mode").equals("automatic-reminders"), "a Feed turn has a contract of its own");
+            for (String rule : chatOnly) check(!told.contains(rule), "a Feed turn is not told: " + rule);
+            check(told.contains("replaces every earlier replyContract") && told.contains("`taku_phone.feed` only") && told.contains("`taku-nsh-1`")
+                    && !told.contains("do not make cards"), "a Feed turn makes its cards with the feed tool");
+
+            check(replyContract(rig, "next-chat-turn", new JSONObject()).similar(chat), "the next chat turn gets its rules back");
+        }
+    }
     /** Production queue startup -> event store -> native turn -> injected context, without Android. */
     private static void confirmedPhotoTurn(String mode, String override, boolean fresh) throws Exception {
         try (Rig rig = new Rig(false, "")) {
@@ -742,6 +770,7 @@ public final class NativeTurnSkillsTest {
             immediateMemory();
             concurrentPreparation();
             legacyEntrypoints();
+            automaticRemindersAreNoChat();
             System.out.println("NativeTurnSkillsTest: " + checks + " checks passed (real native/context/skill code; device and RPC fixtures)");
         } finally { skillsHome(original); }
     }
