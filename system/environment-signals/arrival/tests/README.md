@@ -56,6 +56,24 @@ revoke the host's background location permission, and call `pending` again. Expe
 `list` are empty. If revocation and regrant happen between authorization checks,
 the earlier watch can remain active.
 
+## Visit regression tests
+
+Use a fresh disposable AVD with Assistant, the broker and Arrival prepared
+as above. Keep recording off and the visit database empty. The signed test
+APK runs in the Arrival process and creates and deletes synthetic test visits.
+
+```sh
+bash system/environment-signals/arrival/tests/regressions/run.sh "$SERIAL" "$AVD"
+```
+
+The test counts geocoder dispatches during provider reads and real Assistant
+timeline polling. It delays a day switch, checks the dated confirmation and
+remaining records, then tests automatic registration recovery using the
+Android maintenance alarm. It also exercises range deletion between the
+second and third fixes with location available and unavailable at deletion,
+including a delayed fix and an unrelated range.
+Allow two minutes for alarm delivery. Expect `PASS visit regressions`.
+
 ## Opt-in visit replay
 
 With a new empty AVD, matching Assistant and Arrival installed and all three

@@ -25,7 +25,7 @@ for arguments, time windows and error handling.
 | `visits/configure` | Set enabled, lookup or days. Shortening retention takes effect immediately. |
 | `visits/list` | Newest stops, place IDs, labels, duration, counts and paging |
 | `visits/rename` | Rename a place across its visits |
-| `visits/delete` | Delete selected whole visits, return deleted count |
+| `visits/delete` | Delete selected whole visits and discard an unconfirmed stop overlapping the specified range. The count covers saved visits only. |
 | `visits/events` | Local pull interface for memory or reminders. Filter by event time in [from,to). Page by limit and offset and deduplicate by eventId. Re-read a lookback window to include late confirmations. No notification or upload is triggered. |
 
 History requests GPS, balanced fused and low-power network updates when
@@ -59,12 +59,18 @@ a departure event.
 
 The detector retains one cluster and a possible first outside fix, no route.
 Place coordinates are rounded to a coarse grid. With area lookup enabled,
-the system geocoder may resolve a nearby street and area. These are estimates,
+the tracking worker may ask the system geocoder for a nearby street and area
+on a location update. Reading history or polling the activity timeline never
+starts a geocoder request. The returned names are estimates,
 not evidence of a visit to a business. A user label always wins. Existing
 area labels remain visible while an opted-in device refreshes them.
 
 An active GPS watch keeps its sampling cadence. Visit requests use 60 seconds,
 120 while stationary. Background delivery depends on the image location policy.
+If no provider registration succeeds, the maintenance alarm schedules a retry
+after 30 seconds, doubling the delay up to five minutes. Android may defer
+delivery. Each attempt checks the foreground user, permission and system
+location setting again. Successful registration or pausing cancels the retry.
 Pausing removes all history-only requests. Queries and location updates prune
 by age, with a non-wakeup alarm for idle periods. A sleeping device can defer
 physical cleanup.

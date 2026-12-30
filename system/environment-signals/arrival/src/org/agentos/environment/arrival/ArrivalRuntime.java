@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
 import android.location.LocationRequest;
@@ -37,6 +38,8 @@ final class ArrivalRuntime {
     private final LocationManager location;
     private final AlarmManager alarms;
     private final Map<String,Long> samplingIntervals = new HashMap<>();
+    private final Registration registration;
+    private final SamplingRetry samplingRetry = new SamplingRetry();
     private final VisitHistory history;
     private long historyInterval;
 
@@ -48,11 +51,23 @@ final class ArrivalRuntime {
         return instance;
     }
 
+    interface Registration {
+        void request(String provider, LocationRequest request, PendingIntent target);
+    }
+
     private ArrivalRuntime(Context context) {
+        this(context, context.getSystemService(LocationManager.class)::requestLocationUpdates,
+                (lat, lon, listener) -> {
+                    if (Geocoder.isPresent()) new Geocoder(context).getFromLocation(lat, lon, 1, listener);
+                });
+    }
+
+    ArrivalRuntime(Context context, Registration registration, VisitHistory.Geocode geocode) {
         this.context = context;
+        this.registration = registration;
         access = new ArrivalAccess(context);
         store = new ArrivalStore(context);
-        history = new VisitHistory(context);
+        history = new VisitHistory(context, geocode);
         location = context.getSystemService(LocationManager.class);
         alarms = context.getSystemService(AlarmManager.class);
     }
@@ -62,10 +77,8 @@ final class ArrivalRuntime {
         if (method.startsWith("visits/")) {
             if (!access.trusted(uid) || !foreground())
                 throw new Failure("PERMISSION_DENIED", "Only the current user's trusted on-device tools can manage visits");
-            boolean reading = method.equals("visits/list") || method.equals("visits/events") || method.equals("visits/status");
-            if (reading) reconcile(now,null,null);
             JSONObject result = history.call(method,args,now,available());
-            if (!reading) reconcile(now,null,null);
+            if (!VisitHistory.isRead(method)) reconcile(now,null,null);
             if (!foreground()) throw new Failure("PERMISSION_DENIED", "User changed");
             return new JSONObject().put("ok",true).put("result",result);
         }
@@ -95,12 +108,18 @@ final class ArrivalRuntime {
         return new JSONObject().put("ok", true).put("result", result);
     }
 
-    synchronized void onWake(String action, Location fix) {
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action)) store.resetSamples();
-        if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_USER_BACKGROUND.equals(action)) {
-            updateHistory(System.currentTimeMillis(),null,true);
+    void onWake(String action, Location fix) {
+        synchronized (this) {
+            if (Intent.ACTION_BOOT_COMPLETED.equals(action)) store.resetSamples();
+            if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_USER_BACKGROUND.equals(action)) {
+                samplingRetry.reset();
+                updateHistory(System.currentTimeMillis(),null,true);
+            }
+            reconcile(System.currentTimeMillis(), null, fix);
+            if (!LOCATION_UPDATE.equals(action) || fix == null || historyInterval == 0) return;
         }
-        reconcile(System.currentTimeMillis(), null, fix);
+        // Only the receiver's tracking worker may initiate a potentially network-backed lookup.
+        if (available()) history.resolve(System.currentTimeMillis());
     }
 
     private JSONObject register(Owner owner, JSONObject args, long now) throws JSONException {
@@ -131,21 +150,31 @@ final class ArrivalRuntime {
         return context.getSystemService(UserManager.class).isUserForeground();
     }
 
-    private boolean available() {
+    private boolean trackingAllowed() {
         return foreground() && access.hasBackgroundLocation(context.getPackageName())
-                && location.isLocationEnabled() && (location.isProviderEnabled(LocationManager.GPS_PROVIDER)
-                    || location.isProviderEnabled(LocationManager.FUSED_PROVIDER)
-                    || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+                && location.isLocationEnabled();
+    }
+
+    private boolean hasProvider() {
+        return location.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || location.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+                || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    }
+
+    private boolean available() {
+        return trackingAllowed() && hasProvider();
     }
 
     private void updateHistory(long now, Location fix, boolean reset) {
         try {
-            historyInterval = history.reconcile(now, available(), reset, fix);
+            boolean allowed = trackingAllowed();
+            boolean ready = allowed && hasProvider();
+            // A provider outage interrupts the stop, but shouldn't cancel the retry for an opted-in user.
+            historyInterval = history.reconcile(now, allowed, reset || !ready, ready ? fix : null);
             long expiry = history.nextExpiry(now);
             PendingIntent cleanup = target(MAINTENANCE, 3, PendingIntent.FLAG_IMMUTABLE);
             if (expiry == Long.MAX_VALUE) alarms.cancel(cleanup);
             else alarms.set(AlarmManager.RTC, expiry, cleanup);
-            if (historyInterval > 0) history.resolve(now);
         } catch (RuntimeException failure) {
             historyInterval = 0;
             Log.w("TakuArrival", "Visit tracking unavailable");
@@ -155,6 +184,7 @@ final class ArrivalRuntime {
     private boolean hostLocationGranted() {
         if (access.hasBackgroundLocation(context.getPackageName())) return true;
         store.clear();
+        samplingRetry.reset();
         schedule(Long.MAX_VALUE);
         historyInterval = 0;
         syncSampling(0);
@@ -200,8 +230,10 @@ final class ArrivalRuntime {
             long retry = event.nextAttemptAtMs() <= now ? now + RETRY_INTERVAL_MS : event.nextAttemptAtMs();
             nextWake = Math.min(nextWake, retry);
         }
-        schedule(nextWake);
         syncSampling(shouldSample ? SAMPLE_INTERVAL_MS : historyInterval);
+        // Keep an independent deadline even with an empty history and no one-shot watches.
+        long retry = samplingRetry.update(now, historyInterval > 0 && samplingIntervals.isEmpty());
+        schedule(Math.min(nextWake, retry));
         for (Event event : events) {
             Watch watch = event.watch();
             if (event.nextAttemptAtMs() > now || watch.expiresAtMs() <= System.currentTimeMillis()
@@ -272,10 +304,10 @@ final class ArrivalRuntime {
                 samplingIntervals.remove(provider);
             } else if (samplingIntervals.getOrDefault(provider, 0L) != interval) {
                 LocationRequest request = new LocationRequest.Builder(interval).setQuality(quality).build();
-                location.requestLocationUpdates(provider, request, target(LOCATION_UPDATE, code, PendingIntent.FLAG_MUTABLE));
+                registration.request(provider, request, target(LOCATION_UPDATE, code, PendingIntent.FLAG_MUTABLE));
                 samplingIntervals.put(provider,interval);
             }
-        } catch (SecurityException | IllegalArgumentException unavailable) {
+        } catch (RuntimeException unavailable) {
             samplingIntervals.remove(provider);
             Log.w("TakuArrival", provider + " updates are unavailable");
         }

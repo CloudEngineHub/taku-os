@@ -20,13 +20,17 @@ import static org.agentos.environment.arrival.VisitDetector.*;
 /** Credential-encrypted per-profile DB. Persist a single candidate, never a stream of fixes. */
 final class VisitHistory extends SQLiteOpenHelper {
     static final long DAY = 86_400_000L;
-    private final Context context;
-    private long nextLookup;
-    private long lookupGeneration;
+    interface Geocode {
+        void request(double latitude, double longitude, Geocoder.GeocodeListener listener);
+    }
 
-    VisitHistory(Context context) {
+    private final Geocode geocode;
+    private long nextLookup;
+    private volatile long lookupGeneration;
+
+    VisitHistory(Context context, Geocode geocode) {
         super(context, "visits.db", null, 4);
-        this.context = context;
+        this.geocode = geocode;
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
@@ -145,18 +149,24 @@ final class VisitHistory extends SQLiteOpenHelper {
         }
     }
 
+    /** Local maintenance is safe for reads, including the timeline's revision check. */
+    private Track maintain(SQLiteDatabase db, Policy p, long now, boolean available, boolean reset) {
+        Track t = read(db);
+        if (t != null && (reset || !available || !p.enabled || t.stale(now))) {
+            finish(db, 0, true);
+            t = null;
+        }
+        prune(db, now - p.days * DAY);
+        return t;
+    }
+
     /** Return the desired sample interval, zero if paused. All transitions are atomic. */
     synchronized long reconcile(long now, boolean available, boolean reset, Location fix) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             Policy p = policy(db);
-            Track t = read(db);
-            if (t != null && (reset || !available || !p.enabled || t.stale(now))) {
-                finish(db, 0, true);
-                t = null;
-            }
-            prune(db, now - p.days * DAY);
+            Track t = maintain(db, p, now, available, reset);
             if (available && p.enabled && fix != null && fix.hasAccuracy()) {
                 long age = SystemClock.elapsedRealtime() - fix.getElapsedRealtimeNanos() / 1_000_000L;
                 long time = now - age;
@@ -173,12 +183,18 @@ final class VisitHistory extends SQLiteOpenHelper {
         } finally { db.endTransaction(); }
     }
 
+    static boolean isRead(String method) {
+        return method.equals("visits/list") || method.equals("visits/events") || method.equals("visits/status");
+    }
+
     synchronized JSONObject call(String method, JSONObject input, long now, boolean available) throws JSONException {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             Policy p = policy(db);
-            prune(db, now - p.days * DAY);
+            // Writes reconcile afterwards. Deletion must see the original track even during a provider outage.
+            if (isRead(method)) maintain(db, p, now, available, false);
+            else prune(db, now - p.days * DAY);
             JSONObject result = new JSONObject();
             switch (method) {
                 case "visits/status" -> {}
@@ -212,6 +228,7 @@ final class VisitHistory extends SQLiteOpenHelper {
                     String[] args;
                     if (!Boolean.TRUE.equals(input.opt("confirm"))) throw new IllegalArgumentException("Confirm deletion");
                     boolean wasActive = hasActive(db);
+                    boolean discardCandidate = false;
                     if (input.has("id") && input.length() == 2) {
                         clause = "id=?";
                         args = new String[]{input.getString("id")};
@@ -219,12 +236,14 @@ final class VisitHistory extends SQLiteOpenHelper {
                         long from = timestamp(input,"from"), to = timestamp(input,"to");
                         if (from >= to || to - from > 31 * DAY) throw new IllegalArgumentException("Invalid time window");
                         clause = "start<? AND last>?";
-                        args = new String[]{Long.toString(input.getLong("to")),Long.toString(input.getLong("from"))};
+                        args = new String[]{Long.toString(to), Long.toString(from)};
+                        Track current = read(db);
+                        discardCandidate = current != null && current.pendingIn(from, to);
                     } else if (Boolean.TRUE.equals(input.opt("all")) && input.length() == 2) {
                         clause = "1"; args = null;
                     } else throw new IllegalArgumentException("Specify a visit, range or all");
                     int deleted = db.delete("visits",clause,args);
-                    if (args == null || (wasActive && !hasActive(db))) {
+                    if (args == null || discardCandidate || (wasActive && !hasActive(db))) {
                         db.delete("track",null,null);
                         db.execSQL("UPDATE policy SET since=?",new Object[]{now});
                     }
@@ -233,6 +252,7 @@ final class VisitHistory extends SQLiteOpenHelper {
                 }
                 default -> throw new IllegalArgumentException("Unknown history method");
             }
+            if (method.equals("visits/delete") || method.equals("visits/rename")) lookupGeneration++;
             if (method.equals("visits/configure") || method.equals("visits/rename") || method.equals("visits/delete"))
                 invalidate(db);
             try (Cursor c = db.rawQuery("SELECT token FROM revision",null)) {
@@ -339,41 +359,48 @@ final class VisitHistory extends SQLiteOpenHelper {
                 .put("durationMs",duration).put("nextOffset",count > offset + rows.length() ? offset + rows.length() : JSONObject.NULL);
     }
 
-    /** Resolve one coarse area at a time. The OS geocoder may use the network. */
-    synchronized void resolve(long now) {
-        if (nextLookup > now) return;
+    private record Lookup(String id, double lat, double lon, long generation, long since) {}
+
+    private synchronized Lookup reserveLookup(long now) {
+        if (nextLookup > now) return null;
         SQLiteDatabase db = getWritableDatabase();
         Policy p = policy(db);
-        if (!p.lookup || !p.enabled || !Geocoder.isPresent()) return;
-        String id;
-        double lat, lon;
+        if (!p.lookup || !p.enabled) return null;
         try (Cursor c = db.rawQuery("SELECT id,lat,lon FROM places WHERE label IS NULL AND streetChecked=0 " +
                 "AND retry<=? ORDER BY retry LIMIT 1", new String[]{Long.toString(now)})) {
-            if (!c.moveToFirst()) return;
-            id = c.getString(0); lat = c.getDouble(1); lon = c.getDouble(2);
+            if (!c.moveToFirst()) return null;
+            String id = c.getString(0);
+            nextLookup = now + 60_000;
+            db.execSQL("UPDATE places SET retry=? WHERE id=?", new Object[]{now + 900_000, id});
+            return new Lookup(id, c.getDouble(1), c.getDouble(2), ++lookupGeneration, p.since);
         }
-        nextLookup = now + 60_000;
-        db.execSQL("UPDATE places SET retry=? WHERE id=?", new Object[]{now + 900_000,id});
-        long generation = ++lookupGeneration;
+    }
+
+    /** Never hold the runtime or database lock across the platform geocoder call. */
+    void resolve(long now) {
+        Lookup lookup = reserveLookup(now);
+        if (lookup == null || lookup.generation != lookupGeneration) return;
         try {
-            new Geocoder(context).getFromLocation(lat,lon,1,new Geocoder.GeocodeListener() {
+            geocode.request(lookup.lat, lookup.lon, new Geocoder.GeocodeListener() {
                 @Override public void onError(String ignored) {}
                 @Override public void onGeocode(List<Address> addresses) {
-                    if (addresses.isEmpty()) return;
-                    Address a = addresses.get(0);
-                    String street = VisitLabel.clean(a.getThoroughfare());
-                    String area = VisitLabel.area(null, a.getSubLocality(), a.getLocality(), a.getAdminArea());
-                    synchronized (VisitHistory.this) {
-                        if (lookupGeneration != generation) return;
-                        if (area == null && street == null) return;
-                        try {
-                            Policy latest = policy(db);
-                            if (latest.lookup && latest.enabled && latest.since == p.since)
-                                db.execSQL("UPDATE places SET area=coalesce(?,area),street=?,streetChecked=1 WHERE id=? AND label IS NULL",new Object[]{area,street,id});
-                        } catch (android.database.SQLException ignored) { /* Retry after the cooldown. */ }
-                    }
+                    if (!addresses.isEmpty()) saveLookup(lookup, addresses.get(0));
                 }
             });
         } catch (RuntimeException unavailable) { /* Cooldown also covers synchronous failures. */ }
+    }
+
+    private synchronized void saveLookup(Lookup lookup, Address a) {
+        if (lookupGeneration != lookup.generation) return;
+        String street = VisitLabel.clean(a.getThoroughfare());
+        String area = VisitLabel.area(null, a.getSubLocality(), a.getLocality(), a.getAdminArea());
+        if (area == null && street == null) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            Policy latest = policy(db);
+            if (latest.lookup && latest.enabled && latest.since == lookup.since)
+                db.execSQL("UPDATE places SET area=coalesce(?,area),street=?,streetChecked=1 WHERE id=? AND label IS NULL",
+                        new Object[]{area, street, lookup.id});
+        } catch (android.database.SQLException ignored) { /* Retry after the cooldown. */ }
     }
 }

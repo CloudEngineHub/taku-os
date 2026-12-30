@@ -27,6 +27,10 @@ final class VisitDetector {
             return samples >= 3 && inside - anchor.time >= DWELL;
         }
         boolean stale(long now) { return now < seen || now - inside > GAP; }
+        boolean pendingIn(long from, long to) {
+            // The most recent sample is an observation, including for a one-fix candidate.
+            return !confirmed() && anchor.time < to && seen >= from;
+        }
     }
     record Step(Track track, long closedAt, boolean interrupted) {}
 

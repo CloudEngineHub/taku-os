@@ -20,6 +20,7 @@
     <string name="hint">Name for all visits here</string>
     <string name="delete">Delete this visit</string>
     <string name="day_delete">Delete visits on this day</string>
+    <string name="confirm_day">Permanently delete all visits on %1$s? Visits that overlap this date will be deleted in full.</string>
     <string name="clear">Delete all visits</string>
     <string name="confirm">Remove these records permanently? Visits crossing the chosen date will be removed in full.</string>
     <string name="keep">Keep visits for %1$d days</string>

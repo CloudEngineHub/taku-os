@@ -17,8 +17,25 @@ public final class VisitDetectorTest {
         check(!new Fix(START,0,0,0).valid(), "unknown accuracy");
         check(!new Fix(START,0,0,Float.NaN).valid(), "bad accuracy");
         Track sparse = sample(null,at(0,0)).track();
+        check(sparse.pendingIn(START, START + 1), "one sample in deleted range");
+        check(!sparse.pendingIn(START - 1, START), "exclusive deletion end");
         sparse = sample(sparse,at(300,0)).track();
         check(!sparse.confirmed(), "two fixes cannot confirm a visit");
+        check(sparse.pendingIn(START + 1, START + 2), "deletion cuts through pending stay");
+        check(sparse.pendingIn(sparse.seen(), sparse.seen() + 1), "latest sample in range");
+        check(!sparse.pendingIn(sparse.seen() + 1, sparse.seen() + 2), "unrelated range");
+        check(!sample(sparse,at(301,0)).track().pendingIn(START, START + 1), "confirmed stay uses visits");
+
+        SamplingRetry retry = new SamplingRetry();
+        long now = START;
+        for (int delay : new int[]{30, 60, 120, 240, 300, 300}) {
+            long due = retry.update(now, true);
+            check(due == now + delay * 1000L, "registration backoff " + delay);
+            check(retry.update(now + 1, true) == due, "unrelated work cannot defer retry");
+            now = due;
+        }
+        check(retry.update(now, false) == Long.MAX_VALUE, "pause or successful registration cancels retry");
+        check(retry.update(now, true) == now + 30_000, "retry starts fresh");
         Track t = null;
         for (int s = 0; s < 3600; s += 30) {
             t = sample(t, at(s, s * 12)).track();

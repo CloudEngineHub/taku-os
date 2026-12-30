@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.EditText;
@@ -71,8 +72,16 @@ public final class VisitActivity extends Activity {
     }
 
     private void refresh() { update(null,null); }
+    private static void disableActions(View view) {
+        if (view.isClickable()) view.setEnabled(false);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) disableActions(group.getChildAt(i));
+        }
+    }
+
     private void update(String action, JSONObject params) {
         int request = ++generation;
+        disableActions(body);
         LocalDate selected = date;
         int page = offset;
         worker.execute(() -> {
@@ -80,11 +89,14 @@ public final class VisitActivity extends Activity {
                 if (action != null) call(action,params);
                 JSONObject status = call("status",new JSONObject());
                 long from = start(selected);
-                long to = Math.min(System.currentTimeMillis(),start(selected.plusDays(1)));
+                long endOfDay = start(selected.plusDays(1));
+                long to = Math.min(System.currentTimeMillis(),endOfDay);
                 JSONObject data = status.getBoolean("enabled") && status.getBoolean("available") && from < to
                         ? call("list",new JSONObject().put("from",from).put("to",to).put("limit",50).put("offset",page))
                         : new JSONObject();
-                runOnUiThread(() -> { if (request == generation) render(status,data); });
+                runOnUiThread(() -> {
+                    if (request == generation) render(status, data, selected, from, endOfDay);
+                });
             } catch (Exception unavailable) {
                 runOnUiThread(() -> {
                     if (request != generation) return;
@@ -131,7 +143,10 @@ public final class VisitActivity extends Activity {
         var v = text(parent,value,16);
         v.setGravity(Gravity.CENTER);
         v.setMinHeight(dp(48));
-        v.setOnClickListener(action);
+        int rendered = generation;
+        v.setOnClickListener(view -> {
+            if (rendered == generation && view.isEnabled()) action.onClick(view);
+        });
         v.setBackgroundResource(android.R.drawable.list_selector_background);
         return v;
     }
@@ -157,13 +172,16 @@ public final class VisitActivity extends Activity {
         date = d; offset = 0; refresh();
     }
 
-    private void confirm(int title, int message, Runnable yes) {
+    private void confirm(int title, String message, Runnable yes) {
+        int rendered = generation;
         new AlertDialog.Builder(this).setTitle(title).setMessage(message)
                 .setNegativeButton(android.R.string.cancel,null)
-                .setPositiveButton(android.R.string.ok,(dialog,which) -> yes.run()).show();
+                .setPositiveButton(android.R.string.ok,(dialog,which) -> {
+                    if (rendered == generation) yes.run();
+                }).show();
     }
 
-    private void render(JSONObject status, JSONObject page) {
+    private void render(JSONObject status, JSONObject page, LocalDate selected, long from, long endOfDay) {
         body.removeAllViews();
         text(body,getString(R.string.title),28);
         var controls = card();
@@ -187,25 +205,26 @@ public final class VisitActivity extends Activity {
             button(controls,getString(R.string.keep,days),v -> new AlertDialog.Builder(this)
                     .setItems(names,(dialog,i) -> {
                         Runnable save = () -> update("configure",new JSONObject(java.util.Map.of("days",options[i])));
-                        if (options[i] < days) confirm(R.string.title,R.string.shorten,save);
+                        if (options[i] < days) confirm(R.string.title,getString(R.string.shorten),save);
                         else save.run();
                     }).show());
             var strip = new LinearLayout(this);
             body.addView(strip);
-            TextView back = button(strip,"‹",v -> showDay(date.minusDays(1)));
+            TextView back = button(strip,"‹",v -> showDay(selected.minusDays(1)));
             back.setContentDescription(getString(R.string.prev));
             back.setMinWidth(dp(52));
-            TextView day = button(strip,date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),v -> {
+            String dayLabel = selected.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM));
+            TextView day = button(strip,dayLabel,v -> {
                 var picker = new DatePickerDialog(this,(pickerView,y,m,d) -> showDay(LocalDate.of(y,m+1,d)),
-                        date.getYear(),date.getMonthValue()-1,date.getDayOfMonth());
+                        selected.getYear(),selected.getMonthValue()-1,selected.getDayOfMonth());
                 picker.getDatePicker().setMaxDate(System.currentTimeMillis());
                 picker.show();
             });
             day.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-            TextView next = button(strip,"›",v -> showDay(date.plusDays(1)));
+            TextView next = button(strip,"›",v -> showDay(selected.plusDays(1)));
             next.setMinWidth(dp(52));
             next.setContentDescription(getString(R.string.next));
-            next.setEnabled(date.isBefore(LocalDate.now(zone)));
+            next.setEnabled(selected.isBefore(LocalDate.now(zone)));
             if (!next.isEnabled()) next.setAlpha(0.3f);
             JSONArray items = page.optJSONArray("items");
             if (items == null || items.length() == 0) text(card(),getString(R.string.empty),15);
@@ -214,11 +233,12 @@ public final class VisitActivity extends Activity {
                 if (!page.isNull("nextOffset")) button(body,getString(R.string.more),v -> {
                     offset = page.optInt("nextOffset"); refresh();
                 });
-                button(body,getString(R.string.day_delete),v -> confirm(R.string.day_delete,R.string.confirm,
-                        () -> remove(java.util.Map.of("from",start(date),"to",start(date.plusDays(1)),"confirm",true))));
+                button(body,getString(R.string.day_delete),v -> confirm(R.string.day_delete,
+                        getString(R.string.confirm_day, dayLabel),
+                        () -> remove(java.util.Map.of("from",from,"to",endOfDay,"confirm",true))));
             }
         } else if (!enabled) text(body,getString(R.string.paused),15);
-        button(body,getString(R.string.clear),v -> confirm(R.string.clear,R.string.confirm,
+        button(body,getString(R.string.clear),v -> confirm(R.string.clear,getString(R.string.confirm),
                 () -> remove(java.util.Map.of("all",true,"confirm",true))))
                 .setTextColor(getColor(R.color.taku_ds_labels_destructive));
     }
@@ -254,7 +274,7 @@ public final class VisitActivity extends Activity {
         panel.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(label)
                 .setItems(new String[]{getString(R.string.rename),getString(R.string.delete)},(dialog,i) -> {
                     if (i == 0) rename(row);
-                    else confirm(R.string.delete,R.string.confirm,
+                    else confirm(R.string.delete,getString(R.string.confirm),
                             () -> remove(java.util.Map.of("id",row.optString("id"),"confirm",true)));
                 }).show());
     }

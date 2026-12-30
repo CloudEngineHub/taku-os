@@ -20,6 +20,7 @@
     <string name="hint">为此处所有到访命名</string>
     <string name="delete">删除这次到访</string>
     <string name="day_delete">删除当天到访</string>
+    <string name="confirm_day">永久删除 %1$s 的所有到访记录？跨越这一天的到访将整条删除。</string>
     <string name="clear">删除全部到访</string>
     <string name="confirm">永久删除这些记录？跨越所选日期的到访将整条删除。</string>
     <string name="keep">到访保留 %1$d 天</string>
