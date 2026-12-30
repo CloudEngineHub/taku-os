@@ -66,6 +66,12 @@ def submit_example(name, ref_prefix, params=None, *, cold=False):
     return build
 
 
+def send(build, method, message):
+    """Calls the render host for the view that shows this very build; it sends nothing to any other."""
+    target = {field: build[field] for field in ("presentationRef", "projectId", "projectRevision", "artifactKey", "buildId")}
+    return call_provider(HOST, method, {**target, **message})
+
+
 def open_and_wait(build, timeout_s=10.0):
     # A direct am start hides the launch UID from the isolated Activity. Assistant shares its
     # identity with RenderActivity and owns the binding (including params) for this build.

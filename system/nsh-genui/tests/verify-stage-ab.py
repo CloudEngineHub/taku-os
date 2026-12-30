@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from stage_render import ADB, HOST, REPO, SERIAL, adb, call_provider, open_and_wait, submit_example
+from stage_render import ADB, HOST, REPO, SERIAL, adb, call_provider, open_and_wait, send, submit_example
 
 OUT_SHOTS = Path(os.environ.get("OUT_SHOTS", "/tmp"))
 
@@ -56,24 +56,20 @@ def main():
     print("4. Artifact cache reuse verified (reused=true)")
 
     # 4. Mount Stage A in NshView and test host.on("taku.data") + host.call("taku.operation") including dynamic import()
-    ref_a = compiled_a["presentationRef"]
     view_a = open_and_wait(compiled_a)
     print(f"5. Stage A mounted in NshView! firstFrameMs={view_a['firstFrameMs']}ms, state={view_a['state']}")
 
-    call_provider(HOST, "view/pushData", {
-        "presentationRef": ref_a,
+    send(compiled_a, "view/pushDataV2", {
         "dataRevision": 2,
         "data": {"message": "Live data pushed without recompile"},
     })
-    op1 = call_provider(HOST, "view/dispatch", {
-        "presentationRef": ref_a,
+    op1 = send(compiled_a, "view/dispatchV2", {
         "requestId": "req-inc-1",
         "operationId": "increment",
         "args": {"delta": 4},
     })
     assert op1.get("count") == 5, op1
-    op2 = call_provider(HOST, "view/dispatch", {
-        "presentationRef": ref_a,
+    op2 = send(compiled_a, "view/dispatchV2", {
         "requestId": "req-lazy-1",
         "operationId": "loadLazy",
         "args": {},
@@ -86,11 +82,9 @@ def main():
     compiled_b = submit_example("time-allocation-editor", "dedicated:time-allocation")
     print(f"7. Stage B TimeAllocationEditor compiled on-device ({compiled_b['bundleBytes']}B, compileMs={compiled_b['compileMs']:.1f}ms)")
 
-    ref_b = compiled_b["presentationRef"]
     open_and_wait(compiled_b)
     # Redistribute deep work to 270 min while sync (90 min) is locked -> total stays 480!
-    op_b = call_provider(HOST, "view/dispatch", {
-        "presentationRef": ref_b,
+    op_b = send(compiled_b, "view/dispatchV2", {
         "requestId": "req-alloc-1",
         "operationId": "setMinutes",
         "args": {"taskId": "deep", "minutes": 270},
@@ -108,8 +102,7 @@ def main():
     print(f"8. Stage B TimeAllocationEditor live redistribution verified & screenshot saved to {shot}")
 
     # Test Undo
-    op_undo = call_provider(HOST, "view/dispatch", {
-        "presentationRef": ref_b,
+    op_undo = send(compiled_b, "view/dispatchV2", {
         "requestId": "req-undo-1",
         "operationId": "undo",
         "args": {},

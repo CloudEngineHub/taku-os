@@ -10,8 +10,10 @@ import android.os.Binder
 import android.os.Bundle
 import org.agentos.genui.GenUiToolchain
 import org.agentos.genui.InlineRenderContract
+import org.agentos.genui.RenderTarget
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CompletableFuture
 
 /**
  * Main-process render host control and inspection provider (`content://org.agentos.nshgenui.host`).
@@ -36,8 +38,8 @@ class RenderHostProvider : ContentProvider() {
                 "capabilities" -> handleCapabilities(ctx)
                 "view/get" -> handleViewGet(payload)
                 "view/list" -> ok(JSONObject().put("views", RenderSessionRegistry.list()))
-                "view/pushData" -> handlePushData(payload)
-                "view/dispatch" -> handleDispatch(payload)
+                "view/pushDataV2" -> handlePushData(payload)
+                "view/dispatchV2" -> handleDispatch(payload)
                 "view/open" -> handleOpen(ctx, payload)
                 "view/close" -> handleClose(payload)
                 "host/instance" -> ok(JSONObject().put("instanceId", HostRestart.instanceId))
@@ -96,28 +98,35 @@ class RenderHostProvider : ContentProvider() {
     }
 
     private fun handlePushData(payload: JSONObject): String {
-        val ref = payload.optString("presentationRef").trim()
+        val target = RenderTarget.from(payload)
+        val data = payload.optJSONObject("data")
         val dataRevision = payload.optLong("dataRevision", 0L)
-        val data = payload.optJSONObject("data") ?: JSONObject()
-        val session = RenderSessionRegistry.get(ref)
-            ?: return err("VIEW_NOT_MOUNTED", "Presentation is not mounted: $ref")
-        val delivered = session.pushData(dataRevision, data)
-        return ok(JSONObject().put("delivered", delivered).put("dataRevision", dataRevision))
+        if (target == null || data == null || dataRevision <= 0L) {
+            return err("INVALID_ARGUMENT", "$TARGET_FIELDS, dataRevision and data are required")
+        }
+        val delivery = RenderSessionRegistry.sendIfCurrent(target) { it.pushData(dataRevision, data) }
+        return if (delivery == Delivery.SENT) ok(JSONObject().put("delivered", true).put("dataRevision", dataRevision)) else undelivered(delivery, target)
     }
 
     private fun handleDispatch(payload: JSONObject): String {
-        val ref = payload.optString("presentationRef").trim()
+        val target = RenderTarget.from(payload)
         val requestId = payload.optString("requestId").trim()
         val operationId = payload.optString("operationId").trim()
         val args = payload.optJSONObject("args") ?: JSONObject()
-        if (ref.isEmpty() || requestId.isEmpty() || operationId.isEmpty()) {
-            return err("INVALID_ARGUMENT", "presentationRef, requestId, and operationId are required")
+        if (target == null || requestId.isEmpty() || operationId.isEmpty()) {
+            return err("INVALID_ARGUMENT", "$TARGET_FIELDS, requestId and operationId are required")
         }
-        val session = RenderSessionRegistry.get(ref)
-            ?: return err("VIEW_NOT_MOUNTED", "Presentation is not mounted: $ref")
-        val reply = session.dispatchOperation(requestId, operationId, args)
+        var started: Pair<RenderHostSession, CompletableFuture<JSONObject>>? = null
+        val delivery = RenderSessionRegistry.sendIfCurrent(target) { session ->
+            started = session.startOperation(requestId, operationId, args)?.let { session to it }
+            started != null
+        }
+        val (session, answer) = started ?: return undelivered(delivery, target)
+        val reply = session.awaitOperation(requestId, answer)
         return if (reply.optBoolean("ok", true)) ok(reply) else reply.toString()
     }
+
+    private fun undelivered(delivery: Delivery, target: RenderTarget) = err(delivery.code, "Nothing was sent to ${target.presentationRef}")
 
     private fun handleOpen(ctx: Context, payload: JSONObject): String {
         val artifactKey = payload.optString("artifactKey").trim()
@@ -133,6 +142,7 @@ class RenderHostProvider : ContentProvider() {
             putExtra(RenderActivity.EXTRA_PROJECT_ID, payload.optString("projectId", "taku.genui"))
             putExtra(RenderActivity.EXTRA_PROJECT_REVISION, payload.optLong("projectRevision", 1L))
             putExtra(RenderActivity.EXTRA_BUILD_ID, payload.optString("buildId"))
+            putExtra(RenderActivity.EXTRA_PUBLICATION, payload.optString("publication"))
             putExtra(RenderActivity.EXTRA_SURFACE, payload.optString("surface", "dedicated"))
             payload.optJSONObject("params")?.let { putExtra(RenderActivity.EXTRA_PARAMS_JSON, it.toString()) }
             payload.optJSONObject("grantedCapabilities")?.let { putExtra(RenderActivity.EXTRA_GRANTS_JSON, it.toString()) }
@@ -176,4 +186,8 @@ class RenderHostProvider : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    private companion object {
+        const val TARGET_FIELDS = "presentationRef, projectId, projectRevision, artifactKey, buildId"
+    }
 }

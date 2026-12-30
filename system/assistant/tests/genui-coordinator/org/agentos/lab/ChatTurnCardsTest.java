@@ -37,6 +37,7 @@ public final class ChatTurnCardsTest {
                 }
                 GenUiToolchain.INSTANCE.stamp(result.put("artifactKey", new JSONObject(argument).getString("artifactKey")));
             }
+            if (method.equals("view/pushDataV2")) result.put("delivered", true).put("dataRevision", new JSONObject(argument).getLong("dataRevision"));
             return new JSONObject().put("ok", true).put("result", result).toString();
         }
     }

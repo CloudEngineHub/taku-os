@@ -73,6 +73,17 @@ class DedicatedWindowTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "load failed"):
             stage_render.open_and_wait(build)
 
+    @patch.object(stage_render, "call_provider")
+    def test_the_device_scripts_name_the_build_they_send_to(self, call):
+        build = dict(presentationRef="dedicated:a", projectId="p", projectRevision=1, artifactKey="art", buildId="bld", state="compiled")
+        stage_render.send(build, "view/dispatchV2", {"requestId": "r"})
+        call.assert_called_once_with(stage_render.HOST, "view/dispatchV2",
+                                     dict(presentationRef="dedicated:a", projectId="p", projectRevision=1, artifactKey="art", buildId="bld", requestId="r"))
+        host = read(KOTLIN / 'RenderHostProvider.kt')
+        for path in (COORDINATOR, *(MODULE / 'tests').glob('verify-*.py')):
+            for method in re.findall(r'"(view/(?:dispatch|pushData)\w*)"', read(path)):
+                self.assertIn('"%s" ->' % method, host, '%s calls a method the render host has' % path.name)
+
 
 class VersionTest(unittest.TestCase):
     def test_the_toolchain_names_the_library_and_the_bundler_that_ship(self):

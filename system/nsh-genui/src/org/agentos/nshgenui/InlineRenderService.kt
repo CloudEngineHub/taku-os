@@ -40,6 +40,7 @@ import org.agentos.genui.InlineRenderContract.MSG_RELAYOUT
 import org.agentos.genui.InlineRenderContract.MSG_RELEASE
 import org.agentos.genui.InlineRenderContract.MSG_TAP
 import org.agentos.genui.MountIdentity
+import org.agentos.genui.RenderTarget
 import org.agentos.nshgenui.activation.UserActivationRoot
 import org.json.JSONObject
 import java.util.UUID
@@ -149,12 +150,15 @@ class InlineRenderService : Service() {
         val session = RenderHostSession(
             context = displayContext,
             mountId = mount.key,
-            presentationRef = presentationRef,
-            artifactKey = artifactKey,
-            projectId = projectId,
-            projectRevision = projectRevision,
+            target = RenderTarget(
+                presentationRef = presentationRef,
+                projectId = projectId,
+                projectRevision = projectRevision,
+                artifactKey = artifactKey,
+                buildId = data.getString("buildId").orEmpty(),
+                publication = data.getString("publication").orEmpty().ifEmpty { null },
+            ),
             surface = surface,
-            buildId = data.getString("buildId").orEmpty(),
             ground = ground.argb,
             onScreen = data.getBoolean(KEY_ON_SCREEN, true),
             onActionRequest = { actionObj, reply ->
@@ -297,7 +301,7 @@ class InlineRenderService : Service() {
     }
 
     private fun end(entry: EmbeddedHost) {
-        RenderSessionRegistry.unregister(entry.mount.presentationRef, entry.session)
+        RenderSessionRegistry.unregister(entry.session)
         entry.session.destroy()
         runCatching { entry.host.release() }
     }

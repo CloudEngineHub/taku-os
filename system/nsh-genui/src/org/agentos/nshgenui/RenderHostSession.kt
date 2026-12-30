@@ -11,6 +11,7 @@ import com.longbridge.nsh.NshHostReply
 import com.longbridge.nsh.NshView
 import kotlin.math.abs
 import org.agentos.genui.CardGround
+import org.agentos.genui.RenderTarget
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,20 +29,20 @@ import java.util.concurrent.atomic.AtomicReference
  */
 internal class RenderHostSession(
     private val context: Context,
-    val presentationRef: String,
-    val artifactKey: String,
-    val projectId: String,
-    val projectRevision: Long,
+    /** The version this shows, as its caller names it. */
+    override val target: RenderTarget,
     val surface: String,
-    /** Which build of the project this is, where the caller says; Taku Assistant settles nothing without it. */
-    val buildId: String = "",
     /** The color behind the card, which the project has not drawn. */
     ground: Int = 0,
     /** Whether the user has the card before them; one that is only prepared plays no entrance yet. */
     private var onScreen: Boolean = true,
     val mountId: String = "mnt-${System.nanoTime()}",
     private val onActionRequest: ((JSONObject, NshHostReply) -> Unit)? = null,
-) {
+) : MountedProject {
+    val presentationRef: String get() = target.presentationRef
+    val artifactKey: String get() = target.artifactKey
+    private val projectId: String get() = target.projectId
+    private val projectRevision: Long get() = target.projectRevision
     val view: NshView = ProjectView(context)
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
@@ -52,6 +53,7 @@ internal class RenderHostSession(
         private set
     @Volatile var mountOutcome: String = "mounting"
         private set
+    override val isMounted: Boolean get() = !destroyed.get() && mountOutcome == "mounted"
     @Volatile var lastError: String? = null
         private set
     @Volatile var stateRevision: Long = 0L
@@ -261,20 +263,10 @@ internal class RenderHostSession(
         return view.send("taku.data", envelope)
     }
 
-    fun dispatchOperation(
-        requestId: String,
-        operationId: String,
-        args: JSONObject,
-        timeoutMs: Long = 5000L,
-    ): JSONObject {
-        if (destroyed.get() || mountOutcome != "mounted") {
-            return JSONObject()
-                .put("ok", false)
-                .put("code", "VIEW_NOT_MOUNTED")
-                .put("message", "Presentation is not mounted (state=$mountOutcome)")
-        }
-        val future = CompletableFuture<JSONObject>()
-        pendingDispatches[requestId] = future
+    /** Gives [operationId] to the script, whose answer [awaitOperation] waits for. Null when the view did not take it. */
+    fun startOperation(requestId: String, operationId: String, args: JSONObject): CompletableFuture<JSONObject>? {
+        val answer = CompletableFuture<JSONObject>()
+        pendingDispatches[requestId] = answer
         val sent = view.send(
             "taku.operation",
             JSONObject()
@@ -282,22 +274,21 @@ internal class RenderHostSession(
                 .put("operationId", operationId)
                 .put("args", args),
         )
-        if (!sent) {
-            pendingDispatches.remove(requestId)
-            return JSONObject()
-                .put("ok", false)
-                .put("code", "DISPATCH_FAILED")
-                .put("message", "Unable to deliver operation to NshView")
-        }
-        return try {
-            future.get(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
-            pendingDispatches.remove(requestId)
-            JSONObject()
-                .put("ok", false)
-                .put("code", "OPERATION_TIMEOUT")
-                .put("message", "Operation $operationId did not reply within ${timeoutMs}ms")
-        }
+        if (sent) return answer
+        pendingDispatches.remove(requestId, answer)
+        return null
+    }
+
+    /** What the script says to [requestId]. Not for the render thread, on which that arrives. */
+    fun awaitOperation(requestId: String, answer: CompletableFuture<JSONObject>, timeoutMs: Long = 5000L): JSONObject = try {
+        answer.get(timeoutMs, TimeUnit.MILLISECONDS)
+    } catch (_: Exception) {
+        JSONObject()
+            .put("ok", false)
+            .put("code", "OPERATION_TIMEOUT")
+            .put("message", "Operation $requestId did not reply within ${timeoutMs}ms")
+    } finally {
+        pendingDispatches.remove(requestId, answer)
     }
 
     fun snapshot(): JSONObject = JSONObject()
@@ -306,7 +297,8 @@ internal class RenderHostSession(
         .put("projectId", projectId)
         .put("projectRevision", projectRevision)
         .put("artifactKey", artifactKey)
-        .put("buildId", buildId)
+        .put("buildId", target.buildId)
+        .put("publication", target.publication.orEmpty())
         .put("surface", surface)
         .put("mountOutcome", mountOutcome)
         .put("visible", !destroyed.get() && view.isShown && firstFrameRendered)
@@ -337,7 +329,7 @@ internal class RenderHostSession(
         if (heightChanged || widthChanged) cb(width, height)
     }
 
-    fun destroy() {
+    override fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
         main.removeCallbacks(measureRunnable)
         firstFrame.stop()
@@ -380,7 +372,8 @@ internal class RenderHostSession(
 
 internal object RenderSessionRegistry {
     private const val MAX_SHOWN = 256
-    private val sessions = ConcurrentHashMap<String, RenderHostSession>()
+    private val main = Handler(Looper.getMainLooper())
+    private val sessions = MountedProjects<RenderHostSession>(RenderThread({ Looper.myLooper() == Looper.getMainLooper() }, { main.post(it) }))
 
     /**
      * Which project each presentation has shown the user since this process started. A card is mounted again whenever it
@@ -396,25 +389,19 @@ internal object RenderSessionRegistry {
         synchronized(shown) { shown[session.presentationRef] = session.artifactKey }
     }
 
-    fun register(session: RenderHostSession) {
-        sessions.put(session.presentationRef, session)?.destroy()
-    }
+    fun register(session: RenderHostSession) = sessions.register(session)
 
-    fun get(presentationRef: String): RenderHostSession? = sessions[presentationRef]
+    fun get(presentationRef: String): RenderHostSession? = sessions.get(presentationRef)
 
-    fun unregister(presentationRef: String, session: RenderHostSession) {
-        sessions.remove(presentationRef, session)
-    }
+    fun unregister(session: RenderHostSession) = sessions.unregister(session)
 
-    fun close(presentationRef: String): Boolean {
-        val existing = sessions.remove(presentationRef) ?: return false
-        existing.destroy()
-        return true
-    }
+    fun close(presentationRef: String): Boolean = sessions.close(presentationRef)
+
+    fun sendIfCurrent(target: RenderTarget, send: (RenderHostSession) -> Boolean): Delivery = sessions.sendIfCurrent(target, send)
 
     fun list(): JSONArray {
         val arr = JSONArray()
-        sessions.values.forEach { arr.put(it.snapshot()) }
+        sessions.all().forEach { arr.put(it.snapshot()) }
         return arr
     }
 }

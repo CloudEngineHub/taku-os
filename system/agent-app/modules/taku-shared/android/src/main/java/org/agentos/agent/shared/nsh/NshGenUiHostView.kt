@@ -888,6 +888,7 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
       putString("projectId", target.project.projectId)
       putLong("projectRevision", target.project.projectRevision)
       putString("buildId", target.project.buildId)
+      putString("publication", target.project.publication)
       putString("surface", target.surface.wire)
       putString("paramsJson", target.project.paramsJson)
       putString("grantsJson", target.grantsJson)

@@ -30,6 +30,7 @@ import android.window.InputTransferToken
 import org.agentos.genui.CardGround
 import org.agentos.genui.InlineRenderContract
 import org.agentos.genui.MountIdentity
+import org.agentos.genui.RenderTarget
 import org.agentos.genui.UserActivation
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -274,6 +275,17 @@ class NshGenUiHostViewTest {
     assertEquals("feed", mount.getString("surface"))
     assertEquals("""{"n":1}""", mount.getString("paramsJson"))
     assertEquals(400, mount.getInt("width"))
+  }
+
+  /** The render host sends data and operations only to the version they name, so it has to be told which one it shows. */
+  @Test fun saysWhichVersionItMounts() {
+    val shown = card.copy(projectRevision = 3L, publication = "e:4")
+    host.show(shown, NshSurface.FEED, ground)
+    settle()
+    val mount = mounts.last().data
+    val target = RenderTarget(MountIdentity.from(mount)!!.presentationRef, mount.getString("projectId")!!, mount.getLong("projectRevision"),
+      mount.getString("artifactKey")!!, mount.getString("buildId")!!, mount.getString("publication"))
+    assertEquals(RenderTarget.from(shown.toJson()), target)
   }
 
   private val seen get() = sent.filter { it.what == InlineRenderContract.MSG_ON_SCREEN }

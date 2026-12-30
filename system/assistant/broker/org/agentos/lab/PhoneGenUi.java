@@ -2,6 +2,7 @@ package org.agentos.lab;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
@@ -14,7 +15,17 @@ import org.json.JSONObject;
  */
 final class PhoneGenUi {
     private static final String OPEN_ACCESS_URI = "content://org.agentos.assistant.open-access";
-    private static final Map<String, String> ACTIVE_TURN_BUILDS = new ConcurrentHashMap<>();
+    /** By turn, the requests whose build is not known to be made. Which build each was given only the coordinator knows. */
+    private static final Map<Turn, Set<String>> SUBMISSIONS = new ConcurrentHashMap<>();
+
+    private record Turn(String threadId, String turnId) {
+        boolean known() { return !threadId.isEmpty() && !turnId.isEmpty(); }
+    }
+
+    /** The way to the coordinator in Taku Assistant. */
+    interface Transport {
+        JSONObject call(String method, JSONObject payload) throws IOException;
+    }
 
     private PhoneGenUi() {}
 
@@ -69,7 +80,9 @@ final class PhoneGenUi {
             "action");
     }
 
-    static JSONObject execute(JSONObject call) throws Exception {
+    static JSONObject execute(JSONObject call) throws Exception { return execute(call, PhoneGenUi::callOpenAccess); }
+
+    static JSONObject execute(JSONObject call, Transport coordinator) throws Exception {
         JSONObject args = call.optJSONObject("arguments");
         if (args == null) return PhoneNativeTools.failure("INVALID_ARGUMENT");
         String action = args.optString("action", "").trim();
@@ -81,7 +94,6 @@ final class PhoneGenUi {
 
         String method;
         JSONObject payload = new JSONObject();
-        String preassignedBuildId = null;
         switch (action) {
             case "capabilities":
                 method = "genui/capabilities";
@@ -106,8 +118,6 @@ final class PhoneGenUi {
                         + "or panel:<slug> for a Panel the user keeps");
                 }
                 method = "genui/builds/submit";
-                preassignedBuildId = "bld-" + UUID.randomUUID().toString().substring(0, 12);
-                payload.put("buildId", preassignedBuildId);
                 payload.put("requestId", args.optString("requestId", UUID.randomUUID().toString()));
                 payload.put("presentationRef", place);
                 if (!threadId.isEmpty()) payload.put("threadId", threadId);
@@ -164,25 +174,20 @@ final class PhoneGenUi {
                 return PhoneNativeTools.failure("UNKNOWN_ACTION");
         }
 
-        if ("submit_project".equals(action) && preassignedBuildId != null && !turnId.isEmpty()) {
-            ACTIVE_TURN_BUILDS.put(turnId, preassignedBuildId);
-        }
-        JSONObject env;
-        try {
-            env = callOpenAccess(method, payload);
-        } catch (IOException err) {
-            if (preassignedBuildId != null && !turnId.isEmpty()) {
-                ACTIVE_TURN_BUILDS.remove(turnId, preassignedBuildId);
-            }
-            throw err;
-        }
-        if ("submit_project".equals(action) && env.optBoolean("ok", false)) {
-            JSONObject res = env.optJSONObject("result");
-            if (res != null && !turnId.isEmpty()) {
-                String bId = res.optString("buildId", "");
-                if (!bId.isEmpty()) ACTIVE_TURN_BUILDS.put(turnId, bId);
-            }
-        }
+        Turn turn = new Turn(threadId, turnId);
+        boolean submits = action.equals("submit_project") && turn.known();
+        if (submits) SUBMISSIONS.compute(turn, (begun, requests) -> {
+            if (requests == null) requests = ConcurrentHashMap.newKeySet();
+            requests.add(payload.optString("requestId"));
+            return requests;
+        });
+        JSONObject env = coordinator.call(method, payload);
+        // Whatever else was answered, the same request can still have a build under way or be made again.
+        JSONObject build = submits ? env.optJSONObject("result") : null;
+        if (build != null && build.optString("state").equals("compiled")) SUBMISSIONS.computeIfPresent(turn, (begun, requests) -> {
+            requests.remove(payload.optString("requestId"));
+            return requests.isEmpty() ? null : requests;
+        });
         return env.optBoolean("ok", false)
             ? PhoneNativeTools.text(env.toString())
             : PhoneNativeTools.failure(env.toString());
@@ -216,19 +221,23 @@ final class PhoneGenUi {
         return envelope.getJSONObject("result");
     }
 
-    static void clearTurnBuild(String turnId) {
-        if (turnId != null && !turnId.isEmpty()) ACTIVE_TURN_BUILDS.remove(turnId);
-    }
+    /** The turn ended as it should; what it submitted goes on. */
+    static void clearTurnBuilds(String threadId, String turnId) { SUBMISSIONS.remove(new Turn(threadId, turnId)); }
 
-    static void cancelTurnBuild(String turnId) {
-        if (turnId == null || turnId.isEmpty()) return;
-        String buildId = ACTIVE_TURN_BUILDS.remove(turnId);
-        if (buildId == null) return;
-        try {
-            callOpenAccess("genui/builds/cancel", new JSONObject()
-                .put("buildId", buildId)
-                .put("requestId", "cancel-" + turnId));
-        } catch (Exception ignored) {}
+    static void cancelTurnBuilds(String threadId, String turnId) { cancelTurnBuilds(threadId, turnId, PhoneGenUi::callOpenAccess); }
+
+    /** Ends every build the turn still waits for, also one whose request the coordinator has yet to hear of. */
+    static void cancelTurnBuilds(String threadId, String turnId, Transport coordinator) {
+        Set<String> submitted = SUBMISSIONS.remove(new Turn(threadId, turnId));
+        if (submitted == null) return;
+        for (String requestId : submitted) {
+            try {
+                coordinator.call("genui/builds/cancel", new JSONObject().put("submitRequestId", requestId)
+                    .put("threadId", threadId).put("turnId", turnId).put("requestId", "cancel-" + turnId));
+            } catch (Exception unavailable) {
+                System.err.println("genui/builds/cancel was not delivered");
+            }
+        }
     }
 
     private static JSONObject callOpenAccess(String method, JSONObject payload) throws IOException {

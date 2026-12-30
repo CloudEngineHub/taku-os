@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from stage_render import ADB, HOST, SERIAL, call_provider, open_and_wait, submit_example
+from stage_render import ADB, HOST, SERIAL, call_provider, open_and_wait, send, submit_example
 
 SCRATCH = os.environ.get("NSH_SCRATCH") or tempfile.mkdtemp(prefix="nsh-stage-b-")
 
@@ -45,11 +45,10 @@ def main():
     p1 = screencap("stage-b-plot.png")
 
     # Switch locale to zh-CN via nsh/i18n setLocale
-    loc_res = call_provider(
-        HOST,
-        "view/dispatch",
+    loc_res = send(
+        manifest,
+        "view/dispatchV2",
         {
-            "presentationRef": ref,
             "requestId": "req-loc-zh",
             "operationId": "setLocale",
             "args": {"locale": "zh-CN"},
@@ -60,11 +59,10 @@ def main():
 
     # Exercise Editor, RichEditor, and virtualized List tabs
     for tab in ["editor", "rich", "list"]:
-        res = call_provider(
-            HOST,
-            "view/dispatch",
+        res = send(
+            manifest,
+            "view/dispatchV2",
             {
-                "presentationRef": ref,
                 "requestId": f"req-tab-{tab}",
                 "operationId": "setTab",
                 "args": {"tab": tab},

@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.TextView
+import org.agentos.genui.RenderTarget
 import org.json.JSONObject
 import java.io.File
 
@@ -47,7 +48,7 @@ class RenderActivity : Activity() {
 
     override fun onDestroy() {
         activeSession?.let {
-            RenderSessionRegistry.unregister(it.presentationRef, it)
+            RenderSessionRegistry.unregister(it)
             it.destroy()
         }
         activeSession = null
@@ -66,7 +67,7 @@ class RenderActivity : Activity() {
         val fallbackText = intent?.getStringExtra(EXTRA_FALLBACK_TEXT)
 
         activeSession?.let {
-            RenderSessionRegistry.unregister(it.presentationRef, it)
+            RenderSessionRegistry.unregister(it)
             it.destroy()
         }
         activeSession = null
@@ -80,12 +81,15 @@ class RenderActivity : Activity() {
 
         val session = RenderHostSession(
             context = this,
-            presentationRef = presentationRef,
-            artifactKey = artifactKey,
-            projectId = projectId,
-            projectRevision = projectRevision,
+            target = RenderTarget(
+                presentationRef = presentationRef,
+                projectId = projectId,
+                projectRevision = projectRevision,
+                artifactKey = artifactKey,
+                buildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty(),
+                publication = intent?.getStringExtra(EXTRA_PUBLICATION).orEmpty().ifEmpty { null },
+            ),
             surface = surface,
-            buildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty(),
         )
         root.addView(
             session.view,
@@ -119,6 +123,7 @@ class RenderActivity : Activity() {
         const val EXTRA_PROJECT_ID = "projectId"
         const val EXTRA_PROJECT_REVISION = "projectRevision"
         const val EXTRA_BUILD_ID = "buildId"
+        const val EXTRA_PUBLICATION = "publication"
         const val EXTRA_SURFACE = "surface"
         const val EXTRA_PARAMS_JSON = "paramsJson"
         const val EXTRA_GRANTS_JSON = "grantsJson"

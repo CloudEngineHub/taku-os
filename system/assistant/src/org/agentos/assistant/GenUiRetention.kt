@@ -28,7 +28,8 @@ internal object GenUiRetention {
     const val BUNDLE_GRACE_MS = 86_400_000L
     /** Projects kept only because another conversation may find and reuse them, newest first. */
     const val MAX_REUSABLE = 64
-    private const val REQUESTS = "_requests"
+    /** Among the builds: by request, which of them it made. */
+    const val REQUESTS = "_requests"
     private const val LAST_USED_AT = "lastUsedAt"
     /** In a stored project: when it was found unused. Absent while it is needed. */
     private const val RETIRING_AT = "retiringAt"
@@ -92,8 +93,10 @@ internal object GenUiRetention {
     /** Builds and receipts are history: they are only read back shortly after they were made. */
     fun dropHistory(builds: JSONObject, receipts: JSONObject, now: Long): Boolean {
         val dropped = drop(builds) { id, build -> id != REQUESTS && build.optString("state") !in UNDER_WAY && old(build.optLong("updatedAt"), now) }
-        builds.optJSONObject(REQUESTS)?.let { requests -> drop(requests) { _, request -> !builds.has(request.optString("buildId")) } }
-        return drop(receipts) { _, receipt -> old(receipt.optLong("createdAt"), now) } || dropped
+        val forgotten = builds.optJSONObject(REQUESTS)?.let { requests ->
+            drop(requests) { _, request -> if (request.has("buildId")) !builds.has(request.getString("buildId")) else old(request.optLong("cancelledAt"), now) }
+        } == true
+        return drop(receipts) { _, receipt -> !GenUiReceipts.underWay(receipt) && old(receipt.optLong("createdAt"), now) } || dropped || forgotten
     }
 
     /** What the bindings show and return to, and what was built within [BUNDLE_GRACE_MS]. */
