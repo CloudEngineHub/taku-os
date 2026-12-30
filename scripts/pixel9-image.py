@@ -107,12 +107,9 @@ def ensure_report_server():
     with (OUT/'publication.log').open('a') as log:
         subprocess.Popen([sys.executable,str(ROOT/'scripts/serve-image-status.py')],stdout=log,stderr=log,start_new_session=True)
 def snapshot(preinstall_tryon=False):
-    subprocess.run(['node',str(ROOT/'system/agent-app/scripts/export-reply-contract.ts')],check=True,stdout=subprocess.DEVNULL)
     runpy.run_path(str(ROOT/'image/agent_ui.py'))['validate_inputs'](ROOT)
     asset_lock=json.loads((ROOT/'image/runtime-assets.lock.json').read_text())
     asset_lock['assets']+=json.loads((ROOT/'system/assistant/markdown-dependencies.json').read_text())['assets']
-    reply_contract='system/assistant/out/reply-assets/native/reply-contract.json'
-    asset_lock['assets'].append({'path':reply_contract,'sha256':digest(ROOT/reply_contract)})
     ime=json.loads((ROOT/'system/inputmethod/rom-input-lock.json').read_text())
     for name,expected in ime['sourceInputs'].items():
         if digest(ROOT/name)!=expected:raise SystemExit('ROM IME release source differs: '+name)

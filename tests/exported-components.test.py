@@ -459,6 +459,20 @@ AUDITED_PERMISSIONLESS_EXPORTS = {
         'kind': 'provider',
         'source': 'system/vault/src/org/taku/vault/VaultProvider.kt',
     },
+    # Non-privileged NSH GenUI compiler worker and render host; every exported endpoint
+    # enforces CallerAuth.isTrusted (UID 0/1000/2000 or platform-signed Assistant/Agent).
+    ('system/nsh-genui/AndroidManifest.xml', 'provider', '.CompilerProvider'): {
+        'kind': 'provider',
+        'source': 'system/nsh-genui/src/org/agentos/nshgenui/CompilerProvider.kt',
+    },
+    ('system/nsh-genui/AndroidManifest.xml', 'provider', '.RenderHostProvider'): {
+        'kind': 'provider',
+        'source': 'system/nsh-genui/src/org/agentos/nshgenui/RenderHostProvider.kt',
+    },
+    ('system/nsh-genui/AndroidManifest.xml', 'service', '.InlineRenderService'): {
+        'kind': 'messenger_service',
+        'source': 'system/nsh-genui/src/org/agentos/nshgenui/InlineRenderService.kt',
+    },
 }
 
 
@@ -591,7 +605,7 @@ def copy_audited_tree(target_root: pathlib.Path):
 
 class ExportedComponentSecurityTests(unittest.TestCase):
     def test_repo_permissionless_exports_match_audited_registry_and_invariants(self):
-        self.assertEqual(len(AUDITED_PERMISSIONLESS_EXPORTS), 50)
+        self.assertEqual(len(AUDITED_PERMISSIONLESS_EXPORTS), 53)
         validate_exported_components(ROOT)
 
     def test_rejects_weakened_provider_permissions(self):

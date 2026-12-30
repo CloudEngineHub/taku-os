@@ -192,7 +192,6 @@ final class WorkspaceExecutionRuntime {static void initialize() {}}
 final class MagpieDecisions { JSONObject control(JSONObject input) { return new JSONObject(); } }
 final class HarnessCatalog {
     static File apk() { return new File("unused-host-test.apk"); }
-    static JSONObject replyContract() { return new JSONObject(); }
 }
 final class ModelConnection {
     static JSONArray catalog() { throw new AssertionError("Model catalog is outside this routing test"); }
@@ -393,6 +392,7 @@ final class SystemAi {
     static void settingsChanged() {}
     static JSONObject control(JSONObject input) { return new JSONObject(); }
     static JSONObject ui(JSONObject input) { throw new AssertionError("UI generation is outside this routing test"); }
+    static final class NotSent extends java.io.IOException {}
 }
 final class PhoneExecutionScreens {
     static final class Admission {final long revision;Admission(long revision){this.revision=revision;}}
@@ -541,6 +541,7 @@ final class HarnessContext {
     static JSONObject seed() {return new JSONObject().put("text","");}
     static void started(String thread,JSONObject seed) {}
     static void turnStarted(String thread,String turn,String task) {}
+    static void turnEnded(String thread,String turn) {}
     static JSONObject read(String thread) {return new JSONObject();}
 }
 final class AgentSkills {

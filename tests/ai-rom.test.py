@@ -466,11 +466,6 @@ class SnapshotContract(unittest.TestCase):
         # This fixture exercises the independent IME source/JNI gate; the UI
         # input/byte/source-set gate has its own agent-ui-rom contract tests.
         write('image/agent_ui.py', 'def validate_inputs(root):\n    return {}\n')
-        write('system/agent-app/scripts/export-reply-contract.ts',
-              'const fs=require("node:fs"),p=require("node:path");'
-              'const target=p.resolve(__dirname,"../../assistant/out/reply-assets/native/reply-contract.json");'
-              'fs.mkdirSync(p.dirname(target),{recursive:true});'
-              'fs.writeFileSync(target,JSON.stringify({schema:"taku.reply-contract/1",fixture:true}));')
         source = write('system/inputmethod/source', 'fixture source')
         apk = write('system/inputmethod/prebuilt/TakuInputMethod.apk', 'fixture APK')
         native = write('system/inputmethod/jni/prebuilt/libtest.so', 'fixture native')
