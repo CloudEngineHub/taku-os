@@ -96,6 +96,24 @@ class RepeatedPublishTest {
     assertEquals(listOf("newer", again), listOf(feed.card(id)!!.summary, feed.card(id)!!.publication))
   }
 
+  /** Home adds to a card what it says of its publication, and reads back only what is within the limit with that. */
+  @Test fun aCardIsWithinTheLimitAsItIsStored() {
+    val limit = 256 * 1024
+    val feed = feed()
+    val first = feed.publish("one", "").getString("publication")
+    val stored = feed.publish("two", first).let { feed.card(id)!!.json.toString().length }
+    val second = feed.card(id)!!.publication!!
+    val fitting = "x".repeat(limit - stored + "two".length)
+    val head = feed.head()
+    assertEquals("CARD_TOO_LARGE", refusal { feed.publish("six", second, say = fitting + "x") })
+    assertEquals("nothing is stored of it", listOf(second, head), listOf(feed.card(id)!!.publication, feed.head()))
+    assertEquals(second, feed().card(id)!!.publication)
+
+    feed.publish("six", second, say = fitting)
+    assertEquals(limit, feed.card(id)!!.json.toString().length)
+    assertEquals(fitting, feed().card(id)!!.summary)
+  }
+
   @Test fun everyOtherPublisherPublishesEachTime() {
     val feed = feed()
     val first = feed.publish("one", null).getString("publication")

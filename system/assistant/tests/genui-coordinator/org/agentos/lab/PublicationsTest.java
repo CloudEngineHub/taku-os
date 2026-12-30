@@ -80,6 +80,14 @@ public final class PublicationsTest {
         /** Another publisher shows the build that is there with other data. */
         void publishAgain(String summary) { publish(new JSONObject(card.toString()).put("summary", summary)); }
 
+        /** Another publisher withdraws the card and makes it anew with the build that was {@link #sent} as {@code index}, and other data. */
+        void makeAnew(int index, String summary) {
+            JSONObject request = new JSONObject(sent.get(index).toString()).put("replaces", "");
+            request.getJSONObject("card").put("summary", summary);
+            card = null;
+            take(request);
+        }
+
         static String build(JSONObject card) { return card == null ? "" : card.getJSONObject("ui").getJSONObject("project").getString("buildId"); }
 
         private static String ok(JSONObject result) { return new JSONObject().put("ok", true).put("result", result).toString(); }
@@ -303,6 +311,51 @@ public final class PublicationsTest {
             phone.next();
             check(phone.status(lost).equals("superseded") && phone.providers.events == 7, "nor is it taken for its own: " + phone.build(lost));
         }
+    }
+
+    /** A first card is in place of nothing, and so is every one that is made anew: only an answer that got lost says it is ours. */
+    private static void aBuildThatWasHeardOfIsNotTakenForALostOne() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.submit("a", REF, "one", 0);
+            JSONObject second = phone.submit("b", REF, "two", 1);
+            phone.providers.compiling = () -> phone.providers.makeAnew(0, "newer");
+            staysAsMadeAnew(phone, phone.unpublished("c", REF, "three", 2), "an older build");
+            check(phone.view(REF).getString("buildId").equals(id(second)), "and the binding goes back");
+        }
+        try (Phone phone = new Phone()) {
+            phone.submit("a", REF, "one", 0);
+            phone.providers.compiling = () -> phone.providers.makeAnew(0, "newer");
+            staysAsMadeAnew(phone, phone.unpublished("b", REF, "two", 1), "the build right before");
+        }
+        for (boolean madeAnew : new boolean[] {false, true}) {
+            try (Phone phone = new Phone()) {
+                phone.providers.away = true;
+                String first = id(phone.unpublished("a", REF, "one", 0).getDetails());
+                phone.providers.away = false;
+                phone.providers.compiling = () -> {
+                    phone.next();
+                    if (madeAnew) phone.providers.makeAnew(phone.providers.sent.size() - 1, "newer");
+                };
+                if (madeAnew) staysAsMadeAnew(phone, phone.unpublished("b", REF, "two", 1), "one that arrived meanwhile");
+                else check(phone.submit("b", REF, "two", 1).getString("publication").equals("e:6"), "a first card that arrived meanwhile is replaced");
+                check(phone.status(first).equals("published"), "the first was heard of");
+            }
+        }
+        try (Phone phone = new Phone()) {
+            phone.providers.silent = true;
+            phone.unpublished("a", REF, "one", 0);
+            phone.providers.silent = false;
+            phone.providers.away = true;
+            String next = id(phone.unpublished("b", REF, "two", 1).getDetails());
+            phone.providers.away = false;
+            while (!phone.due.isEmpty()) phone.next();
+            check(phone.status(next).equals("published") && phone.providers.events == 6 && Providers.build(phone.providers.card).equals(next), "a first card nobody heard of is replaced: " + phone.build(next));
+        }
+    }
+
+    private static void staysAsMadeAnew(Phone phone, GenUiUnpublished late, String what) {
+        check(late.getCode().equals("VERSION_CONFLICT") && late.getDetails().getJSONObject("publish").getString("status").equals("superseded") && phone.due.isEmpty()
+                && phone.providers.card.getString("summary").equals("newer") && phone.providers.card.getString("inPlaceOf").isEmpty(), what + ": " + late.getDetails() + " " + phone.providers.card);
     }
 
     /** What a build replaces is settled before it is compiled: whatever happens there meanwhile is news to whoever submitted it. */
@@ -616,6 +669,7 @@ public final class PublicationsTest {
         anAnswerThatGotLostAddsNothing();
         anEarlierBuildDoesNotReplaceALaterOne();
         aBuildPublishedAgainBySomebodyElseIsNotReplaced();
+        aBuildThatWasHeardOfIsNotTakenForALostOne();
         whatChangesDuringACompilationStays();
         whatTheUserRemovedStaysRemoved();
         aCancelledBuildIsNotShownLater();

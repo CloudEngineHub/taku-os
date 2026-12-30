@@ -16,8 +16,8 @@ internal interface GenUiDestination {
      */
     class Shown(val version: String, val buildId: String, val replaced: String?)
 
-    /** [receipt] is kept with the build and answered to whoever submitted it. */
-    class Landed(val receipt: JSONObject)
+    /** [receipt] is kept with the build and answered to whoever submitted it. [version] is what the build is [shown] as. */
+    class Landed(val receipt: JSONObject, val version: String)
 
     /** It does not take this build, now or later. */
     class Refused(val code: String) : IOException(code)
@@ -63,7 +63,7 @@ internal class HomeFeedDestination(private val call: (method: String, input: JSO
         // Without its name nobody can tell this publication from the next one.
         val publication = answer.optJSONObject("result")?.optString("publication").orEmpty()
         if (publication.isEmpty()) throw GenUiDestination.Refused("HOME_FEED_INVALID_ANSWER")
-        return GenUiDestination.Landed(JSONObject().put("surface", "feed").put("feedCardId", card.getString("id")).put("publication", publication))
+        return GenUiDestination.Landed(JSONObject().put("surface", "feed").put("feedCardId", card.getString("id")).put("publication", publication), publication)
     }
 
     companion object {
@@ -95,7 +95,7 @@ internal class PanelsDestination(private val registry: () -> PanelRegistry) : Ge
         } catch (failure: IOException) {
             throw if (failure.message == GenUiDestination.VERSION_CONFLICT) GenUiDestination.Refused(GenUiDestination.VERSION_CONFLICT) else failure
         }
-        return GenUiDestination.Landed(JSONObject().put("surface", "panels").put("panelId", panel.getString("panelId")))
+        return GenUiDestination.Landed(JSONObject().put("surface", "panels").put("panelId", panel.getString("panelId")), version(panel.getLong("sourceVersion")))
     }
 
     private fun version(sourceVersion: Long) = if (sourceVersion == 0L) "" else sourceVersion.toString()

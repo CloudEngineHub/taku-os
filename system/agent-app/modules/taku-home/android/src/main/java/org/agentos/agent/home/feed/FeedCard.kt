@@ -138,10 +138,14 @@ data class FeedCard(
 
     fun isValidId(id: String) = ID.matches(id)
 
+    fun checkSize(json: JSONObject) {
+      if (json.toString().length > MAX_BYTES) fail("CARD_TOO_LARGE", "card exceeds $MAX_BYTES bytes")
+    }
+
     /** Parses and validates; the returned card's [json] is a defensive copy. */
     fun parse(input: JSONObject, forcedSource: String? = null, allowLegacyRead: Boolean = false): FeedCard {
       val raw = JSONObject(input.toString())
-      if (raw.toString().length > MAX_BYTES) fail("CARD_TOO_LARGE", "card exceeds $MAX_BYTES bytes")
+      checkSize(raw)
       if (raw.optString("schema") != SCHEMA) fail("INVALID_CARD", "schema must be $SCHEMA")
       val id = raw.optString("id")
       if (!ID.matches(id)) fail("INVALID_CARD", "id must match ${ID.pattern}")

@@ -418,6 +418,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val buildId: String
         val project: JSONObject
         val bound: JSONObject?
+        val awaited: String?
         synchronized(lock) {
             admitted(ownerKey, requestId, input, presentationRef, expectedRevision)?.let { return it }
             project = if (reusing) reusedProject(ownerKey, projectInput)
@@ -437,6 +438,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             saveJson(buildsFile, builds)
             leases.take(project, buildId)
             bound = bindings.optJSONObject(presentationRef)?.let { JSONObject(it.toString()) }
+            awaited = publications.awaited(bound)
         }
 
         val out = try {
@@ -452,7 +454,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                     val previous = bindings.optJSONObject(presentationRef)
                     val candidate = candidate(previous, build, params, fallbackText, cardLayout(input), GenUiPin.asked(input))
                     if (surface == null) putBinding(ownerKey, presentationRef, GenUiBinding.next(previous, candidate), previous)
-                    else publications.intend(build, surface, publication(surface, input, presentationRef, project, build, candidate), candidate, replaces)
+                    else publications.intend(build, surface, publication(surface, input, presentationRef, project, build, candidate), candidate, replaces, awaited)
                 }
                 if (!build.has(GenUiPublications.PUBLISH)) saveJson(buildsFile, builds)
                 JSONObject(build.toString())

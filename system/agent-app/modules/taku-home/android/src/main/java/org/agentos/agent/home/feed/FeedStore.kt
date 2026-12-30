@@ -162,6 +162,8 @@ internal class FeedStore(context: Context) : SQLiteOpenHelper(
         cursor = FeedCursor(epoch, append(db, event, epoch))
         when (cards) {
           is FeedCardWrite.Put -> cards.card.withPublication(cursor.toString()).let { card ->
+            // With what Home itself put on it: a larger one could not be restored.
+            FeedCard.checkSize(card.json)
             putCard(db, card)
             putAdoption(db, card)
           }
