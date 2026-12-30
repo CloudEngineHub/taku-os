@@ -43,6 +43,11 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
     private var claimed = false
     /** One did since the finger came down, and may have let go of it for a list around it, which claims it with the next move. */
     private var wasClaimed = false
+    /**
+     * A list let go of the touch while the finger moved. From then on it is with one around it, which took no part in that
+     * claim: NSH leaves it to Android's own scrolling, which claims the touch and never lets go of it, not even at its end.
+     */
+    private var passedOn = false
     /** The finger that is down has been still so far. */
     private var held: MotionEvent? = null
     /**
@@ -72,6 +77,7 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             longPressed = false
             wasClaimed = false
+            passedOn = false
         }
         if (longPressed) return true
         followHold(event)
@@ -82,10 +88,15 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
             onTap?.invoke()
         }
         pageScroll.follow(event) { isTouched(followsFinger) }
+        // Asked before the event is scrolled by, as NSH asks a list: one that only comes to its end with it still follows it.
+        val aroundIsAtEnd = passedOn && pageScroll.goesOn && !isTouched(pageScroll::isFollowedBy)
+        val hadClaim = claimed
         val handled = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_MOVE && hadClaim && !claimed) passedOn = true
         if (event.actionMasked == MotionEvent.ACTION_DOWN && held != null) listClaim = dropClaims(this)
         val giveBack = onPageScroll
-        if (giveBack != null && pageScroll.begins(claimed || wasClaimed && isTouched(pageScroll::isFollowedBy))) {
+        val isKept = !aroundIsAtEnd && (claimed || wasClaimed && isTouched(pageScroll::isFollowedBy))
+        if (giveBack != null && pageScroll.begins(isKept)) {
             endCardTouch(event)
             giveBack()
         }
@@ -149,7 +160,8 @@ internal class UserActivationRoot(context: Context) : FrameLayout(context) {
 
     private fun endInLongPress() {
         val start = held ?: return
-        if (!claimed) {
+        // What goes with the finger has it from the start, however late its script claims it.
+        if (!claimed && !pageScroll.onFollower) {
             longPressed = true
             listClaim = null
             // Neither a tap nor a scroll may come of what is left of this touch.

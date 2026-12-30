@@ -830,6 +830,45 @@ class NshGenUiHostViewTest {
     assertNull("not yet out from under the composer", seenBetween(-1400, -5))
   }
 
+  /** Chat's title row lets a touch beside its buttons through to what is under it. */
+  @Config(sdk = [35], shadows = [TokenSurfaceView::class, TouchableSurfacePackage::class, TouchableWindow::class, RecordedHandovers::class, ValidLayer::class, RecordedCrops::class])
+  @Test fun aTouchWhereTheCardIsCutOffIsNotOnTheCard() {
+    fun tapAt(y: Float): List<Boolean> {
+      settle()
+      val at = SystemClock.uptimeMillis()
+      return listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL).map { action ->
+        MotionEvent.obtain(at, at, action, 50f, y, 0).let { event -> host.dispatchTouchEvent(event).also { event.recycle() } }
+      }
+    }
+    host.showRows(130, 260)
+    nextFrame()
+    RecordedHandovers.count = 0
+    for (y in listOf(0f, 129f, 260f, 299f)) assertFalse("$y is not taken", tapAt(y).first())
+    assertEquals("nor is the card's window given it", 0, RecordedHandovers.count)
+    for ((given, y) in listOf(130f, 259f).withIndex()) {
+      assertTrue("$y is", tapAt(y).first())
+      assertEquals(given + 1, RecordedHandovers.count)
+    }
+    host.showRows(300, 1700)
+    nextFrame()
+    assertFalse("nothing of it is left", tapAt(200f).first())
+    host.showRows(-500, 900)
+    nextFrame()
+    assertTrue("all of it is back", tapAt(0f).first())
+    assertEquals(3, RecordedHandovers.count)
+  }
+
+  @Test fun aTapWhereTheCardIsCutOffAdmitsNoAction() {
+    host.showRows(130, 300)
+    nextFrame()
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertEquals("USER_GESTURE_REQUIRED", scriptActs().getString("code"))
+    host.showRows(40, 300)
+    nextFrame()
+    touch(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    assertTrue("a tap on what is seen does", scriptActs().getBoolean("ok"))
+  }
+
   /** The platform shows a new layer and one of a new size as large as its view, before it tells of either. */
   @Test fun aLayerIsCutOffAgainAlongWithEverySizeItGets() {
     val callbacks = shadowOf(surfaceOfCard).fakeSurfaceHolder.callbacks
@@ -990,6 +1029,7 @@ class NshGenUiHostViewTest {
     assertTrue("$reached", reached.isEmpty())
     assertEquals("no tap was on the card", "USER_GESTURE_REQUIRED", scriptActs().getString("code"))
 
+    host.viewTreeObserver.dispatchOnPreDraw()
     assertEquals("still on its way", View.VISIBLE, veil.visibility)
     tap()
     assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), reached)

@@ -174,6 +174,8 @@ class CardMenuTest {
     val surface = host()!!.getChildAt(0) as SurfaceView
     shadowOf(surface).fakeSurfaceHolder.callbacks.forEach { it.surfaceCreated(surface.holder) }
     settle()
+    // The window has its hole from the next frame on, and Robolectric draws none.
+    host()!!.viewTreeObserver.dispatchOnPreDraw()
   }
 
   /** On Android 15 a mount takes the input channel of its window, and Robolectric windows have none. */

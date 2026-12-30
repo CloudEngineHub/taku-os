@@ -15,7 +15,9 @@ internal class PageScroll(private val touchSlopPx: Int) {
     private enum class Direction { UPRIGHT, SIDEWAYS }
 
     private var undecided = false
-    private var keptSideways = false
+    /** The finger came down on something that goes with it. */
+    var onFollower = false
+        private set
     var downX = 0f
         private set
     var downY = 0f
@@ -26,17 +28,21 @@ internal class PageScroll(private val touchSlopPx: Int) {
     private var right = 0f
     private var down = 0f
     private var direction: Direction? = null
+    /** The event followed last took the finger on in its direction, and not mostly across it. */
+    var goesOn = false
+        private set
 
     /** The page scrolls with the gesture followed so far as soon as nothing in the card claims it. */
     val takesUpright get() = undecided && direction == Direction.UPRIGHT
     /** The same for the page beside it. */
-    val takesSideways get() = undecided && direction == Direction.SIDEWAYS && !keptSideways
+    val takesSideways get() = undecided && direction == Direction.SIDEWAYS && !onFollower
 
     /**
-     * To be told before the card has [event], which may ask what the page takes. A finger that comes down
-     * [onFollower] is on something that goes with it, whose claim can come later than the finger sets off.
+     * To be told before the card has [event], which may ask what the page takes. A finger that comes down on
+     * something that goes with it, which [findFollower] tells, stays there sideways: the claim can come later than the finger
+     * sets off.
      */
-    fun follow(event: MotionEvent, onFollower: () -> Boolean) {
+    fun follow(event: MotionEvent, findFollower: () -> Boolean) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 undecided = true
@@ -45,14 +51,22 @@ internal class PageScroll(private val touchSlopPx: Int) {
                 downY = event.y
                 lastX = event.x
                 lastY = event.y
-                keptSideways = onFollower()
+                goesOn = false
+                onFollower = findFollower()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (event.x != lastX) right = event.x - lastX
-                if (event.y != lastY) down = event.y - lastY
+                val across = event.x - lastX
+                val along = event.y - lastY
+                if (across != 0f) right = across
+                if (along != 0f) down = along
                 lastX = event.x
                 lastY = event.y
                 if (direction == null) direction = directionOf(abs(event.x - downX), abs(event.y - downY))
+                goesOn = when (direction) {
+                    Direction.UPRIGHT -> along != 0f && abs(along) >= abs(across)
+                    Direction.SIDEWAYS -> abs(across) > abs(along)
+                    null -> false
+                }
             }
             else -> undecided = false
         }

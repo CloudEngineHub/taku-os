@@ -14,5 +14,6 @@ internal object FingerFollowers {
         runCatching { Class.forName(ContentHeight.LAYOUT).getDeclaredField("events").apply { isAccessible = true } }.getOrNull()
     }
 
-    fun has(view: View): Boolean = view.javaClass.name == ContentHeight.LAYOUT && events?.let { it.getLong(view) ushr TOUCH_EVENT and 1L == 1L } == true
+    fun has(view: View): Boolean = view.javaClass.name == ContentHeight.LAYOUT &&
+        runCatching { events?.getLong(view) }.getOrNull()?.let { it ushr TOUCH_EVENT and 1L == 1L } == true
 }

@@ -378,6 +378,38 @@ class UserActivationRootTest {
     }
   }
 
+  /** Android's own scrolling has the outer one by then: it claims the touch and lets go of it at no end. */
+  @Test fun theOuterOfTwoGivesThePageWhatIsLeftOfADragAtItsEnd() {
+    val far = slop + 1f
+    fun inner() = View(activity).apply { minimumWidth = 1000; minimumHeight = 1000 }
+    for (menu in listOf(null, { })) {
+      root.onLongPress = menu
+      val row = showList(NshRow(activity), 1000, 300, NshList(activity).apply { addView(inner()) })
+      for ((from, end, towards) in listOf(Triple(600 - 2 * slop, 600, -1), Triple(2 * slop, 0, 1))) {
+        fun dragRow(vararg steps: Pair<Float, Float>): Int { row.scrollTo(from, 0); return drag(*steps) }
+        val toTheEnd = arrayOf(towards * far to 0f, towards * 3 * far to 0f, towards * 7 * far to 0f)
+        assertEquals("a row around a list only comes to its end", 0, dragRow(*toTheEnd))
+        assertEquals(end, row.scrollX)
+        assertEquals("the finger drifts there", 0, dragRow(*toTheEnd, towards * 7 * far + towards to 5 * far))
+        assertEquals("it goes back", 0, dragRow(*toTheEnd, towards * 6 * far to 0f))
+        assertEquals("it goes on", 1, dragRow(*toTheEnd, towards * 8 * far to 0f, towards * 9 * far to 0f))
+        assertEquals(end, row.scrollX)
+      }
+
+      val list = showList(NshList(activity), 400, 1000, NshRow(activity).apply { addView(inner()) })
+      for ((from, end, towards) in listOf(Triple(700 - 2 * slop, 700, -1), Triple(2 * slop, 0, 1))) {
+        fun dragList(vararg steps: Pair<Float, Float>): Int { list.scrollTo(0, from); return drag(*steps) }
+        val toTheEnd = arrayOf(0f to towards * far, 0f to towards * 3 * far, 0f to towards * 7 * far)
+        assertEquals("a list around a row only comes to its end", 0, dragList(*toTheEnd))
+        assertEquals(end, list.scrollY)
+        assertEquals("the finger drifts there", 0, dragList(*toTheEnd, 5 * far to towards * 7 * far + towards))
+        assertEquals("it goes back", 0, dragList(*toTheEnd, 0f to towards * 6 * far))
+        assertEquals("it goes on", 1, dragList(*toTheEnd, 0f to towards * 8 * far, 0f to towards * 9 * far))
+        assertEquals(end, list.scrollY)
+      }
+    }
+  }
+
   @Test fun aListKeepsItsTouchWhereNoWindowTakesItBack() {
     showList(NshList(activity), 400, 1000)
     root.onPageScroll = null
@@ -649,6 +681,24 @@ class UserActivationRootTest {
       settle()
       assertEquals("in a list: $inAList, beside it the page has the finger", listOf("page"), told)
     }
+  }
+
+  /** The script is so late that the finger has been held for long enough by then. */
+  @Test fun aSliderWhoseScriptHasNotClaimedTheFingerYetOpensNoMenu() {
+    root.followsFinger = { it === button }
+    tellOfHolds()
+    send(MotionEvent.ACTION_DOWN)
+    hold(1000)
+    assertEquals(emptyList<String>(), told)
+    assertTrue("the slider still has the finger", button.isPressed)
+    send(MotionEvent.ACTION_UP)
+    settle()
+
+    told.clear()
+    root.followsFinger = { false }
+    send(MotionEvent.ACTION_DOWN)
+    hold(600)
+    assertEquals("anything else does", listOf("cancel", "long press"), told)
   }
 
   @Test fun aSliderThatIsScrolledAwayKeepsNoFinger() {

@@ -32,10 +32,14 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
 
   private val host = NshGenUiHostView(context)
   private val onWindowPainted: () -> Unit = ::update
+  private val surface get() = NshSurface.of(surfaceKind)
   private var edges: EdgeBlurView? = null
-  /** The conversation blurs and fades under the title row and the composer. The card is a layer of its own and ends there. */
+  /**
+   * The conversation blurs and fades under the title row and the composer. The card is a layer of its own and ends there.
+   * Panels blurs its edges too, but its cards are scaled down in their tiles, where the rows of the one are not the other's.
+   */
   private val endAtTheEdges = ViewTreeObserver.OnPreDrawListener {
-    edges?.let { edges ->
+    edges?.takeIf { surface == NshSurface.CHAT }?.let { edges ->
       val top = Rect().also { edges.offsetDescendantRectToMyCoords(this, it) }.top
       host.showRows(edges.sharpFrom - top, edges.sharpTo - top)
     }
@@ -67,7 +71,7 @@ class NshGenUiSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     if (presentationRef.isEmpty() || artifactKey.isEmpty()) return host.clear()
     host.listener = this
     host.actions = FeedCardActions.forPresentation(context, presentationRef)
-    val surface = NshSurface.of(surfaceKind)
+    if (surface != NshSurface.CHAT) host.visiblePart = null
     host.show(
       NshProject(
         presentationRef = presentationRef,

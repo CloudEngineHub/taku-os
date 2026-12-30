@@ -340,10 +340,16 @@ class NshGenUiHostView(context: Context) : FrameLayout(context) {
     concealed = false
   }
 
-  /** A gesture that starts while the card is hidden ends here: neither the card nor what lies behind this view gets it. */
+  /**
+   * A gesture that starts while the card is hidden ends here: neither the card nor what lies behind this view gets it.
+   * One that starts where the card is cut off is not on the card, but on what is seen there.
+   */
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     val card = mount?.takeIf { letOut }
-    if (card == null && event.actionMasked == MotionEvent.ACTION_DOWN) return true
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      if (card == null) return true
+      if (!opening.contains(event.x.toInt(), event.y.toInt())) return false
+    }
     // What a card's window gave back had left the place where it began, and is no tap wherever it ends.
     if (card != null && !HandedOver.has(rootView, event)) card.touches.onTouch(event)
     return super.dispatchTouchEvent(event)
