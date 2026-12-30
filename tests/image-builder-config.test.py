@@ -190,10 +190,11 @@ class BuilderIsolation(unittest.TestCase):
         staged.parent.mkdir(parents=True)
         staged.write_bytes(b'fixture locked tool')
         listing = ('\0'.join(files) + '\0').encode()
-        with mock.patch.multiple(builder, ROOT=self.root, OUT=self.out), \
-                mock.patch.object(builder.subprocess, 'check_output', return_value=listing), \
-                mock.patch.object(builder.runpy, 'run_path', return_value={'validate_inputs': mock.Mock(),
-                                   'stage': mock.Mock(return_value=[native_tool])}) as validator:
+        # Keep nightly_pipeline's Core integrator on the real runpy module.
+        validator = mock.Mock(return_value={'validate_inputs': mock.Mock(),
+                                            'stage': mock.Mock(return_value=[native_tool])})
+        with mock.patch.multiple(builder, ROOT=self.root, OUT=self.out, runpy=mock.Mock(run_path=validator)), \
+                mock.patch.object(builder.subprocess, 'check_output', return_value=listing):
             snapshot, _ = builder.snapshot()
         self.assertEqual(validator.call_args_list, [
             mock.call(str(self.root / 'image/agent_ui.py')),
