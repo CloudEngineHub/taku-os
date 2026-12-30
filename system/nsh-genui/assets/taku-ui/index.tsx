@@ -12,6 +12,8 @@ import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, Ima
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import brands from "./brands.json";
+import { dotSign } from "./dots";
+import type { Dot, DotSign } from "./dots";
 import glyphs from "./icons.json";
 import lines from "./lines.json";
 import sky from "./media/flight-sky.jpg";
@@ -2238,52 +2240,33 @@ export function TakuDotGrid(props: TakuDotGridProps): JSX.Element {
   );
 }
 
-export type TakuDotGlyphName = "sun" | "partly-cloudy" | "cloud" | "rain" | "wind" | "moon" | "bolt" | "leaf";
-/** Ten by ten dots at most, one character each. */
-const DOT_GLYPHS: Record<TakuDotGlyphName, string[]> = {
-  sun: ["....#....", ".#.....#.", "...###...", "..#####..", "#.#####.#", "..#####..", "...###...", ".#.....#.", "....#...."],
-  "partly-cloudy": ["...#......", "#.....#...", "..###.....", ".#####....", ".......##.", ".###..####", "##########", "##########", ".########."],
-  cloud: [".....###..", ".##.#####.", "##########", "##########", "##########", ".########."],
-  rain: [".....###..", ".##.#####.", "##########", "##########", ".########.", "..........", "..#..#..#.", ".#..#..#.."],
-  wind: ["......##.", ".......#.", "#######..", ".........", "########.", "........#", ".......#."],
-  moon: ["..##..###", ".##....#.", ".##...###", "###......", "####.....", "#####...#", ".########", ".#######.", "...###..."],
-  bolt: [".....#....", "....##....", "...###....", "..####....", ".########.", ".########.", "....####..", "....###...", "....##....", "....#....."],
-  leaf: ["......####", "...#######", "..########", ".#####.###", ".###..####", ".###..####", ".##.#####.", "..#.####..", ".#........", "#........."],
-};
+/** After `quote` come the three charges, then other names for signs before them. */
+export type TakuDotGlyphName =
+  | "sun" | "partly-cloudy" | "cloud" | "rain" | "snow" | "bolt" | "wind" | "fog" | "moon" | "sunrise"
+  | "sunset" | "sleep" | "heart" | "focus" | "humidity" | "leaf" | "flame" | "energy" | "lamp" | "air-conditioner"
+  | "ball" | "golf" | "hockey" | "racing" | "trophy" | "run" | "walk" | "plane" | "train" | "car"
+  | "pin" | "file" | "lock" | "quote"
+  | "power-low" | "power-medium" | "power-high"
+  | "clear" | "cloudy" | "storm" | "clear-night" | "activity" | "air-quality" | "heating" | "ball-sport" | "motor-racing" | "flight"
+  | "transit" | "place" | "receipt" | "summary";
 
 const GLYPH_STEP_MS = 12;
 /** The last dot sets off after the ones before it have left and is there 200 ms later. */
 const GLYPH_ENTER_MS = 270;
-
-/** Where a dot stands, in tenths of the glyph, and how high up the sign it is, from 0 to 100. */
-interface GlyphDot {
-  x: number;
-  y: number;
-  height: number;
-}
-
-/** The dots of a sign by where they are, which is how two signs know the ones they share. */
-function glyphDots(name: TakuDotGlyphName | undefined): Map<string, GlyphDot> {
-  const rows = name === undefined ? [] : DOT_GLYPHS[name];
-  const dots = new Map<string, GlyphDot>();
-  rows.forEach((row, line) => [...row].forEach((dot, column) => {
-    if (dot !== "#") return;
-    const [x, y] = [(10 - row.length) / 2 + column + 0.5, (10 - rows.length) / 2 + line + 0.5];
-    dots.set(`${x} ${y}`, { x, y, height: ((rows.length - line - 0.5) * 100) / rows.length });
-  }));
-  return dots;
-}
+/** How wide a dot of a glyph is, as a share of the way from one to the next: 3 of 4 at its size of 40. */
+const GLYPH_DOT_SHARE = 0.75;
 
 export interface TakuDotGlyphProps {
   name: TakuDotGlyphName;
   /** By default 40, to lead a pill; 32 in a row of hours, 64 beside a large number. */
   size?: number;
+  /** By default the ink, and a charge's own color. */
   tone?: TakuTone;
-  /** From 0 to 100, for a charge: only the dots up to it from below are in full color. */
+  /** From 0 to 100, for an exact charge on a `bolt`: the dots up to it from below are in [tone], the others in faint ink. */
   level?: number;
 }
 
-/** A sign made of dots, for the weather, the air or a charge. Say in words what it stands for. */
+/** A sign made of dots: the weather, health, the home, sports, a trip, a charge. Say in words what it stands for. */
 export function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element {
   const { fill } = inks();
   const size = () => props.size ?? token("size-button-default");
@@ -2293,23 +2276,24 @@ export function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element {
       style={{ width: size(), height: size() }}
       draw={(cx, { width }) => {
         const { from, to, clock } = change();
-        const [before, after] = [glyphDots(from), glyphDots(to)];
+        const [before, after] = [dotSign(from), dotSign(to)];
         const pitch = width / 10;
-        const full = pitch * 0.38;
-        cx.fillStyle = fill(props.tone ?? "primary");
-        const place = ({ x, y, height }: GlyphDot, radius: number | AnimatedNode) => {
-          cx.globalAlpha = props.level === undefined || height <= percent(props.level) ? 1 : 0.24;
+        const full = (pitch * GLYPH_DOT_SHARE) / 2;
+        const place = (sign: DotSign, { x, y, height }: Dot, radius: number | AnimatedNode) => {
+          const lit = height <= percent(props.level ?? sign.level);
+          cx.fillStyle = fill(lit ? (props.tone ?? sign.tone) : "primary");
+          cx.globalAlpha = lit ? 1 : 0.24;
           cx.beginPath();
           cx.arc(x * pitch, y * pitch, radius, 0, Math.PI * 2);
           cx.fill();
         };
         // A dot both signs have stays; the others leave, and new ones follow from the top left.
-        before.forEach((dot, key) => {
-          if (!after.has(key)) place(dot, clock.interpolate({ inputRange: [0, 130], outputRange: [full, 0] }));
+        before.dots.forEach((dot, key) => {
+          if (!after.dots.has(key)) place(before, dot, clock.interpolate({ inputRange: [0, 130], outputRange: [full, 0] }));
         });
-        after.forEach((dot, key) => {
+        after.dots.forEach((dot, key) => {
           const start = (from === undefined ? 0 : 70) + (dot.x + dot.y) * GLYPH_STEP_MS;
-          place(dot, before.has(key) ? full : clock.interpolate({ inputRange: [start, start + 140, start + 200], outputRange: [0, full * 1.15, full] }));
+          place(after, dot, before.dots.has(key) ? full : clock.interpolate({ inputRange: [start, start + 140, start + 200], outputRange: [0, full * 1.15, full] }));
         });
       }}
     />

@@ -1,5 +1,6 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
+import { dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
 import manifest from "./.taku-deps/taku-ui/package.json";
 import { alike, along, countingTime, eased, evenly, evens, extents, inset, LAND, numeral, type Place, turnTo, TURN_MS } from "./.taku-deps/taku-ui/rolling";
 import theme from "./.taku-deps/taku-ui/tokens.json";
@@ -882,5 +883,75 @@ describe("taku-ui", () => {
     // One for each carrier and name; the trip that names no carrier has a plane, and the one with a logo that.
     expect(app.count("id:brand-mark")).toBe(4);
     for (const said of ["own logo", "HC", "JR", "小"]) expect(app.texts()).toContain(said);
+  });
+});
+
+describe("signs made of dots", () => {
+  /** The 37 icons of the design's page by their grid, with how many dots each has. */
+  const nine = {
+    sun: 29, snow: 33, sunrise: 21, sunset: 16, humidity: 39, ball: 31, golf: 22, hockey: 14, racing: 24, trophy: 42,
+    run: 22, plane: 39, train: 37, car: 37, pin: 28, file: 33, quote: 24,
+  };
+  const ten = {
+    "partly-cloudy": 48, cloud: 48, rain: 44, bolt: 36, wind: 20, fog: 25, moon: 42, sleep: 44, heart: 52, focus: 48,
+    leaf: 55, flame: 48, energy: 25, lamp: 24, "air-conditioner": 28, walk: 22, "power-low": 36, "power-medium": 36, "power-high": 36, lock: 44,
+  };
+  const at = (name: DotSignName) => [...dotSign(name).dots.keys()].sort();
+  const rowsOf = (name: DotSignName) => [...new Set([...dotSign(name).dots.values()].map(({ y }) => y))].sort((a, b) => a - b);
+
+  test("has every icon of the design on the grid it is drawn on", () => {
+    for (const [grid, icons] of [[9, nine], [10, ten]] as const) {
+      for (const [name, count] of Object.entries(icons)) {
+        const dots = [...dotSign(name as DotSignName).dots.values()];
+        expect(`${name} ${dots.length}`).toBe(`${name} ${count}`);
+        // Of ten places the middles are halves; nine stand on the whole numbers between them.
+        for (const { x, y } of dots) for (const place of [x, y]) expect(place % 1).toBe(grid === 10 ? 0.5 : 0);
+      }
+    }
+    expect(Object.keys(nine).length + Object.keys(ten).length).toBe(37);
+  });
+
+  test("a sign keeps the empty rows and columns that place it", () => {
+    expect([rowsOf("partly-cloudy")[0], rowsOf("partly-cloudy").at(-1)]).toEqual([0.5, 8.5]);
+    expect(rowsOf("wind")).toEqual([2.5, 3.5, 4.5, 6.5, 7.5, 8.5]);
+    expect(rowsOf("sunset")).toEqual([3, 4, 5, 7, 8]);
+    for (const night of ["moon", "sleep"] as const) {
+      expect([rowsOf(night)[0], rowsOf(night).at(-1)]).toEqual([0.5, 8.5]);
+      expect(Math.min(...[...dotSign(night).dots.values()].map(({ x }) => x))).toBe(0.5);
+    }
+  });
+
+  test("a charge is the bolt, lit from below in the color of its state", () => {
+    for (const [name, tone, lit, rows] of [["power-low", "brand", 10, 4], ["power-medium", "warning", 18, 5], ["power-high", "positive", 33, 8]] as const) {
+      const sign = dotSign(name);
+      const bright = [...sign.dots.values()].filter(({ height }) => height <= sign.level);
+      expect(at(name)).toEqual(at("bolt"));
+      expect([sign.tone, bright.length, new Set(bright.map(({ y }) => y)).size]).toEqual([tone, lit, rows]);
+      expect(Math.min(...bright.map(({ y }) => y))).toBe(10.5 - rows);
+    }
+    for (const [token, hue] of [["accents-brand", "#ff5a1fff"], ["status-warning", "#ffc53dff"], ["status-positive", "#64ce74ff"]] as const) {
+      for (const mode of ["light", "dark"] as const) expect(color(token, mode)).toBe(hue);
+    }
+  });
+
+  test("the names cards already use stay, and look-alikes are told apart", () => {
+    for (const name of ["sun", "partly-cloudy", "cloud", "rain", "wind", "moon", "bolt", "leaf"] as const) {
+      const { dots, level, tone } = dotSign(name);
+      expect([dots.size > 0, level, tone]).toEqual([true, 100, "primary"]);
+    }
+    expect(at("moon")).not.toEqual(at("sleep"));
+    expect(at("bolt")).not.toEqual(at("energy"));
+    expect(at("clear-night")).toEqual(at("moon"));
+    expect(at("storm")).toEqual(at("bolt"));
+    expect(dotSign("thunder" as DotSignName).dots.size).toBe(0);
+  });
+
+  test("a card shows every one of them, in light and dark and on the brand color", async () => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { platform: "android", colorScheme, height: 4800, host: { params: { surface: "chat", signs: true } } });
+      expect(app.texts()).toContain("all signs");
+      for (const name of DOT_SIGN_NAMES) for (const ground of ["page", "accent"]) expect(app.layout(`id:${ground} ${name}`)!.height).toBe(40);
+      expect(app.layout("id:charged")!.height).toBe(64);
+    }
   });
 });

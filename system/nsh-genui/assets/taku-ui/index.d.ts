@@ -466,16 +466,18 @@ export interface TakuDotGridProps {
 }
 /** Each part of a whole as a dot: the days of a plan, the sessions of a course, 41 of 100. */
 export declare function TakuDotGrid(props: TakuDotGridProps): JSX.Element;
-export type TakuDotGlyphName = "sun" | "partly-cloudy" | "cloud" | "rain" | "wind" | "moon" | "bolt" | "leaf";
+/** After `quote` come the three charges, then other names for signs before them. */
+export type TakuDotGlyphName = "sun" | "partly-cloudy" | "cloud" | "rain" | "snow" | "bolt" | "wind" | "fog" | "moon" | "sunrise" | "sunset" | "sleep" | "heart" | "focus" | "humidity" | "leaf" | "flame" | "energy" | "lamp" | "air-conditioner" | "ball" | "golf" | "hockey" | "racing" | "trophy" | "run" | "walk" | "plane" | "train" | "car" | "pin" | "file" | "lock" | "quote" | "power-low" | "power-medium" | "power-high" | "clear" | "cloudy" | "storm" | "clear-night" | "activity" | "air-quality" | "heating" | "ball-sport" | "motor-racing" | "flight" | "transit" | "place" | "receipt" | "summary";
 export interface TakuDotGlyphProps {
     name: TakuDotGlyphName;
     /** By default 40, to lead a pill; 32 in a row of hours, 64 beside a large number. */
     size?: number;
+    /** By default the ink, and a charge's own color. */
     tone?: TakuTone;
-    /** From 0 to 100, for a charge: only the dots up to it from below are in full color. */
+    /** From 0 to 100, for an exact charge on a `bolt`: the dots up to it from below are in [tone], the others in faint ink. */
     level?: number;
 }
-/** A sign made of dots, for the weather, the air or a charge. Say in words what it stands for. */
+/** A sign made of dots: the weather, health, the home, sports, a trip, a charge. Say in words what it stands for. */
 export declare function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element;
 export interface TakuPillProps {
     title: string;

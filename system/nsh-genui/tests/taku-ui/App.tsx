@@ -1,8 +1,10 @@
 import { host, mount, signal, Text, token, View } from "nsh";
+import { DOT_SIGN_NAMES } from "./.taku-deps/taku-ui/dots";
 import {
   TAKU_UI_VERSION, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput,
   TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuPressable, TakuProgress, TakuRingGauge, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens,
 } from "taku-ui";
+import type { TakuDotGlyphName } from "taku-ui";
 
 /** What moves, on its own so that a test can follow it frame by frame. */
 function Moving() {
@@ -244,4 +246,18 @@ function Carried() {
   return <TakuRoute variant="card" from={{ code: "HND" }} to={{ code: "KIX" }} carrier={String(host.params.carrier)} brand={host.params.brand as string | undefined} />;
 }
 
-mount(host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
+/** Every sign made of dots, on the page and on the brand color. */
+function Signs() {
+  const names: TakuDotGlyphName[] = DOT_SIGN_NAMES;
+  const signs = (ground: string) => <View class="flex-row flex-wrap">{names.map((name) => <View testID={`${ground} ${name}`}><TakuDotGlyph name={name} /></View>)}</View>;
+  return (
+    <TakuSurface>
+      {signs("page")}
+      <TakuCard tone="accent" title="Signs">{signs("accent")}</TakuCard>
+      <View testID="charged"><TakuDotGlyph name="bolt" tone="positive" level={62} size={64} /></View>
+      <Text>all signs</Text>
+    </TakuSurface>
+  );
+}
+
+mount(host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
