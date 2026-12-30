@@ -144,7 +144,7 @@ public final class AgentOpenAccessProvider extends ContentProvider {
         Context context = getContext();
         if (composer || method.startsWith("song/") || AgentGatewayProtocol.FIGURINE_ACTIONS.contains(method) || method.equals("nativeFigurineReady") ||
                 method.equals("nativeFigurineDelivery") || method.startsWith("capture/") || method.startsWith("accounts/") || method.startsWith("requests/") ||
-                method.startsWith("runtime/") || NativeProviderJobs.handles(method) ||
+                method.startsWith("runtime/") || method.startsWith("genui/") || NativeProviderJobs.handles(method) ||
                 method.startsWith("taku_account/") || method.startsWith("taku_account_") || method.startsWith("taku_relay/") ||
                 method.startsWith("connectors/") || method.startsWith("taku_service/") || method.startsWith("events/") ||
                 method.equals("readTaskDetail") || SYSTEM_AI.contains(method) || TURN_CONTROL.contains(method) ||
@@ -249,10 +249,7 @@ public final class AgentOpenAccessProvider extends ContentProvider {
                 result = ContentBudgetManager.execute(context, input);
             }
             else if (method.startsWith("panels/")) result = PanelRegistry.get(getContext()).call(method.substring(7), input);
-            else if (method.startsWith("genui/")) {
-                String ownerKey = "u" + (caller / 100_000);
-                result = GenUiCoordinator.get(context).call(method, input, ownerKey);
-            }
+            else if (method.startsWith("genui/")) result = GenUiCoordinator.get(context).call(method, input, GenUiCoordinator.Caller.owner(caller));
             else if (method.startsWith("events/")) {
                 if (input.has("op") || input.has("action")) throw new IOException("UNSUPPORTED_PARAMETER");
                 result = TaskNotifications.events(context, method.substring(7), input);

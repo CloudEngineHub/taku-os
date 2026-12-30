@@ -21,7 +21,8 @@ import org.json.JSONObject;
 
 /** The Agent designs the body of a system service's card, within what the ledger allows it to cost. */
 public final class ComposedCardsTest {
-    private static final String OWNER = "u0", CARD = "memory.nudge.8", REF = "feed:" + CARD, GOOD = "mount(App);";
+    private static final String CARD = "memory.nudge.8", REF = "feed:" + CARD, GOOD = "mount(App);";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
     private static final long START = 1_800_000_000_000L, DAY = 86_400_000L, SECOND = 1_000L;
 
     private static void check(boolean ok, String message) {
@@ -410,7 +411,7 @@ public final class ComposedCardsTest {
             try {
                 phone.compiler.begun = null;
                 JSONObject taken = phone.coordinator.call("genui/builds/submit", new JSONObject().put("requestId", "r9").put("presentationRef", "chat:u:9").put("expectedProjectRevision", 0).put("skipAutoPublish", true)
-                        .put("project", new JSONObject().put("projectId", "plan").put("files", new JSONObject().put("App.tsx", "mount(Other);"))), "u10");
+                        .put("project", new JSONObject().put("projectId", "plan").put("files", new JSONObject().put("App.tsx", "mount(Other);"))), new GenUiCoordinator.Caller("u10", 1_000_000));
                 refused = taken.getString("projectId");
             } finally {
                 phone.compiler.goOn.countDown();

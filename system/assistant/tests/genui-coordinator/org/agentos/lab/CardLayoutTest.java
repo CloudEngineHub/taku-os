@@ -12,7 +12,8 @@ import org.json.JSONObject;
 
 /** The shape the model asks for is the one Home is given, and only one Home knows. */
 public final class CardLayoutTest {
-    private static final String OWNER = "u0", REF = "feed:gate", PLAIN = "full card";
+    private static final String REF = "feed:gate", PLAIN = "full card";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);

@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 /** A card pinned to the top is a pill with a short name and the glyph of what it is about, whether or not the model named them. */
 public final class CardPinTest {
-    private static final String OWNER = "u0";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
     private static final Path HOME_GLYPHS = Path.of("system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/design/PixelGlyphs.kt");
 
     private static void check(boolean ok, String message) {

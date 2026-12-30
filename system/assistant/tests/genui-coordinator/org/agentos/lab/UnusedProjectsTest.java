@@ -117,7 +117,7 @@ public final class UnusedProjectsTest {
             GenUiCoordinator coordinator = new GenUiCoordinator(new Context(root.toFile(), providers), (delay, work) -> Unit.INSTANCE);
             coordinator.tidy(NOW);
             check(retiring(root, "late@1"), "nothing needs it");
-            coordinator.call(method, new JSONObject(named.toString()).put("presentationRef", "chat:t:a").put("query", "late"), "u0");
+            coordinator.call(method, new JSONObject(named.toString()).put("presentationRef", "chat:t:a").put("query", "late"), GenUiCoordinator.Caller.owner(0));
             check(!retiring(root, "late@1"), method + " takes the mark away");
             coordinator.tidy(NOW + DAY);
             check(retiring(root, "late@1") && providers.kept().contains("art-late"), "it has another day after " + method);

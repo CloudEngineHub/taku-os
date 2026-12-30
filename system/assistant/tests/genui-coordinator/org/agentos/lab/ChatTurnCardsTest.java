@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 /** Every turn of a conversation has a card of its own, although the model names only the conversation. */
 public final class ChatTurnCardsTest {
-    private static final String OWNER = "u0";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);

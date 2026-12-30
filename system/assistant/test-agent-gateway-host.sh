@@ -84,6 +84,17 @@ compile_jvm "$task_out/classes" "$task_json:$ANDROID_JAR" \
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.ComposerOptionsTest
 "$JDK/bin/java" -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.DiningPollSendHostTest
 
+# Who reaches the owner's cards, by the actual trust, policy and user checks on a phone with a few callers.
+access_classes="$task_out/genui-access-classes"
+rm -rf "$access_classes"
+mkdir -p "$access_classes"
+"$JDK/bin/javac" --release 17 -cp "$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" -d "$access_classes" \
+ system/assistant/src/org/agentos/assistant/AppPermissionCatalog.java
+# The stand-ins have only what is asked of them, so they replace Android's classes after that.
+"$JDK/bin/javac" --release 17 -cp "$access_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" -d "$access_classes" \
+ $(find system/assistant/tests/genui-access -name '*.java')
+"$JDK/bin/java" -cp "$access_classes:$task_out/classes:$task_json:$ANDROID_JAR:$KOTLIN_LIB/kotlin-stdlib.jar" org.agentos.assistant.GenUiAccessTest
+
 # The actual sign-in failure codes, with a broker that refuses the start.
 login_classes="$task_out/login-classes"
 rm -rf "$login_classes"

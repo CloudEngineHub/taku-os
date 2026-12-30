@@ -25,7 +25,8 @@ import org.json.JSONObject;
 
 /** The pictures a project names by reference: whose they are, how they reach the compiler, and how long they stay. */
 public final class ProjectImagesTest {
-    private static final String OWNER = "uid:1000", ADA = "account-ada", BOB = "account-bob";
+    private static final String ADA = "account-ada", BOB = "account-bob";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
     private static final long DAY = 86_400_000L;
 
     private static void check(boolean ok, String message) {

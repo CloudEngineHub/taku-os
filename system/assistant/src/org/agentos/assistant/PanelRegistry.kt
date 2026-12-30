@@ -421,7 +421,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
                     val proj = GenUiCoordinator.get(context).call(
                         "genui/projects/get",
                         JSONObject().put("projectId", projectId).put("projectRevision", projectRevision),
-                        "u0",
+                        GenUiCoordinator.Caller.owner(android.os.Process.myUid()),
                     )
                     nshPayload.put("entry", proj.optString("entry", "App.tsx"))
                     nshPayload.put("files", proj.optJSONObject("files") ?: JSONObject())

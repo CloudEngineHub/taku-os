@@ -93,6 +93,7 @@ Answers to requests (`requests/respond`, `requests/submit`, `requests/cancel`), 
 system, shell, platform-signed): a third-party app gets `PERMISSION_DENIED` whatever it
 was granted, because an answer confirms, approves or chooses for the user, a composer
 write is the user's message or a conversation's options, and the event bus acts as the user.
+So is every `genui/*` call but `genui/capabilities`: cards and their source are the owner's, shared by the trusted callers.
 All `capture/*`, `jev/*` and `account/login/*` operations (including reads) also require root:
 capture can analyze screenshots and start tasks. `interrupt`, `cancelQueued` and
 `readTaskDetail` are for trusted callers only, like answers to requests: they stop or read

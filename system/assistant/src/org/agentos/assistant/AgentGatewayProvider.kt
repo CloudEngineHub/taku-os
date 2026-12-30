@@ -222,7 +222,7 @@ class AgentGatewayProvider : ContentProvider() {
                 method == AgentGatewayProtocol.LIVE_SEND_MESSAGE -> liveSend(request, extras)
                 method.startsWith("accounts/") -> AssistantAccounts.command(context!!, method, request, extras, challenge = true)
                 method.startsWith("runtime/") -> RuntimeUiBridge.execute(method, request, extras)
-                method.startsWith("genui/") -> GenUiCoordinator.get(context!!).call(method, request, "u" + (callerUid / 100_000))
+                method.startsWith("genui/") -> GenUiCoordinator.get(context!!).call(method, request, GenUiCoordinator.Caller.owner(callerUid))
                 method == "manageAssistant" -> AssistantManagement.execute(context!!, request, extras)
                 method == "relayControl" -> TakuRelayControl.gateway(context!!, request)
                 method in TakuAccountUi.ACTIONS -> TakuAccountUi.execute(context!!, method, request, extras)

@@ -61,8 +61,21 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     /** By build, the Feed presentations whose card is on its way to Home, which has yet to say which publication it is. */
     private val publishing = HashMap<String, String>()
 
+    /**
+     * Who calls, as the provider that admitted the call knows it and never as the request says. Everything
+     * is kept for the phone's owner and shared by all trusted callers; [uid] only says whose work something is.
+     */
+    class Caller(val ownerKey: String, val uid: Int) {
+        companion object {
+            /** A trusted caller [ComposerState.userError] found to be the phone's owner. */
+            @JvmStatic fun owner(uid: Int) = Caller("u0", uid)
+        }
+    }
+
     @Throws(Exception::class)
-    fun call(method: String, input: JSONObject, ownerKey: String): JSONObject = when (method) {
+    fun call(method: String, input: JSONObject, caller: Caller): JSONObject = call(method, input, caller.ownerKey)
+
+    private fun call(method: String, input: JSONObject, ownerKey: String): JSONObject = when (method) {
         "genui/capabilities" -> capabilities()
         "genui/turns/active" -> reportedTurn(input) { thread, turn -> activeTurns[thread] = turn }
         // Only the turn that ended: the next one may have begun before this is heard.

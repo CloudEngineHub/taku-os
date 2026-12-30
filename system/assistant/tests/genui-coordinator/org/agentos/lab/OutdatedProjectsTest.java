@@ -21,7 +21,8 @@ import org.json.JSONObject;
 
 /** After an update of NSH or taku-ui, {@link GenUiCoordinator} compiles the projects it keeps again. */
 public final class OutdatedProjectsTest {
-    private static final String OWNER = "uid:1000", BEFORE = "0.9.0";
+    private static final String BEFORE = "0.9.0";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
@@ -107,7 +108,7 @@ public final class OutdatedProjectsTest {
         JSONObject view(String ref) throws Exception { return coordinator.call("genui/views/get", new JSONObject().put("presentationRef", ref), OWNER); }
 
         /** What a surface asks after the render host told it that the bundle under {@code key} is outdated. */
-        boolean ask(String id, String key, String owner) throws Exception {
+        boolean ask(String id, String key, GenUiCoordinator.Caller owner) throws Exception {
             return coordinator.call("genui/projects/recompile", reference(id).put("artifactKey", key), owner).getBoolean("recompiling");
         }
 
@@ -119,7 +120,7 @@ public final class OutdatedProjectsTest {
     }
 
     private static JSONObject project(String id, String takuUi) {
-        return new JSONObject().put("ownerKey", OWNER).put("projectId", id).put("projectRevision", 2).put("purpose", id).put("entry", "App.tsx")
+        return new JSONObject().put("ownerKey", OWNER.getOwnerKey()).put("projectId", id).put("projectRevision", 2).put("purpose", id).put("entry", "App.tsx")
                 .put("files", new JSONObject().put("App.tsx", "mount(App); // " + id)).put("assets", new JSONObject()).put("requiredCapabilities", new JSONObject().put("haptics", true))
                 .put("reusable", true).put("mountVerified", true).put("nshVersion", GenUiToolchain.NSH_VERSION).put("takuUiVersion", takuUi).put("artifactKey", "art-" + id);
     }
@@ -260,7 +261,7 @@ public final class OutdatedProjectsTest {
 
             // Opening the card reads its binding, of which there is none, so only its surface can ask.
             check(phone.view(ref).getString("artifactKey").isEmpty() && phone.background.due.isEmpty(), "not bound: " + ref);
-            check(!phone.ask("unknown", "art-unknown", OWNER) && !phone.ask("late", "art-other", OWNER) && !phone.ask("late", "art-late", "uid:other")
+            check(!phone.ask("unknown", "art-unknown", OWNER) && !phone.ask("late", "art-other", OWNER) && !phone.ask("late", "art-late", new GenUiCoordinator.Caller("u10", 1_000_000))
                     && !phone.ask("broken", "art-broken", OWNER) && phone.background.due.isEmpty(), "unknown, of another key or owner, or refused by this version");
             check(phone.ask("late", "art-late", OWNER) && phone.ask("late", "art-late", OWNER) && phone.background.due.size() == 1, "two surfaces, one round");
             phone.background.all();

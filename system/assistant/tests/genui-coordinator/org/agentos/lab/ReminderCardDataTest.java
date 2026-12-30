@@ -22,7 +22,8 @@ import org.json.JSONObject;
  */
 public final class ReminderCardDataTest {
     private static final long NOW = 1_797_472_800_000L;
-    private static final String PRIVATE = "PRIVATE-MAIL", OWNER = "uid:1000";
+    private static final String PRIVATE = "PRIVATE-MAIL";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
     private static final ConnectorFeed.Guard OPEN = app -> {};
 
     private static void check(boolean ok, String message) {
@@ -97,8 +98,8 @@ public final class ReminderCardDataTest {
         Path bindings = store.resolve("bindings.json");
         // An earlier build bound reminders cards with what they drew.
         Files.writeString(bindings, new JSONObject()
-                .put("feed:rec.connector.gmail.old", new JSONObject().put("ownerKey", OWNER).put("projectRevision", 3).put("params", new JSONObject().put("quote", PRIVATE)))
-                .put("feed:recipe", new JSONObject().put("ownerKey", OWNER).put("projectRevision", 1).put("params", new JSONObject().put("dish", "soup"))).toString());
+                .put("feed:rec.connector.gmail.old", new JSONObject().put("ownerKey", OWNER.getOwnerKey()).put("projectRevision", 3).put("params", new JSONObject().put("quote", PRIVATE)))
+                .put("feed:recipe", new JSONObject().put("ownerKey", OWNER.getOwnerKey()).put("projectRevision", 1).put("params", new JSONObject().put("dish", "soup"))).toString());
         Providers providers = new Providers();
         GenUiCoordinator coordinator = GenUiCoordinator.get(new Context(root.toFile(), providers));
         JSONObject kept = new JSONObject(Files.readString(bindings));

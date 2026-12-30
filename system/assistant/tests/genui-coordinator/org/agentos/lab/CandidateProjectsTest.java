@@ -15,7 +15,8 @@ import org.json.JSONObject;
 
 /** A compiled project replaces what a presentation shows only once a surface has drawn it. */
 public final class CandidateProjectsTest {
-    private static final String OWNER = "u0", REF = "chat:t:turn";
+    private static final String REF = "chat:t:turn";
+    private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
@@ -61,9 +62,9 @@ public final class CandidateProjectsTest {
 
         JSONObject settle(String ref, JSONObject build, String outcome) throws Exception { return settle(ref, build, outcome, OWNER); }
 
-        JSONObject settle(String ref, JSONObject build, String outcome, String owner) throws Exception { return settle("receipt-" + ++receipts, ref, build, outcome, owner); }
+        JSONObject settle(String ref, JSONObject build, String outcome, GenUiCoordinator.Caller owner) throws Exception { return settle("receipt-" + ++receipts, ref, build, outcome, owner); }
 
-        JSONObject settle(String receipt, String ref, JSONObject build, String outcome, String owner) throws Exception {
+        JSONObject settle(String receipt, String ref, JSONObject build, String outcome, GenUiCoordinator.Caller owner) throws Exception {
             return coordinator.call("genui/views/settle", new JSONObject().put("receiptId", receipt).put("presentationRef", ref).put("projectId", build.getString("projectId"))
                     .put("projectRevision", build.getLong("projectRevision")).put("artifactKey", build.getString("artifactKey")).put("buildId", build.optString("buildId"))
                     .put("outcome", outcome).put("code", "RUNTIME_ERROR").put("message", "boom"), owner);
@@ -241,7 +242,7 @@ public final class CandidateProjectsTest {
             for (String refusal : List.of("PERMISSION_DENIED", "INVALID_ARGUMENT")) {
                 String code = "";
                 try {
-                    phone.settle(REF, build, refusal.startsWith("INVALID") ? "mounted" : "drawn", refusal.startsWith("INVALID") ? OWNER : "u10");
+                    phone.settle(REF, build, refusal.startsWith("INVALID") ? "mounted" : "drawn", refusal.startsWith("INVALID") ? OWNER : new GenUiCoordinator.Caller("u10", 1_000_000));
                 } catch (IOException refused) {
                     code = refused.getMessage();
                 }
