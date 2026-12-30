@@ -3,6 +3,8 @@ package org.agentos.lab;
 import org.agentos.memory.RecallRequest;
 import org.json.*;
 import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Coordinates frozen developer background, additive context and native turn receipts. */
 final class HarnessContext {
@@ -332,19 +334,22 @@ final class HarnessContext {
                 .put("nativeTurnId",turn).put("taskId",task).put("snapshot",state.optString("current"))
                 .put("memorySelection",state.optJSONObject("memorySelection"))
                 .put("prefixHash",state.optString("prefixHash")));
-        if (thread != null && !thread.isEmpty() && turn != null && !turn.isEmpty()) {
-            final String arg = new JSONObject().put("threadId", thread).put("turnId", turn).toString();
-            Thread notify = new Thread(() -> {
-                try {
-                    new ProcessBuilder("/system/bin/content", "call",
-                            "--uri", "content://org.agentos.assistant.open-access",
-                            "--method", "genui/turns/active",
-                            "--arg", arg).redirectErrorStream(true).start().waitFor();
-                } catch (Exception ignored) {}
-            }, "genui-active-turn");
-            notify.setDaemon(true);
-            notify.start();
-        }
+        reportTurn("genui/turns/active",thread,turn);
+    }
+    /** However the turn ended: completed, stopped, or lost with the runtime, which then reports nothing. */
+    static void turnEnded(String thread,String turn) { reportTurn("genui/turns/ended",thread,turn); }
+    // One at a time and in order: overtaken by its own end, a start would leave a finished turn current.
+    private static final ExecutorService TURN_REPORTS=Executors.newSingleThreadExecutor(work->{
+        Thread worker=new Thread(work,"genui-turns");worker.setDaemon(true);return worker;
+    });
+    private static void reportTurn(String method,String thread,String turn) {
+        if(thread.isEmpty()||turn.isEmpty())return;
+        TURN_REPORTS.execute(()->{
+            try {
+                MemoryBridge.command("/system/bin/content","call","--uri","content://org.agentos.assistant.open-access",
+                        "--method",method,"--arg",new JSONObject().put("threadId",thread).put("turnId",turn).toString());
+            } catch(Exception unavailable) { System.err.println(method+" was not delivered"); }
+        });
     }
     static void event(JSONObject event) throws Exception {
         JSONObject params=event.optJSONObject("params");if(params==null)return;

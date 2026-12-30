@@ -19,6 +19,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.TreeMap
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -46,7 +47,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private var builds: JSONObject = loadJson(buildsFile).also(::endInterruptedBuilds)
     private var bindings: JSONObject = loadJson(bindingsFile).also(::dropReminderCards)
     private var receipts: JSONObject = loadJson(receiptsFile)
-    private val activeTurns = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** By conversation, the turn under way. */
+    private val activeTurns = ConcurrentHashMap<String, String>()
     private val recompilation = RetriedWork(later, ::recompileOutdated)
     private val designsFile = File(rootDir, "designs.json")
     private val ledger = GenUiDesignLedger(loadJson(designsFile), { saveJson(designsFile, it) })
@@ -58,7 +60,9 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     @Throws(Exception::class)
     fun call(method: String, input: JSONObject, ownerKey: String): JSONObject = when (method) {
         "genui/capabilities" -> capabilities()
-        "genui/turns/active" -> turnsActive(input)
+        "genui/turns/active" -> reportedTurn(input) { thread, turn -> activeTurns[thread] = turn }
+        // Only the turn that ended: the next one may have begun before this is heard.
+        "genui/turns/ended" -> reportedTurn(input) { thread, turn -> activeTurns.remove(thread, turn) }
         "genui/projects/find" -> projectsFind(ownerKey, input)
         "genui/projects/get" -> projectsGet(ownerKey, input)
         "genui/projects/recompile" -> projectsRecompile(ownerKey, input)
@@ -76,11 +80,11 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         else -> throw IOException("UNKNOWN_METHOD")
     }
 
-    private fun turnsActive(input: JSONObject): JSONObject {
+    private fun reportedTurn(input: JSONObject, record: (threadId: String, turnId: String) -> Unit): JSONObject {
         val threadId = input.optString("threadId").trim()
         val turnId = input.optString("turnId").trim()
         if (threadId.isEmpty() || turnId.isEmpty()) throw IOException("INVALID_ARGUMENT")
-        activeTurns[threadId] = turnId
+        record(threadId, turnId)
         return JSONObject().put("threadId", threadId).put("turnId", turnId)
     }
 
@@ -217,10 +221,17 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         return if (thread.isEmpty() || turn.isEmpty()) null else "chat:$thread:$turn"
     }
 
-    /** The place a submit is for. Each turn has a card of its own, so the revision of an earlier turn's card is no conflict. */
-    private fun submittedRef(input: JSONObject): String {
+    /** The presentation a submit is for and, in Chat, the turn whose answer shows it; null when that turn is not known. */
+    private class Destination(val ref: String, val turnRef: String?)
+
+    /**
+     * Where a submit goes. Asked once, when it arrives: the next turn may begin while it compiles. Each
+     * turn has a card of its own, so the revision of an earlier turn's card is no conflict.
+     */
+    private fun destination(input: JSONObject): Destination {
         val ref = canonicalPresentationRef(input.optString("presentationRef"))
-        return if (namesConversation(ref)) chatTurnRef(input, ref) ?: ref else ref
+        val turnRef = if (ref.startsWith("chat:")) chatTurnRef(input, ref) else null
+        return Destination(if (namesConversation(ref)) turnRef ?: ref else ref, turnRef)
     }
 
     /** The view [rawRef] names. For a conversation that is the card of the turn under way, else the one that changed last. */
@@ -295,7 +306,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private fun buildsSubmit(ownerKey: String, input: JSONObject): JSONObject {
         val requestId = input.optString("requestId").trim()
         val rawPresentationRef = input.optString("presentationRef").trim()
-        val presentationRef = submittedRef(input)
+        val destination = destination(input)
+        val presentationRef = destination.ref
         if (requestId.isEmpty() || presentationRef.isEmpty()) throw IOException("INVALID_ARGUMENT")
         // Automatic reminders cards carry reply actions, times and a revision that only their owner, the
         // task service, publishes; an automatic publication here would replace one with a bare card.
@@ -356,7 +368,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             } finally {
                 synchronized(lock) { leases.release(project, buildId) }
             }
-            if (out.optString("state") == "compiled") present(input, rawPresentationRef, presentationRef, project, out)
+            if (out.optString("state") == "compiled") present(input, rawPresentationRef, destination, project, out)
             return out
         } finally {
             synchronized(lock) { publishing -= buildId }
@@ -496,13 +508,14 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     /** Shows a compiled build where its presentation lives, and says in [out] where that is. */
-    private fun present(input: JSONObject, rawPresentationRef: String, presentationRef: String, project: JSONObject, out: JSONObject) {
+    private fun present(input: JSONObject, rawPresentationRef: String, destination: Destination, project: JSONObject, out: JSONObject) {
+        val presentationRef = destination.ref
         val originThread = input.optString("threadId", "").trim()
         val fallbackText = input.optString("fallbackText", "")
         val purpose = project.optString("purpose")
         if (rawPresentationRef.startsWith("chat:")) {
             // A new version of an earlier turn's card also shows under the answer of the turn that made it.
-            chatTurnRef(input, presentationRef)?.let { targetRef ->
+            destination.turnRef?.let { targetRef ->
                 synchronized(lock) {
                     val srcBinding = bindings.optJSONObject(presentationRef)
                     if (srcBinding != null && targetRef != presentationRef) {
@@ -1019,7 +1032,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             val b = bindings.optJSONObject(ref) ?: throw IOException("VIEW_NOT_FOUND")
             if (b.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
             val r = b.optLong("dataRevision", 0L) + 1L
-            b.put("dataRevision", r).put("updatedAt", System.currentTimeMillis())
+            b.put("dataRevision", r).put("updatedAt", clock())
             saveJson(bindingsFile, bindings)
             r
         }

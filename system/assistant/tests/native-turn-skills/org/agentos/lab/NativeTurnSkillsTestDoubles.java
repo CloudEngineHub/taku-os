@@ -136,6 +136,8 @@ final class HarnessEnvironment {
 final class MemoryBridge {
     static JSONObject context;
     static JSONObject query;
+    static final BlockingQueue<List<String>> commands = new LinkedBlockingQueue<>();
+    static String command(String... args) { commands.add(List.of(args)); return ""; }
     static JSONObject provider(String method, JSONObject params) throws Exception {
         if (!method.equals("context")) throw new AssertionError(method);
         query = params;

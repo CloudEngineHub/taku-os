@@ -1334,6 +1334,7 @@ public final class CodexAppServer implements AutoCloseable {
             TaskBroker.finish(directory, status);
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
+            HarnessContext.turnEnded(activeThread, activeTurn);
             currentRequest = null;
             server.routeCheckDue = System.nanoTime();
             activeThread = "";

@@ -19,20 +19,35 @@ public final class ChatTurnCardsTest {
         if (!ok) throw new AssertionError(message);
     }
 
+    private interface Step { void run() throws Exception; }
+
     private static final class Compiler extends ContentResolver {
+        /** Happens once, while the next source is compiled. */
+        Step meanwhile = () -> {};
+
         @Override public String answer(String authority, String method, String argument) {
             JSONObject result = new JSONObject();
-            if (method.equals("bundle")) GenUiToolchain.INSTANCE.stamp(result.put("artifactKey", new JSONObject(argument).getString("artifactKey")));
+            if (method.equals("bundle")) {
+                Step step = meanwhile;
+                meanwhile = () -> {};
+                try {
+                    step.run();
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+                GenUiToolchain.INSTANCE.stamp(result.put("artifactKey", new JSONObject(argument).getString("artifactKey")));
+            }
             return new JSONObject().put("ok", true).put("result", result).toString();
         }
     }
 
+    private final Compiler compiler = new Compiler();
     private final GenUiCoordinator coordinator;
     private int requests;
     private long now;
 
     private ChatTurnCardsTest(Path root) {
-        coordinator = new GenUiCoordinator(new Context(root.toFile(), new Compiler()), (delay, work) -> Unit.INSTANCE,
+        coordinator = new GenUiCoordinator(new Context(root.toFile(), compiler), (delay, work) -> Unit.INSTANCE,
                 request -> { throw new AssertionError("no model is asked"); }, () -> "", () -> ++now);
     }
 
@@ -98,6 +113,53 @@ public final class ChatTurnCardsTest {
         shows("chat:s:2", "turn 2");
     }
 
+    private void turn(String what, String thread, String turn) throws Exception {
+        call("genui/turns/" + what, new JSONObject().put("threadId", thread).put("turnId", turn));
+    }
+
+    private void theNextTurnBeginsDuringACompilation() throws Exception {
+        turn("active", "c", "1");
+        compiler.meanwhile = () -> turn("active", "c", "2");
+        check(submit("chat:c", "c", null, 0, "one").getString("presentationRef").equals("chat:c:1"), "the turn that submitted it");
+        check(view("chat:c:2").getLong("projectRevision") == 0, "the turn that began meanwhile has no card yet");
+        check(submit("chat:c", "c", null, 0, "two").getString("presentationRef").equals("chat:c:2"), "and makes its first one");
+        shows("chat:c:1", "one");
+        shows("chat:c:2", "two");
+
+        compiler.meanwhile = () -> turn("active", "d", "1");
+        check(submit("chat:d", "d", null, 0, "before any turn").getString("presentationRef").equals("chat:d"), "no turn was known then");
+        check(view("chat:d:1").getLong("projectRevision") == 0, "a turn that began later did not make it");
+    }
+
+    /** Every way to use the view of a conversation reaches the card of {@code turn}. */
+    private void means(String thread, String turn) throws Exception {
+        String conversation = "chat:" + thread, card = conversation + ":" + turn;
+        JSONObject shown = view(conversation);
+        check(shown.getString("presentationRef").equals(card), conversation + " shows " + card + ", not " + shown.getString("presentationRef"));
+        check(call("genui/views/dispatch", new JSONObject().put("presentationRef", conversation).put("requestId", "r" + ++requests).put("operationId", "refresh")
+                .put("projectRevision", shown.getLong("projectRevision"))).getString("presentationRef").equals(card), "an operation reaches " + card);
+        check(call("genui/views/pushData", new JSONObject().put("presentationRef", conversation).put("data", new JSONObject())).getString("presentationRef").equals(card), "data reaches " + card);
+    }
+
+    private void aTurnThatEndedIsNotTheCurrentOne() throws Exception {
+        for (String turn : new String[] {"1", "2"}) {
+            turn("active", "e", turn);
+            submit("chat:e", "e", null, 0, "turn " + turn);
+        }
+        JSONObject update = new JSONObject().put("presentationRef", "chat:e:1").put("data", new JSONObject());
+        call("genui/views/pushData", update);
+        means("e", "2");
+        turn("ended", "e", "2");
+        call("genui/views/pushData", update);
+        means("e", "1");
+
+        turn("active", "e", "3");
+        submit("chat:e", "e", null, 0, "turn 3");
+        call("genui/views/pushData", update);
+        turn("ended", "e", "1");
+        means("e", "3");
+    }
+
     private void aPanelIsOneForAllTurns() throws Exception {
         long revision = submit("panel:trip", "t", "1", 0, "day 1").getLong("projectRevision");
         conflicts("panel:trip", "2", 0);
@@ -112,6 +174,8 @@ public final class ChatTurnCardsTest {
             test.twoTurnsInARow();
             test.theConversationMeansItsCurrentCard();
             test.theShellNamesNoTurn();
+            test.theNextTurnBeginsDuringACompilation();
+            test.aTurnThatEndedIsNotTheCurrentOne();
             test.aPanelIsOneForAllTurns();
         } finally {
             try (Stream<Path> files = Files.walk(root)) {

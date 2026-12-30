@@ -541,6 +541,7 @@ final class HarnessContext {
     static JSONObject seed() {return new JSONObject().put("text","");}
     static void started(String thread,JSONObject seed) {}
     static void turnStarted(String thread,String turn,String task) {}
+    static void turnEnded(String thread,String turn) {}
     static JSONObject read(String thread) {return new JSONObject();}
 }
 final class AgentSkills {
