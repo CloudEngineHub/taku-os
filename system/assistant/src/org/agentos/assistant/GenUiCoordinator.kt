@@ -22,8 +22,11 @@ import java.util.Locale
 import java.util.TreeMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Authoritative Taku GenUI compilation coordinator, project-reuse catalog, and presentation binding store.
@@ -33,12 +36,16 @@ import java.util.concurrent.TimeUnit
 internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val context: Context,
     later: (Long, Runnable) -> Unit,
-    private val askModel: (JSONObject) -> JSONObject = GenUiCardComposer::askBroker,
+    private val askModel: (JSONObject, Deadline) -> JSONObject = GenUiCardComposer::askBroker,
     /** Names who is signed in to Taku; empty when nobody is. */
     private val account: () -> String = { "" },
     private val clock: () -> Long = System::currentTimeMillis,
     /** Where the broker keeps the pictures it fetched for cards (CardMedia). */
     imageCache: File = File(TaskRuntime.ROOT, "card-media/cache"),
+    /** Design cards while their callers go on: two at once, and one for each caller. */
+    designers: NativeProviderJobs = NativeProviderJobs("taku-genui-designer", 2, 1),
+    /** Measures how long a design takes, which [clock] cannot when it is set. */
+    nanoClock: NativeAnswer.Clock = NativeAnswer.Clock(System::nanoTime),
 ) {
     private val lock = Any()
     private val rootDir = File(context.filesDir, "nsh-genui").apply { mkdirs() }
@@ -59,7 +66,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     private val recompilation = RetriedWork(later, ::recompileOutdated)
     private val designsFile = File(rootDir, "designs.json")
     private val ledger = GenUiDesignLedger(loadJson(designsFile), { saveJson(designsFile, it) })
-    private val composer = GenUiCardComposer(lock, ledger, askModel, ::compileDesign, account, clock)
+    private val composer = GenUiCardComposer(lock, ledger, designers, askModel, ::compileDesign, account, clock, nanoClock)
     private val leases = GenUiLeases()
     private val images = GenUiImages(imageCache, File(rootDir, "images"), CardImageOwnership(account), clock)
     private val publications = GenUiPublications(
@@ -84,7 +91,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
     }
 
     @Throws(Exception::class)
-    fun call(method: String, input: JSONObject, caller: Caller): JSONObject = call(method, input, caller.ownerKey)
+    fun call(method: String, input: JSONObject, caller: Caller): JSONObject =
+        if (method == "genui/cards/compose") cardsCompose(caller, input) else call(method, input, caller.ownerKey)
 
     private fun call(method: String, input: JSONObject, ownerKey: String): JSONObject = when (method) {
         "genui/capabilities" -> capabilities()
@@ -94,7 +102,6 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         "genui/projects/find" -> projectsFind(ownerKey, input)
         "genui/projects/get" -> projectsGet(ownerKey, input)
         "genui/projects/recompile" -> projectsRecompile(ownerKey, input)
-        "genui/cards/compose" -> cardsCompose(ownerKey, input)
         "genui/builds/submit" -> buildsSubmit(ownerKey, input)
         "genui/builds/list" -> buildsList(ownerKey, input)
         "genui/builds/get" -> buildsGet(ownerKey, input)
@@ -293,9 +300,9 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         saveJson(buildsFile, stored)
     }
 
-    private fun cardsCompose(ownerKey: String, input: JSONObject): JSONObject {
+    private fun cardsCompose(caller: Caller, input: JSONObject): JSONObject {
         if ("feed:${input.optString("cardId")}".startsWith(REMINDER_CARDS)) throw IOException("RESERVED_PRESENTATION")
-        return composer.compose(ownerKey, input, PanelProtocol::hash)
+        return composer.compose(caller, input, PanelProtocol::hash)
     }
 
     /**
@@ -304,7 +311,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
      * again finds what it already made, and one of another version is made anew. A build that failed left
      * its revision free for another source of the project, so each attempt takes one of its own.
      */
-    private fun compileDesign(ownerKey: String, ref: String, projectId: String, designKey: String, source: JSONObject): JSONObject {
+    private fun compileDesign(ownerKey: String, ref: String, projectId: String, designKey: String, source: JSONObject, deadline: Deadline): JSONObject {
         val files = source.getJSONObject("files")
         val entry = source.getString("entry")
         val artifactKey = computeArtifactKey(ownerKey, entry, files, JSONObject(), false)
@@ -319,7 +326,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             }
         }
         try {
-            val outcome = compile(project) { put("buildId", buildId) }
+            val outcome = compileBefore(deadline, project, buildId)
             return synchronized(lock) {
                 val build = builds.getJSONObject(buildId)
                 finishBuild(build, project, outcome)
@@ -329,6 +336,32 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         } finally {
             synchronized(lock) { leases.release(project, buildId) }
         }
+    }
+
+    /**
+     * [compile] for a caller that is not to wait past [deadline]. The compiler's own limit begins only once it
+     * has the build, so the call is left to a thread of its own; what it still answers after that is not used.
+     */
+    private fun compileBefore(deadline: Deadline, project: JSONObject, buildId: String): Compilation {
+        synchronized(lock) { leases.take(project, buildId) }
+        val compiling = FutureTask {
+            try {
+                compile(project) { put("buildId", buildId) }
+            } finally {
+                synchronized(lock) { leases.release(project, buildId) }
+            }
+        }
+        Thread(compiling, "taku-genui-design-compiler").apply { isDaemon = true }.start()
+        val outcome = try {
+            compiling.get(deadline.remainingMs().toLong(), TimeUnit.MILLISECONDS).takeIf { deadline.remainingMs() > 0 }
+        } catch (_: TimeoutException) {
+            null
+        } catch (failed: ExecutionException) {
+            throw failed.cause ?: failed
+        }
+        if (outcome != null) return outcome
+        callRenderHostEnvelope(COMPILER_AUTHORITY, "cancel", JSONObject().put("buildId", buildId))
+        return Compilation.Failed("COMPILER_TIMEOUT", "The compiler did not finish the design in time")
     }
 
     /**

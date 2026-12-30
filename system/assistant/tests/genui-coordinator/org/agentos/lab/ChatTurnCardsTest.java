@@ -49,7 +49,7 @@ public final class ChatTurnCardsTest {
 
     private ChatTurnCardsTest(Path root) {
         coordinator = new GenUiCoordinator(new Context(root.toFile(), compiler), (delay, work) -> Unit.INSTANCE,
-                request -> { throw new AssertionError("no model is asked"); }, () -> "", () -> ++now);
+                (request, deadline) -> { throw new AssertionError("no model is asked"); }, () -> "", () -> ++now);
     }
 
     private JSONObject call(String method, JSONObject input) throws Exception { return coordinator.call(method, input, OWNER); }

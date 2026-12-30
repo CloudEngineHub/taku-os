@@ -74,8 +74,13 @@ internal object NativeClient {
      */
     @JvmStatic
     @Throws(Exception::class)
-    fun exchangeWhole(request: JSONObject, deadline: Deadline): JSONObject = try {
-        exchange(request, deadline.requireTime(), deadline, null)
+    fun exchangeWhole(request: JSONObject, deadline: Deadline): JSONObject = exchangeWhole(request, deadline, null)
+
+    /** The same, for a caller that has to know whether anything may have been sent. */
+    @JvmStatic
+    @Throws(Exception::class)
+    fun exchangeWhole(request: JSONObject, deadline: Deadline, beforeWrite: BeforeWrite?): JSONObject = try {
+        exchange(request, deadline.requireTime(), deadline, beforeWrite)
     } catch (failure: Exception) {
         deadline.requireTime()
         throw failure

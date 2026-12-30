@@ -92,7 +92,7 @@ public final class PublicationsTest {
                 waits.add(delay);
                 due.add(work);
                 return Unit.INSTANCE;
-            }, request -> { throw new AssertionError("no model"); }, () -> "", () -> now);
+            }, (request, deadline) -> { throw new AssertionError("no model"); }, () -> "", () -> now);
         }
 
         /** Lets the wait for the next attempt pass, and has it made. */

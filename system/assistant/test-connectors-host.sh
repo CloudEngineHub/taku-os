@@ -2,7 +2,7 @@
 # Host-only regression for the connector client (Connectors) against a fake Taku Workers gateway, and
 # for the project coordinator (GenUiCoordinator): what it keeps of an automatic reminders card, which
 # projects it compiles again after an update, which version a presentation goes back to, what
-# it deletes, how the Agent designs a card for a system service, the shape a card is published in,
+# it deletes, how the Agent designs a card for a system service while its caller goes on, the shape a card is published in,
 # that the model has to say where a card goes, that each turn of a conversation has a card of its own,
 # whose pictures a project may name and how they reach the compiler, that an operation is sent once and only to
 # the version it was meant for, that a repeated or stopped submit finds the build it was given, and that a
@@ -73,7 +73,8 @@ mkdir -p "$OUTPUT/genui/fakes"
 "$JDK/bin/javac" --release 17 -cp "$ANDROID_JAR" -d "$OUTPUT/genui/fakes" $(find "$GENUI/fakes" -name '*.java')
 compile_jvm "$OUTPUT/genui/classes" "$OUTPUT/genui/fakes:$OUTPUT/classes:$JSON_JAR:$ANDROID_JAR" \
   "$GENUI"/org/agentos/assistant/{AgentGatewayProtocol,PanelRegistry,NativeClient,TakuAuthManager}.kt \
-  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiDesignLedger,GenUiBinding,CardImages,GenUiImages,GenUiLeases,GenUiReceipts,GenUiPublications,GenUiDestinations,GenUiRetention,PanelProtocol,RetriedWork,TaskRuntime}.kt \
+  system/assistant/src/org/agentos/assistant/{GenUiCoordinator,GenUiCardComposer,GenUiDesignLedger,GenUiBinding,CardImages,GenUiImages,GenUiLeases,GenUiReceipts,GenUiPublications,GenUiDestinations,GenUiRetention,PanelProtocol,RetriedWork,TaskRuntime,Deadline,NativeAnswer}.kt \
+  system/assistant/src/org/agentos/assistant/NativeProviderJobs.java \
   system/agent-app/contract/genui/org/agentos/genui/{GenUiToolchain,GenUiPin,RenderTarget}.kt \
   "$GENUI/org/agentos/lab/PhoneNativeTools.java" \
   system/assistant/broker/org/agentos/lab/PhoneGenUi.java \

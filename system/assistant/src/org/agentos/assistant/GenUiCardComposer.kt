@@ -1,5 +1,6 @@
 package org.agentos.assistant
 
+import android.util.Log
 import org.agentos.genui.GenUiToolchain
 import org.json.JSONException
 import org.json.JSONObject
@@ -11,91 +12,117 @@ import java.io.IOException
  * says: the project reads that from `host.params` on the phone. It can therefore not change the card's
  * text, and the design stays good for new data. The card's buttons are Home's own, below the body.
  *
- * A request takes a design one step further, as [ledger] allows, and spends at most one model call. It
- * binds nothing: Home does that once it knows which publication the design still belongs to.
+ * A request answers how a design stands and never waits for one: a step that [ledger] allows is reserved
+ * and handed to [jobs] in one go, and whoever asks again meanwhile finds it taken. It binds nothing: Home
+ * does that once it knows which publication the design still belongs to.
  *
  * [ask] is the Broker's UI model, which adds the authoring rules (`GenUiGuide`) for this catalog;
- * [compile] compiles a source; [account] names who is signed in. None of them runs under [lock].
+ * [compile] compiles a source and is over by its deadline; [account] names who is signed in. None of them
+ * runs under [lock].
  */
 internal class GenUiCardComposer(
     private val lock: Any,
     private val ledger: GenUiDesignLedger,
-    private val ask: (JSONObject) -> JSONObject,
-    private val compile: (ownerKey: String, ref: String, projectId: String, designKey: String, source: JSONObject) -> JSONObject,
+    private val jobs: NativeProviderJobs,
+    private val ask: (JSONObject, Deadline) -> JSONObject,
+    private val compile: (ownerKey: String, ref: String, projectId: String, designKey: String, source: JSONObject, deadline: Deadline) -> JSONObject,
     private val account: () -> String,
     private val clock: () -> Long,
+    private val nanoClock: NativeAnswer.Clock,
 ) {
     /** The request certainly never reached the model, so it costs nothing. */
     class Unsent(val code: String, cause: Exception? = null) : IOException(code, cause)
 
     private class Refused(message: String) : Exception(message)
 
+    /** What stays the same of a design while it is made. */
+    private class Design(val key: String, val ownerKey: String, val cardId: String, val projectId: String, val prompt: String)
+
     /** Answers `compiled` with the project, `waiting` with when to ask again, or `exhausted`. */
-    fun compose(ownerKey: String, input: JSONObject, digest: (String) -> String): JSONObject {
+    fun compose(caller: GenUiCoordinator.Caller, input: JSONObject, digest: (String) -> String): JSONObject {
         val cardId = input.optString("cardId")
         val publication = input.optString("publication")
-        val design = input.optString("design")
+        val name = input.optString("design")
         val brief = input.optString("brief").trim()
         val data = input.optJSONObject("data")
-        if (!CARD_ID.matches(cardId) || publication.isEmpty() || design.isEmpty() || brief.isEmpty() || data == null) throw IOException("INVALID_ARGUMENT")
+        if (!CARD_ID.matches(cardId) || publication.isEmpty() || name.isEmpty() || brief.isEmpty() || data == null) throw IOException("INVALID_ARGUMENT")
         val prompt = JSONObject().put("purpose", brief).put("params", data).toString(1)
         if (prompt.length > MAX_PROMPT) throw IOException("INVALID_ARGUMENT")
-        val designKey = "dsn-" + digest("$ownerKey\n$cardId\n$prompt").take(32)
+        val key = "dsn-" + digest("${caller.ownerKey}\n$cardId\n$prompt").take(32)
+        val design = Design(key, caller.ownerKey, cardId, "card-" + digest(key).take(24), prompt)
+        val request = GenUiDesignLedger.Request(key, name, caller.ownerKey, cardId, publication, account())
 
-        // Only the first two questions reserve a step, and each of those is taken right here.
-        val request = { GenUiDesignLedger.Request(designKey, design, ownerKey, cardId, publication, account()) }
-        var step = next(request(), mayAsk = true, mayCompile = true)
-        if (step is GenUiDesignLedger.Step.Ask) {
-            val asked = step
-            taking(designKey, asked.attemptId) { design(designKey, asked, prompt) }
-            step = next(request(), mayAsk = false, mayCompile = true)
-        }
-        if (step is GenUiDesignLedger.Step.Compile) {
-            val written = step
-            taking(designKey, written.attemptId) { build(ownerKey, designKey, "feed:$cardId", "card-" + digest(designKey).take(24), written) }
-            step = next(request(), mayAsk = false, mayCompile = false)
-        }
-        return when (step) {
-            is GenUiDesignLedger.Step.Ready -> compiled("feed:$cardId", step.entry)
-            is GenUiDesignLedger.Step.Wait -> JSONObject().put("outcome", "waiting").put("retryAfterMs", step.afterMs).put("code", step.code)
-            is GenUiDesignLedger.Step.Exhausted -> JSONObject().put("outcome", "exhausted").put("code", step.code)
-            is GenUiDesignLedger.Step.Ask, is GenUiDesignLedger.Step.Compile -> throw IllegalStateException("A design took two steps at once")
+        // Reserved and handed over under one lock, so that nobody sees a step that no worker has.
+        return synchronized(lock) {
+            when (val step = ledger.begin(request, clock())) {
+                is GenUiDesignLedger.Step.Ready -> compiled("feed:$cardId", step.entry)
+                is GenUiDesignLedger.Step.Wait -> waiting(step.afterMs, step.code)
+                is GenUiDesignLedger.Step.Exhausted -> JSONObject().put("outcome", "exhausted").put("code", step.code)
+                is GenUiDesignLedger.Step.Ask -> handOver(caller.uid, key, step.attemptId) { deadline ->
+                    val next = taking(key, step.attemptId) { design(design, step, deadline) }
+                    if (next != null) taking(key, next.attemptId) { build(design, next, deadline) }
+                }
+                is GenUiDesignLedger.Step.Compile -> handOver(caller.uid, key, step.attemptId) { deadline ->
+                    taking(key, step.attemptId) { build(design, step, deadline) }
+                }
+            }
         }
     }
 
-    private fun next(request: GenUiDesignLedger.Request, mayAsk: Boolean, mayCompile: Boolean) = synchronized(lock) { ledger.begin(request, clock(), mayAsk, mayCompile) }
+    private fun waiting(afterMs: Long, code: String) = JSONObject().put("outcome", "waiting").put("retryAfterMs", afterMs).put("code", code)
+
+    /** Under [lock]. All of [work] has [DESIGN_MS] from now on; when no worker is free, it costs nothing. */
+    private fun handOver(uid: Int, designKey: String, attemptId: String, work: (Deadline) -> Unit): JSONObject {
+        val deadline = Deadline(DESIGN_MS, nanoClock)
+        try {
+            jobs.call(uid, "genui/cards/compose", JSONObject(), designKey, false) {
+                try {
+                    work(deadline)
+                } catch (failure: Exception) {
+                    Log.w(TAG, "a design is given up for now", failure)
+                }
+                JSONObject()
+            }
+        } catch (_: IllegalStateException) {
+            ledger.withdraw(designKey, attemptId)
+        }
+        return waiting(GenUiDesignLedger.RUNNING_MS, "BUSY")
+    }
 
     /** Takes a reserved step. However [work] ends, the attempt is over: one left behind would keep the design busy for good. */
-    private fun taking(designKey: String, attemptId: String, work: () -> Unit) {
+    private fun <T> taking(designKey: String, attemptId: String, work: () -> T): T {
         try {
-            work()
+            return work()
         } finally {
             synchronized(lock) { ledger.abandoned(designKey, attemptId, clock()) }
         }
     }
 
-    private fun design(designKey: String, step: GenUiDesignLedger.Step.Ask, prompt: String) {
+    /** Asks the model. Answers the step that compiles its source, if that can go on right away. */
+    private fun design(design: Design, step: GenUiDesignLedger.Step.Ask, deadline: Deadline): GenUiDesignLedger.Step.Compile? {
         val complaint = if (step.complaint.isEmpty()) "" else "\nYour last project was refused: ${step.complaint}\nReturn the whole corrected project."
         val reply = try {
-            ask(JSONObject().put("op", "ui").put("instructions", INSTRUCTIONS + complaint).put("prompt", prompt).put("catalogVersion", CATALOG))
+            ask(JSONObject().put("op", "ui").put("instructions", INSTRUCTIONS + complaint).put("prompt", design.prompt).put("catalogVersion", CATALOG), deadline.atMost(MODEL_MS))
         } catch (failure: Exception) {
             val code = (failure as? Unsent)?.code ?: "MODEL_UNAVAILABLE"
-            return synchronized(lock) { ledger.askFailed(designKey, step.attemptId, code, failure !is Unsent, clock()) }
+            synchronized(lock) { ledger.askFailed(design.key, step.attemptId, code, failure !is Unsent, clock()) }
+            return null
         }
         val signedIn = account()
-        try {
+        return try {
             val source = source(reply.optString("text"))
-            synchronized(lock) { ledger.answered(designKey, step.attemptId, signedIn, source) }
+            synchronized(lock) { ledger.answered(design.key, step.attemptId, signedIn, source, clock(), mayCompile = deadline.remainingMs() > 0) }
         } catch (refused: Refused) {
-            synchronized(lock) { ledger.designRefused(designKey, step.attemptId, "INVALID_MODEL_OUTPUT", refused.message.orEmpty()) }
+            synchronized(lock) { ledger.designRefused(design.key, step.attemptId, "INVALID_MODEL_OUTPUT", refused.message.orEmpty()) }
+            null
         }
     }
 
-    private fun build(ownerKey: String, designKey: String, ref: String, projectId: String, step: GenUiDesignLedger.Step.Compile) {
+    private fun build(design: Design, step: GenUiDesignLedger.Step.Compile, deadline: Deadline) {
         val build = try {
-            compile(ownerKey, ref, projectId, designKey, step.source)
+            compile(design.ownerKey, "feed:${design.cardId}", design.projectId, design.key, step.source, deadline.atMost(COMPILE_MS))
         } catch (failure: Exception) {
-            synchronized(lock) { ledger.compileDelayed(designKey, step.attemptId, "INTERNAL_ERROR", clock()) }
+            synchronized(lock) { ledger.compileDelayed(design.key, step.attemptId, "INTERNAL_ERROR", clock()) }
             throw failure
         }
         val signedIn = account()
@@ -103,9 +130,9 @@ internal class GenUiCardComposer(
         val code = diagnostics?.optString("code").orEmpty().ifEmpty { "CANCELLED" }
         synchronized(lock) {
             when {
-                build.optString("state") == "compiled" -> ledger.compiled(designKey, step.attemptId, signedIn, build)
-                GenUiToolchain.mayPass(code) -> ledger.compileDelayed(designKey, step.attemptId, code, clock())
-                else -> ledger.designRefused(designKey, step.attemptId, code, "$code: ${diagnostics?.optString("message")}".take(MAX_COMPLAINT))
+                build.optString("state") == "compiled" -> ledger.compiled(design.key, step.attemptId, signedIn, build)
+                GenUiToolchain.mayPass(code) -> ledger.compileDelayed(design.key, step.attemptId, code, clock())
+                else -> ledger.designRefused(design.key, step.attemptId, code, "$code: ${diagnostics?.optString("message")}".take(MAX_COMPLAINT))
             }
         }
     }
@@ -131,7 +158,12 @@ internal class GenUiCardComposer(
     }
 
     companion object {
+        private const val TAG = "GenUiCardComposer"
         private const val CATALOG = "taku-nsh-1"
+        /** From when a step is handed over until its worker is free again, whatever the model and the compiler do. */
+        private const val DESIGN_MS = 75_000
+        private const val MODEL_MS = 45_000
+        private const val COMPILE_MS = 30_000
         private const val MAX_PROMPT = 8_000
         private const val MAX_COMPLAINT = 2_000
         private val CARD_ID = Regex("^[A-Za-z0-9._:-]{1,96}$")
@@ -150,10 +182,10 @@ internal class GenUiCardComposer(
         """.trimIndent()
 
         /** Asks the Broker. Only a failure to connect, or its own word, proves that nothing was sent to the model. */
-        fun askBroker(request: JSONObject): JSONObject {
+        fun askBroker(request: JSONObject, deadline: Deadline): JSONObject {
             var writing = false
             try {
-                return NativeClient.exchange(request, NativeClient.BeforeWrite { writing = true })
+                return NativeClient.exchangeWhole(request, deadline, NativeClient.BeforeWrite { writing = true })
             } catch (failure: Exception) {
                 if (!writing) throw Unsent("RUNTIME_UNAVAILABLE", failure)
                 if (failure is NativeClient.Failure && failure.dispatched == false) throw Unsent(failure.code, failure)

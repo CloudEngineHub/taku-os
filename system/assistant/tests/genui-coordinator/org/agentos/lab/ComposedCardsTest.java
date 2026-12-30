@@ -11,10 +11,12 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.stream.Stream;
 import kotlin.Unit;
-import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function2;
+import org.agentos.assistant.Deadline;
 import org.agentos.assistant.GenUiCardComposer;
 import org.agentos.assistant.GenUiCoordinator;
 import org.agentos.assistant.NativeClient;
+import org.agentos.assistant.NativeProviderJobs;
 import org.agentos.genui.GenUiToolchain;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,6 +25,7 @@ import org.json.JSONObject;
 public final class ComposedCardsTest {
     private static final String CARD = "memory.nudge.8", REF = "feed:" + CARD, GOOD = "mount(App);";
     private static final GenUiCoordinator.Caller OWNER = GenUiCoordinator.Caller.owner(0);
+    private static final JSONObject BUSY = new JSONObject().put("outcome", "waiting").put("code", "BUSY").put("retryAfterMs", 5_000);
     private static final long START = 1_800_000_000_000L, DAY = 86_400_000L, SECOND = 1_000L;
 
     private static void check(boolean ok, String message) {
@@ -32,6 +35,7 @@ public final class ComposedCardsTest {
     /** The compiler refuses a source that says so. */
     private static final class Compiler extends ContentResolver {
         String busy = "";
+        final List<String> cancelled = java.util.Collections.synchronizedList(new ArrayList<>());
         String home = "{}", views = "{\"ok\":true,\"result\":{\"views\":[]}}";
         JSONObject pruned;
         int asked;
@@ -44,6 +48,7 @@ public final class ComposedCardsTest {
         @Override public String answer(String authority, String method, String argument) {
             if (method.equals("feed/projects")) return home;
             if (method.equals("view/list")) return views;
+            if (method.equals("cancel")) cancelled.add(new JSONObject(argument).getString("buildId"));
             if (method.equals("pruneArtifacts")) pruned = new JSONObject(argument);
             if (method.equals("feed/publish")) {
                 publishing.run();
@@ -74,20 +79,57 @@ public final class ComposedCardsTest {
         final List<JSONObject> prompts = new ArrayList<>();
         String account = "one";
         long now = START;
-        Function1<JSONObject, JSONObject> model = request -> new JSONObject().put("text", answers.isEmpty() ? answer(GOOD + "// " + prompts.size()) : answers.remove()).put("model", "test");
+        /** Milliseconds of the clock that designs are timed with. */
+        long elapsed;
+        /** What the designers of this process have yet to do; a test says when they do it. */
+        ArrayDeque<Runnable> designs;
+        /** Works at once, on threads of its own. */
+        boolean working;
+        Function2<JSONObject, Deadline, JSONObject> model = (request, deadline) -> new JSONObject().put("text", answers.isEmpty() ? answer(GOOD + "// " + prompts.size()) : answers.remove()).put("model", "test");
         GenUiCoordinator coordinator = start();
         private int receipts;
 
         Phone(String... answers) throws IOException { this.answers.addAll(List.of(answers)); }
 
         GenUiCoordinator start() {
-            return new GenUiCoordinator(new Context(root.toFile(), compiler), (delay, work) -> Unit.INSTANCE, request -> {
+            ArrayDeque<Runnable> designs = this.designs = new ArrayDeque<>();
+            return new GenUiCoordinator(new Context(root.toFile(), compiler), (delay, work) -> Unit.INSTANCE, (request, deadline) -> {
                 prompts.add(request);
-                return model.invoke(request);
-            }, () -> account, () -> now);
+                return model.invoke(request, deadline);
+            }, () -> account, () -> now, root.toFile(), working ? new NativeProviderJobs("test-designer", 2, 1) : new NativeProviderJobs(designs::add, 2, 1), () -> elapsed * 1_000_000L);
         }
 
-        JSONObject compose(JSONObject request) throws Exception { return coordinator.call("genui/cards/compose", request, OWNER); }
+        JSONObject poll(JSONObject request) throws Exception { return poll(request, OWNER); }
+
+        JSONObject poll(JSONObject request, GenUiCoordinator.Caller caller) throws Exception { return coordinator.call("genui/cards/compose", request, caller); }
+
+        void work() { while (!designs.isEmpty()) designs.remove().run(); }
+
+        /** Asks, lets the designer work, and asks again. */
+        JSONObject compose(JSONObject request) throws Exception {
+            JSONObject answer = poll(request);
+            if (designs.isEmpty()) return answer;
+            check(answer.similar(BUSY), "nobody waits for a designer: " + answer);
+            work();
+            return poll(request);
+        }
+
+        /** Asks once, lets the designer work, and says how the design stands then. */
+        String step(JSONObject request) throws Exception {
+            check(poll(request).similar(BUSY) && designs.size() == 1, "handed over");
+            work();
+            JSONObject design = design();
+            return design.getString("state") + " " + design.optString("lastCode");
+        }
+
+        JSONObject ledger() throws IOException { return new JSONObject(Files.readString(root.resolve("nsh-genui/designs.json"))); }
+
+        /** The only design there is. */
+        JSONObject design() throws IOException {
+            JSONObject designs = ledger().getJSONObject("designs");
+            check(designs.length() == 1, "one design: " + designs);
+            return designs.getJSONObject(designs.keys().next());
+        }
 
         String outcome(JSONObject request) throws Exception {
             JSONObject answer = compose(request);
@@ -177,8 +219,8 @@ public final class ComposedCardsTest {
 
     private static void aBadDesignEndsAfterThreeCalls() throws Exception {
         try (Phone phone = new Phone(answer("BROKEN"), "no JSON at all", answer("BROKEN 3"), answer(GOOD))) {
-            check(phone.outcome(request()).equals("waiting COMPILE_FAILED") && phone.prompts.size() == 1, "one call for one request");
-            check(phone.outcome(request()).equals("waiting INVALID_MODEL_OUTPUT") && phone.prompts.get(1).getString("instructions").contains("line 3: BROKEN"), "the compiler's words go back to the model");
+            check(phone.step(request()).equals("ASKABLE COMPILE_FAILED") && phone.prompts.size() == 1, "one call for one request");
+            check(phone.step(request()).equals("ASKABLE INVALID_MODEL_OUTPUT") && phone.prompts.get(1).getString("instructions").contains("line 3: BROKEN"), "the compiler's words go back to the model");
             check(phone.outcome(request()).equals("exhausted COMPILE_FAILED"), "the third was the last");
             phone.now += 8 * DAY;
             phone.coordinator = phone.start();
@@ -210,20 +252,20 @@ public final class ComposedCardsTest {
 
     private static void onlyAnUnsentRequestIsFree() throws Exception {
         try (Phone phone = new Phone()) {
-            Function1<JSONObject, JSONObject> working = phone.model;
+            Function2<JSONObject, Deadline, JSONObject> working = phone.model;
             phone.model = GenUiCardComposer.Companion::askBroker;
-            NativeClient.broker = (request, beforeWrite) -> sneak(new IOException("connect refused"));
+            NativeClient.broker = (request, deadline, beforeWrite) -> sneak(new IOException("connect refused"));
             for (int i = 0; i < 5; i++) {
                 check(phone.outcome(request()).equals("waiting RUNTIME_UNAVAILABLE"), "no Broker");
                 phone.now += 1_800 * SECOND;
             }
-            NativeClient.broker = (request, beforeWrite) -> {
+            NativeClient.broker = (request, deadline, beforeWrite) -> {
                 beforeWrite.check();
                 return sneak(new NativeClient.Failure("UI_RATE_LIMITED", "busy", false));
             };
             check(phone.outcome(request()).equals("waiting UI_RATE_LIMITED"), "the Broker says it was not sent");
             phone.now += 1_800 * SECOND;
-            NativeClient.broker = (request, beforeWrite) -> {
+            NativeClient.broker = (request, deadline, beforeWrite) -> {
                 beforeWrite.check();
                 return sneak(new java.net.SocketTimeoutException());
             };
@@ -235,7 +277,7 @@ public final class ComposedCardsTest {
             check(phone.outcome(request()).startsWith("compiled"), "the third call is still there");
         }
         try (Phone phone = new Phone()) {
-            phone.model = request -> {
+            phone.model = (request, deadline) -> {
                 phone.coordinator = phone.start();
                 return sneak(new AssertionError("the process ends"));
             };
@@ -255,12 +297,12 @@ public final class ComposedCardsTest {
 
     private static void aLateDesignChangesNothing() throws Exception {
         try (Phone phone = new Phone()) {
-            Function1<JSONObject, JSONObject> working = phone.model;
-            phone.model = request -> {
+            Function2<JSONObject, Deadline, JSONObject> working = phone.model;
+            phone.model = (request, deadline) -> {
                 phone.account = "two";
-                return working.invoke(request);
+                return working.invoke(request, deadline);
             };
-            check(phone.outcome(request()).equals("waiting ACCOUNT_CHANGED") && phone.compiler.asked == 0, "an answer for another account is dropped, unused");
+            check(phone.step(request()).equals("ASKABLE ACCOUNT_CHANGED") && phone.compiler.asked == 0, "an answer for another account is dropped, unused");
             phone.model = working;
             JSONObject old = phone.compose(request());
             check(phone.settle(old, "drawn").getString("state").equals("retry"), "a first frame that overtakes the adoption is asked for again");
@@ -339,7 +381,7 @@ public final class ComposedCardsTest {
         for (String next : List.of("two", "one")) {
             try (Phone phone = new Phone()) {
                 phone.compiler.compiling = () -> phone.account = "two";
-                check(phone.outcome(request()).equals("waiting ACCOUNT_CHANGED"), "said plainly");
+                check(phone.step(request()).equals("SOURCE_READY ACCOUNT_CHANGED"), "said plainly");
                 phone.compiler.compiling = () -> {};
                 phone.account = next;
                 JSONObject made = phone.compose(request());
@@ -351,8 +393,8 @@ public final class ComposedCardsTest {
 
     private static void aStepThatEndsWithoutAWordIsOver() throws Exception {
         try (Phone phone = new Phone()) {
-            Function1<JSONObject, JSONObject> working = phone.model;
-            phone.model = request -> sneak(new AssertionError("lost"));
+            Function2<JSONObject, Deadline, JSONObject> working = phone.model;
+            phone.model = (request, deadline) -> sneak(new AssertionError("lost"));
             try {
                 phone.compose(request());
                 throw new IllegalStateException("composed");
@@ -507,6 +549,126 @@ public final class ComposedCardsTest {
         }
     }
 
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("nobody came");
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void aSlowModelHoldsNobodyUp() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.working = true;
+            phone.coordinator = phone.start();
+            CountDownLatch asked = new CountDownLatch(1), answers = new CountDownLatch(1);
+            Function2<JSONObject, Deadline, JSONObject> working = phone.model;
+            phone.model = (request, deadline) -> {
+                asked.countDown();
+                await(answers);
+                return working.invoke(request, deadline);
+            };
+            check(phone.poll(request()).similar(BUSY), "answered while the model has not");
+            await(asked);
+            check(phone.coordinator.call("genui/builds/list", new JSONObject(), OWNER).getInt("totalCount") == 0, "another call is answered before the model is");
+            for (int i = 0; i < 5; i++) check(phone.poll(request()).similar(BUSY), "and so is every question for the same design");
+            check(phone.poll(request("other", "e:1")).similar(BUSY) && phone.ledger().getJSONArray("calls").length() == 1, "one design at a time for one caller, and the next is not charged");
+            answers.countDown();
+            JSONObject made = phone.poll(request());
+            for (long end = System.nanoTime() + 10_000_000_000L; made.similar(BUSY) && System.nanoTime() < end; made = phone.poll(request())) Thread.sleep(2);
+            check(made.getString("outcome").equals("compiled") && phone.prompts.size() == 1 && phone.compiler.asked == 1, "one call and one compilation for all of them: " + made);
+        }
+    }
+
+    private static void designersThatAreTakenCostNothing() throws Exception {
+        try (Phone phone = new Phone()) {
+            GenUiCoordinator.Caller second = GenUiCoordinator.Caller.owner(2), third = GenUiCoordinator.Caller.owner(3);
+            check(phone.poll(request("a", "e:1")).similar(BUSY) && phone.designs.size() == 1, "taken");
+            check(phone.poll(request("b", "e:1")).similar(BUSY) && phone.designs.size() == 1, "one for each caller");
+            check(phone.poll(request("a", "e:1"), second).similar(BUSY) && phone.designs.size() == 1, "one for each design, whoever asks");
+            check(phone.poll(request("b", "e:1"), second).similar(BUSY) && phone.designs.size() == 2, "another caller has its own");
+            check(phone.poll(request("c", "e:1"), third).similar(BUSY) && phone.designs.size() == 2, "two for the phone");
+            check(phone.ledger().getJSONArray("calls").length() == 2, "only what was handed over is counted: " + phone.ledger());
+            phone.work();
+            check(phone.prompts.size() == 2 && phone.poll(request("c", "e:1"), third).similar(BUSY) && phone.designs.size() == 1, "and free again at once, without a wait");
+            phone.work();
+            for (String card : List.of("a", "b", "c")) check(phone.poll(request(card, "e:1")).getString("outcome").equals("compiled"), card);
+            check(phone.prompts.size() == 3, "three designs, three calls");
+        }
+        try (Phone phone = new Phone(answer(GOOD))) {
+            phone.compiler.busy = "COMPILER_BUSY";
+            phone.compose(request());
+            phone.now += 300 * SECOND;
+            check(phone.poll(request("other", "e:1")).similar(BUSY) && phone.poll(request()).similar(BUSY) && phone.designs.size() == 1, "a source waits for a designer too");
+            phone.compiler.busy = "";
+            phone.work();
+            check(phone.compose(request()).getString("outcome").equals("compiled") && phone.compiler.asked == 3 && phone.prompts.size() == 2, "and loses nothing by it");
+        }
+    }
+
+    private static void aDesignIsOverInTime() throws Exception {
+        try (Phone phone = new Phone()) {
+            int[] left = new int[2];
+            Function2<JSONObject, Deadline, JSONObject> working = phone.model;
+            phone.model = (request, deadline) -> {
+                left[left[0] == 0 ? 0 : 1] = deadline.remainingMs();
+                phone.elapsed += 44_000;
+                return working.invoke(request, deadline);
+            };
+            phone.compiler.compiling = () -> phone.elapsed += 30_001;
+            check(phone.step(request()).equals("SOURCE_READY COMPILER_TIMEOUT") && left[0] == 45_000, "the model has 45 seconds and the compiler 30");
+            JSONObject build = phone.coordinator.call("genui/builds/list", new JSONObject().put("presentationRef", REF), OWNER).getJSONArray("builds").getJSONObject(0);
+            check(phone.compiler.cancelled.equals(List.of(build.getString("buildId"))) && build.getString("state").equals("failed")
+                    && build.getJSONObject("diagnostics").getString("code").equals("COMPILER_TIMEOUT"), "the build is cancelled by its name, and what came too late is not used: " + build);
+            check(phone.poll(request()).getLong("retryAfterMs") == 2 * SECOND, "tried again after a while");
+            phone.now += 2 * SECOND;
+            phone.compiler.compiling = () -> {};
+            check(phone.compose(request()).getString("outcome").equals("compiled") && phone.prompts.size() == 1, "from the source there is");
+
+            phone.poll(request().put("brief", "Another purpose."));
+            phone.elapsed += 74_000;
+            phone.work();
+            check(left[1] == 1_000 && phone.compiler.asked == 2, "time spent waiting for a designer counts, and nothing is begun after it: " + left[1]);
+        }
+        try (Phone phone = new Phone(answer(GOOD))) {
+            phone.compiler.busy = "COMPILER_BUSY";
+            phone.compose(request());
+            phone.compiler.busy = "";
+            phone.now += 2 * SECOND;
+            CountDownLatch goOn = new CountDownLatch(1), ended = new CountDownLatch(1);
+            phone.compiler.compiling = () -> {
+                await(goOn);
+                ended.countDown();
+            };
+            check(phone.poll(request()).similar(BUSY), "handed over");
+            phone.elapsed += 74_900;
+            phone.work();
+            check(phone.design().getString("lastCode").equals("COMPILER_TIMEOUT") && phone.compiler.cancelled.size() == 1, "a compiler that does not answer is left behind");
+            goOn.countDown();
+            await(ended);
+            phone.compiler.compiling = () -> {};
+            check(phone.poll(request()).getString("outcome").equals("waiting"), "and changes nothing when it does");
+            phone.now += 300 * SECOND;
+            check(phone.compose(request()).getString("outcome").equals("compiled") && phone.prompts.size() == 1, "the next one does");
+        }
+    }
+
+    private static void newDataMeanwhileIsWhatTheDesignIsFor() throws Exception {
+        try (Phone phone = new Phone()) {
+            Function2<JSONObject, Deadline, JSONObject> working = phone.model;
+            phone.model = (request, deadline) -> {
+                try {
+                    check(phone.poll(request(CARD, "e:2").put("design", "fp-2")).similar(BUSY), "already being made");
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+                return working.invoke(request, deadline);
+            };
+            check(phone.step(request()).equals("COMPILED ") && phone.prompts.size() == 1, "one design");
+            check(phone.design().getString("publication").equals("e:2") && phone.design().getString("design").equals("fp-2"), "for the card as it is now: " + phone.design());
+        }
+    }
+
     private static void whatIsNotAskedFor() throws Exception {
         try (Phone phone = new Phone()) {
             check(phone.refusal(request().put("cardId", "rec.connector.gmail.x")).equals("RESERVED_PRESENTATION"), "reminders cards have their own designer");
@@ -535,6 +697,10 @@ public final class ComposedCardsTest {
         aDesignCompiledAgainLeavesARevisionTakenMeanwhile();
         aStableVersionServesOnlyItsOwnDesign();
         tidyingSparesABuildUnderWay();
+        aSlowModelHoldsNobodyUp();
+        designersThatAreTakenCostNothing();
+        aDesignIsOverInTime();
+        newDataMeanwhileIsWhatTheDesignIsFor();
         whatIsNotAskedFor();
         System.out.println("ComposedCardsTest passed");
     }

@@ -24,6 +24,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -121,6 +123,27 @@ class FeedComposerTest {
     assertEquals(listOf("bld-1", publication, 3L), listOf(told.getString("buildId"), told.getString("publication"), told.getLong("accountGeneration")))
 
     assertEquals("stored with the card", "art-1", feed().key())
+  }
+
+  @Test fun aDesignThatTakesItsTimeIsAskedForWhenItWasSaidTo() {
+    val feed = feed()
+    answer = { JSONObject().put("outcome", "waiting").put("code", "BUSY").put("retryAfterMs", 40) }
+    val publication = feed.publishCard(card(), FeedOrigin.AGENT).getString("publication")
+    for (times in 1..3) {
+      until("asked $times") { asked.size == times }
+      pause()
+      assertEquals("not before it is due", times, asked.size)
+      assertNull("the summary stands in", feed.key())
+      if (times == 3) answer = ::compiled
+      ShadowSystemClock.advanceBy(Duration.ofMillis(40))
+    }
+    until("made meanwhile") { feed.key() == "art-1" }
+    assertEquals("the same question each time", 1, asked.map { it.toString() }.distinct().size)
+    until("Taku Assistant is told") { gateway.told("adopted").size == 1 }
+    assertEquals(listOf("bld-1", publication), gateway.told("adopted").single().let { listOf(it.getString("buildId"), it.getString("publication")) })
+    ShadowSystemClock.advanceBy(Duration.ofMinutes(1))
+    pause()
+    assertEquals("and not asked for again", 4, asked.size)
   }
 
   @Test fun theDesignerIsToldTheShapeAndNotTheText() {

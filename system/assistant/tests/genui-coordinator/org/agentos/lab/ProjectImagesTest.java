@@ -95,7 +95,7 @@ public final class ProjectImagesTest {
 
         GenUiCoordinator start() {
             return new GenUiCoordinator(new Context(root.toFile(), host), (delay, work) -> { background.add(work); return Unit.INSTANCE; },
-                    request -> { throw new UnsupportedOperationException(); }, () -> signedIn.get(), () -> now, cache.toFile());
+                    (request, deadline) -> { throw new UnsupportedOperationException(); }, () -> signedIn.get(), () -> now, cache.toFile());
         }
 
         /** What the broker's CardMedia leaves behind for a picture {@code account} fetched. */

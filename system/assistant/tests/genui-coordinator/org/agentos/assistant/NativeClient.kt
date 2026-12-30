@@ -11,7 +11,7 @@ internal object NativeClient {
         fun check()
     }
 
-    @JvmField var broker: (JSONObject, BeforeWrite) -> JSONObject = { request, _ -> throw UnsupportedOperationException(request.optString("op")) }
+    @JvmField var broker: (JSONObject, Deadline, BeforeWrite) -> JSONObject = { request, _, _ -> throw UnsupportedOperationException(request.optString("op")) }
 
-    fun exchange(request: JSONObject, beforeWrite: BeforeWrite): JSONObject = broker(request, beforeWrite)
+    fun exchangeWhole(request: JSONObject, deadline: Deadline, beforeWrite: BeforeWrite): JSONObject = broker(request, deadline, beforeWrite)
 }

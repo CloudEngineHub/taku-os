@@ -52,11 +52,11 @@ internal class GenUiDesignLedger(
     }
 
     /**
-     * Decides the next step and reserves it. A [Step.Ask] is already counted when this returns; without
-     * [mayAsk] or [mayCompile] there is no such step, and nothing is reserved for it. Whoever is given a
-     * step settles its attempt, or gives it up with [abandoned].
+     * Decides the next step and reserves it. A [Step.Ask] is already counted when this returns. Whoever is
+     * given a step settles its attempt, gives it up with [abandoned], or, without having begun, returns it
+     * with [withdraw].
      */
-    fun begin(request: Request, now: Long, mayAsk: Boolean = true, mayCompile: Boolean = true): Step {
+    fun begin(request: Request, now: Long): Step {
         val generation = accountGeneration(request.account)
         val entry = designs.optJSONObject(request.designKey) ?: JSONObject().put("owner", request.owner).put("cardId", request.cardId)
             .put(STATE, ASKABLE).put(MODEL_CALLS, 0).also { designs.put(request.designKey, it) }
@@ -68,9 +68,9 @@ internal class GenUiDesignLedger(
                 entry.put(ACCOUNT_GENERATION, generation)
                 Step.Ready(JSONObject(entry.toString()))
             }
-            SOURCE_READY -> compileStep(entry, published, generation, now, mayCompile)
+            SOURCE_READY -> compileStep(entry, published, generation, now)
             ASKING -> Step.Wait(RUNNING_MS, "BUSY")
-            ASKABLE -> askStep(entry, request.cardId, generation, now, mayAsk)
+            ASKABLE -> askStep(entry, request.cardId, generation, now)
             else -> Step.Exhausted(entry.optString(LAST_CODE))
         }
         try {
@@ -93,7 +93,18 @@ internal class GenUiDesignLedger(
         unanswered(entry, "STORAGE_UNAVAILABLE", now)
     }
 
-    private fun compileStep(entry: JSONObject, published: Boolean, generation: Long, now: Long, mayCompile: Boolean): Step {
+    /** Nobody was free to take the step: nothing was spent, and the design stands as before [begin]. */
+    fun withdraw(designKey: String, attemptId: String) {
+        running -= attemptId
+        val entry = designs.optJSONObject(designKey)?.takeIf { it.optString(ATTEMPT) == attemptId } ?: return
+        if (entry.optString(STATE) == ASKING) {
+            uncount(entry, attemptId)
+            entry.put(STATE, ASKABLE)
+        }
+        save(stored)
+    }
+
+    private fun compileStep(entry: JSONObject, published: Boolean, generation: Long, now: Long): Step {
         if (entry.optString(ATTEMPT) in running) return Step.Wait(RUNNING_MS, "BUSY")
         val round = "$session ${GenUiToolchain.NSH_VERSION} ${GenUiToolchain.TAKU_UI_VERSION}"
         if (entry.optString(COMPILE_ROUND) != round || (published && entry.optInt(COMPILE_TRIES) > RetriedWork.WAITS_MS.size)) {
@@ -101,13 +112,13 @@ internal class GenUiDesignLedger(
         }
         if (entry.optInt(COMPILE_TRIES) > RetriedWork.WAITS_MS.size) return Step.Wait(PARKED_MS, entry.optString(LAST_CODE))
         val wait = remaining(entry, now)
-        if (wait > 0 || !mayCompile) return Step.Wait(wait, entry.optString(LAST_CODE).ifEmpty { "BUSY" })
+        if (wait > 0) return Step.Wait(wait, entry.optString(LAST_CODE).ifEmpty { "BUSY" })
         return Step.Compile(start(entry, generation), JSONObject(entry.getJSONObject(SOURCE).toString()))
     }
 
-    private fun askStep(entry: JSONObject, cardId: String, generation: Long, now: Long, mayAsk: Boolean): Step {
+    private fun askStep(entry: JSONObject, cardId: String, generation: Long, now: Long): Step {
         val wait = maxOf(remaining(entry, now), budgetWait(cardId, now))
-        if (wait > 0 || !mayAsk) return Step.Wait(wait, entry.optString(LAST_CODE).ifEmpty { DESIGN_BUDGET_SPENT })
+        if (wait > 0) return Step.Wait(wait, entry.optString(LAST_CODE).ifEmpty { DESIGN_BUDGET_SPENT })
         val attemptId = start(entry, generation)
         entry.put(STATE, ASKING).put(MODEL_CALLS, entry.getInt(MODEL_CALLS) + 1)
         calls.put(JSONObject().put("at", now).put("cardId", cardId).put("attemptId", attemptId))
@@ -121,13 +132,23 @@ internal class GenUiDesignLedger(
         return attemptId
     }
 
-    /** The model's project. False when nobody waits for it any more; the call stays counted. */
-    fun answered(designKey: String, attemptId: String, account: String, source: JSONObject): Boolean {
-        val entry = settling(designKey, attemptId, account) ?: return false
+    /**
+     * The model's project, and the step to compile it when [mayCompile] and there is nothing to wait for. Null
+     * otherwise; a call nobody waits for any more stays counted. Which publication asks, and by which name,
+     * stays what [begin] heard last: that may have been while the model was at work.
+     */
+    fun answered(designKey: String, attemptId: String, account: String, source: JSONObject, now: Long, mayCompile: Boolean): Step.Compile? {
+        val entry = settling(designKey, attemptId, account) ?: return null
         entry.put(STATE, SOURCE_READY).put(SOURCE, source.put("sourceId", attemptId)).put(COMPILE_TRIES, 0).put(NOT_BEFORE, 0L)
         entry.remove(COMPLAINT)
-        save(stored)
-        return true
+        val next = if (mayCompile) compileStep(entry, false, entry.getLong(ACCOUNT_GENERATION), now) as? Step.Compile else null
+        try {
+            save(stored)
+        } catch (unsaved: Exception) {
+            next?.let { running -= it.attemptId }
+            throw unsaved
+        }
+        return next
     }
 
     /** The model did not give a project. [dispatched] is false only when the request certainly never left the phone. */
@@ -269,7 +290,8 @@ internal class GenUiDesignLedger(
         const val MAX_CALLS_PER_DAY = 30
         const val DAY_MS = 86_400_000L
 
-        private const val RUNNING_MS = 5_000L
+        /** When to ask again for a design that somebody is at work on. */
+        const val RUNNING_MS = 5_000L
         /** Nothing happens before a restart, another toolchain or another publication; this only paces the question. */
         private const val PARKED_MS = 1_800_000L
         private val ASK_WAITS_MS = longArrayOf(5_000L, 30_000L, 120_000L, 600_000L, 1_800_000L)
