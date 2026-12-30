@@ -26,7 +26,25 @@ final class SourceDecisions {
     // A slow read must never apply an older calendar observation after a newer one.
     // Settings, receipt delivery and revocation stay live while Binder is in flight.
     private final Object observations=new Object();
-    private long refreshEpoch;
+    // Access changes must invalidate even the first in-flight selection, when
+    // the persisted policy and watch set have not changed yet.
+    private long calendarEpoch;
+
+    private record CalendarRead(long revision,long epoch) {}
+
+    private synchronized CalendarRead beforeCalendarRead(){
+        return new CalendarRead(revision(),calendarEpoch);
+    }
+
+    private boolean current(CalendarRead read){
+        return read.revision()==revision() && read.epoch()==calendarEpoch;
+    }
+
+    // Call under the commit lock for both positive and negative responses.
+    private void validate(CalendarRead read,JSONObject answer)throws Exception{
+        if(!current(read))throw new IllegalStateException("STALE_SOURCE_POLICY");
+        if("permission".equals(answer.optString("state")))revokeCalendar();
+    }
 
     interface Port {
         JSONObject read(String method, JSONObject params) throws Exception;
@@ -86,12 +104,11 @@ final class SourceDecisions {
 
     JSONObject calendar(JSONObject request)throws Exception{
         int offset=Math.max(0,request.optInt("offset"));
-        long expected=revision();
+        var read=beforeCalendarRead();
         var page=read("personalCalendar",new JSONObject().put("offset",offset));
-        if("permission".equals(page.optString("state")))revokeCalendar();
         synchronized(this){
+            validate(read,page);
             if("ready".equals(page.optString("state"))){
-                requireRevision(expected);
                 var watches=entries(WATCHES);
                 for(var entry:instances(page).entrySet()){
                     var watch=watches.optJSONObject(entry.getKey());
@@ -109,6 +126,7 @@ final class SourceDecisions {
     }
 
     synchronized void revokeCalendar()throws Exception{
+        calendarEpoch++;
         var watches=entries(WATCHES);
         if(watches.length()==0)return;
         save(prefs.edit().remove(WATCHES).putLong(REV,revision()+1));
@@ -203,20 +221,14 @@ final class SourceDecisions {
 
     JSONObject update(JSONObject input)throws Exception{
         long expected=input.getLong("revision");
-        requireRevision(expected);
         String action=input.getString("action");
-        JSONObject watch=null;
+        CalendarRead pending=null;
+        JSONObject watch=null,answer=null;
         if(action.equals("select")){
             watch=identity(input);
-            var answer=selected(new JSONObject().put(key(watch),watch));
-            if("permission".equals(answer.optString("state")))revokeCalendar();
-            if(!"ready".equals(answer.optString("state")))throw new IllegalStateException("CALENDAR_UNAVAILABLE");
-            if(!same(watch,instances(answer).get(key(watch))))throw new IllegalStateException("STALE_INSTANCE");
-            watch.put("notify",input.getBoolean("notify"));
-            for(String name:List.of("plan","note"))if(input.has(name)){
-                var ref=input.getJSONObject(name);
-                watch.put(name,new JSONObject().put("id",ref.getString("id")).put("revision",ref.getInt("revision")));
-            }
+            pending=beforeCalendarRead();
+            if(pending.revision()!=expected)throw new IllegalStateException("STALE_SOURCE_POLICY");
+            answer=selected(new JSONObject().put(key(watch),watch));
         }
         synchronized(this){
             requireRevision(expected);
@@ -236,7 +248,15 @@ final class SourceDecisions {
                     }
                 }
                 case "select" -> {
+                    validate(pending,answer);
+                    if(!"ready".equals(answer.optString("state")))throw new IllegalStateException("CALENDAR_UNAVAILABLE");
                     String id=key(watch);
+                    if(!same(watch,instances(answer).get(id)))throw new IllegalStateException("STALE_INSTANCE");
+                    watch.put("notify",input.getBoolean("notify"));
+                    for(String name:List.of("plan","note"))if(input.has(name)){
+                        var ref=input.getJSONObject(name);
+                        watch.put(name,new JSONObject().put("id",ref.getString("id")).put("revision",ref.getInt("revision")));
+                    }
                     if(watches.length()>=LIMIT && !watches.has(id))throw new IllegalStateException("SOURCE_LIMIT");
                     synchronized(store){
                         store.prune();
@@ -368,7 +388,7 @@ final class SourceDecisions {
     void refresh()throws Exception{
         // A change broadcast arriving during an IPC invalidates its evidence
         // even when the selected instances and the policy did not change.
-        synchronized(this){refreshEpoch++;}
+        synchronized(this){calendarEpoch++;}
         collect(true);
     }
 
@@ -381,13 +401,17 @@ final class SourceDecisions {
         }
     }
 
+    private static long retryBeforeStart(long now,long begin){
+        long remaining=begin-now;
+        return remaining<=1?begin:now+Math.min(60_000,remaining/2);
+    }
+
     private JSONObject observe(boolean deliver)throws Exception{
         JSONObject watches;
-        long generation,epoch;
+        CalendarRead read;
         boolean tasks;
         synchronized(this){
-            generation=revision();
-            epoch=refreshEpoch;
+            read=beforeCalendarRead();
             watches=entries(WATCHES);
             tasks=!deliver && since("task")>0;
         }
@@ -401,7 +425,7 @@ final class SourceDecisions {
             if(!links.isEmpty())terminal=read("personalTasks",new JSONObject().put("ids",new JSONArray(links.keySet())));
         }
         synchronized(this){
-            if(revision()!=generation || refreshEpoch!=epoch)return null;
+            if(!current(read))return null;
             long now=store.now();
             var items=new JSONArray();
             String state=remote.getString("state");
@@ -421,14 +445,18 @@ final class SourceDecisions {
                 }
                 var item=identity(watch).put("kind","calendar").put("occurrenceId",id)
                         .put("version",watch.getLong("version")).put("expiresAt",begin).put("notify",watch.getBoolean("notify"));
+                boolean due=begin-now<=LEAD;
+                var existing=claims.optJSONObject(id);
+                boolean pending=existing==null || "blocked".equals(existing.getString("state"));
                 if(event==null){
-                    // An outage is not a withdrawal. An existing generic notice
-                    // still expires at begin and never exposes stale details.
-                    next=Math.min(next,Math.min(begin,now+300_000));
+                    // A temporary outage must leave an unclaimed alert a chance
+                    // to recover before expiry. Never replay uncertain posts.
+                    long retry=due && pending && watch.getBoolean("notify")
+                            ?retryBeforeStart(now,begin):Math.min(begin,now+300_000);
+                    next=Math.min(next,retry);
                     items.put(item.put("state","unavailable").put("owner","none"));
                     continue;
                 }
-                boolean due=begin-now<=LEAD;
                 boolean external=event.getBoolean("hasAlarm");
                 String subscription=event.optString("subscription");
                 if(subscription.equals("delivered") && due && watch.getBoolean("notify"))
@@ -441,8 +469,7 @@ final class SourceDecisions {
                 next=Math.min(next,due?begin:begin-LEAD);
                 if(!alerts || !due)port.cancel(id);
                 if(due && alerts){
-                    var existing=claims.optJSONObject(id);
-                    if(existing!=null && !"blocked".equals(existing.getString("state")))status=existing.getString("state");
+                    if(!pending)status=existing.getString("state");
                     else if("possible".equals(subscription) && now<begin-LEAD+60_000){
                         // Allow the existing immediate proposal to publish first.
                         // A binding alone is not proof that anything was delivered.
@@ -455,7 +482,7 @@ final class SourceDecisions {
                         save(prefs.edit().putString(CLAIMS,claims.toString()));
                         status=port.remind(id,begin-now);
                         claim.put("state",status);
-                        if("blocked".equals(status))next=Math.min(next,now+60_000);
+                        if("blocked".equals(status))next=Math.min(next,retryBeforeStart(now,begin));
                     }else{
                         if(existing!=null)status="blocked";
                         // Reading a list can prune another watch and re-arm the
@@ -471,7 +498,7 @@ final class SourceDecisions {
                 }
                 items.put(item);
             }
-            if(removed)save(prefs.edit().putString(WATCHES,watches.toString()).putLong(REV,generation+1));
+            if(removed)save(prefs.edit().putString(WATCHES,watches.toString()).putLong(REV,read.revision()+1));
             if(deliver || removed)port.alarm(next==Long.MAX_VALUE?0:next);
             var receipts=entries(RECEIPTS);
             trimReceipts(receipts,now);

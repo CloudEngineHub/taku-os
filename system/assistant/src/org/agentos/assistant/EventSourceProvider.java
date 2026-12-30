@@ -40,7 +40,7 @@ public final class EventSourceProvider extends ContentProvider {
                 Context context=getContext();
                 String producer=producer(context,Binder.getCallingUid());
                 if(!"org.agentos.proactivity".equals(producer))return error("PERMISSION_DENIED");
-                var signal=PersonalSourceBridge.optional(producer,"personalOffer".equals(method)?"offer":"choice",new JSONObject(arg));
+                var signal=PersonalReceipts.project(producer,"personalOffer".equals(method)?"offer":"choice",new JSONObject(arg));
                 long identity=Binder.clearCallingIdentity();
                 try{PersonalReceiptJob.enqueue(context,signal);}
                 finally{Binder.restoreCallingIdentity(identity);}
@@ -60,15 +60,9 @@ public final class EventSourceProvider extends ContentProvider {
             try {
                 JSONObject result = NativeClient.exchange(new JSONObject().put("op", "proactiveEventSource").put("producer", producer)
                         .put("source", input.optString("source")).put("fields", input.optJSONObject("fields")), 10_000);
-                if (!result.has("skipped")) {
-                    try {
-                        JSONObject data=PersonalSourceBridge.optional(producer,input.optString("source"),input.optJSONObject("fields"));
-                        if(data!=null)PersonalReceiptJob.enqueue(context,data);
-                    } catch (org.json.JSONException missing) {
-                        android.util.Log.w("TakuEvents","No personal source reference");
-                    }
-                }
-                return new JSONObject().put("ok", true).put("result", result);
+                return PersonalReceipts.acknowledge(result,producer,input,
+                        signal->PersonalReceiptJob.enqueue(context,signal),
+                        java.util.concurrent.CompletableFuture.delayedExecutor(30,java.util.concurrent.TimeUnit.SECONDS));
             } finally {
                 Binder.restoreCallingIdentity(identity);
             }

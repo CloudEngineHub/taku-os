@@ -22,8 +22,7 @@ public final class SourceRuntime extends BroadcastReceiver {
         var ops=context.getSystemService(android.app.AppOpsManager.class);
         ops.startWatchingMode(
                 android.app.AppOpsManager.OPSTR_READ_CALENDAR,assistant,(op,pkg)->{
-            if(!assistant.equals(pkg) || !android.app.AppOpsManager.OPSTR_READ_CALENDAR.equals(op)
-                    || !SourceDecisions.hasWatches(context))return;
+            if(!assistant.equals(pkg) || !android.app.AppOpsManager.OPSTR_READ_CALENDAR.equals(op))return;
             try{MemoryStore.get(context).sources.revokeCalendar();}
             catch(Exception error){android.util.Log.e("TakuMemory","Could not revoke calendar watches",error);}
         });

@@ -17,7 +17,7 @@ public final class PersonalReceiptJob extends JobService {
     private static final int JOB=4109;
     private volatile JobParameters running;
 
-    static void enqueue(Context context,JSONObject signal)throws Exception{
+    static void enqueue(Context context,JSONObject signal)throws java.io.IOException{
         PersistableBundle data=new PersistableBundle();
         data.putString("receipt",signal.toString());
         var job=new JobInfo.Builder(JOB,new ComponentName(context,PersonalReceiptJob.class))

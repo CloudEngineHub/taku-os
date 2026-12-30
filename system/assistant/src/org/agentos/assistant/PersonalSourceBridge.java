@@ -138,16 +138,4 @@ final class PersonalSourceBridge {
             row.put("subscription",status);
         }
     }
-
-    static JSONObject optional(String producer,String kind,JSONObject input) throws Exception {
-        if ("location_arrival".equals(kind) && "org.agentos.environment.arrival".equals(producer))
-            return new JSONObject().put("kind","arrival").put("eventId",input.getString("eventId"))
-                    .put("placeId",input.getString("placeId")).put("at",input.getLong("arrivedAtMs"));
-        if (Set.of("offer","choice","memory_nudge").contains(kind) && "org.agentos.proactivity".equals(producer))
-            return new JSONObject().put("kind","plugin").put("candidateId",input.getString("candidateId"))
-                    .put("observerId",input.getString("observerId")).put("policyRevision",input.getLong("policyRevision"))
-                    .put("at",input.getLong(kind.equals("offer")?"publishedAt":"acceptedAt"))
-                    .put("state",kind.equals("offer")?"presented":"accepted");
-        return null;
-    }
 }

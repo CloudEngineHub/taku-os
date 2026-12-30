@@ -17,7 +17,7 @@ final class SourceDecisionTests implements SourceDecisions.Port {
     private final HashSet<String> posted=new HashSet<>();
     private int calls, alerts;
     private long alarm;
-    private boolean installed,blocked,toggleDuringRead;
+    private boolean installed,blocked,toggleDuringRead,expectOutageAfterSelection;
     private volatile java.util.concurrent.CountDownLatch entered,resume;
     private String availability="ready";
 
@@ -33,6 +33,7 @@ final class SourceDecisionTests implements SourceDecisions.Port {
         if(method.equals("personalTasks"))return new JSONObject().put("items",tasks);
         var result=new JSONObject().put("state",availability)
                 .put("items",new JSONArray(calendar.toJSONArray(calendar.names()).toString()));
+        if(expectOutageAfterSelection){expectOutageAfterSelection=false;availability="unavailable";}
         if(toggleDuringRead){toggleDuringRead=false;toggle("plugin",true);}
         var latch=entered;
         if(latch!=null && latch.getCount()>0){
@@ -210,6 +211,93 @@ final class SourceDecisionTests implements SourceDecisions.Port {
         check(!sources.signal(offer) && !sources.signal(arrival),"late callbacks cannot restore disabled sources");
         toggle("plugin",true);
         check(!sources.signal(offer.put("at",store.now())),"prior grant cannot supply a presentation after re-enable");
+        permissionOrdering();
+        outageRecovery();
+    }
+
+    // Pause after the remote answer has been captured, before the controller sees it.
+    private void expectStale(StoreTests.Failure read,StoreTests.Failure concurrent)throws Exception{
+        entered=new java.util.concurrent.CountDownLatch(1);
+        resume=new java.util.concurrent.CountDownLatch(1);
+        var result=new java.util.concurrent.FutureTask<String>(()->{
+            try{read.run();return "committed";}
+            catch(IllegalStateException stale){return stale.getMessage();}
+        });
+        new Thread(result,"calendar-reply").start();
+        try{
+            check(entered.await(5,java.util.concurrent.TimeUnit.SECONDS),"calendar IPC entered");
+            concurrent.run();
+            resume.countDown();
+            check("STALE_SOURCE_POLICY".equals(result.get(5,java.util.concurrent.TimeUnit.SECONDS)),
+                    "a superseded calendar reply cannot commit or revoke");
+        }finally{resume.countDown();entered=null;}
+    }
+
+    private void permissionOrdering()throws Exception{
+        long start=store.now()+600_000;
+        for(int i=0;i<2;i++){
+            boolean picker=i==0;
+            var previous=event(40+i,start);
+            var current=event(42+i,start);
+            String id="cal:"+(42+i)+":"+start;
+            availability="permission";
+            expectStale(()->{
+                if(picker)sources.calendar(new JSONObject());
+                else sources.update(select(previous));
+            },()->{
+                availability="ready";
+                sources.revokeCalendar();
+                sources.update(select(current));
+            });
+            check(row(id)!=null && posted.contains(id) && alarm==start,
+                    "late denial leaves the newer selection, alert and alarm intact");
+            // No policy edit here. A newer refresh alone supersedes the delayed denial.
+            availability="permission";
+            expectStale(()->sources.calendar(new JSONObject()),()->{
+                availability="ready";
+                sources.refresh();
+            });
+            check(posted.contains(id) && alarm==start,"a newer calendar refresh wins without a policy write");
+            sources.revokeCalendar();
+        }
+        var first=event(44,start);
+        int before=alerts;
+        expectStale(()->sources.update(select(first)),()->{
+            sources.revokeCalendar();
+            sources.revokeCalendar();
+        });
+        check(row("cal:44:"+start)==null,"an interrupted first selection is not persisted");
+        check(alerts==before && alarm==0,"no alert after a permission change with an empty watch set");
+        sources.update(select(first));
+        check(alerts==before+1,"a fresh first selection succeeds");
+        sources.revokeCalendar();
+    }
+
+    private void outageRecovery()throws Exception{
+        long now=store.now(),begin=now+240_000;
+        int before=alerts;
+        var due=event(45,begin);
+        // The initial selection succeeds but its delivery read encounters an outage.
+        expectOutageAfterSelection=true;
+        sources.update(select(due));
+        check(alerts==before && alarm>now && alarm<=now+61_000 && alarm<begin,
+                "four minutes remaining: retry in the window");
+        availability="ready";
+        long original=store.prefs.getLong("testNow",0);
+        try{
+            if(BuildFlags.DEBUG)store.prefs.edit().putLong("testNow",alarm).commit();
+            sources.refresh(); // Scheduled wake only, no intervening list or edit.
+            check(alerts==before+1 && posted.contains("cal:45:"+begin),"recovery delivers the pending alert");
+            availability="unavailable";
+            sources.refresh();
+            check(alarm==begin,"a posted alert does not get an accelerated retry");
+            availability="ready";
+            sources.refresh();
+            check(alerts==before+1,"no replay after an outage");
+        }finally{
+            store.prefs.edit().putLong("testNow",original).commit();
+            sources.revokeCalendar();
+        }
     }
 
     private void scheduling(long start)throws Exception{
