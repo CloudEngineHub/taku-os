@@ -88,7 +88,8 @@ the original UID. The broker allows the duration plus 35 seconds and never resub
 
 Video destinations are `DCIM/Camera/` or `Movies/Taku/`, NEVER `Pictures/`.
 The camera writes directly to a pending MediaStore file descriptor. The MP4 must have an `ftyp` header and valid positive duration/dimensions;
-silent output is checked for absence of audio. Hardware and foreground service are
+silent output must lack an audio track and `withAudio:true` requires a confirmed audio track.
+Cancellation is checked again after metadata inspection just before clearing pending. Hardware and foreground service are
 closed before publishing the pending `MediaStore.Video.Media` row. Publication clears pending
 and verifies the exact ID, size, folder, MIME, dimensions, duration and trash state.
 Failure rolls back only the new row.

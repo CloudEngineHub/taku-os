@@ -37,6 +37,12 @@ public final class SmsMmsAttachmentTest {
         Resolver valid=new Resolver(bytes);var image=SmsMmsAttachment.read(valid,7);
         check(image.width()==12&&image.height()==8&&image.bytes().length==bytes.length&&valid.queries==2&&valid.reads==1,"Bounds and exact bytes verified before/after snapshot");
         check(image.sha256().equals(SmsMmsAttachment.digest(bytes)),"Digest matches bytes sent");
+        valid.row[1] = "private-new-name.png";
+        var renamed = SmsMmsAttachment.read(valid, 7);
+        SmsMmsAttachment.verify(renamed, image.sha256());
+        check(image.metadata().getString("displayName").equals("image.png")
+                && renamed.displayName().equals(image.displayName()), "Rename cannot change the approved outgoing filename");
+        SmsMmsPduTest.decode("caption", renamed.bytes(), renamed.mimeType(), renamed.displayName());
         for(int flag:new int[]{4,5}){Resolver r=new Resolver(bytes);r.row[flag]=1;fails("MEDIA_NOT_FOUND",()->SmsMmsAttachment.read(r,7));check(r.reads==0,"Pending/trash rejected before read");}
         Resolver missing=new Resolver(bytes);missing.disappear=true;fails("MEDIA_NOT_FOUND",()->SmsMmsAttachment.read(missing,7));
         for(long size:new long[]{0,1_048_577L}){Resolver r=new Resolver(bytes);r.row[3]=size;fails("MMS_MEDIA_TOO_LARGE",()->SmsMmsAttachment.read(r,7));check(r.reads==0,"Bounded metadata before opening image");}

@@ -88,7 +88,7 @@ public final class FilesLogic {
         return folded(row.relativePath()).equals(folded(path)) && folded(row.displayName()).equals(folded(name));
     }
 
-    private static String folded(String value) {
+    static String folded(String value) {
         return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
     }
 

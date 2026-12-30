@@ -48,8 +48,9 @@ final class PhotosBridge {
             JSONObject current = callProvider("media/get", query);
             String type = current.getString("mediaType"), album = album(args), root = root(args, type);
             if (current.optBoolean("isTrashed", false)) throw new IOException("PHOTO_NOT_FOUND");
-            String expected = new JSONArray().put(current.getLong("mediaId")).put(type).put(current.getString("displayName"))
-                    .put(current.getString("relativePath")).put(current.getLong("sizeBytes")).put(current.getString("mimeType")).put(false).toString();
+            String expected = current.getString("revision");
+            if (current.getLong("mediaId") != ((Number) id).longValue() || expected.isBlank())
+                throw new IOException("PHOTO_CHANGED_SINCE_APPROVAL");
             args.put("mediaType", type).put("album", album).put("root", root).put("expectedMedia", expected);
             JSONObject shown = new JSONObject();
             for (String field : new String[]{"mediaId", "mediaType", "displayName", "relativePath", "sizeBytes", "mimeType"}) shown.put(field, current.get(field));

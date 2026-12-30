@@ -1913,7 +1913,10 @@ public final class NativeBridgeRoutingTest {
                             if (family.equals("files")) {
                                 check(details.contains("Invoice.pdf") && details.contains("UPDATED.PDF") && details.contains("12345") && details.contains("67890"), "Both real source and collision shown");
                                 check(visible.getJSONObject("arguments").getString("expectedState").equals("exact-file-snapshot"), "File approval binds metadata snapshot");
-                            } else check(details.contains("Pictures/旅行/") && (action.equals("create_album") || details.contains("Trip.jpg") && details.contains("DCIM/Camera/")), "Photo target and real current item");
+                            } else {
+                                check(details.contains("Pictures/旅行/") && (action.equals("create_album") || details.contains("Trip.jpg") && details.contains("DCIM/Camera/")), "Photo target and real current item");
+                                if (action.equals("move")) check(visible.getJSONObject("arguments").getString("expectedMedia").equals("exact-media-revision"), "Photo approval binds the provider revision");
+                            }
                             NativeBridge.respond(key(thread),new JSONObject().put("decision","accept"));
                         }
                         awaitReply(server,request);check(server.replies.get(request).getBoolean("success"), "Authorized advanced operation dispatches");

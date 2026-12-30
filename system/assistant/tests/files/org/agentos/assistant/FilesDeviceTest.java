@@ -74,7 +74,7 @@ public final class FilesDeviceTest {
             return 0;
         }
         @Override public int update(Uri uri, ContentValues values, String selection, String[] args) {
-            check(selection == null && args == null, "Item-scoped public update");
+            check("is_pending=1 AND is_trashed=0".equals(selection) && args == null, "Only publish our pending row");
             check(uri.toString().startsWith("content://media/external/file/") || uri.toString().startsWith("content://media/external_primary/file/"), "MediaStore owns all writes");
             update = values;
             for (Object[] row : rows) if (((long) row[0]) == ContentUris.parseId(uri)) {

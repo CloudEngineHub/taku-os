@@ -90,7 +90,9 @@ final class FilesBridge {
                 && (args.optInt("approvedUser", -1) != user || args.optString("expectedState").isBlank()))
             throw new IOException("FILE_CHANGED_SINCE_APPROVAL");
         args.remove("approvedUser");
-        return callProvider(user, action, args);
+        JSONObject result = callProvider(user, action, args);
+        return action.equals("copy") ? NativeProviderCall.await(result,
+                (method, ticket) -> callProvider(user, method, ticket)) : result;
     }
 
     private static JSONObject callProvider(int user, String method, JSONObject args) throws Exception {

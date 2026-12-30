@@ -22,7 +22,7 @@ public final class SmsMmsPduTest {
         int length(){int n=octet();return n==31?uintvar():n;}
         String text(){if((data[p]&255)==127)p++;int start=p;while(octet()!=0){}return new String(data,start,p-start-1,StandardCharsets.UTF_8);}
     }
-    private static void decode(String caption,byte[] image,String mime,String filename)throws Exception{
+    static void decode(String caption,byte[] image,String mime,String filename)throws Exception{
         byte[] pdu=SmsMmsPdu.encode("+12025550123",caption,image,mime,filename,"test-transaction");Wire w=new Wire(pdu);
         w.expect(0x8c);w.expect(0x80);w.expect(0x98);check(w.text().equals("test-transaction"),"Transaction ID");
         w.expect(0x8d);w.expect(0x92);w.expect(0x89);w.expect(1);w.expect(0x81);
@@ -69,9 +69,9 @@ public final class SmsMmsPduTest {
         fails("SMS_CONFIRMATION_REQUIRED",()->SmsStore.call(null,"send_mms",request)); // Replay fails before any resolver.
         check(SmsMmsAttachment.digest(new byte[]{'a','b','c'}).equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),"Known SHA-256 attachment vector");
         byte[] bytes={1,2,3};String digest=SmsMmsAttachment.digest(bytes);
-        SmsMmsAttachment.Image image=new SmsMmsAttachment.Image(7,"a.png","image/png",bytes,1,1,digest);
+        SmsMmsAttachment.Image image=new SmsMmsAttachment.Image(7,"image/png",bytes,1,1,digest);
         SmsMmsAttachment.verify(image,digest);bytes[1]=9;
-        SmsMmsAttachment.Image changed=new SmsMmsAttachment.Image(7,"a.png","image/png",bytes,1,1,SmsMmsAttachment.digest(bytes));
+        SmsMmsAttachment.Image changed=new SmsMmsAttachment.Image(7,"image/png",bytes,1,1,SmsMmsAttachment.digest(bytes));
         fails("MEDIA_CHANGED",()->SmsMmsAttachment.verify(changed,digest));
         System.out.println("SmsMmsPduTest: "+checks+" checks passed (no carrier/device)");
     }

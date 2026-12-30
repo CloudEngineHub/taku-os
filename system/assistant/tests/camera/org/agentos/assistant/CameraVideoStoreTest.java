@@ -23,7 +23,7 @@ public final class CameraVideoStoreTest {
     interface Work { void run() throws Exception; }
     static void fails(String code, Work work) throws Exception {
         try { work.run(); throw new AssertionError(code); }
-        catch (IllegalArgumentException | IOException expected) { check(code.equals(expected.getMessage()), expected.toString()); }
+        catch (IllegalArgumentException | IllegalStateException | IOException expected) { check(code.equals(expected.getMessage()), expected.toString()); }
     }
     static final class Resolver extends ContentResolver {
         Object[] row; int deletes, inserts; String bad=""; Path pendingFile;
@@ -105,6 +105,36 @@ public final class CameraVideoStoreTest {
         Uri badPending=CameraVideoCapture.createPending(badDirect,"Movies/Taku",5679);
         fails("CAMERA_CAPTURE_FAILED",()->CameraVideoCapture.publishPending(badDirect,badPending,"Movies/Taku",true));
         check(badDirect.deletes==1,"Direct pending-FD rollback on unreadable PFD");
+        for (String missing : new String[]{null, "no", "unknown"}) {
+            MediaMetadataRetriever.audio = missing;
+            Resolver silent = new Resolver(); silent.pendingFile = file;
+            Uri row = CameraVideoCapture.createPending(silent, "Movies/Taku", 5680);
+            fails("CAMERA_CAPTURE_FAILED", () -> CameraVideoCapture.publishPending(silent, row, "Movies/Taku", true));
+            check(silent.deletes == 1 && silent.row[10].equals(1), "Requested audio must be confirmed before publication");
+        }
+        MediaMetadataRetriever.audio = "yes";
+        Resolver stopped = new Resolver(); stopped.pendingFile = file;
+        Uri row = CameraVideoCapture.createPending(stopped, "Movies/Taku", 5681);
+        var reading = new java.util.concurrent.CountDownLatch(1);
+        MediaMetadataRetriever.onAudio = () -> {
+            reading.countDown();
+            try { Thread.sleep(5000); }
+            catch (InterruptedException cancelled) { /* Platform call consumed the interrupt. */ }
+        };
+        try {
+            NativeProviderJobs captures = new NativeProviderJobs("camera-test", 1, 1);
+            JSONObject ticket = captures.call(2000, "record_video", new JSONObject(), null, true,
+                    () -> CameraVideoCapture.publishPending(stopped, row, "Movies/Taku", true));
+            check(reading.await(2, java.util.concurrent.TimeUnit.SECONDS), "Paused in metadata extraction");
+            captures.call(2000, "operation/cancel", ticket, null, true, null);
+            fails("OPERATION_CANCELLED", () -> {
+                for (int i = 0; i < 200; i++) {
+                    if (!captures.call(2000, "operation/status", ticket, null, true, null).optBoolean("pending")) break;
+                    Thread.sleep(10);
+                }
+            });
+            check(stopped.deletes == 1 && stopped.row[10].equals(1), "Cancelled pending recording was never published");
+        } finally { MediaMetadataRetriever.onAudio = null; }
         Files.delete(file);
         System.out.println("CameraVideoStoreTest: "+checks+" checks passed (no camera/device)");
     }

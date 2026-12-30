@@ -65,7 +65,7 @@ final class SmsBridge {
         catch (IllegalArgumentException invalid) { throw new IOException(invalid.getMessage()); }
         String name = resolved.optString("contactName").replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ");
         JSONArray details = new JSONArray().put("Contact: " + name + "\nAddress: " + resolved.getString("addressMasked"))
-                .put("Full caption:\n" + body).put("Image #" + id + ": " + resolved.getString("displayName")
+                .put("Full caption:\n" + body).put("Image #" + id + " outgoing filename: " + resolved.getString("displayName")
                         + "\n" + resolved.getString("mimeType") + ", " + resolved.getLong("sizeBytes") + " bytes"
                         + "\n" + resolved.getInt("width") + " x " + resolved.getInt("height") + "\nSHA-256: " + digest);
         for (int i = 0; i < details.length(); i++) if (details.getString(i).length() > OffDevicePolicy.DETAIL_CHARS) throw new IOException("TOO_LARGE_TO_CONFIRM");

@@ -22,7 +22,8 @@ import org.json.JSONObject;
 /** Published local media, read and mutated only in the authoritative Android MediaStore. */
 final class PhotosStore {
     private static final String[] IMAGE_COLUMNS = {"_id", "_display_name", "bucket_display_name", "relative_path",
-            "mime_type", "_size", "width", "height", "datetaken", "date_added", "is_favorite", "is_trashed", "is_pending"};
+            "mime_type", "_size", "width", "height", "datetaken", "date_added", "is_favorite", "is_trashed", "is_pending",
+            "volume_name", "generation_modified"};
     private static final String[] VIDEO_COLUMNS;
     static {
         VIDEO_COLUMNS = java.util.Arrays.copyOf(IMAGE_COLUMNS, IMAGE_COLUMNS.length + 1);
@@ -43,7 +44,10 @@ final class PhotosStore {
         try {
             return switch (method == null ? "" : method) {
                 case "media/list" -> list(resolver, input);
-                case "media/get" -> item(get(resolver, mediaId(input), itemType(input), flag(input, "includeTrashed", true)));
+                case "media/get" -> {
+                    PhotosLogic.Media row = get(resolver, mediaId(input), itemType(input), flag(input, "includeTrashed", true));
+                    yield item(row).put("revision", identity(row));
+                }
                 case "albums/list" -> albums(resolver, input);
                 case "albums/create" -> createAlbum(input);
                 case "media/move" -> move(resolver, input);
@@ -173,8 +177,9 @@ final class PhotosStore {
     private static PhotosLogic.Media media(Cursor cursor, String kind) {
         return new PhotosLogic.Media(cursor.getLong(0), kind, cursor.getString(1), cursor.getString(2),
                 cursor.getString(3), cursor.getString(4), cursor.getLong(5), cursor.getInt(6), cursor.getInt(7),
-                kind.equals("video") ? cursor.getLong(13) : 0, cursor.getLong(8), cursor.getLong(9),
-                cursor.getInt(10) != 0, cursor.getInt(11) != 0);
+                kind.equals("video") ? cursor.getLong(15) : 0, cursor.getLong(8), cursor.getLong(9),
+                cursor.getInt(10) != 0, cursor.getInt(11) != 0, cursor.getString(13),
+                cursor.isNull(14) ? -1 : cursor.getLong(14));
     }
 
     private enum DateColumn { TAKEN, FALLBACK, ADDED }
@@ -346,12 +351,20 @@ final class PhotosStore {
         if (input.has("expectedMedia") && (!(input.opt("expectedMedia") instanceof String expected)
                 || !expected.equals(identity(before)))) throw new IllegalStateException("PHOTO_CHANGED_SINCE_APPROVAL");
         ContentValues values = new ContentValues(); values.put(MediaStore.MediaColumns.RELATIVE_PATH, path);
-        if (resolver.update(ContentUris.withAppendedId(collection(before.mediaType()), before.mediaId()), values, null, null) != 1)
-            throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED");
+        if (before.volume() == null || before.volume().isBlank() || before.generation() < 0)
+            throw new IllegalStateException("PHOTO_CHANGED_SINCE_APPROVAL");
+        Uri volume = before.mediaType().equals("video") ? MediaStore.Video.Media.getContentUri(before.volume())
+                : MediaStore.Images.Media.getContentUri(before.volume());
+        int changed = resolver.update(ContentUris.withAppendedId(volume, before.mediaId()), values,
+                "volume_name=? AND _id=? AND generation_modified=? AND is_pending=0 AND is_trashed=0",
+                new String[]{before.volume(), Long.toString(before.mediaId()), Long.toString(before.generation())});
+        if (changed == 0) throw new IllegalStateException("PHOTO_CHANGED_SINCE_APPROVAL");
+        if (changed != 1) throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED");
         PhotosLogic.Media after;
         try { after = get(resolver, before.mediaId(), before.mediaType(), true); }
         catch (IllegalArgumentException missing) { throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED"); }
-        if (!after.relativePath().equals(path) || !after.album().equals(album) || after.isTrashed()
+        if (!before.volume().equals(after.volume()) || !after.relativePath().equals(path)
+                || !after.album().equals(album) || after.isTrashed()
                 || !after.displayName().equals(before.displayName()) || after.sizeBytes() != before.sizeBytes())
             throw new IllegalStateException("PHOTO_UPDATE_NOT_VERIFIED");
         return item(after).put("previousRelativePath", before.relativePath());
@@ -359,7 +372,7 @@ final class PhotosStore {
 
     private static String identity(PhotosLogic.Media row) {
         return new JSONArray().put(row.mediaId()).put(row.mediaType()).put(row.displayName()).put(row.relativePath())
-                .put(row.sizeBytes()).put(row.mimeType()).put(row.isTrashed()).toString();
+                .put(row.sizeBytes()).put(row.mimeType()).put(row.isTrashed()).put(row.volume()).put(row.generation()).toString();
     }
 
     private static JSONObject save(ContentResolver resolver, JSONObject input) throws Exception {

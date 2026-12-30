@@ -41,7 +41,7 @@ public final class PhotosBridgeTest {
         }
         JSONObject trash = new JSONObject().put("action", "trash").put("mediaId", 42).put("mediaType", "video");
         JSONObject media = new JSONObject().put("mediaId", 42).put("mediaType", "video").put("displayName", "Trip\n\u202e.mp4")
-                .put("album", "Camera").put("relativePath", "DCIM/Camera/").put("sizeBytes", 98765).put("mimeType", "video/mp4");
+                .put("album", "Camera").put("relativePath", "DCIM/Camera/").put("revision", "revision-13").put("sizeBytes", 98765).put("mimeType", "video/mp4");
         MemoryBridge.result.put("result", media);
         String details = PhotosBridge.approvalDetails(trash).toString();
         check(details.contains("Trip") && details.contains("Camera") && details.contains("98765") && details.contains("video/mp4"), "Trash shows exact authoritative identity, size, type");
@@ -69,7 +69,7 @@ public final class PhotosBridgeTest {
         check(moved.arguments().getString("root").equals("Movies") && moved.arguments().getString("mediaType").equals("video"), "Video default resolved from real item");
         check(moved.details().toString().contains("DCIM/Camera/") && moved.details().toString().contains("Movies/旅行/")
                 && moved.details().toString().contains("Trip") && moved.details().toString().contains("98765"), "Move shows current and target details");
-        check(!moved.arguments().getString("expectedMedia").equals("forged") && move.getString("expectedMedia").equals("forged"), "Snapshot bound without input mutation");
+        check(moved.arguments().getString("expectedMedia").equals("revision-13") && move.getString("expectedMedia").equals("forged"), "Snapshot bound without input mutation");
         fails("INVALID_ALBUM_ROOT", () -> PhotosBridge.prepareApproval(new JSONObject(move.toString()).put("root", "Pictures")));
         media.put("mediaType", "image");
         fails("INVALID_ALBUM_ROOT", () -> PhotosBridge.prepareApproval(new JSONObject(move.toString()).put("root", "Movies")));

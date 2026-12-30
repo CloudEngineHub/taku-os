@@ -32,7 +32,10 @@ public final class CalculatorLogicTest {
         for (String invalid : new String[]{"", " ","1+","1 2","2pi","sqrt()","min(1)","pow(2)","pow(2,3,4)","foo(1)","(2","2)","1e", "1..2", ";1", "NaN", "Infinity", "2%3", "a=1", "1".repeat(501), "(".repeat(65)+"1"+")".repeat(65), "-".repeat(65)+"1"}) fail(invalid, "INVALID_EXPRESSION");
         for (String expr : new String[]{"1/0","mod(1,0)","0^-1"}) fail(expr,"DIVISION_BY_ZERO");
         for (String expr : new String[]{"sqrt(-1)","ln(0)","log(-1)","asin(2)","acos(-2)","pow(-2,0.5)"}) fail(expr,"MATH_DOMAIN_ERROR");
-        for (String expr : new String[]{"1e309","1e-9999","1e9999999","exp(1000)","10^1000","1e308*10"}) fail(expr,"NUMERIC_OVERFLOW");
+        expect("10^-309", result("1e-309").result());
+        check(result("10^-309").exact() && result("10^-309").numericValue() == 1e-309, "Finite subnormal reciprocal");
+        expect("0^1025", "0");
+        for (String expr : new String[]{"10^-1025","1e-1025","10^-324","1e-324","1e309","1e-9999","1e9999999","exp(1000)","10^1000","1e308*10"}) fail(expr,"NUMERIC_OVERFLOW");
         try { CalculatorLogic.evaluate("1.7976931348623157e308", "rad", 1); throw new AssertionError("Rounding overflow"); }
         catch (IllegalArgumentException e) { check(e.getMessage().equals("NUMERIC_OVERFLOW"), "Rounded numericValue stays finite"); }
         expect("(".repeat(64)+"1"+")".repeat(64),"1");

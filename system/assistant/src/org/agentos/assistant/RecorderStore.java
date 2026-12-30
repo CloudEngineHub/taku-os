@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.agentos.lab.SensitiveActionConfirmation;
 import org.json.JSONArray;
@@ -40,8 +41,35 @@ final class RecorderStore {
     private static RecorderLogic.Recording playingMemo;
     private static boolean paused;
     private static boolean startingCapture;
+    private static final NativeProviderJobs PLAY = new NativeProviderJobs("RecorderPlay", 1, 1);
+    private static Attempt preparing;
+
+    private static final class Attempt {
+        final long id, position;
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        final CompletableFuture<Void> ready = new CompletableFuture<>(), sought = new CompletableFuture<>();
+        Attempt(long id, long position) { this.id = id; this.position = position; }
+
+        void await(CompletableFuture<Void> callback) throws IOException {
+            try { callback.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("OPERATION_CANCELLED", interrupted);
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failure) {
+                if (failure.getCause() instanceof IOException error) throw error;
+                throw new IOException("RECORDER_PLAYBACK_FAILED", failure);
+            }
+        }
+
+        void fail(String code) {
+            IOException error = new IOException(code);
+            ready.completeExceptionally(error);
+            sought.completeExceptionally(error);
+        }
+    }
 
     static JSONObject call(Context context, String method, JSONObject input, int uid) throws Exception {
+        if (NativeProviderJobs.handles(method)) return PLAY.call(uid, method, input, null, false, null);
         if (method == null || !FIELDS.containsKey(method)) throw new IllegalArgumentException("RECORDER_ACTION_UNSUPPORTED");
         for (var keys = input.keys(); keys.hasNext();) if (!FIELDS.get(method).contains(keys.next()))
             throw new IllegalArgumentException("INVALID_ARGUMENT");
@@ -49,7 +77,7 @@ final class RecorderStore {
             case "status" -> status(context, uid);
             case "list" -> MediaPlaybackQuery.read(uid, cancel -> list(context.getContentResolver(), input, cancel));
             case "playback_status" -> playbackStatus();
-            case "play" -> play(context, input);
+            case "play" -> play(context, input, uid);
             case "pause" -> pause();
             case "stop_playback" -> stopPlayback();
             case "get", "resolve_item" -> item(get(context.getContentResolver(), recordingId(input)));
@@ -76,6 +104,10 @@ final class RecorderStore {
 
     private static synchronized JSONObject playbackStatus() throws Exception {
         try {
+            if (preparing != null) return new JSONObject().put("playing", false).put("paused", false)
+                    .put("state", "preparing").put("recordingId", preparing.id)
+                    .put("title", JSONObject.NULL).put("displayName", JSONObject.NULL)
+                    .put("positionMs", 0L).put("durationMs", 0L);
             if (player != null && !paused && !player.isPlaying()) releasePlayback();
             return new JSONObject().put("playing", player != null && !paused && player.isPlaying())
                     .put("paused", player != null && paused).put("state", player == null ? "idle" : paused ? "paused" : "playing")
@@ -87,68 +119,113 @@ final class RecorderStore {
         } catch (IllegalStateException invalid) { releasePlayback(); throw new IOException("RECORDER_PLAYBACK_FAILED", invalid); }
     }
 
-    private static synchronized JSONObject play(Context context, JSONObject input) throws Exception {
-        if (startingCapture || !RecorderSessions.status(context).isNull("activeSession")) throw new IllegalStateException("RECORDING_ALREADY_ACTIVE");
+    private static synchronized JSONObject play(Context context, JSONObject input, int uid) throws Exception {
+        if (startingCapture) throw new IllegalStateException("RECORDING_ALREADY_ACTIVE");
+        if (preparing != null) throw new IllegalStateException("OPERATION_BUSY");
         long position = input.has("positionMs") ? NativeAppAccess.integer(input.opt("positionMs"), "INVALID_POSITION") : -1;
         if (input.has("positionMs") && position < 0) throw new IllegalArgumentException("INVALID_POSITION");
-        if (!input.has("recordingId") && (player == null || !paused)) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
-        RecorderLogic.Recording memo = get(context.getContentResolver(), input.has("recordingId") ? recordingId(input) : playingMemo.id());
-        if (memo.isTrashed()) {
-            if (playingMemo != null && playingMemo.id() == memo.id()) releasePlayback();
-            throw new IllegalArgumentException("RECORDING_IS_TRASHED");
-        }
-        if (input.has("recordingId")) {
-            releasePlayback();
-            MediaPlayer pending = new MediaPlayer();
-            player = pending; playingMemo = memo; paused = true;
-            pending.setOnCompletionListener(done -> finishPlayback(done));
-            pending.setOnErrorListener((broken, what, extra) -> { finishPlayback(broken); return true; });
-            try {
-                pending.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-                pending.setDataSource(context, ContentUris.withAppendedId(COLLECTION, memo.id()));
-                pending.prepare();
-            } catch (Exception failure) { releasePlayback(); throw new IOException("RECORDER_PLAYBACK_FAILED", failure); }
-        }
+        boolean resume = !input.has("recordingId");
+        if (resume && (player == null || !paused)) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+        Attempt attempt = new Attempt(resume ? playingMemo.id() : recordingId(input), position);
+        // Reserve before returning the ticket so stop_playback also wins against a queued start.
+        JSONObject ticket = PLAY.call(uid, "play", input, null, false, () -> prepare(context, attempt, resume));
+        preparing = attempt;
+        return ticket;
+    }
+
+    private static void checkAttempt(Attempt attempt) throws IOException {
+        if (preparing != attempt) throw new IOException("OPERATION_CANCELLED");
+        if (System.nanoTime() >= attempt.deadline) throw new IOException("RECORDER_PLAYBACK_FAILED");
+    }
+
+    private static JSONObject prepare(Context context, Attempt attempt, boolean resume) throws Exception {
+        MediaPlayer candidate = null;
         try {
-            long duration = player.getDuration();
-            if (duration <= 0) throw new IOException("RECORDER_PLAYBACK_FAILED");
-            if (position > duration) throw new IllegalArgumentException("INVALID_POSITION");
-            if (position >= 0) {
-                java.util.concurrent.CompletableFuture<Void> sought = new java.util.concurrent.CompletableFuture<>();
-                player.setOnSeekCompleteListener(done -> sought.complete(null));
-                player.seekTo(position, MediaPlayer.SEEK_CLOSEST);
-                try { sought.get(3, TimeUnit.SECONDS); }
-                catch (java.util.concurrent.TimeoutException timeout) { throw new IOException("RECORDER_PLAYBACK_FAILED", timeout); }
-                finally { if (player != null) player.setOnSeekCompleteListener(null); }
+            if (!RecorderSessions.status(context).isNull("activeSession")) throw new IllegalStateException("RECORDING_ALREADY_ACTIVE");
+            RecorderLogic.Recording memo = get(context.getContentResolver(), attempt.id);
+            MediaPlayer retained;
+            synchronized (RecorderStore.class) {
+                checkAttempt(attempt);
+                if (memo.isTrashed()) {
+                    if (playingMemo != null && playingMemo.id() == memo.id()) clearPlayer();
+                    throw new IllegalArgumentException("RECORDING_IS_TRASHED");
+                }
+                if (resume && (player == null || !paused)) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+                retained = player;
+                player = null; playingMemo = null; paused = false;
             }
-            player.start(); paused = false;
-            return playbackStatus();
-        } catch (Exception failure) {
-            releasePlayback();
-            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-            if (failure instanceof IllegalStateException) throw new IOException("RECORDER_PLAYBACK_FAILED", failure);
-            throw failure;
+            if (!resume) release(retained);
+            // Only this worker owns the candidate. Callbacks signal progress, never start playback.
+            candidate = resume ? retained : new MediaPlayer();
+            candidate.setOnCompletionListener(RecorderStore::finishPlayback);
+            candidate.setOnErrorListener((broken, what, extra) -> {
+                synchronized (RecorderStore.class) {
+                    if (preparing == attempt) {
+                        preparing = null;
+                        attempt.fail("RECORDER_PLAYBACK_FAILED");
+                    }
+                    finishPlayback(broken);
+                }
+                return true;
+            });
+            if (!resume) {
+                candidate.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                candidate.setDataSource(context, ContentUris.withAppendedId(COLLECTION, memo.id()));
+                candidate.setOnPreparedListener(done -> attempt.ready.complete(null));
+                candidate.prepareAsync();
+                attempt.await(attempt.ready);
+            }
+            long duration = candidate.getDuration();
+            if (duration <= 0) throw new IOException("RECORDER_PLAYBACK_FAILED");
+            if (attempt.position > duration) throw new IllegalArgumentException("INVALID_POSITION");
+            if (attempt.position >= 0) {
+                candidate.setOnSeekCompleteListener(done -> attempt.sought.complete(null));
+                candidate.seekTo(attempt.position, MediaPlayer.SEEK_CLOSEST);
+                attempt.await(attempt.sought);
+            }
+            synchronized (RecorderStore.class) {
+                checkAttempt(attempt);
+                candidate.start();
+                player = candidate; candidate = null; playingMemo = memo;
+                preparing = null;
+                return playbackStatus();
+            }
+        } catch (IllegalStateException failure) {
+            if ("RECORDING_ALREADY_ACTIVE".equals(failure.getMessage()) || "NO_ACTIVE_PLAYBACK".equals(failure.getMessage())) throw failure;
+            throw new IOException("RECORDER_PLAYBACK_FAILED", failure);
+        } finally {
+            synchronized (RecorderStore.class) { if (preparing == attempt) preparing = null; }
+            release(candidate);
         }
     }
+
     private static synchronized JSONObject pause() throws Exception {
-        if (player == null || paused || !player.isPlaying()) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+        if (preparing != null || player == null || paused || !player.isPlaying()) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
         try { player.pause(); paused = true; return playbackStatus(); }
         catch (RuntimeException failure) { releasePlayback(); throw new IOException("RECORDER_PLAYBACK_FAILED", failure); }
     }
     private static synchronized JSONObject stopPlayback() throws Exception {
-        if (player == null) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
+        if (player == null && preparing == null) throw new IllegalStateException("NO_ACTIVE_PLAYBACK");
         releasePlayback();
         return playbackStatus().put("stopped", true);
     }
     private static synchronized void finishPlayback(MediaPlayer expected) {
-        if (player == expected) releasePlayback();
+        if (player == expected) clearPlayer();
     }
     private static void releasePlayback() {
+        if (preparing != null) preparing.fail("OPERATION_CANCELLED");
+        preparing = null;
+        clearPlayer();
+    }
+    private static void clearPlayer() {
         MediaPlayer previous = player;
         player = null; playingMemo = null; paused = false;
+        release(previous);
+    }
+    private static void release(MediaPlayer previous) {
         if (previous != null) {
-            try { previous.setOnCompletionListener(null); previous.setOnErrorListener(null); previous.setOnSeekCompleteListener(null); }
+            try { previous.setOnPreparedListener(null); previous.setOnCompletionListener(null); previous.setOnErrorListener(null); previous.setOnSeekCompleteListener(null); }
             catch (RuntimeException ignored) { }
             try { previous.release(); } catch (RuntimeException ignored) { Log.w("TakuRecorder", "Could not release playback"); }
         }

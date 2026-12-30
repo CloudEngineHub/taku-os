@@ -14,9 +14,19 @@ import org.json.JSONObject;
 
 /** Snapshot the exact bounded published image bytes; send uses these same verified bytes. */
 final class SmsMmsAttachment {
-    record Image(long mediaId, String displayName, String mimeType, byte[] bytes, int width, int height, String sha256) {
+    record Image(long mediaId, String mimeType, byte[] bytes, int width, int height, String sha256) {
+        // Both the confirmation card and the two PDU headers use only the verified format.
+        String displayName() {
+            return switch (mimeType) {
+                case "image/jpeg" -> "image.jpg";
+                case "image/png" -> "image.png";
+                case "image/gif" -> "image.gif";
+                case "image/webp" -> "image.webp";
+                default -> throw new IllegalArgumentException("MMS_MEDIA_UNSUPPORTED");
+            };
+        }
         JSONObject metadata() throws Exception {
-            return new JSONObject().put("mediaId", mediaId).put("displayName", displayName).put("mimeType", mimeType)
+            return new JSONObject().put("mediaId", mediaId).put("displayName", displayName()).put("mimeType", mimeType)
                     .put("sizeBytes", bytes.length).put("width", width).put("height", height).put("attachmentSha256", sha256);
         }
     }
@@ -54,7 +64,7 @@ final class SmsMmsAttachment {
                     || !name.equals(row.getString(1)) || !mime.equals(row.getString(2)) || row.getLong(3) != size)
                 throw new IllegalArgumentException("MEDIA_CHANGED");
         }
-        return new Image(id, name, mime, bytes, bounds.outWidth, bounds.outHeight, digest(bytes));
+        return new Image(id, mime, bytes, bounds.outWidth, bounds.outHeight, digest(bytes));
     }
     static String digest(byte[] bytes) throws Exception {
         byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);

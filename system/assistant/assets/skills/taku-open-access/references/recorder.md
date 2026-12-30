@@ -47,7 +47,7 @@ Errors include `RESOURCE_BUSY`, `CAPTURE_SILENCED`, `RECORDING_CANCELLED`, `RECO
 ## Playback of shared voice memos
 
 `playback_status` is an observation allowed in `readOnly`. The same object appears
-at `status.playback`: `{playing:boolean,paused:boolean,state:"idle"|"playing"|"paused",
+at `status.playback`: `{playing:boolean,paused:boolean,state:"idle"|"preparing"|"playing"|"paused",
 recordingId:long|null,title:string|null,displayName:string|null,positionMs:long,durationMs:long}`.
 Idle has null identity and zero positions. State and timing come from this provider's
 MediaPlayer; other apps' current playback is not exposed here.
@@ -58,9 +58,14 @@ non-trashed MediaStore Audio item under `Recordings/`; any prior player is relea
 An omitted ID resumes only a paused memo and rechecks its current trash state.
 An omitted position starts at zero for a new ID and preserves the paused position
 for resume. Seeking waits for the player; seeking exactly to duration can finish
-immediately and return idle after completion. `play` returns the verified playback
-object. `pause` requires playing state and returns paused state. `stop_playback`
-accepts playing or paused state, releases playback, and returns the idle object
+immediately and return idle after completion. The native tool waits for the verified
+playback object. The raw provider returns `{pending:true,operationId}` for `play`.
+Poll `operation/status` as the same UID until complete. Preparation and seeking
+share an eight-second deadline. Use `stop_playback` to interrupt a pending start.
+A second play during preparation returns `OPERATION_BUSY`. A stopped attempt
+returns `OPERATION_CANCELLED` and cannot start later.
+`pause` requires playing state and returns paused state. `stop_playback`
+accepts preparing, playing or paused state, releases playback, and returns the idle object
 plus `stopped:true`. Both idle stop and idle/non-playing pause fail with
 `NO_ACTIVE_PLAYBACK`; stop is intentionally not idempotent.
 
@@ -75,6 +80,7 @@ any active playback under the same lock before opening the microphone.
 ```sh
 content call --uri content://org.agentos.assistant.recorder --method playback_status
 content call --uri content://org.agentos.assistant.recorder --method play --arg '{"recordingId":42,"positionMs":0}'
+content call --uri content://org.agentos.assistant.recorder --method operation/status --arg '{"operationId":"<id from play>"}'
 content call --uri content://org.agentos.assistant.recorder --method pause
 content call --uri content://org.agentos.assistant.recorder --method play
 content call --uri content://org.agentos.assistant.recorder --method stop_playback

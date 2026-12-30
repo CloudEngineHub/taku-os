@@ -383,7 +383,7 @@ final class MemoryBridge {
             boolean files = args[5].endsWith(".files");
             JSONObject current = files ? new JSONObject().put("fileId", 42).put("revision", "file-version").put("displayName", "Invoice.pdf")
                     .put("relativePath", "Download/Receipts/").put("mimeType", "application/pdf").put("sizeBytes", 12345)
-                    : new JSONObject().put("mediaId", 42).put("mediaType", "image").put("displayName", "Trip.jpg")
+                    : new JSONObject().put("mediaId", 42).put("mediaType", "image").put("displayName", "Trip.jpg").put("revision", "exact-media-revision")
                     .put("album", "Camera").put("relativePath", "DCIM/Camera/").put("sizeBytes", 12345).put("mimeType", "image/jpeg");
             JSONObject input = new JSONObject(args[9]);
             if (files && args[7].equals("prepare")) current = new JSONObject().put("source", current).put("targetPath", "Documents/Work/")

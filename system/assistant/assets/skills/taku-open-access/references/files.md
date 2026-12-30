@@ -35,6 +35,8 @@ Android MediaProvider can append or preserve extensions based on MIME. The provi
 
 The read-only administrative `prepare` method accepts `operation:rename|move|copy` plus the operation parameters. It returns `{source,targetPath,newName,overwrite,collisions,state}` without mutation. The native broker uses `state` as the internal `expectedState` when dispatching an approved write; metadata or collision changes reject with `FILE_CHANGED_SINCE_APPROVAL`. This is a state check, not an approval token; trusted administrative calls remain subject to their own authorization.
 
+Raw provider `copy` returns `{pending:true,operationId}`. Poll `operation/status` as the same UID until complete or request `operation/cancel` using the same ID. The native broker handles polling. Submit the copy once. At most two copies can run, one per UID. Conflicting writes or exhausted capacity return `OPERATION_BUSY`. Before publishing, the worker rechecks the source revision, destination, cancellation and 30-second deadline. Cancellation or timeout before publication removes the pending row and returns `OPERATION_CANCELLED` or `OPERATION_TIMEOUT`.
+
 ## CLI and binary reads
 
 Run these commands on the phone as a trusted caller. Replace 42 with a current ID from `list`.
@@ -72,6 +74,9 @@ U=$(am get-current-user)
 content call --user "$U" --uri "$F" --method rename --arg '{"fileId":42,"newName":"invoice-2026.pdf"}'
 content call --user "$U" --uri "$F" --method move --arg '{"fileId":42,"targetPath":"Documents/Work/2026/"}'
 content call --user "$U" --uri "$F" --method copy --arg '{"fileId":42,"targetPath":"Download/Archive/","newName":"invoice-copy.pdf","overwrite":false}'
+content call --user "$U" --uri "$F" --method operation/status --arg '{"operationId":"<id from copy>"}'
+# To cancel a pending copy:
+content call --user "$U" --uri "$F" --method operation/cancel --arg '{"operationId":"<id from copy>"}'
 content call --user "$U" --uri "$F" --method prepare --arg '{"operation":"copy","fileId":42,"targetPath":"Download/Archive/","newName":"invoice-copy.pdf","overwrite":true}'
 content call --user "$U" --uri "$F" --method trash --arg '{"fileId":42}'
 content call --user "$U" --uri "$F" --method restore --arg '{"fileId":42}'

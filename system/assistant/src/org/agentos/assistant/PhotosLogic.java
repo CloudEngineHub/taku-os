@@ -16,7 +16,8 @@ public final class PhotosLogic {
 
     public record Media(long mediaId, String mediaType, String displayName, String album,
             String relativePath, String mimeType, long sizeBytes, int width, int height,
-            long durationMs, long dateTakenMs, long dateAddedSeconds, boolean isFavorite, boolean isTrashed) {
+            long durationMs, long dateTakenMs, long dateAddedSeconds, boolean isFavorite, boolean isTrashed,
+            String volume, long generation) {
         public Media {
             displayName = text(displayName); album = text(album);
             relativePath = text(relativePath); mimeType = text(mimeType);

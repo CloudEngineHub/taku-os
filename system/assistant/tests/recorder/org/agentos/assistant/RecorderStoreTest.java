@@ -153,7 +153,16 @@ public final class RecorderStoreTest {
     private static JSONObject request(Context context,String method,JSONObject input) throws Exception { return RecorderStore.call(context,method,input,2000); }
     private static JSONObject call(Context context,String method,JSONObject input) throws Exception {
         JSONObject result=request(context,method,input);
+        if (result.has("operationId")) return awaitPlayback(context, result);
         return result.optBoolean("pending") ? awaitResult(context,method,result) : result;
+    }
+    private static JSONObject awaitPlayback(Context context, JSONObject ticket) throws Exception {
+        for (int i = 0; i < 1000; i++) {
+            JSONObject value = request(context, "operation/status", ticket);
+            if (!value.optBoolean("pending")) return value;
+            Thread.sleep(10);
+        }
+        throw new AssertionError("Playback ticket did not settle");
     }
     // A busy host can exceed the provider's short synchronous wait even for a successful
     // start or stop. Observe that session without sending a second mutation.
@@ -328,6 +337,30 @@ public final class RecorderStoreTest {
         for (int invalid : new int[]{3,4,5,999}) fails("RECORDING_NOT_FOUND", () -> call(context,"play",new JSONObject().put("recordingId",invalid)));
         fails("RECORDING_IS_TRASHED", () -> call(context,"play",new JSONObject().put("recordingId",2)));
         for (Object position : new Object[]{-1,1.5,"1",JSONObject.NULL}) fails("INVALID_POSITION", () -> call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",position)));
+        for (boolean prepare : new boolean[]{true, false}) {
+            MediaPlayer.delayPrepare = prepare;
+            MediaPlayer.delaySeek = !prepare;
+            int starts = MediaPlayer.starts;
+            MediaPlayer previous = MediaPlayer.last;
+            JSONObject ticket = request(context, "play", new JSONObject().put("recordingId",1).put("positionMs",400));
+            for (int i=0; i<200 && (MediaPlayer.last == previous || (prepare ? MediaPlayer.last.prepared == null
+                    : MediaPlayer.last.seek == null)); i++) Thread.sleep(5);
+            MediaPlayer delayed = MediaPlayer.last;
+            check(delayed != null && delayed != previous && (prepare ? delayed.prepared != null : delayed.seek != null),
+                    "Player registered the delayed callback");
+            fails("OPERATION_NOT_FOUND", () -> RecorderStore.call(context, "operation/status", ticket, 2001));
+            fails("OPERATION_BUSY", () -> request(context, "play", new JSONObject().put("recordingId",1)));
+            var prepared = delayed.prepared;
+            var sought = delayed.seek;
+            check(ticket.getBoolean("pending") && call(context,"playback_status").getString("state").equals("preparing"),
+                    "Status remains available while preparing or seeking");
+            check(call(context,"stop_playback").getBoolean("stopped"), "Stop during pending playback");
+            if (prepare) prepared.onPrepared(delayed); else sought.onSeekComplete(delayed);
+            fails("OPERATION_CANCELLED", () -> awaitPlayback(context, ticket));
+            check(MediaPlayer.starts == starts && delayed.released && call(context,"playback_status").getString("state").equals("idle"),
+                    "A late callback cannot start a cancelled player");
+        }
+        MediaPlayer.delayPrepare = MediaPlayer.delaySeek = false;
         JSONObject playing=call(context,"play",new JSONObject().put("recordingId",1).put("positionMs",400));
         check(playing.getBoolean("playing") && playing.getString("state").equals("playing") && playing.getLong("recordingId")==1
                 && playing.getLong("positionMs")==400 && playing.getLong("durationMs")==1234, "Actual player position/duration exposed");

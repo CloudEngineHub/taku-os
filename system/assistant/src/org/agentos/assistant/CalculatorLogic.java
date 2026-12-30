@@ -70,11 +70,16 @@ final class CalculatorLogic {
         BigDecimal exponent = b.number.stripTrailingZeros();
         if (exponent.scale() <= 0 && exponent.abs().compareTo(BigDecimal.valueOf(1024)) <= 0) {
             int n = exponent.intValueExact();
-            if ((long) a.number.precision() * Math.abs(n) > 4096) return approximate(Math.pow(a.number.doubleValue(), n));
-            Value result = value(a.number.pow(Math.abs(n)), a.exact && b.exact);
-            return n < 0 ? divide(value(BigDecimal.ONE, true), result) : result;
+            if ((long) a.number.precision() * Math.abs(n) <= 4096) {
+                BigDecimal power = a.number.pow(Math.abs(n));
+                // Only the reciprocal has to fit a double for negative exponents.
+                if (n < 0) return divide(value(BigDecimal.ONE, true), new Value(power, a.exact && b.exact));
+                return value(power, a.exact && b.exact);
+            }
         }
-        return approximate(Math.pow(a.number.doubleValue(), b.number.doubleValue()));
+        double result = Math.pow(a.number.doubleValue(), b.number.doubleValue());
+        if (result == 0 && a.number.signum() != 0) throw error("NUMERIC_OVERFLOW");
+        return approximate(result);
     }
     private static final class Parser {
         final String input;

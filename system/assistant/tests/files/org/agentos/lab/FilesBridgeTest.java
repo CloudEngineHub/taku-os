@@ -30,6 +30,11 @@ public final class FilesBridgeTest {
                     "content://org.agentos.assistant.files", "--method", action, "--arg"}), "Exact action/current-user CLI");
             check(new JSONObject(MemoryBridge.command[9]).length() == 1, "Clean provider payload");
         }
+        MemoryBridge.ticket = true;
+        FilesBridge.control(new JSONObject().put("action", "copy").put("fileId", 42));
+        check(MemoryBridge.command[7].equals("operation/status") && new JSONObject(MemoryBridge.command[9])
+                .getString("operationId").equals("copy-1") && MemoryBridge.submissions == 1, "Poll one copy ticket");
+        MemoryBridge.ticket = false;
         check(!FilesBridge.observation(null) && !FilesBridge.requiresApproval(null), "Null fails closed");
         check(!FilesBridge.observation(new JSONObject().put("action", "unknown")), "Unknown action is not a read");
         for (String name : new String[]{"files", "taku_phone.files", "taku_phone/files", "taku_phone__files"}) check(OffDevicePolicy.contained(name), "Exact contained alias");
@@ -89,7 +94,16 @@ public final class FilesBridgeTest {
 final class MemoryBridge {
     static String[] command; static JSONObject result;
     static String command(String... args) { command = args; return "provider reply"; }
-    static JSONObject contentResult(String output) { return result; }
+    static boolean ticket;
+    static int submissions;
+    static JSONObject contentResult(String output) {
+        if (ticket && command[7].equals("copy")) {
+            if (++submissions != 1) throw new AssertionError("Copy submitted twice");
+            return new JSONObject().put("ok", true).put("result",
+                    new JSONObject().put("pending", true).put("operationId", "copy-1"));
+        }
+        return result;
+    }
 }
 final class PhoneAppCatalog { static int currentUser() { return 10; } }
 final class PhoneNativeTools { static JSONObject string(int max) { return new JSONObject().put("type", "string").put("maxLength", max); } }

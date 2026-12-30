@@ -3,7 +3,6 @@ package org.agentos.assistant;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
-import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,6 +19,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -42,19 +44,35 @@ final class FilesStore {
         default long nowMs() { return System.currentTimeMillis(); }
     }
 
-    static JSONObject call(Context context, String method, JSONObject input) throws Exception {
-        return call(new Device(context.getContentResolver()), method, input);
+    private static final NativeProviderJobs COPIES = new NativeProviderJobs("FilesCopy", 2, 1);
+    private static final Set<String> BUSY = new HashSet<>();
+
+    static JSONObject dispatch(int uid, Source source, String method, JSONObject input) throws Exception {
+        if ("copy".equals(method) || NativeProviderJobs.handles(method)) {
+            long started = System.nanoTime();
+            return COPIES.call(uid, method, input, null, true, () -> call(source, method, input, started));
+        }
+        return call(source, method, input);
     }
 
-    static synchronized JSONObject call(Source source, String method, JSONObject input) throws Exception {
+    static JSONObject call(Source source, String method, JSONObject input) throws Exception {
+        return call(source, method, input, System.nanoTime());
+    }
+
+    private static JSONObject call(Source source, String method, JSONObject input, long started) throws Exception {
         try {
             return switch (method == null ? "" : method) {
                 case "list" -> list(source, input);
                 case "get" -> item(get(source, fileId(input), flag(input, "includeTrashed", true)));
                 case "read_text" -> readText(source, input);
-                case "trash", "restore" -> update(source, fileId(input), method.equals("trash"), input.opt("expectedRevision"));
+                case "trash", "restore" -> {
+                    long id = fileId(input);
+                    try (Reservation ignored = reserve(Set.of("id:" + id))) {
+                        yield update(source, id, method.equals("trash"), input.opt("expectedRevision"));
+                    }
+                }
                 case "prepare" -> prepare(source, text(input, "operation", "", 16, "FILES_ACTION_UNSUPPORTED"), input).details();
-                case "rename", "move", "copy" -> relocate(source, method, input);
+                case "rename", "move", "copy" -> relocate(source, method, input, started);
                 default -> throw new IllegalArgumentException("FILES_ACTION_UNSUPPORTED");
             };
         } catch (SecurityException denied) { throw new SecurityException("FILES_PERMISSION_DENIED"); }
@@ -168,19 +186,46 @@ final class FilesStore {
         return new Destination(before, path, name, mime, collisions, details);
     }
 
-    private static JSONObject relocate(Source source, String method, JSONObject input) throws Exception {
+    // Never hold the reservation lock across a MediaStore call or stream I/O.
+    private record Reservation(Set<String> keys) implements AutoCloseable {
+        @Override public void close() {
+            synchronized (BUSY) { BUSY.removeAll(keys); }
+        }
+    }
+
+    private static Reservation reserve(Set<String> keys) {
+        synchronized (BUSY) {
+            if (!java.util.Collections.disjoint(BUSY, keys)) throw new IllegalStateException("OPERATION_BUSY");
+            BUSY.addAll(keys);
+            return new Reservation(keys);
+        }
+    }
+
+    private static JSONObject relocate(Source source, String method, JSONObject input, long started) throws Exception {
         Destination destination = prepare(source, method, input);
         if (input.has("expectedState") && (!(input.opt("expectedState") instanceof String state)
                 || !state.equals(destination.details().getString("state")))) throw new IllegalStateException("FILE_CHANGED_SINCE_APPROVAL");
         FilesLogic.FileItem before = destination.source();
-        if (!method.equals("copy") && before.relativePath().equals(destination.path()) && before.displayName().equals(destination.name()))
+        Set<String> keys = new HashSet<>();
+        keys.add("id:" + before.fileId());
+        keys.add("path:" + FilesLogic.folded(destination.path() + destination.name()));
+        for (FilesLogic.FileItem target : destination.collisions()) keys.add("id:" + target.fileId());
+        try (Reservation ignored = reserve(keys)) {
+            // A competing write may have completed while this operation was preparing.
+            if (!prepare(source, method, input).details().getString("state").equals(destination.details().getString("state")))
+                throw new IllegalStateException("FILE_CHANGED_SINCE_APPROVAL");
+            boolean copy = method.equals("copy");
+            if (!copy && before.relativePath().equals(destination.path()) && before.displayName().equals(destination.name()))
+                return item(verify(source, before.fileId(), destination));
+            for (FilesLogic.FileItem target : destination.collisions()) {
+                if (copy) checkCopy(started);
+                update(source, target.fileId(), true, target.revision());
+            }
+            if (copy) return copy(source, destination, started);
+            if (source.relocate(before, destination.path(), destination.name(), destination.mime()) != 1)
+                throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
             return item(verify(source, before.fileId(), destination));
-        // Keep overwritten items recoverable in MediaStore Trash, including on a later failure.
-        for (FilesLogic.FileItem target : destination.collisions()) update(source, target.fileId(), true, target.revision());
-        if (method.equals("copy")) return copy(source, destination);
-        if (source.relocate(before, destination.path(), destination.name(), destination.mime()) != 1)
-            throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
-        return item(verify(source, before.fileId(), destination));
+        }
     }
 
     private static FilesLogic.FileItem verify(Source source, long id, Destination destination) {
@@ -193,7 +238,14 @@ final class FilesStore {
         return after;
     }
 
-    private static JSONObject copy(Source source, Destination destination) throws Exception {
+    private static void checkCopy(long started) throws IOException {
+        NativeProviderJobs.checkCancelled();
+        // Stop abandoned copies before the broker's 35 s polling deadline.
+        if (System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(30)) throw new IOException("OPERATION_TIMEOUT");
+    }
+
+    private static JSONObject copy(Source source, Destination destination, long started) throws Exception {
+        checkCopy(started);
         long id = source.insertPending(destination.path(), destination.name(), destination.mime());
         if (id <= 0) throw new IllegalStateException("FILE_COPY_FAILED");
         if (id == destination.source().fileId()) throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
@@ -204,14 +256,22 @@ final class FilesStore {
                 byte[] buffer = new byte[32768];
                 long total = 0;
                 for (int count; (count = input.read(buffer)) != -1;) {
+                    checkCopy(started);
                     total += count;
                     if (total > FilesLogic.MAX_COPY_BYTES) throw new IOException("FILE_SIZE_LIMIT");
                     if (total > destination.source().sizeBytes()) throw new IOException("FILE_CHANGED_DURING_COPY");
                     output.write(buffer, 0, count);
                 }
-                if (total != destination.source().sizeBytes() || !get(source, destination.source().fileId(), false).equals(destination.source()))
-                    throw new IOException("FILE_CHANGED_DURING_COPY");
+                if (total != destination.source().sizeBytes()) throw new IOException("FILE_CHANGED_DURING_COPY");
             }
+            // Close/flush can block too. Check the selection again at the publication boundary.
+            checkCopy(started);
+            for (FilesLogic.FileItem row : source.read(null, false))
+                if (!row.isTrashed() && FilesLogic.sameDestination(row, destination.path(), destination.name()))
+                    throw new IOException("FILE_CHANGED_DURING_COPY");
+            if (!get(source, destination.source().fileId(), false).equals(destination.source()))
+                throw new IOException("FILE_CHANGED_DURING_COPY");
+            checkCopy(started);
             if (source.publish(id) != 1) throw new IllegalStateException("FILE_UPDATE_NOT_VERIFIED");
             JSONObject result = item(verify(source, id, destination)).put("sourceFileId", destination.source().fileId());
             verified = true;
@@ -292,7 +352,8 @@ final class FilesStore {
         }
         @Override public int publish(long id) {
             ContentValues values = new ContentValues(); values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            return resolver.update(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external_primary"), id), values, null, null);
+            return resolver.update(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external_primary"), id), values,
+                    "is_pending=1 AND is_trashed=0", null);
         }
         @Override public int delete(long id) {
             return resolver.delete(ContentUris.withAppendedId(MediaStore.Files.getContentUri("external_primary"), id), null, null);

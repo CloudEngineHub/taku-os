@@ -2,6 +2,7 @@ package org.agentos.assistant;
 
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.*;
 import org.json.JSONObject;
 
 /** Failure injection at the storage boundary exercises production copy/overwrite orchestration. */
@@ -19,12 +20,26 @@ public final class FilesOperationsTest {
         byte[] bytes = {1, 2, 3}; byte[] copied;
         boolean pending, ignoreUpdate, wrongName, wrongPath, wrongSize, trashAfter, missingAfter, nullInsert, nullOutput, failOutput, failClose, failPublish;
         int deletes, opens;
+        CountDownLatch copying, release;
+        boolean editOnClose;
         Source() { put(1, "source.txt", "Download/", 3, false); }
         void put(long id, String name, String path, long size, boolean trash) { rows.put(id, new FilesLogic.FileItem(id, name, path, "text/plain", size, 1, 2, trash, "external_primary", 1)); }
         @Override public List<FilesLogic.FileItem> read(Long id, boolean includeTrashed) {
             return rows.values().stream().filter(row -> (id == null || row.fileId() == id) && (includeTrashed || !row.isTrashed()) && !(row.fileId() == 100 && pending)).toList();
         }
-        @Override public InputStream open(long id) { opens++; return new ByteArrayInputStream(bytes); }
+        @Override public InputStream open(long id) {
+            opens++;
+            return new ByteArrayInputStream(bytes) {
+                @Override public int read(byte[] buffer, int offset, int count) {
+                    if (copying != null) {
+                        copying.countDown();
+                        try { release.await(5, TimeUnit.SECONDS); }
+                        catch (InterruptedException ignored) { /* Some streams swallow interrupts. */ }
+                    }
+                    return super.read(buffer, offset, count);
+                }
+            };
+        }
         @Override public int setTrashed(FilesLogic.FileItem selected, boolean trash, Long expiry) {
             long id = selected.fileId();
             events.add("trash:" + id); var row = rows.get(id);
@@ -50,6 +65,8 @@ public final class FilesOperationsTest {
             return new ByteArrayOutputStream() {
                 @Override public void write(byte[] buffer, int offset, int count) { if (failOutput) throw new IllegalStateException("WRITE_FAILED"); super.write(buffer, offset, count); }
                 @Override public void close() throws IOException {
+                    if (editOnClose) rows.put(1L, new FilesLogic.FileItem(1, "source.txt", "Download/",
+                            "text/plain", 3, 1, 2, false, "external_primary", 2));
                     if (failClose) throw new IOException("CLOSE_FAILED");
                     copied = toByteArray(); var old = rows.get(id); put(id, old.displayName(), old.relativePath(), copied.length, false);
                 }
@@ -63,7 +80,41 @@ public final class FilesOperationsTest {
     }
     private static JSONObject args(String action) { return new JSONObject().put("fileId", 1).put("newName", "result.pdf").put("targetPath", "Documents/Work").put("operation", action); }
     private static JSONObject call(Source source, String method, JSONObject args) throws Exception { return FilesStore.call(source, method, args); }
+    private static void concurrentCopy() throws Exception {
+        Source s = new Source();
+        s.put(2, "other.txt", "Download/", 3, false);
+        s.copying = new CountDownLatch(1);
+        s.release = new CountDownLatch(1);
+        JSONObject ticket = FilesStore.dispatch(41, s, "copy", args("copy"));
+        try {
+            check(ticket.getBoolean("pending") && s.copying.await(2, TimeUnit.SECONDS), "Worker holds a pending row");
+            fails("OPERATION_NOT_FOUND", () -> FilesStore.dispatch(42, s, "operation/status", ticket));
+            fails("OPERATION_NOT_FOUND", () -> FilesStore.dispatch(42, s, "operation/cancel", ticket));
+            fails("OPERATION_BUSY", () -> FilesStore.dispatch(41, s, "copy", args("copy")));
+            fails("OPERATION_BUSY", () -> call(s, "rename", args("rename")));
+            fails("OPERATION_BUSY", () -> call(s, "move", args("move").put("fileId", 2)));
+            var read = CompletableFuture.supplyAsync(() -> {
+                try { return call(s, "get", new JSONObject().put("fileId", 2)); }
+                catch (Exception error) { throw new CompletionException(error); }
+            });
+            check(read.get(1, TimeUnit.SECONDS).getLong("fileId") == 2, "Unrelated read during slow copy");
+            FilesStore.dispatch(41, s, "operation/cancel", ticket);
+        } finally { s.release.countDown(); }
+        fails("OPERATION_CANCELLED", () -> {
+            for (int i = 0; i < 200; i++) {
+                if (!FilesStore.dispatch(41, s, "operation/status", ticket).optBoolean("pending")) break;
+                Thread.sleep(10);
+            }
+        });
+        check(!s.events.contains("publish") && s.deletes == 1 && !s.rows.containsKey(100L), "Cancelled copy rolled back");
+        call(s, "rename", args("rename"));
+        Source edited = new Source(); edited.editOnClose = true;
+        fails("FILE_CHANGED_DURING_COPY", () -> call(edited, "copy", args("copy")));
+        check(!edited.events.contains("publish") && edited.deletes == 1, "Recheck source generation after flush");
+    }
+
     public static void main(String[] ignored) throws Exception {
+        concurrentCopy();
         for (String action : new String[]{"rename", "move", "copy"}) {
             Source s = new Source(); JSONObject input = args(action);
             JSONObject item = call(s, action, input);

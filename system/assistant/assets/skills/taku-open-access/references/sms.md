@@ -157,7 +157,10 @@ Read-only preflight `resolve_mms` returns canonical `address`, current `contactN
 `addressMasked`, `addressSuffix`, canonical `body`, `bodyLength`, `mediaId`,
 `attachmentSha256`, `displayName`, `mimeType`, `sizeBytes`, `width`, and `height`.
 It reads bounded image bytes and computes SHA-256 without sending or granting access.
-The card shows the recipient, full caption, filename/type/size/dimensions and digest.
+The card shows the recipient, full caption, outgoing filename/type/size/dimensions and digest.
+The outgoing `displayName` is derived from the verified image type (`image.jpg`,
+`image.png`, `image.gif` or `image.webp`). Both the MMS part name and Content-Location
+use that filename even if the local image is renamed during approval.
 
 ```sh
 content call --uri content://org.agentos.assistant.sms --method resolve_mms \

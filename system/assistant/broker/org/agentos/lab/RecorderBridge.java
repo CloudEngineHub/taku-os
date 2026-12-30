@@ -158,6 +158,8 @@ final class RecorderBridge {
             }
             args.put("confirmation", new JSONObject(confirmation.toString()));
         }
+        if ("play".equals(action)) return NativeProviderCall.call("content://org.agentos.assistant.recorder",
+                action, args, "RECORDER_SOURCE_UNAVAILABLE", "RECORDER_PROVIDER_ERROR");
         return callProvider(action, args);
     }
     private static JSONObject callProvider(String method, JSONObject args) throws Exception {

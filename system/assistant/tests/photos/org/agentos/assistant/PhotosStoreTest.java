@@ -39,7 +39,7 @@ public final class PhotosStoreTest {
         final List<Bundle> queries = new ArrayList<>();
         ContentValues lastUpdate;
         Uri lastUri;
-        boolean denied, nullCursor, ignoreWrite, wrongAlbum, wrongPath, wrongMoveSize, missingMove;
+        boolean moveDuringUpdate, denied, nullCursor, ignoreWrite, wrongAlbum, wrongPath, wrongMoveSize, missingMove;
         int updated = 1, closed;
         boolean nullInsert, nullOutput, failOutput, incorrectSize;
         int deletes, materialized, albumRows;
@@ -51,7 +51,7 @@ public final class PhotosStoreTest {
             if (nullCursor) return null;
             queries.add(args);
             Set<String> allowed = Set.of("_id", "_display_name", "datetaken", "date_added", "relative_path", "mime_type",
-                    "_size", "bucket_display_name", "width", "height", "duration", "is_favorite", "is_trashed", "is_pending");
+                    "_size", "bucket_display_name", "width", "height", "duration", "is_favorite", "is_trashed", "is_pending", "volume_name", "generation_modified");
             for (String column : columns) check(allowed.contains(column), "Public projection only: " + column);
             boolean video = uri.toString().contains("/video/");
             if (columns.length > 4) check(video == List.of(columns).contains("duration"), "Duration only for Video collection");
@@ -96,6 +96,7 @@ public final class PhotosStoreTest {
                     }
                     yield advanced;
                 }
+                case "isNull" -> rows.get(at[0])[mapping[(int) values[0]]] == null;
                 case "getString" -> rows.get(at[0])[mapping[(int) values[0]]];
                 case "getLong" -> ((Number) rows.get(at[0])[mapping[(int) values[0]]]).longValue();
                 case "getInt" -> ((Number) rows.get(at[0])[mapping[(int) values[0]]]).intValue();
@@ -106,7 +107,17 @@ public final class PhotosStoreTest {
 
         @Override public int update(Uri uri, ContentValues values, String selection, String[] args) {
             if (denied) throw new SecurityException("private data");
-            check(selection == null && args == null, "Item-scoped update");
+            if (values.containsKey("relative_path")) {
+                check(selection.equals("volume_name=? AND _id=? AND generation_modified=? AND is_pending=0 AND is_trashed=0"),
+                        "Conditional published revision update");
+                check(uri.toString().startsWith("content://media/" + args[0] + "/"), "Volume-scoped update");
+                for (Object[] row : uri.toString().contains("/video/") ? videos : images) {
+                    if (!row[0].toString().equals(args[1])) continue;
+                    if (moveDuringUpdate) { row[3] = "DCIM/Elsewhere/"; row[14] = 19L; }
+                    if (!row[13].equals(args[0]) || !row[14].toString().equals(args[2])
+                            || (int) row[11] != 0 || (int) row[12] != 0) return 0;
+                }
+            } else check(selection == null && args == null, "Item-scoped update");
             lastUpdate = values; lastUri = uri;
             if (!ignoreWrite && updated == 1) {
                 for (Object[] row : uri.toString().contains("/video/") ? videos : images) {
@@ -172,7 +183,7 @@ public final class PhotosStoreTest {
 
     private static Object[] row(long id, boolean video, int trash, int pending) {
         return new Object[]{id, "Trip.jpg", "Camera", "DCIM/Camera/", video ? "video/mp4" : "image/jpeg", 123L,
-                100, 200, 0L, 100L, 0, trash, pending, 3000L};
+                100, 200, 0L, 100L, 0, trash, pending, "external_primary", 17L, 3000L};
     }
     private static JSONObject call(Resolver resolver, String method, JSONObject input) throws Exception {
         return PhotosStore.call(new Context(resolver), method, input);
@@ -346,6 +357,15 @@ public final class PhotosStoreTest {
             fails("INVALID_ALBUM_ROOT", () -> call(r, "media/move", new JSONObject(input.toString()).put("root", type.equals("video") ? "Pictures" : "Movies")));
             check(r.lastUpdate == null, "Invalid root rejected before update");
             fails("PHOTO_CHANGED_SINCE_APPROVAL", () -> call(r, "media/move", new JSONObject(input.toString()).put("expectedMedia", "stale")));
+            Object[] selected = (type.equals("video") ? r.videos : r.images).get(0);
+            input.put("expectedMedia", call(r, "media/get", input).getString("revision"));
+            selected[14] = 18L;
+            fails("PHOTO_CHANGED_SINCE_APPROVAL", () -> call(r, "media/move", input));
+            check(r.lastUpdate == null, "Same-size edit rejected before update");
+            input.put("expectedMedia", call(r, "media/get", input).getString("revision"));
+            r.moveDuringUpdate = true;
+            fails("PHOTO_CHANGED_SINCE_APPROVAL", () -> call(r, "media/move", input));
+            check(selected[3].equals("DCIM/Elsewhere/"), "Concurrent move preserved");
         }
         Resolver ambiguous = new Resolver(); ambiguous.images.add(row(1, false, 0, 0)); ambiguous.videos.add(row(1, true, 0, 0));
         JSONObject input = new JSONObject().put("mediaId", 1).put("album", "Trips");
@@ -357,7 +377,7 @@ public final class PhotosStoreTest {
             Resolver r = new Resolver(); r.images.add(row(1, false, 0, 0));
             r.ignoreWrite = scenario == 0; r.updated = scenario == 1 ? 0 : 1; r.wrongAlbum = scenario == 2;
             r.wrongPath = scenario == 3; r.wrongMoveSize = scenario == 4; r.missingMove = scenario == 5;
-            fails("PHOTO_UPDATE_NOT_VERIFIED", () -> call(r, "media/move", input));
+            fails(scenario == 1 ? "PHOTO_CHANGED_SINCE_APPROVAL" : "PHOTO_UPDATE_NOT_VERIFIED", () -> call(r, "media/move", input));
         }
     }
 

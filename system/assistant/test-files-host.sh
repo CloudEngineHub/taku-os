@@ -10,6 +10,7 @@ mkdir -p "$task_out/classes"
 "$JDK/bin/javac" --release 17 -d "$task_out/classes" system/assistant/src/org/agentos/assistant/FilesLogic.java
 "$JDK/bin/javac" --release 17 -cp "$task_out/classes:$task_out/json.jar:$ANDROID_JAR" -d "$task_out/classes" \
  system/assistant/src/org/agentos/assistant/NativeAppAccess.java \
+ system/assistant/src/org/agentos/assistant/NativeProviderJobs.java \
  system/assistant/src/org/agentos/assistant/FilesStore.java \
  system/assistant/src/org/agentos/assistant/FilesSnapshotBudget.java \
  system/assistant/src/org/agentos/assistant/FilesProvider.java \
@@ -18,6 +19,7 @@ mkdir -p "$task_out/classes"
  system/assistant/tests/files/org/agentos/assistant/FilesLogicTest.java \
  system/assistant/tests/files/org/agentos/assistant/FilesStoreTest.java \
  system/assistant/tests/files/org/agentos/assistant/FilesOperationsTest.java \
+ system/assistant/broker/org/agentos/lab/NativeProviderCall.java \
  system/assistant/broker/org/agentos/lab/FilesBridge.java \
  system/assistant/broker/org/agentos/lab/OffDevicePolicy.java \
  system/assistant/tests/files/org/agentos/lab/FilesBridgeTest.java

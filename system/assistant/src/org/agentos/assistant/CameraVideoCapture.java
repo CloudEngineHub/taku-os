@@ -175,7 +175,7 @@ final class CameraVideoCapture implements AutoCloseable {
                 height = Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
                 duration = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
                 if (width <= 0 || height <= 0 || Math.max(width, height) > 1920 || Math.min(width, height) > 1080 || duration <= 0
-                        || !audio && "yes".equals(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)))
+                        || audio != "yes".equals(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)))
                     throw new IOException("CAMERA_CAPTURE_FAILED");
             } catch (RuntimeException invalid) { throw new IOException("CAMERA_CAPTURE_FAILED", invalid); }
             ContentValues done = new ContentValues();
@@ -183,6 +183,7 @@ final class CameraVideoCapture implements AutoCloseable {
             done.put(MediaStore.MediaColumns.WIDTH, width);
             done.put(MediaStore.MediaColumns.HEIGHT, height);
             done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            NativeProviderJobs.checkCancelled();
             if (resolver.update(uri, done, null, null) != 1) throw new IOException("CAMERA_SAVE_NOT_VERIFIED");
             String[] columns = {"_id", "_display_name", "relative_path", "mime_type", "_size", "width", "height", "duration", "datetaken", "is_trashed", "is_pending"};
             try (Cursor row = resolver.query(uri, columns, null, null, null)) {
@@ -220,7 +221,7 @@ final class CameraVideoCapture implements AutoCloseable {
             height = Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             duration = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
             if (width <= 0 || height <= 0 || Math.max(width, height) > 1920 || Math.min(width, height) > 1080 || duration <= 0
-                    || !audio && "yes".equals(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)))
+                    || audio != "yes".equals(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)))
                 throw new IOException("CAMERA_CAPTURE_FAILED");
         } catch (RuntimeException invalid) { throw new IOException("CAMERA_CAPTURE_FAILED", invalid); }
         ContentValues values = new ContentValues();
@@ -241,6 +242,7 @@ final class CameraVideoCapture implements AutoCloseable {
                 while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
             }
             ContentValues done = new ContentValues(); done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            NativeProviderJobs.checkCancelled();
             if (resolver.update(uri, done, null, null) != 1) throw new IOException("CAMERA_SAVE_NOT_VERIFIED");
             String[] columns = {"_id", "_display_name", "relative_path", "mime_type", "_size", "width", "height", "duration", "datetaken", "is_trashed", "is_pending"};
             try (Cursor row = resolver.query(uri, columns, null, null, null)) {

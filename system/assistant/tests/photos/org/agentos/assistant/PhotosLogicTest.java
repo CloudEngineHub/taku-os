@@ -22,7 +22,7 @@ public final class PhotosLogicTest {
     private static PhotosLogic.Media media(long id, String type, String album, String path, long taken, long added, boolean favorite, boolean trash) {
         return new PhotosLogic.Media(id, type, "Trip " + id + (type.equals("video") ? ".mp4" : ".jpg"), album, path,
                 type.equals("video") ? "video/mp4" : "image/jpeg", 123, 100, 200, type.equals("video") ? 3000 : 0,
-                taken, added, favorite, trash);
+                taken, added, favorite, trash, "external_primary", 1);
     }
     private static PhotosLogic.Filter filter(String type, String album, String query, PhotosLogic.Window window, boolean favorite, boolean trash) {
         return new PhotosLogic.Filter(type, album, query, window, favorite, trash);
