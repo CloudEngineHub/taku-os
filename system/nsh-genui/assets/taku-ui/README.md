@@ -15,17 +15,22 @@ device's fixed dependency set. `index.d.ts` has every component's props, `tokens
 | `TakuRollingNumber`, `TakuTextRoll` | The same turn for a number and for a short code or word (`C52` to `C48`) in text of your own; `class` sets the text. A number follows a `TakuSlider` by itself, without a turn and with the same room for every digit, so what is beside it stands still; set `live` while a gesture of your own changes it. |
 | `TakuSegmentedBar` | How a whole divides, as blocks in a tray: `segments`, `total` (what is left is hatched), `legend`. `variant="ticks"` is a fine scale for one share. |
 | `TakuRingGauge` | One share of a whole as a ring with its number inside, colored by how much there is; `variant="half"` is an arch, above a button. |
+| `TakuRings` | Up to three goals of one day, each a ring in the next, beside their numbers: `rings` with a `value` from 0 to 100, a `label` for a screen reader and an `icon` at the start (`flame`, `run`, `stand`). The first is the outer one, in the brand color. |
+| `TakuDotTrend` | How one measure went, as a line of dots: `values` in order, the last one now. `min` and `max` hold the rows still where new values come in. Below a `TakuMetric size="sm"` it is a card of half the width. |
+| `TakuRangeScale` | Where a score stands between bad and good, as strokes from red to green: `value`, `min`, `max`, `labels` for the ends. `good="low"` for a noise or a risk, `good="none"` for a scale that is neither. The number stands above it. |
 | `TakuDotGrid` | Progress as dots, `value` of `total`: days, sessions, pages. The last one done takes the brand color. |
 | `TakuMatrixCell` | One dot of a grid the user fills in: habits by day, seats, slots. `tone="brand"` marks today, checked or not. Never a grid of buttons. |
 | `TakuDotGlyph` | A sign made of dots. Weather: `sun`, `partly-cloudy`, `cloud`, `rain`, `snow`, `bolt`, `wind`, `fog`, `moon` (a clear night), `sunrise`, `sunset`. Health: `sleep`, `heart`, `focus`. Home: `humidity`, `leaf` (air), `flame` (heating), `energy`, `lamp`, `air-conditioner`. Sports: `ball`, `golf`, `hockey`, `racing`, `trophy`, `run`, `walk`. Trips: `plane`, `train`, `car`, `pin`. The rest: `file`, `lock`, `quote` (a summary). A charge is `power-low`, `power-medium` or `power-high`, each in its own color, or a `bolt` with an exact `level`. Leads a pill, or stands beside a large number. |
-| `TakuIcon`, `TakuPlane` | A 16 high glyph for a title row, the one that means the subject: a trip (`plane`, `train`, `car`, `map`, `locate`, `home`, `bed`), food and shops (`utensils`, `coffee`, `bag`), an order on its way (`chef-hat`, `package`, `truck`, `home`), money (`wallet`, `coins`, `budget`, `tag`), time and tasks (`check`, `checklist`, `calendar`, `clock`, `hourglass`, `bell`), health (`dumbbell`, `heart`, `droplet`, `flame`), weather (`sun`, `moon`, `cloud`, `bolt`), media (`book`, `music`, `photos`), the rest (`sliders`, `sparkles` for what Taku does, `file-attachment`, `lock`, `wifi`, `arrow-right`, `arrow-up-right`, `close`). Any other name draws nothing. `TakuPlane` is the airliner that leads a pill about a flight. |
+| `TakuIcon`, `TakuPlane` | A 16 high glyph for a title row, the one that means the subject: a trip (`plane`, `train`, `car`, `map`, `locate`, `home`, `bed`), food and shops (`utensils`, `coffee`, `bag`), an order on its way (`chef-hat`, `package`, `truck`, `home`), money (`wallet`, `coins`, `budget`, `tag`), time and tasks (`check`, `checklist`, `calendar`, `clock`, `hourglass`, `bell`), health (`dumbbell`, `run`, `stand`, `heart`, `droplet`, `flame`), weather (`sun`, `moon`, `cloud`, `bolt`, `leaf` for the air), media (`book`, `music`, `photos`, `play`, `pause`, `skip-back`, `skip-forward`, `waveform`, `earbuds`), a post (`heart`, `comment`, `send`), the rest (`sliders`, `sparkles` for what Taku does, `file-attachment`, `lock`, `wifi`, `arrow-right`, `arrow-up-right`, `close`). Any other name draws nothing. `TakuPlane` is the airliner that leads a pill about a flight. |
 | `TakuBrandMark` | The mark of an airline, a shop or a service by its `name` ("Slack", "Google Calendar", "Figma", "Instagram"), for a card's `icon`; one that is not known gets its first letters. `size` is 16 unless you say so. |
 | `TakuStatRow` | A list of amounts: names on the left edge, values on the right, with an optional thin `progress`. |
 | `TakuListRow` | One of a list that is more than an amount, on a ground of its own. What it is given decides its form: with `body` a message (`title` is who, `meta` when, `trailing` where, `flag` why it is shown), with an imported photograph as `leading` a stop with a large picture (`tag="Day 1"`, `detail`), else a line such as a meeting, which gets an arrow with `onPress`. `step` and `steps` number the rows of an order along a rail; stack those without a gap. |
-| `TakuAvatars` | Who is in it, or where it is from: `items` with a `name` and an imported `image`, overlapping; more than four are counted. Without a picture a known service has its mark and anybody else their first letters. `size={16}` for sources, `size={32} shape="square"` for the sender of a message. |
+| `TakuAvatars` | Who is in it, or where it is from: `items` with a `name` and an imported `image`, overlapping; more than four are counted. Without a picture a known service has its mark and anybody else their first letters. `size={16}` for sources, the first of which is in front, `size={32} shape="square"` for the sender of a message. |
 | `TakuSteps` | Where an order, an application or a repair is on its way: two to five `items` with a `label` and an `icon`, and `current`, counted from 0; `items.length` when all are done. |
 | `TakuCheckRow` | One line of a list to tick, `label`, `checked`, `onChange={({ checked }) => ...}`: what is done is struck through. Below the last one `TakuProgress` with `height={8} tone="positive"`. |
 | `TakuWeekStrip` | One week of a calendar: seven `days` with a `label`, a `date` and `marked` where something is on, `selected` for today, `onChange={({ index }) => ...}` to choose one. |
+| `TakuPhotoStack` | Two or three posts or pictures as prints on a pile: `items` with an imported `image`, a `name`, an `avatar` and a `footer`. The first is in front; one that is pressed comes forward. |
+| `TakuCover` | What music comes in: `name` and an imported `image` as a sleeve with its record half out, or with `record` the record itself, which turns while `playing`. |
 | `TakuPill` | One line of state, 64 high, with a `leading` sign and a `trailing` value ("23°") or control. A Feed card published as a control closes around it. |
 | `TakuMotion` | Brings its content in once. Give groups a `delay` of 0, 40, 80 to arrive in order. |
 | `TakuButton` | An action. The default `primary`, black in light and white in dark, for the one the card is for, `secondary` or `ghost` for the rest, `destructive` for a loss, `brand` only for what cannot wait. `loading` while it runs; `compact` in a dense row. `icon` stands before the label, and `iconOnly` makes it a round button of the icon alone. Two share a row in equal halves, each in a `<View class="flex-1">`. |
@@ -172,5 +177,53 @@ An order on its way:
 <TakuCard title="Ramen Zen" icon={<TakuIcon name="locate" />} trailing="Order 77">
   <Text class="font-display text-2xl tracking-tighter">Arriving in <Text class="text-accents-brand">8</Text> min</Text>
   <TakuSteps current={2} items={[{ label: "Cooking", icon: "chef-hat" }, { label: "Packed", icon: "package" }, { label: "On the way", icon: "truck" }, { label: "Home", icon: "home" }]} />
+</TakuCard>
+```
+
+A measure with its trend, half as wide as the card:
+
+```tsx
+<TakuCard title="Heart rate" icon={<TakuIcon name="heart" />}>
+  <TakuMetric size="sm" value={72} unit="BPM" />
+  <TakuDotTrend values={readings()} min={50} max={110} accessibilityLabel="Heart rate, the last 20 readings" />
+</TakuCard>
+```
+
+A score between bad and good:
+
+```tsx
+<TakuCard title="Air quality" icon={<TakuIcon name="leaf" />} trailing="10 min ago">
+  <View class="flex-row items-end justify-between">
+    <TakuMetric size="xl" value={80} unit="/100" />
+    <View class="items-end gap-1 pb-2">
+      <Text class="text-base font-medium">GOOD</Text>
+      <Text class="text-sm text-muted-foreground">Safe to run outside</Text>
+    </View>
+  </View>
+  <TakuRangeScale value={80} />
+</TakuCard>
+```
+
+What is playing, where the card can really control it:
+
+```tsx
+<TakuCard>
+  <View class="flex-row items-center gap-3">
+    <TakuCover record playing={playing()} name="brat" image={cover} />
+    <View class="flex-1 gap-1">
+      <Text class="text-xl font-medium">365</Text>
+      <Text class="text-base text-labels-secondary">Charli xcx</Text>
+    </View>
+  </View>
+  <View class="flex-row items-center gap-2">
+    <Text class="text-xs text-muted-foreground">00:54</Text>
+    <View class="flex-1"><TakuProgress value={23} height={6} accessibilityLabel="Progress" /></View>
+    <Text class="text-xs text-muted-foreground">03:54</Text>
+  </View>
+  <View class="flex-row items-center justify-center gap-6">
+    <TakuButton iconOnly variant="ghost" icon="skip-back" label="Previous" onPress={previous} />
+    <TakuButton iconOnly icon={playing() ? "pause" : "play"} label={playing() ? "Pause" : "Play"} onPress={toggle} />
+    <TakuButton iconOnly variant="ghost" icon="skip-forward" label="Next" onPress={next} />
+  </View>
 </TakuCard>
 ```

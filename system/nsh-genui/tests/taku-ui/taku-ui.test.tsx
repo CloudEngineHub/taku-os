@@ -1034,6 +1034,117 @@ describe("rows and small parts", () => {
   });
 });
 
+describe("charts and media", () => {
+  const charts = (options: { colorScheme?: "light" | "dark" } = {}, what = "charts") => open("./App.tsx", { platform: "android", width: 380, height: 4800, ...options, host: { params: { surface: "chat", rows: what, entered: true } } });
+  const length = (name: keyof typeof theme.cssVars.theme) => parseFloat(String(theme.cssVars.theme[name]));
+  const middle = ({ x, width }: { x: number; width: number }) => x + width / 2;
+  /** Presses the second of a pile where it is seen: at its right edge, as the one in front covers its middle. */
+  const pressBehind = (app: Awaited<ReturnType<typeof charts>>, name: string) => {
+    const { width, height } = app.layout("id:photo-0")!;
+    return app.press(`label:${name}`, { position: { x: width * 0.93, y: height / 2 } });
+  };
+
+  test("a trend is eleven rows of dots high, whatever it is given", async () => {
+    const app = await charts();
+    expect(app.layout("label:Heart rate")!.height).toBe(10 * 8 + 4);
+    await app.press("label:Next reading");
+    expect(app.layout("label:Heart rate")!.height).toBe(10 * 8 + 4);
+  });
+
+  test("rings say how much of each goal is done, of three at most and never more than all", async () => {
+    const app = await charts();
+    expect(app.count("label:Move 67%, Exercise 100%, Stand 0%")).toBe(1);
+    const { width, height } = app.layout("label:Move 67%, Exercise 100%, Stand 0%")!;
+    expect([width, height]).toEqual([120, 120]);
+  });
+
+  test("a scale names its ends by their numbers, or as the card does", async () => {
+    const app = await charts();
+    expect(app.count("label:80, 0 – 100")).toBe(1);
+    expect(app.count("label:Noise, 3 of 5")).toBe(1);
+    for (const end of ["0", "100", "Calm", "Loud"]) expect(app.texts()).toContain(end);
+    expect(app.texts()).not.toContain("5");
+  });
+
+  test("a print that is pressed comes to the front, and the others go on behind it", async () => {
+    for (const mode of ["light", "dark"] as const) {
+      const app = await charts({ colorScheme: mode });
+      const ground = (index: number) => app.viewStyle(`id:photo-${index}`)?.backgroundColor;
+      // Only what is behind is pressed, and there are three at most.
+      expect(["Ada", "Bo", "Cy", "Di"].map((name) => app.count(`label:${name}`) - (name === "Di" ? 0 : 1))).toEqual([0, 1, 1, 0]);
+      expect([ground(0), ground(1)]).toEqual([color("card", mode), color("background", mode)]);
+      const before = app.layout("id:pile")!.height;
+      await pressBehind(app, "Bo");
+      await app.wait(400);
+      expect([ground(0), ground(1)]).toEqual([color("background", mode), color("card", mode)]);
+      expect(app.texts()).toContain("did front 1");
+      expect(app.layout("id:pile")!.height).toBe(before);
+    }
+  });
+
+  test("a pile is as high as its highest print, each a little over half as wide and in the middle", async () => {
+    const app = await charts();
+    const pile = app.layout("id:pile")!;
+    const print = app.layout("id:photo-0")!;
+    expect(Math.abs(print.width / pile.width - 0.562)).toBeLessThan(0.01);
+    expect(Math.abs(middle(print) - middle(pile))).toBeLessThan(1);
+    expect(Math.abs(print.height - pile.height)).toBeLessThan(1);
+  });
+
+  test("a cover without a picture has the first letters of its name, and its record sticks out of it", async () => {
+    const app = await charts();
+    expect(app.texts()).toContain("BT");
+    const sleeve = app.layout("label:Blue Train")!;
+    expect([sleeve.width, sleeve.height]).toEqual([76, 64]);
+    const record = app.layout("label:Kind of Blue")!;
+    expect([record.width, record.height]).toEqual([96, 96]);
+    expect(app.layout("id:record-label")!.width).toBeLessThan(48);
+  });
+
+  test("a record is played and stopped", async () => {
+    const app = await charts();
+    await app.press("label:Play");
+    expect(app.count("label:Pause")).toBe(1);
+    await app.press("label:Pause");
+    expect(app.count("label:Play")).toBe(1);
+  });
+
+  test("of people the last is in front, and of the marks of sources the first", async () => {
+    const app = await charts();
+    const letters = app.texts().filter((text) => ["K", "L"].includes(text));
+    // Views are listed from the back to the front.
+    expect(letters).toEqual(["K", "L", "L", "K"]);
+    const [first, last] = [app.layout("id:people")!, app.layout("id:sources")!];
+    expect([first.width, last.width].every((width) => width > 0)).toBe(true);
+    expect(app.count("label:Kim, Lee")).toBe(2);
+  });
+
+  test("a unit that is a word stands apart from its number, and one that goes on from it does not", async () => {
+    const app = await charts();
+    const gap = (value: string, unit: string) => {
+      const [number, after] = [app.layout(`text:${value}`)!, app.layout(`text:${unit}`)!];
+      return Math.round(after.x - number.x - number.width);
+    };
+    expect(gap("72", "BPM")).toBe(length("space-compact"));
+    expect(gap("80", "/100")).toBe(length("space-extra-tight"));
+  });
+
+  test("the icons of a player and of a post are drawn", () => {
+    for (const name of ["play", "pause", "skip-back", "skip-forward", "waveform", "earbuds", "run", "stand", "flame"]) expect(Object.hasOwn(lines.fills, name)).toBe(true);
+    for (const name of ["comment", "send", "leaf", "flame"]) expect(Object.hasOwn(lines.paths, name)).toBe(true);
+    expect(Object.keys(lines.fills).filter((name) => Object.hasOwn(glyphs.paths, name))).toEqual([]);
+  });
+
+  test("what a model hands over that is no list, number or picture does not break a card", async () => {
+    const app = await charts({}, "loose charts");
+    expect(app.texts()).toContain("all of it stands");
+    expect(app.count("label:9 40%, 0%")).toBe(1);
+    // The last there is stands in front, where the card names one beyond it, and stays there when the card does not move it.
+    await pressBehind(app, "5");
+    expect(app.viewStyle("id:photo-1")?.backgroundColor).toBe(color("card"));
+  });
+});
+
 describe("signs made of dots", () => {
   /** The 37 icons of the design's page by their grid, with how many dots each has. */
   const nine = {

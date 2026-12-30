@@ -2,8 +2,8 @@ import { host, mount, signal, Text, token, View } from "nsh";
 import { DOT_SIGN_NAMES } from "./.taku-deps/taku-ui/dots";
 import picture from "./.taku-deps/taku-ui/media/plane.svg";
 import {
-  TAKU_UI_VERSION, TakuAvatars, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuCheckRow, TakuChip, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuGlassFrame, TakuIcon, TakuInput, TakuListRow,
-  TakuMatrixCell, TakuMetric, TakuMotion, TakuPill, TakuPressable, TakuProgress, TakuRingGauge, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSteps, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens, TakuWeekStrip,
+  TAKU_UI_VERSION, TakuAvatars, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuCheckRow, TakuChip, TakuCover, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuDotTrend, TakuGlassFrame, TakuIcon, TakuInput, TakuListRow,
+  TakuMatrixCell, TakuMetric, TakuMotion, TakuPhotoStack, TakuPill, TakuPressable, TakuProgress, TakuRangeScale, TakuRingGauge, TakuRings, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSteps, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens, TakuWeekStrip,
 } from "taku-ui";
 import type { TakuDotGlyphName } from "taku-ui";
 
@@ -294,6 +294,51 @@ function LooseRows() {
   );
 }
 
+/** Drawings of data, and what music and posts are shown as. */
+function Charts() {
+  const log = signal<string[]>([]);
+  const rate = signal([70, 72, 71]);
+  const playing = signal(false);
+  return (
+    <TakuSurface>
+      <View testID="half" style={{ width: 158 }}><TakuDotTrend values={rate()} accessibilityLabel="Heart rate" /></View>
+      <TakuButton label="Next reading" onPress={() => rate.update((all) => [...all, 74])} />
+      <View testID="rings" class="flex-row"><TakuRings rings={[{ value: 67, label: "Move", icon: "flame" }, { value: 140, label: "Exercise" }, { value: 0, label: "Stand" }, { value: 5, label: "Fourth" }]} /></View>
+      <TakuRangeScale value={80} />
+      <TakuRangeScale value={3} min={1} max={5} good="low" labels={["Calm", "Loud"]} accessibilityLabel="Noise, 3 of 5" />
+      <View testID="pile"><TakuPhotoStack items={["Ada", "Bo", "Cy", "Di"].map((name) => ({ image: picture, name, footer: <Text>{`by ${name}`}</Text> }))} onChange={({ index }) => log.update((all) => [...all, `front ${index}`])} /></View>
+      <View testID="sleeve" class="flex-row"><TakuCover name="Blue Train" /></View>
+      <View testID="record" class="flex-row"><TakuCover record playing={playing()} name="Kind of Blue" image={picture} size={96} /></View>
+      <TakuButton iconOnly icon={playing() ? "pause" : "play"} label={playing() ? "Pause" : "Play"} onPress={() => playing.set(!playing())} />
+      <View testID="people" class="flex-row"><TakuAvatars items={[{ name: "Kim" }, { name: "Lee" }]} /></View>
+      <View testID="sources" class="flex-row"><TakuAvatars size={16} items={[{ name: "Kim" }, { name: "Lee" }]} /></View>
+      <TakuMetric value={72} unit="BPM" />
+      <TakuMetric value={80} unit="/100" />
+      <Text>{`did ${log().join(", ")}`}</Text>
+    </TakuSurface>
+  );
+}
+
+/** The same, given what a model writes and nothing on the phone checks. */
+function LooseCharts() {
+  const loose = (attributes: object) => attributes;
+  return (
+    <TakuSurface>
+      <TakuDotTrend {...loose({ values: "none", accessibilityLabel: "No list" }) as { values: []; accessibilityLabel: string }} />
+      <TakuDotTrend {...loose({ values: [null, "7", {}, NaN, 7], min: "low", accessibilityLabel: "Some numbers" }) as { values: []; accessibilityLabel: string }} />
+      <TakuRings {...loose({ rings: undefined }) as { rings: [] }} />
+      <TakuRings {...loose({ rings: [null, { value: "40", label: 9, icon: "rocket" }, {}] }) as { rings: [] }} />
+      <TakuRangeScale {...loose({ value: "high", labels: "none" }) as { value: number }} />
+      <TakuRangeScale {...loose({ value: 5, min: 9, max: 1 }) as { value: number }} />
+      <TakuPhotoStack {...loose({ items: null }) as { items: [] }} />
+      <TakuPhotoStack {...loose({ items: [{ name: 5 }, null, { name: "Eve" }], index: 9 }) as { items: [] }} />
+      <TakuCover {...loose({ name: undefined }) as { name: string }} />
+      <TakuCover {...loose({ name: 7, record: true, playing: "yes" }) as { name: string }} />
+      <Text>all of it stands</Text>
+    </TakuSurface>
+  );
+}
+
 /** Steps on the brand color. */
 function UrgentSteps() {
   return <TakuCard tone="accent"><TakuSteps current={1} items={[{ label: "Sent" }, { label: "Near" }, { label: "There" }]} /></TakuCard>;
@@ -318,4 +363,4 @@ function Signs() {
   );
 }
 
-mount(host.params.rows === "loose" ? LooseRows : host.params.rows === "urgent" ? UrgentSteps : host.params.rows ? Rows : host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);
+mount(host.params.rows === "loose" ? LooseRows : host.params.rows === "urgent" ? UrgentSteps : host.params.rows === "charts" ? Charts : host.params.rows === "loose charts" ? LooseCharts : host.params.rows ? Rows : host.params.signs ? Signs : host.params.carrier ? Carried : host.params.priced ? Priced : host.params.handed ? Handed : host.params.interrupted ? Interrupted : host.params.moving ? Moving : host.params.following ? Following : host.params.changing ? Changing : App);

@@ -344,9 +344,9 @@ public final class ProjectImagesTest {
             refused(() -> phone.submit("assets/cover.png", jpg), "IMAGE_FORMAT_MISMATCH");
             for (String path : new String[] {"assets/cover.svg", "assets/cover", "assets.png/cover"}) refused(() -> phone.submit(path, png), "IMAGE_FORMAT_MISMATCH");
             JSONObject many = new JSONObject();
-            for (int i = 0; i < 4; i++) many.put("assets/" + i + ".jpg", new JSONObject().put("imageRef", jpg));
-            check(phone.submit(phone.request(many)).getString("state").equals("compiled") && phone.host.files.size() == 4, "four are taken");
-            refused(() -> phone.submit(phone.request(new JSONObject(many.toString()).put("assets/4.jpg", new JSONObject().put("imageRef", jpg)))), "TOO_MANY_IMAGES");
+            for (int i = 0; i < 6; i++) many.put("assets/" + i + ".jpg", new JSONObject().put("imageRef", jpg));
+            check(phone.submit(phone.request(many)).getString("state").equals("compiled") && phone.host.files.size() == 6, "six are taken");
+            refused(() -> phone.submit(phone.request(new JSONObject(many.toString()).put("assets/6.jpg", new JSONObject().put("imageRef", jpg)))), "TOO_MANY_IMAGES");
         }
     }
 

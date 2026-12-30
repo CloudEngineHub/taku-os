@@ -180,7 +180,8 @@ export type TakuIconName =
   | "chef-hat" | "package" | "truck"
   | "wallet" | "coins" | "budget" | "tag"
   | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell"
-  | "dumbbell" | "heart" | "droplet" | "flame" | "moon" | "sun" | "cloud" | "bolt"
+  | "dumbbell" | "run" | "stand" | "heart" | "droplet" | "flame" | "leaf" | "moon" | "sun" | "cloud" | "bolt"
+  | "play" | "pause" | "skip-back" | "skip-forward" | "waveform" | "earbuds" | "comment" | "send"
   | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "arrow-up-right" | "close";
 
 /** A plane seen from above, flying right, around (0, 0). */
@@ -199,32 +200,39 @@ export function TakuIcon(props: TakuIconProps): JSX.Element {
 }
 
 /** Whether [name] is drawn. A card is not type checked, and one with a name of its own has no icon. */
-const isIcon = (name: unknown): name is TakuIconName => typeof name === "string" && (name === "plane" || Object.hasOwn(lines.paths, name) || Object.hasOwn(glyphs.paths, name));
+const isIcon = (name: unknown): name is TakuIconName => typeof name === "string" && (name === "plane" || [lines.paths, lines.fills, glyphs.paths].some((paths) => Object.hasOwn(paths, name)));
 
 function Glyph(props: { name: TakuIconName; size: number; ink: string }): JSX.Element {
   return (
     <Canvas
       style={{ width: props.size, height: props.size }}
       draw={(cx, { width }) => {
-        if (!isIcon(props.name)) return;
-        cx.fillStyle = cx.strokeStyle = props.ink;
-        if (props.name in lines.paths) {
-          cx.scale(width / lines.grid, width / lines.grid);
-          cx.lineWidth = lines.width;
-          cx.lineCap = cx.lineJoin = "round";
-          return cx.stroke(new Path2D(lines.paths[props.name as keyof typeof lines.paths]));
-        }
-        if (props.name in glyphs.paths) {
-          cx.scale(width / glyphs.grid, width / glyphs.grid);
-          return cx.fill(new Path2D(glyphs.paths[props.name as keyof typeof glyphs.paths]));
-        }
-        cx.translate(width / 2, width / 2);
-        cx.rotate(-Math.PI / 4);
-        cx.scale(width / 18, width / 18);
-        cx.fill(new Path2D(PLANE));
+        if (isIcon(props.name)) drawGlyph(cx, props.name, width, props.ink);
       }}
     />
   );
+}
+
+/** One line that comes back to where it began. */
+const OUTLINE = /^M[^M]*z$/i;
+
+/** [name] in a square of [size] at the origin. A [solid] one is a shape, for a size at which a line is lost: its own, or its outline filled. */
+function drawGlyph(cx: CanvasRenderingContext2D, name: TakuIconName, size: number, ink: string, solid = false) {
+  cx.fillStyle = cx.strokeStyle = ink;
+  const line = (lines.paths as Record<string, string>)[name];
+  const shape = !line || solid ? { ...lines.fills, ...glyphs.paths }[name as string] : undefined;
+  if (!line && !shape) {
+    cx.translate(size / 2, size / 2);
+    cx.rotate(-Math.PI / 4);
+    cx.scale(size / 18, size / 18);
+    return cx.fill(new Path2D(PLANE));
+  }
+  cx.scale(size / lines.grid, size / lines.grid);
+  if (shape) return cx.fill(new Path2D(shape));
+  cx.lineWidth = lines.width;
+  cx.lineCap = cx.lineJoin = "round";
+  if (solid && OUTLINE.test(line!)) cx.fill(new Path2D(line!));
+  cx.stroke(new Path2D(line!));
 }
 
 interface Brand {
@@ -280,7 +288,7 @@ function Mark(props: { name: string; size: number; corner: string }): JSX.Elemen
       class={`items-center justify-center ${ground() ? `overflow-hidden ${props.corner}` : ""}`}
       style={{ width: props.size, height: props.size, backgroundColor: ground() ?? "transparent" }}
     >
-      <If when={brand()} else={<Text class="font-semibold" style={{ color: brands.ink, fontSize: props.size * (initials(props.name).length > 1 ? 0.42 : 0.56), lineHeight: props.size }}>{initials(props.name)}</Text>}>
+      <If when={brand()} else={<Letters name={props.name} size={props.size} />}>
         {(known) => (
           <Canvas
             class="absolute inset-(--space-none)"
@@ -299,6 +307,11 @@ function Mark(props: { name: string; size: number; corner: string }): JSX.Elemen
       </If>
     </View>
   );
+}
+
+/** The first letters of a name in a square of [size], on its ground. */
+function Letters(props: { name: string; size: number }): JSX.Element {
+  return <Text class="font-semibold" style={{ color: brands.ink, fontSize: props.size * (initials(props.name).length > 1 ? 0.42 : 0.56), lineHeight: props.size }}>{initials(props.name)}</Text>;
 }
 
 /** [colors] across a mark, evenly apart. */
@@ -1469,7 +1482,7 @@ const METRIC_INK = { default: "", brand: "text-accents-brand", destructive: "tex
 
 export interface TakuMetricProps {
   value: string | number;
-  /** Small, on the number's baseline: "%", "km", "/200 GB". */
+  /** Small, on the number's baseline: "%", "/200 GB", and a word a little apart, "km". */
   unit?: string;
   /** What is counted, above the number. Leave it out where the card's title says it. */
   label?: string;
@@ -1500,7 +1513,7 @@ export function TakuMetric(props: TakuMetricProps): JSX.Element {
       </If>
       <View class="flex-row">
         <Rolling text={wording(props.value)} mode={props.mode} live={props.live} class={`font-display tracking-tighter ${METRIC_SIZE[size()]} ${ink()}`}
-          unit={props.unit} unitClass={`ml-(--space-extra-tight) text-base ${strong()}`} />
+          unit={props.unit} unitClass={`${/^[/%°]/.test(wording(props.unit)) ? "ml-(--space-extra-tight)" : "ml-(--space-compact)"} text-base ${strong()}`} />
       </View>
       <If when={props.detail}>
         <Text class={`${size() === "xs" ? "text-xs" : "text-sm"} tabular-nums ${centered() ? "text-center" : ""} ${quiet()}`}>{props.detail}</Text>
@@ -2139,6 +2152,22 @@ export interface TakuRingGaugeProps {
 
 const enough = (value: number): TakuTone => (value <= 20 ? "brand" : value <= 50 ? "warning" : "positive");
 
+/** How far a ring has come. It starts at its value and sweeps only to a new one, in the [time] a number takes to count there. */
+function createSweep(value: () => number) {
+  let from = untracked(value);
+  const swept = createAnimatedValue(from);
+  const time = signal(countingTime(0));
+  effect(() => {
+    const to = value();
+    if (to === from) return;
+    time.set(countingTime(to - from));
+    from = to;
+    if (reduceMotion()) swept.set(to);
+    else void swept.timing(to, { duration: untracked(time), easing: LAND });
+  });
+  return { swept, time };
+}
+
 /** One share of a whole as a ring, with its number inside: a day's goal, a battery. */
 export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
   const { strong, soft, fill } = inks();
@@ -2147,18 +2176,7 @@ export function TakuRingGauge(props: TakuRingGaugeProps): JSX.Element {
   const roomy = () => size() >= token("space-screen") * 1.5;
   const shown = () => props.display ?? String(Math.round(percent(props.value)));
   const unit = () => props.unit ?? (props.display === undefined ? "%" : undefined);
-  // It starts at its value and sweeps only to a new one, in the time its number takes to count there.
-  let from = untracked(() => percent(props.value));
-  const swept = createAnimatedValue(from);
-  const time = signal(countingTime(0));
-  effect(() => {
-    const to = percent(props.value);
-    if (to === from) return;
-    time.set(countingTime(to - from));
-    from = to;
-    if (reduceMotion()) swept.set(to);
-    else void swept.timing(to, { duration: untracked(time), easing: LAND });
-  });
+  const { swept, time } = createSweep(() => percent(props.value));
   return (
     <View
       accessible
@@ -2464,7 +2482,7 @@ export interface TakuAvatar {
 export interface TakuAvatarsProps {
   /** People, or the services something is from. Without a picture, a known service has its mark and any other name its first letters. */
   items: TakuAvatar[];
-  /** By default 40; 16 for the marks of sources. */
+  /** By default 40, for people, of whom the last is in front; 16 for the marks of sources, where the first is. */
   size?: number;
   /** `square` is one sender's picture in a message. */
   shape?: "round" | "square";
@@ -2488,6 +2506,8 @@ export function TakuAvatars(props: TakuAvatarsProps): JSX.Element {
     marginLeft: index > 0 ? -size() * (large() ? 0.4 : 0.5) : token("space-none"),
     borderWidth: ring(),
     borderColor: token("background"),
+    // Half of a small mark is no mark: the first source, which counts most, is whole.
+    zIndex: large() ? index : -index,
   });
   return (
     <View class="flex-row" accessible role="image" accessibilityLabel={all().map((one) => given(one.name)).filter(Boolean).join(", ")}>
@@ -2857,5 +2877,433 @@ export function TakuWeekStrip(props: TakuWeekStripProps): JSX.Element {
         </Each>
       </View>
     </View>
+  );
+}
+
+/** What a card is handed as a number: one, or a text that is one. */
+const amount = (value: unknown): number | undefined => {
+  const number = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? number : undefined;
+};
+
+export interface TakuDotTrendProps {
+  /** In order; the last is now, and takes the brand color. The newest are shown: 20 in a half-width card, 45 in a full one. */
+  values: number[];
+  /** What the bottom and the top row stand for. By default the values' own range with a tenth of it around. */
+  min?: number;
+  max?: number;
+  accessibilityLabel: string;
+}
+
+const TREND_ROWS = 11;
+/** A value between two rows is shared by the dots of both, but for a dot that has less of it than this. */
+const TREND_FAINTEST = 0.3;
+
+interface TrendDot {
+  column: number;
+  row: number;
+  share: number;
+  now: boolean;
+}
+
+/** The dots of the newest of [places] that fit in [columns], the last of them in the last column. */
+function trendDots(places: string, columns: number): Map<string, TrendDot> {
+  const newest = places.split(" ").filter(Boolean).map(Number).slice(-columns);
+  const dots = newest.flatMap((place, index): TrendDot[] => {
+    const column = columns - newest.length + index;
+    // What is now is one whole dot.
+    if (index === newest.length - 1) return [{ column, row: Math.round(place), share: 1, now: true }];
+    const below = Math.floor(place);
+    return [{ column, row: below, share: 1 - (place - below), now: false }, { column, row: below + 1, share: place - below, now: false }];
+  });
+  return new Map(dots.filter(({ share }) => share >= TREND_FAINTEST).map((dot) => [Object.values(dot).join(" "), dot]));
+}
+
+/** How one measure went, as a line of dots on a field of faint ones: a heart rate, a price, a temperature. */
+export function TakuDotTrend(props: TakuDotTrendProps): JSX.Element {
+  const { fill } = inks();
+  /** Where each value stands, from 0 in the bottom row up. One text, so that a list with the same values is no change. */
+  const places = () => {
+    const values = (Array.isArray(props.values) ? props.values : []).map(amount).filter((value) => value !== undefined);
+    const [low, high] = [Math.min(...values), Math.max(...values)];
+    const [bottom, top] = [amount(props.min) ?? low - (high - low) / 10, amount(props.max) ?? high + (high - low) / 10];
+    const share = (value: number) => (top > bottom ? Math.min(1, Math.max(0, (value - bottom) / (top - bottom))) : 0.5);
+    return values.map((value) => (share(value) * (TREND_ROWS - 1)).toFixed(2)).join(" ");
+  };
+  const change = createChange(places, "", DOT_SPREAD_MS);
+  return (
+    <Canvas
+      accessible
+      role="image"
+      accessibilityLabel={props.accessibilityLabel}
+      class="w-full"
+      style={{ height: token("space-tight") * (2 * TREND_ROWS - 1) }}
+      draw={(cx, { width, height }) => {
+        const dot = token("space-tight");
+        const columns = Math.max(2, Math.floor((width - dot) / (2 * dot)) + 1);
+        const [across, down] = [(width - dot) / (columns - 1), (height - dot) / (TREND_ROWS - 1)];
+        const [x, y] = [(column: number) => dot / 2 + column * across, (row: number) => height - dot / 2 - row * down];
+        cx.fillStyle = token("secondary");
+        cx.beginPath();
+        for (let column = 0; column < columns; column++) {
+          for (let row = 0; row < TREND_ROWS; row++) {
+            cx.moveTo(x(column) + dot / 2, y(row));
+            cx.arc(x(column), y(row), dot / 2, 0, Math.PI * 2);
+          }
+        }
+        cx.fill();
+        const { from, to, clock } = change();
+        const [before, after] = [trendDots(from, columns), trendDots(to, columns)];
+        const place = ({ column, row, share, now }: TrendDot, radius: number | AnimatedNode) => {
+          cx.fillStyle = fill(now ? "brand" : "primary");
+          cx.globalAlpha = share;
+          cx.beginPath();
+          cx.arc(x(column), y(row), radius, 0, Math.PI * 2);
+          cx.fill();
+        };
+        // From the oldest to now, all of it within the time of one change.
+        const turns = ({ column }: TrendDot, outputRange: number[]) => {
+          const start = (column / columns) * (DOT_SPREAD_MS - DOT_FILL_MS);
+          return clock.interpolate({ inputRange: [start, start + DOT_FILL_MS], outputRange });
+        };
+        before.forEach((each, key) => {
+          if (!after.has(key)) place(each, turns(each, [dot / 2, 0]));
+        });
+        after.forEach((each, key) => place(each, before.has(key) ? dot / 2 : turns(each, [0, dot / 2])));
+      }}
+    />
+  );
+}
+
+export interface TakuRing {
+  /** From 0 to 100: how much of its goal. */
+  value: number;
+  /** What it is a share of, for a screen reader. */
+  label: string;
+  /** At its start: `flame`, `run`, `stand`. */
+  icon?: TakuIconName;
+}
+
+export interface TakuRingsProps {
+  /** One to three, the most important first: it is the outer one, in the brand color. */
+  rings: TakuRing[];
+  /** By default 120. */
+  size?: number;
+}
+
+const MOST_RINGS = 3;
+/** The drawing is 120 wide: rings 12 wide, each 15 inside the one before, with a sign of 8 at the start. */
+const [RINGS_GRID, RING_STROKE, RING_STEP, RING_SIGN] = [120, 12, 15, 8];
+/** Three quarters of a turn is all of a goal. */
+const [RING_START, RING_END] = [-Math.PI / 2, Math.PI];
+
+/** Up to three goals of one day, each a ring in the next. Their numbers stand beside them. */
+export function TakuRings(props: TakuRingsProps): JSX.Element {
+  const { onAccent, fill } = inks();
+  const rings = () => listed(props.rings).slice(0, MOST_RINGS);
+  const share = (index: number) => percent(amount(rings()[index]?.value));
+  const sweeps = Array.from({ length: MOST_RINGS }, (_, index) => createSweep(() => share(index)).swept);
+  const size = () => props.size ?? token("space-extra-large") * 3;
+  const paint = (index: number) => (index === 0 ? fill("brand") : index === 1 ? fill("primary") : onAccent() ? faded(fill("primary"), 0.64) : token("muted-foreground"));
+  const ink = (index: number): string => token(onAccent() ? "labels-on-ink" : index === 0 ? "accent-foreground" : "primary-foreground");
+  return (
+    <Canvas
+      accessible
+      role="image"
+      accessibilityLabel={rings().map((ring, index) => `${wording(ring.label)} ${Math.round(share(index))}%`.trim()).join(", ")}
+      style={{ width: size(), height: size() }}
+      draw={(cx, { width }) => {
+        cx.scale(width / RINGS_GRID, width / RINGS_GRID);
+        cx.lineWidth = RING_STROKE;
+        cx.lineCap = "round";
+        const middle = RINGS_GRID / 2;
+        rings().forEach((ring, index) => {
+          const away = middle - RING_STROKE / 2 - 1 - index * RING_STEP;
+          const arc = (to: number | AnimatedNode, color: string) => {
+            cx.strokeStyle = color;
+            cx.beginPath();
+            cx.arc(middle, middle, away, RING_START, to);
+            cx.stroke();
+          };
+          arc(RING_END, token("secondary"));
+          // A round cap would show an empty ring as a dot.
+          const begun = share(index) > 0;
+          if (begun) arc(sweeps[index]!.interpolate({ inputRange: [0, 100], outputRange: [RING_START, RING_END] }), paint(index));
+          if (!isIcon(ring.icon)) return;
+          cx.save();
+          cx.translate(middle - RING_SIGN / 2, middle - away - RING_SIGN / 2);
+          drawGlyph(cx, ring.icon, RING_SIGN, begun ? ink(index) : token("muted-foreground"), true);
+          cx.restore();
+        });
+      }}
+    />
+  );
+}
+
+export interface TakuRangeScaleProps {
+  value: number;
+  /** By default 0 and 100, shown below the ends. */
+  min?: number;
+  max?: number;
+  /** Which end is good. By default `high`; `low` for a noise or a risk; `none` has no colors. */
+  good?: "high" | "low" | "none";
+  /** In place of the numbers below the ends. */
+  labels?: [string, string];
+  accessibilityLabel?: string;
+}
+
+/** From bad to good, and where on the way each color stands. */
+const RANGE = [[0, "range-1"], [0.29, "range-2"], [0.57, "range-3"], [0.77, "range-4"], [1, "range-5"]] as const satisfies readonly (readonly [number, keyof Tokens])[];
+/** From one stroke to the next, in widths of a stroke. */
+const RANGE_STEP = 2.725;
+
+/** Where a score stands between bad and good: the air, a sleep, a risk. The number itself stands above it. */
+export function TakuRangeScale(props: TakuRangeScaleProps): JSX.Element {
+  const { onAccent, quiet, fill } = inks();
+  const [min, max] = [() => amount(props.min) ?? 0, () => amount(props.max) ?? 100];
+  const share = () => {
+    const value = amount(props.value);
+    return value === undefined || max() <= min() ? undefined : Math.min(1, Math.max(0, (value - min()) / (max() - min())));
+  };
+  const plain = () => props.good === "none" || onAccent();
+  const goodness = (at: number) => (props.good === "low" ? 1 - at : at);
+  /** The mark says it in one color, so a bad score has no green one. */
+  const mark = (at: number): string => (plain() ? fill("primary") : token(goodness(at) < 0.2 ? "range-1" : goodness(at) < 0.6 ? "range-2" : "range-marker"));
+  const ends = () => (Array.isArray(props.labels) ? props.labels : [min(), max()]).map(wording);
+  return (
+    <View class="gap-(--space-tight)" accessible role="image" accessibilityLabel={props.accessibilityLabel ?? `${wording(props.value)}, ${ends().join(" – ")}`}>
+      <Canvas
+        class="w-full"
+        style={{ height: token("space-large") + token("space-extra-tight") }}
+        draw={(cx, { width, height }) => {
+          const stroke = token("space-extra-tight");
+          const marked = stroke + token("space-micro");
+          const count = Math.max(2, Math.round((width - marked) / (stroke * RANGE_STEP)) + 1);
+          const step = (width - marked) / (count - 1);
+          const at = share();
+          const chosen = at === undefined ? undefined : Math.round(at * (count - 1));
+          const colors = cx.createLinearGradient(marked / 2, 0, width - marked / 2, 0);
+          for (const [place, name] of RANGE) colors.addColorStop(goodness(place), token(name));
+          for (let index = 0; index < count; index++) {
+            const [wide, high] = index === chosen ? [marked, height] : [stroke, token("space-section")];
+            cx.fillStyle = index === chosen ? mark(at!) : plain() ? token("secondary") : colors;
+            cx.beginPath();
+            cx.roundRect(marked / 2 + index * step - wide / 2, (height - high) / 2, wide, high, wide / 2);
+            cx.fill();
+          }
+        }}
+      />
+      <View class="flex-row justify-between">
+        {ends().map((end) => <Text class={`text-sm ${quiet()}`}>{end}</Text>)}
+      </View>
+    </View>
+  );
+}
+
+export interface TakuPhoto {
+  /** Imported ("./assets/beach.jpg"). */
+  image: ImageAsset;
+  /** Who it is from. */
+  name?: string;
+  avatar?: ImageAsset;
+  /** Below the picture, in one row: how many like it. */
+  footer?: JSX.Element;
+}
+
+export interface TakuPhotoStackProps {
+  /** Two or three. The first is in front, the next behind it on the right. */
+  items: TakuPhoto[];
+  /** Which one is in front, counted from 0; without it the stack keeps its own. */
+  index?: number;
+  onChange?: (event: { index: number }) => void;
+}
+
+const MOST_PHOTOS = 3;
+/** In front, behind on the right, behind on the left. */
+const PHOTO_PLACES = [
+  { translate: "0% 0%", rotate: "0deg", scale: 1 },
+  { translate: "30% 0%", rotate: "8deg", scale: 0.9 },
+  { translate: "-30% 0%", rotate: "-8deg", scale: 0.9 },
+];
+
+/** Two or three posts or pictures as prints on a pile. One that is pressed comes to the front. */
+export function TakuPhotoStack(props: TakuPhotoStackProps): JSX.Element {
+  const own = signal(0);
+  const items = () => listed(props.items).slice(0, MOST_PHOTOS);
+  const front = () => Math.min(Math.max(0, items().length - 1), Math.max(0, Math.round(amount(props.index) ?? own())));
+  const place = (index: number) => (index - front() + items().length) % items().length;
+  const bring = (index: number) => {
+    own.set(index);
+    props.onChange?.({ index });
+  };
+  return (
+    <View class="grid items-center justify-items-center">
+      <Each of={items()}>
+        {(photo, index) => {
+          const behind = () => place(index()) > 0;
+          return (
+            <View
+              testID={`photo-${index()}`}
+              class={`rounded-(--radius-medium-elements) ${behind() ? "bg-background" : "bg-card"}`}
+              style={{
+                ...PHOTO_PLACES[place(index())],
+                ...cardEdge(),
+                gridColumn: 1,
+                gridRow: 1,
+                zIndex: -place(index()),
+                width: "56.2%",
+                padding: token("space-tight") + token("space-micro"),
+                paddingBottom: token("space-regular"),
+                gap: token("space-small"),
+                boxShadow: behind() || colorScheme() === "dark" ? "none" : [{ x: 0, y: token("space-tight"), blur: token("space-regular"), color: token("fills-control-background") }],
+                transitionProperty: "translate, rotate, scale, background-color",
+                transitionDuration: reduceMotion() ? 0 : 280,
+                transitionTimingFunction: `cubic-bezier(${(SETTLE as number[]).join(", ")})`,
+              }}
+            >
+              <If when={given(photo().name)}>
+                {(name) => (
+                  <View class="flex-row items-center gap-(--space-tight)">
+                    <TakuAvatars size={token("space-section")} items={[{ name: name(), image: photo().avatar }]} />
+                    <Text class="shrink truncate text-sm text-foreground">{name()}</Text>
+                  </View>
+                )}
+              </If>
+              <View class="aspect-square overflow-hidden rounded-(--radius-minimal) bg-muted">
+                <If when={photo().image}>{(image) => <Image src={image()} fadeDuration={0} class="size-full object-cover" />}</If>
+              </View>
+              {photo().footer}
+              {/* What is behind is only to be brought forward: nothing on it is pressed. */}
+              <If when={behind()}>
+                <Button class={`absolute inset-(--space-none) rounded-(--radius-medium-elements) ${FOCUS_RING}`} accessibilityLabel={given(photo().name) ?? `${index() + 1} / ${items().length}`} onPress={() => bring(index())} />
+              </If>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+export interface TakuCoverProps {
+  /** What it is, for a screen reader, and its first letters where there is no picture. */
+  name: string;
+  image?: ImageAsset;
+  /** A record with the picture as its label, in place of the sleeve. */
+  record?: boolean;
+  /** The record turns while this is true. */
+  playing?: boolean;
+  /** By default 64. */
+  size?: number;
+}
+
+/** What music comes in: a sleeve with its record half out, or the record itself. */
+export function TakuCover(props: TakuCoverProps): JSX.Element {
+  const size = () => props.size ?? token("space-screen");
+  const picture = (side: () => number) => (
+    <If when={props.image} else={<Letters name={props.name} size={side()} />}>
+      {(image) => <Image src={image()} fadeDuration={0} class="size-full object-cover" />}
+    </If>
+  );
+  const ground = () => (props.image ? undefined : groundOf(props.name));
+  return (
+    <View accessible role="image" accessibilityLabel={wording(props.name)}>
+      <If when={props.record} else={(
+        // Three quarters as large, the record is seen by three sixteenths beyond the sleeve. On a dark card its grooves tell it.
+        <View style={{ width: size() * 1.1875, height: size() }}>
+          <View class="absolute" style={{ left: size() * 0.4375, top: size() * 0.125 }}><Disc size={size() * 0.75} grooves={colorScheme() === "dark"} /></View>
+          <View class="items-center justify-center overflow-hidden rounded-(--radius-medium-elements)" style={{ width: size(), height: size(), backgroundColor: ground() }}>
+            {picture(size)}
+            <View class="absolute inset-(--space-none) rounded-(--radius-medium-elements) border border-fills-control-background" />
+          </View>
+        </View>
+      )}>
+        <Record size={size()} ground={ground()} playing={Boolean(props.playing)}>{picture(() => size() * RECORD_LABEL)}</Record>
+      </If>
+    </View>
+  );
+}
+
+/** How wide the label of a record is, as a share of it. */
+const RECORD_LABEL = 0.43;
+const RECORD_TURN_MS = 8000;
+
+/** The light on a record stays where it is; only its label is seen to turn. */
+function Record(props: { size: number; ground?: string; playing: boolean; children: JSX.Element }): JSX.Element {
+  const turn = createSpin(() => props.playing);
+  const label = () => props.size * RECORD_LABEL;
+  return (
+    <View class="items-center justify-center" style={{ width: props.size, height: props.size }}>
+      <View class="absolute inset-(--space-none)"><Disc size={props.size} grooves /></View>
+      <View
+        testID="record-label"
+        class="items-center justify-center overflow-hidden rounded-full"
+        style={{ width: label(), height: label(), backgroundColor: props.ground, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }}
+      >
+        {props.children}
+      </View>
+      <View class="absolute size-(--space-extra-tight) rounded-full bg-labels-on-attention" />
+    </View>
+  );
+}
+
+/** From 0 to 1 with each turn, evenly, while [turns]. It stops where it is and goes on from there. */
+function createSpin(turns: () => boolean): AnimatedValue {
+  const turn = createAnimatedValue(0);
+  let latest = 0;
+  const spin = (mine: number, from: number) => void turn.timing(1, { duration: (1 - from) * RECORD_TURN_MS, easing: "linear" }).then(({ finished }) => {
+    if (!finished || mine !== latest) return;
+    turn.set(0);
+    spin(mine, 0);
+  });
+  effect(() => {
+    const goes = turns() && onScreen() && !reduceMotion();
+    const mine = ++latest;
+    void turn.stop().then(({ value }) => {
+      if (goes && mine === latest) spin(mine, value);
+    });
+  });
+  cleanup(() => {
+    latest++;
+    void turn.stop();
+  });
+  return turn;
+}
+
+/** A record is black by day and by night; the hairline around it tells it from a dark card. */
+function Disc(props: { size: number; grooves?: boolean }): JSX.Element {
+  return (
+    <Canvas
+      style={{ width: props.size, height: props.size }}
+      draw={(cx, { width }) => {
+        const middle = width / 2;
+        const ring = (radius: number) => {
+          cx.beginPath();
+          cx.arc(middle, middle, radius, 0, Math.PI * 2);
+        };
+        ring(middle);
+        cx.fillStyle = token("labels-on-attention");
+        cx.fill();
+        if (props.grooves) {
+          // Two sheens across from each other, as a lamp makes them.
+          const sheen = cx.createConicGradient(0, middle, middle);
+          const [light, none] = [faded(token("labels-on-ink"), 0.16), faded(token("labels-on-ink"), 0)];
+          for (const [at, paint] of [[0, none], [0.14, none], [0.21, light], [0.28, none], [0.64, none], [0.71, light], [0.78, none], [1, none]] as const) sheen.addColorStop(at, paint);
+          cx.fillStyle = sheen;
+          cx.fill();
+          // Finer or fainter lines than these make patterns of their own on a screen.
+          cx.strokeStyle = faded(token("labels-on-ink"), 0.08);
+          cx.lineWidth = Math.max(0.7, width * 0.011);
+          for (let groove = 0; groove < 9; groove++) {
+            ring(width * (0.24 + groove * 0.022));
+            cx.stroke();
+          }
+        }
+        cx.strokeStyle = token("border");
+        cx.lineWidth = token("space-micro");
+        ring(middle - cx.lineWidth / 2);
+        cx.stroke();
+      }}
+    />
   );
 }

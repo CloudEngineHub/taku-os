@@ -64,6 +64,22 @@ public final class TakuUiPropValidatorTest {
         passes(imports + "<TakuMetric value={72} size=\"xs\" align=\"center\" />");
     }
 
+    /** The charts and what music and posts are shown as, in the same way. */
+    private static void chartsAndMedia() {
+        String imports = "import { TakuCover, TakuDotTrend, TakuPhotoStack, TakuRangeScale, TakuRings } from \"taku-ui\";\n";
+        isRefused(imports + "<TakuDotTrend data={rates} accessibilityLabel=\"Heart rate\" />", "<TakuDotTrend> has no \"data\"", "needs \"values\"");
+        isRefused(imports + "<TakuDotTrend values={rates} />", "needs \"accessibilityLabel\"");
+        passes(imports + "<TakuDotTrend values={rates} min={50} max={110} accessibilityLabel=\"Heart rate\" />");
+        isRefused(imports + "<TakuRings items={goals} />", "has no \"items\"", "needs \"rings\"");
+        passes(imports + "<TakuRings rings={[{ value: 67, label: \"Move\", icon: \"flame\" }]} size={96} />");
+        isRefused(imports + "<TakuRangeScale value={80} segments={parts} />", "has no \"segments\"");
+        passes(imports + "<TakuRangeScale value={80} min={0} max={100} good=\"low\" labels={[\"Calm\", \"Loud\"]} accessibilityLabel=\"Noise\" />");
+        isRefused(imports + "<TakuPhotoStack photos={posts} />", "has no \"photos\"", "needs \"items\"");
+        passes(imports + "<TakuPhotoStack items={[{ image: beach, name: \"Ada\", footer: <Text>12</Text> }]} index={0} onChange={({ index }) => front.set(index)} />");
+        isRefused(imports + "<TakuCover title=\"Blue Train\" />", "has no \"title\"", "needs \"name\"");
+        passes(imports + "<TakuCover name=\"Blue Train\" image={cover} record playing={playing()} size={96} />");
+    }
+
     private static void whatIsNotTheLibrarysPasses() {
         passes(IMPORTS + "<TakuButton {...pay} />");
         passes(IMPORTS + "<TakuButton key={id} data-id=\"3\" label=\"Pay\" />");
@@ -98,6 +114,7 @@ public final class TakuUiPropValidatorTest {
         aFlightWithAnInventedProp();
         namesTheRightProp();
         rowsAndSmallParts();
+        chartsAndMedia();
         whatIsNotTheLibrarysPasses();
         theCardsOfTheRepositoryPass();
         System.out.println("TakuUiPropValidatorTest passed");

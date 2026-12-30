@@ -59,7 +59,7 @@ export interface TakuSurfaceProps {
  * Text inside takes its color, where text outside any surface is black in light and dark alike.
  */
 export declare function TakuSurface(props: TakuSurfaceProps): JSX.Element;
-export type TakuIconName = "plane" | "train" | "car" | "map" | "locate" | "home" | "bed" | "utensils" | "coffee" | "bag" | "chef-hat" | "package" | "truck" | "wallet" | "coins" | "budget" | "tag" | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell" | "dumbbell" | "heart" | "droplet" | "flame" | "moon" | "sun" | "cloud" | "bolt" | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "arrow-up-right" | "close";
+export type TakuIconName = "plane" | "train" | "car" | "map" | "locate" | "home" | "bed" | "utensils" | "coffee" | "bag" | "chef-hat" | "package" | "truck" | "wallet" | "coins" | "budget" | "tag" | "check" | "checklist" | "calendar" | "clock" | "hourglass" | "bell" | "dumbbell" | "run" | "stand" | "heart" | "droplet" | "flame" | "leaf" | "moon" | "sun" | "cloud" | "bolt" | "play" | "pause" | "skip-back" | "skip-forward" | "waveform" | "earbuds" | "comment" | "send" | "book" | "music" | "photos" | "sliders" | "sparkles" | "file-attachment" | "lock" | "wifi" | "arrow-right" | "arrow-up-right" | "close";
 export interface TakuIconProps {
     name: TakuIconName;
     /** By default 16, as beside a card's title. */
@@ -305,7 +305,7 @@ export interface TakuMotionProps {
 export declare function TakuMotion(props: TakuMotionProps): JSX.Element;
 export interface TakuMetricProps {
     value: string | number;
-    /** Small, on the number's baseline: "%", "km", "/200 GB". */
+    /** Small, on the number's baseline: "%", "/200 GB", and a word a little apart, "km". */
     unit?: string;
     /** What is counted, above the number. Leave it out where the card's title says it. */
     label?: string;
@@ -516,7 +516,7 @@ export interface TakuAvatar {
 export interface TakuAvatarsProps {
     /** People, or the services something is from. Without a picture, a known service has its mark and any other name its first letters. */
     items: TakuAvatar[];
-    /** By default 40; 16 for the marks of sources. */
+    /** By default 40, for people, of whom the last is in front; 16 for the marks of sources, where the first is. */
     size?: number;
     /** `square` is one sender's picture in a message. */
     shape?: "round" | "square";
@@ -589,3 +589,75 @@ export interface TakuWeekStripProps {
 }
 /** One week of a calendar, with what is on in it as dots. */
 export declare function TakuWeekStrip(props: TakuWeekStripProps): JSX.Element;
+export interface TakuDotTrendProps {
+    /** In order; the last is now, and takes the brand color. The newest are shown: 20 in a half-width card, 45 in a full one. */
+    values: number[];
+    /** What the bottom and the top row stand for. By default the values' own range with a tenth of it around. */
+    min?: number;
+    max?: number;
+    accessibilityLabel: string;
+}
+/** How one measure went, as a line of dots on a field of faint ones: a heart rate, a price, a temperature. */
+export declare function TakuDotTrend(props: TakuDotTrendProps): JSX.Element;
+export interface TakuRing {
+    /** From 0 to 100: how much of its goal. */
+    value: number;
+    /** What it is a share of, for a screen reader. */
+    label: string;
+    /** At its start: `flame`, `run`, `stand`. */
+    icon?: TakuIconName;
+}
+export interface TakuRingsProps {
+    /** One to three, the most important first: it is the outer one, in the brand color. */
+    rings: TakuRing[];
+    /** By default 120. */
+    size?: number;
+}
+/** Up to three goals of one day, each a ring in the next. Their numbers stand beside them. */
+export declare function TakuRings(props: TakuRingsProps): JSX.Element;
+export interface TakuRangeScaleProps {
+    value: number;
+    /** By default 0 and 100, shown below the ends. */
+    min?: number;
+    max?: number;
+    /** Which end is good. By default `high`; `low` for a noise or a risk; `none` has no colors. */
+    good?: "high" | "low" | "none";
+    /** In place of the numbers below the ends. */
+    labels?: [string, string];
+    accessibilityLabel?: string;
+}
+/** Where a score stands between bad and good: the air, a sleep, a risk. The number itself stands above it. */
+export declare function TakuRangeScale(props: TakuRangeScaleProps): JSX.Element;
+export interface TakuPhoto {
+    /** Imported ("./assets/beach.jpg"). */
+    image: ImageAsset;
+    /** Who it is from. */
+    name?: string;
+    avatar?: ImageAsset;
+    /** Below the picture, in one row: how many like it. */
+    footer?: JSX.Element;
+}
+export interface TakuPhotoStackProps {
+    /** Two or three. The first is in front, the next behind it on the right. */
+    items: TakuPhoto[];
+    /** Which one is in front, counted from 0; without it the stack keeps its own. */
+    index?: number;
+    onChange?: (event: {
+        index: number;
+    }) => void;
+}
+/** Two or three posts or pictures as prints on a pile. One that is pressed comes to the front. */
+export declare function TakuPhotoStack(props: TakuPhotoStackProps): JSX.Element;
+export interface TakuCoverProps {
+    /** What it is, for a screen reader, and its first letters where there is no picture. */
+    name: string;
+    image?: ImageAsset;
+    /** A record with the picture as its label, in place of the sleeve. */
+    record?: boolean;
+    /** The record turns while this is true. */
+    playing?: boolean;
+    /** By default 64. */
+    size?: number;
+}
+/** What music comes in: a sleeve with its record half out, or the record itself. */
+export declare function TakuCover(props: TakuCoverProps): JSX.Element;

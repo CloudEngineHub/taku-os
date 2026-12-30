@@ -165,7 +165,8 @@ internal class GenUiImages(
         private const val TAG = "GenUiImages"
         private const val REFERENCE = "imageRef"
         private const val DIGEST = "sha256"
-        private const val MAX_IMAGES = 4
+        /** A cover and five more to choose from. */
+        private const val MAX_IMAGES = 6
         /** What `fetch_card_image` stores at most, and what the compiler takes as one asset. */
         private const val MAX_IMAGE_BYTES = 2 * 1024 * 1024
         /** In the extras of the compiler's `bundle`: a Bundle of read-only files by the project's path. */

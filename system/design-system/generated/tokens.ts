@@ -164,6 +164,14 @@ const lightColors = {
     "3": "#FEDDD7",
     "4": "#FCF1E4",
   },
+  range: {
+    "1": "#F24D45",
+    "2": "#FAA645",
+    "3": "#D6E09B",
+    "4": "#76CE8C",
+    "5": "#33C282",
+    marker: "#0AA35E",
+  },
 } as const;
 
 const darkColors = {
@@ -328,6 +336,14 @@ const darkColors = {
     "2": "#E7DDE9",
     "3": "#FEDDD7",
     "4": "#FCF1E4",
+  },
+  range: {
+    "1": "#F24D45",
+    "2": "#FAA645",
+    "3": "#D6E09B",
+    "4": "#76CE8C",
+    "5": "#33C282",
+    marker: "#0AA35E",
   },
 } as const;
 

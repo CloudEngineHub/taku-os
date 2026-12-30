@@ -2012,6 +2012,75 @@
           "hex": "#FCF1E4"
         }
       }
+    },
+    "range": {
+      "$description": "A scale from bad to good, by where on it a stroke stands: 0, 0.29, 0.57, 0.77 and 1 of its length; `marker` is the stroke of a good value (Figma Panel Components, Air Quality Card, 2646:13575). The same in both appearances.",
+      "1": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.949,
+            0.302,
+            0.2706
+          ],
+          "hex": "#F24D45"
+        }
+      },
+      "2": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9804,
+            0.651,
+            0.2706
+          ],
+          "hex": "#FAA645"
+        }
+      },
+      "3": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.8392,
+            0.8784,
+            0.6078
+          ],
+          "hex": "#D6E09B"
+        }
+      },
+      "4": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.4627,
+            0.8078,
+            0.549
+          ],
+          "hex": "#76CE8C"
+        }
+      },
+      "5": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.2,
+            0.7608,
+            0.5098
+          ],
+          "hex": "#33C282"
+        }
+      },
+      "marker": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0392,
+            0.6392,
+            0.3686
+          ],
+          "hex": "#0AA35E"
+        }
+      }
     }
   },
   "font": {

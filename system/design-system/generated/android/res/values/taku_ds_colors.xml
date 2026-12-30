@@ -105,6 +105,12 @@
     <color name="taku_ds_glow_2">#FFE7DDE9</color>
     <color name="taku_ds_glow_3">#FFFEDDD7</color>
     <color name="taku_ds_glow_4">#FFFCF1E4</color>
+    <color name="taku_ds_range_1">#FFF24D45</color>
+    <color name="taku_ds_range_2">#FFFAA645</color>
+    <color name="taku_ds_range_3">#FFD6E09B</color>
+    <color name="taku_ds_range_4">#FF76CE8C</color>
+    <color name="taku_ds_range_5">#FF33C282</color>
+    <color name="taku_ds_range_marker">#FF0AA35E</color>
     <color name="taku_ds_glass_surface">#26FFFFFF</color>
     <color name="taku_ds_glass_rim">#66FFFFFF</color>
     <color name="taku_ds_glass_highlight">#A3FFFFFF</color>

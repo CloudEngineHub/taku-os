@@ -510,7 +510,7 @@ NSH_ROLES = {
     'chart-4': 'color.accents.yellow',
     'chart-5': 'color.accents.red',
 }
-NSH_COLOR_GROUPS = ('labels', 'backgrounds', 'separators', 'fills', 'overlays', 'accents', 'status', 'storage', 'scene', 'glow')
+NSH_COLOR_GROUPS = ('labels', 'backgrounds', 'separators', 'fills', 'overlays', 'accents', 'status', 'storage', 'scene', 'glow', 'range')
 # The steps of NSH's `rounded-*` and `text-*` classes, so ordinary classes land on this scale.
 NSH_RADIUS_STEPS = {'sm': 'small-elements', 'md': 'medium-elements', 'lg': 'compact-cards', 'xl': 'cards-and-menus',
                     '2xl': 'multiline-composer', '3xl': 'sheets'}
