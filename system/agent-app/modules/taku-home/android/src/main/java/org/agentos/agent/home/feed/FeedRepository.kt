@@ -545,10 +545,13 @@ class FeedRepository internal constructor(
 
   /**
    * [unlessRemovedSince]: see [FeedPreferences.publishing]. A publisher that may have to repeat itself says which
-   * publication its card [replaces], "" for none. The build the card shows already is then not published again but
-   * answered as it was, and a card that is any other publication by now stays as it is.
+   * publication its card [replaces], "" for none. What it published in place of that already is then not published
+   * again but answered as it was, and a card that is any other publication by now stays as it is, also when that is
+   * of the same build. So does one the user removed, unless its publisher [restores] what it knows to be removed.
    */
-  fun publishCard(cardJson: JSONObject, origin: FeedOrigin, unlessRemovedSince: Long? = null, replaces: String? = null): JSONObject {
+  fun publishCard(
+    cardJson: JSONObject, origin: FeedOrigin, unlessRemovedSince: Long? = null, replaces: String? = null, restores: Boolean = false,
+  ): JSONObject {
     val parsed = FeedCard.parse(cardJson, forcedSource = "agent")
     if (parsed.id.startsWith(MemoryFeed.PREFIX)) throw FeedException("ID_CONFLICT", "Reserved Memory invitation")
     val card: FeedCard
@@ -557,15 +560,15 @@ class FeedRepository internal constructor(
       if (replaces != null) {
         val buildId = parsed.body?.optString("buildId").orEmpty().ifEmpty { throw FeedException("INVALID_ARGUMENT", "replaces needs a card with ui.project.buildId") }
         val current = published[parsed.id]
-        if (current?.body?.optString("buildId") == buildId) {
+        if (current?.body?.optString("buildId") == buildId && current.inPlaceOf == replaces) {
           return JSONObject().put("id", current.id).put("replaced", replaces.isNotEmpty()).put("publication", current.publication)
         }
         if (current?.publication.orEmpty() != replaces) throw FeedException("VERSION_CONFLICT", "${parsed.id} was published again")
       }
-      val next = parsed.withFittingBody(published[parsed.id]?.body)
+      val next = parsed.withPlaceOf(replaces).withFittingBody(published[parsed.id]?.body)
       if (loaded.containsKey(next.id)) throw FeedException("ID_CONFLICT", "${next.id} belongs to source ${loaded[next.id]?.sourceId}")
       replaced = next.id in published
-      val placement = preferences.publishing(next, published[next.id], unlessRemovedSince)
+      val placement = preferences.publishing(next, published[next.id], unlessRemovedSince, knowsOfRemoval = replaces == null || restores)
       card = next.withPublication(commit(FeedEvent.mutation(origin, FeedOperation.PUBLISH, next.id), placement, FeedCardWrite.Put(next)).toString())
       published[card.id] = card
       widths.remove(card.id)
@@ -588,7 +591,7 @@ class FeedRepository internal constructor(
       val maximum = (published.values.asSequence() + loaded.values.asSequence()).map { it.rank }.filter { it.isFinite() }.maxOrNull()
       val rank = maximum?.let(Math::nextUp) ?: 0.0
       if (!rank.isFinite()) throw FeedException("RANK_EXHAUSTED", "No finite insertion rank is available")
-      candidate.json.put("id", id).put("rank", rank).put("createdAt", now).put("pinned", false)
+      candidate.json.put("id", id).put("rank", rank).put("createdAt", now).put("pinned", false).remove("inPlaceOf")
       val card = candidate.copy(id = id, rank = rank, createdAt = now, pinnedByDefault = false)
       publication = commit(FeedEvent.mutation(origin, FeedOperation.GENERATE, id), cards = FeedCardWrite.Put(card)).toString()
       published[id] = card.withPublication(publication)

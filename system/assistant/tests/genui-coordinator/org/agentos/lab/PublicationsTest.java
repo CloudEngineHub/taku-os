@@ -36,32 +36,49 @@ public final class PublicationsTest {
         String refusal = "";
         /** Home cannot be reached, its answer gets lost, or it does not name the publication. */
         boolean away, silent, nameless;
-        Runnable publishing = () -> {};
+        /** The user took the card down. */
+        boolean removed;
+        Runnable publishing = () -> {}, compiling = () -> {};
         final List<JSONObject> sent = new ArrayList<>();
 
         @Override public String answer(String authority, String method, String argument) {
             JSONObject request = new JSONObject(argument);
             if (method.equals("bundle")) {
                 compiled++;
+                compiling.run();
                 return ok(GenUiToolchain.INSTANCE.stamp(new JSONObject().put("artifactKey", request.getString("artifactKey"))));
             }
             if (!authority.equals("org.agentos.agent.home-feed")) return ok(new JSONObject());
             if (away) return failure("HOME_FEED_UNAVAILABLE");
-            if (method.equals("feed/get")) return card == null ? failure("NOT_FOUND") : ok(new JSONObject().put("card", card));
+            if (method.equals("feed/get")) return card == null ? failure("NOT_FOUND") : ok(new JSONObject().put("card", card).put("removed", removed));
             check(method.equals("feed/publish"), method);
             sent.add(request);
             publishing.run();
             if (!refusal.isEmpty()) return failure(refusal);
             String publication = card == null ? "" : card.getString("publication");
-            if (!build(card).equals(build(request.getJSONObject("card")))) {
-                if (!publication.equals(request.getString("replaces"))) return failure("VERSION_CONFLICT");
-                publish(request.getJSONObject("card"));
+            String replaces = request.getString("replaces");
+            if (!build(card).equals(build(request.getJSONObject("card"))) || !replaces.equals(card.opt("inPlaceOf"))) {
+                if (!publication.equals(replaces)) return failure("VERSION_CONFLICT");
+                if (removed && !request.getBoolean("restores")) return failure("CARD_REMOVED");
+                take(request);
             }
             return silent ? null : ok(nameless ? new JSONObject() : new JSONObject().put("publication", card.getString("publication")));
         }
 
         /** Also what a publisher does that is not the coordinator. */
-        void publish(JSONObject next) { card = new JSONObject(next.toString()).put("publication", "e:" + ++events); }
+        void publish(JSONObject next) {
+            card = new JSONObject(next.toString()).put("publication", "e:" + ++events);
+            card.remove("inPlaceOf");
+            removed = false;
+        }
+
+        void take(JSONObject request) {
+            publish(request.getJSONObject("card"));
+            card.put("inPlaceOf", request.getString("replaces"));
+        }
+
+        /** Another publisher shows the build that is there with other data. */
+        void publishAgain(String summary) { publish(new JSONObject(card.toString()).put("summary", summary)); }
 
         static String build(JSONObject card) { return card == null ? "" : card.getJSONObject("ui").getJSONObject("project").getString("buildId"); }
 
@@ -122,7 +139,10 @@ public final class PublicationsTest {
         JSONObject view(String ref) throws Exception { return call("genui/views/get", new JSONObject().put("presentationRef", ref)); }
         JSONObject build(String buildId) throws Exception { return call("genui/builds/get", new JSONObject().put("buildId", buildId)); }
         String status(String buildId) throws Exception { return build(buildId).getJSONObject("publish").getString("status"); }
-        JSONObject panel() { return PanelRegistry.Companion.get(new Context(root.toFile(), providers)).nshPanel("trip"); }
+        PanelRegistry panels() { return PanelRegistry.Companion.get(new Context(root.toFile(), providers)); }
+        JSONObject panel() { return panels().nshPanel("trip"); }
+        JSONObject publish(String buildId) throws Exception { return build(buildId).getJSONObject("publish"); }
+        JSONObject cancel(String buildId) throws Exception { return call("genui/builds/cancel", new JSONObject().put("buildId", buildId).put("requestId", "stop")); }
 
         String settle(JSONObject build, String publication, String outcome) throws Exception {
             return call("genui/views/settle", new JSONObject(build, new String[] {"projectId", "projectRevision", "artifactKey", "buildId", "presentationRef"})
@@ -217,7 +237,7 @@ public final class PublicationsTest {
             other.getJSONObject("ui").getJSONObject("project").put("buildId", "bld-of-another");
             phone.providers.publish(other);
             phone.next();
-            check(phone.status(late).equals("failed") && phone.build(late).getJSONObject("publish").getString("code").equals("VERSION_CONFLICT")
+            check(phone.status(late).equals("superseded") && phone.build(late).getJSONObject("publish").getString("code").equals("VERSION_CONFLICT")
                     && Providers.build(phone.providers.card).equals("bld-of-another"), "Home keeps what another publisher put there since");
             check(phone.view(REF).getString("buildId").equals(id(first)), "and the binding goes back");
             check(phone.submit("c", REF, "three", 1).getString("publication").equals("e:7"), "whoever looks again can publish");
@@ -246,6 +266,169 @@ public final class PublicationsTest {
         }
     }
 
+    /** That a build of ours is shown does not make it what we sent: others publish it again with other data. */
+    private static void aBuildPublishedAgainBySomebodyElseIsNotReplaced() throws Exception {
+        try (Phone phone = new Phone()) {
+            JSONObject first = phone.submit("a", REF, "one", 0);
+            phone.providers.away = true;
+            String late = id(phone.unpublished("b", REF, "two", 1).getDetails());
+            phone.providers.away = false;
+            phone.providers.publishAgain("newer");
+            phone.next();
+            check(phone.status(late).equals("superseded") && phone.publish(late).getString("code").equals("VERSION_CONFLICT") && phone.due.isEmpty(), "over for good: " + phone.build(late));
+            check(phone.providers.card.getString("summary").equals("newer") && phone.providers.card.getString("publication").equals("e:6"), "the card stays as it was made since");
+            check(phone.view(REF).getString("buildId").equals(id(first)), "and the binding goes back");
+            check(phone.unpublished("b", REF, "two", 1).getCode().equals("VERSION_CONFLICT") && phone.providers.events == 6, "its request is told the same");
+            check(phone.submit("c", REF, "three", 1).getString("publication").equals("e:7"), "whoever looks again can publish");
+        }
+        try (Phone phone = new Phone()) {
+            // The build that arrived without a word is the one that was published again.
+            phone.submit("a", REF, "one", 0);
+            phone.providers.silent = true;
+            String lost = id(phone.unpublished("b", REF, "two", 1).getDetails());
+            phone.providers.silent = false;
+            phone.providers.publishAgain("newer");
+            phone.providers.away = true;
+            String late = id(phone.unpublished("c", REF, "three", 2).getDetails());
+            phone.providers.away = false;
+            while (!phone.due.isEmpty()) phone.next();
+            check(phone.status(lost).equals("superseded") && phone.status(late).equals("superseded") && phone.providers.card.getString("summary").equals("newer"), "nor then: " + phone.build(late));
+        }
+        try (Phone phone = new Phone()) {
+            phone.submit("a", REF, "one", 0);
+            phone.providers.silent = true;
+            String lost = id(phone.unpublished("b", REF, "two", 1).getDetails());
+            phone.providers.silent = false;
+            phone.providers.publishAgain("newer");
+            phone.next();
+            check(phone.status(lost).equals("superseded") && phone.providers.events == 7, "nor is it taken for its own: " + phone.build(lost));
+        }
+    }
+
+    /** What a build replaces is settled before it is compiled: whatever happens there meanwhile is news to whoever submitted it. */
+    private static void whatChangesDuringACompilationStays() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.submit("a", REF, "one", 0);
+            phone.providers.compiling = () -> phone.providers.publishAgain("newer");
+            GenUiUnpublished late = phone.unpublished("b", REF, "two", 1);
+            check(late.getCode().equals("VERSION_CONFLICT") && late.getDetails().getJSONObject("publish").getString("status").equals("superseded")
+                    && phone.providers.card.getString("summary").equals("newer"), "published by another: " + late.getDetails());
+        }
+        try (Phone phone = new Phone()) {
+            phone.providers.compiling = () -> phone.providers.publish(new JSONObject("{\"summary\":\"first\",\"ui\":{\"project\":{\"buildId\":\"bld-of-another\"}}}"));
+            check(phone.unpublished("a", REF, "one", 0).getCode().equals("VERSION_CONFLICT") && phone.providers.card.getString("summary").equals("first"), "a first card is none by then");
+        }
+        try (Phone phone = new Phone()) {
+            // An earlier build of ours arrives meanwhile: that is what the later one was submitted after.
+            phone.submit("a", REF, "one", 0);
+            phone.providers.away = true;
+            String earlier = id(phone.unpublished("b", REF, "two", 1).getDetails());
+            phone.providers.away = false;
+            phone.providers.compiling = phone::next;
+            JSONObject newer = phone.submit("c", REF, "three", 2);
+            check(phone.status(earlier).equals("published") && newer.getString("publication").equals("e:7"), "one after the other: " + newer);
+        }
+        try (Phone phone = new Phone()) {
+            phone.submit("a", PANEL, "one", 0);
+            PanelRegistry.failBefore = "STORAGE_ERROR";
+            String earlier = id(phone.unpublished("b", PANEL, "two", 1).getDetails());
+            PanelRegistry.failBefore = null;
+            phone.providers.compiling = phone::next;
+            phone.submit("c", PANEL, "three", 2);
+            check(phone.status(earlier).equals("published") && phone.panel().getLong("sourceVersion") == 3, "also on a Panel");
+        }
+    }
+
+    private static void whatTheUserRemovedStaysRemoved() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.submit("a", PANEL, "one", 0);
+            phone.providers.compiling = () -> phone.panels().unpin("trip");
+            GenUiUnpublished late = phone.unpublished("b", PANEL, "two", 1);
+            check(late.getCode().equals("VERSION_CONFLICT") && late.getDetails().getJSONObject("publish").getString("status").equals("superseded")
+                    && phone.panel() == null && phone.due.isEmpty(), "unpinned while it compiled: " + late.getDetails());
+            phone.providers.compiling = () -> {};
+            phone.submit("c", PANEL, "three", 1);
+            check(phone.panel().getLong("sourceVersion") == 2, "whoever knows that can make it anew");
+        }
+        try (Phone phone = new Phone()) {
+            PanelRegistry.failAfter = "STORAGE_ERROR";
+            String made = id(phone.unpublished("a", PANEL, "one", 0).getDetails());
+            PanelRegistry.failAfter = null;
+            phone.panels().unpin("trip");
+            phone.next();
+            check(phone.status(made).equals("superseded") && phone.panel() == null, "a retry does not make it a second time: " + phone.build(made));
+        }
+        try (Phone phone = new Phone()) {
+            phone.submit("a", REF, "one", 0);
+            phone.providers.compiling = () -> phone.providers.removed = true;
+            GenUiUnpublished late = phone.unpublished("b", REF, "two", 1);
+            check(late.getCode().equals("CARD_REMOVED") && late.getDetails().getJSONObject("publish").getString("status").equals("superseded")
+                    && phone.providers.removed && phone.providers.events == 5 && phone.due.isEmpty(), "removed while it compiled: " + late.getDetails());
+            phone.providers.compiling = () -> {};
+            check(phone.submit("c", REF, "three", 1).getString("publication").equals("e:6") && !phone.providers.removed, "whoever knows that can bring it back");
+        }
+        try (Phone phone = new Phone()) {
+            phone.submit("a", REF, "one", 0);
+            phone.providers.away = true;
+            String late = id(phone.unpublished("b", REF, "two", 1).getDetails());
+            phone.providers.away = false;
+            phone.providers.removed = true;
+            phone.next();
+            check(phone.status(late).equals("superseded") && phone.providers.removed && phone.providers.events == 5, "nor does a retry: " + phone.build(late));
+        }
+        try (Phone phone = new Phone()) {
+            // The card that arrived without a word was removed before the next build finds it there.
+            phone.submit("a", REF, "one", 0);
+            phone.providers.silent = true;
+            phone.unpublished("b", REF, "two", 1);
+            phone.providers.silent = false;
+            phone.providers.away = true;
+            String late = id(phone.unpublished("c", REF, "three", 2).getDetails());
+            phone.providers.away = false;
+            phone.providers.removed = true;
+            while (!phone.due.isEmpty()) phone.next();
+            check(phone.status(late).equals("superseded") && phone.providers.removed && phone.providers.events == 6, "nor another build: " + phone.build(late));
+        }
+    }
+
+    private static void aCancelledBuildIsNotShownLater() throws Exception {
+        for (boolean restart : new boolean[] {false, true}) {
+            try (Phone phone = new Phone()) {
+                JSONObject first = phone.submit("a", REF, "one", 0);
+                phone.providers.away = true;
+                String build = id(phone.unpublished("b", REF, "two", 1).getDetails());
+                JSONObject cancelled = phone.cancel(build);
+                check(cancelled.getString("state").equals("compiled") && cancelled.getJSONObject("publish").getString("status").equals("cancelled")
+                        && cancelled.getJSONObject("publish").getString("code").equals("BUILD_CANCELLED"), "at once: " + cancelled);
+                check(phone.view(REF).getString("buildId").equals(id(first)), "and the binding goes back");
+                phone.providers.away = false;
+                int sent = phone.providers.sent.size();
+                if (restart) phone.coordinator = phone.start();
+                while (!phone.due.isEmpty()) phone.next();
+                check(phone.providers.sent.size() == sent && phone.unpublished("b", REF, "two", 1).getCode().equals("BUILD_CANCELLED"), "nothing is sent any more");
+            }
+        }
+        for (boolean arrives : new boolean[] {false, true}) {
+            try (Phone phone = new Phone()) {
+                JSONObject first = phone.submit("a", REF, "one", 0);
+                phone.providers.publishing = () -> {
+                    try {
+                        phone.cancel(phone.view(REF).getString("buildId"));
+                    } catch (Exception e) {
+                        throw new AssertionError(e);
+                    }
+                };
+                if (arrives) {
+                    check(phone.submit("b", REF, "two", 1).getString("publication").equals("e:6"), "one that arrives is shown");
+                } else {
+                    phone.providers.refusal = "STATE_WRITE_FAILED";
+                    GenUiUnpublished failure = phone.unpublished("b", REF, "two", 1);
+                    check(failure.getCode().equals("BUILD_CANCELLED") && phone.due.isEmpty() && phone.view(REF).getString("buildId").equals(id(first)), "one that does not is not sent again: " + failure.getDetails());
+                }
+            }
+        }
+    }
+
     private static void aRestartGoesOnWithWhatWasLeft() throws Exception {
         try (Phone phone = new Phone()) {
             phone.providers.away = true;
@@ -261,7 +444,7 @@ public final class PublicationsTest {
                 JSONObject first = phone.submit("a", REF, "one", 0);
                 // The process ends while Home has the card.
                 phone.providers.publishing = () -> {
-                    if (arrived) phone.providers.publish(phone.providers.sent.get(1).getJSONObject("card"));
+                    if (arrived) phone.providers.take(phone.providers.sent.get(1));
                     throw new AssertionError("the process ends");
                 };
                 Path builds = phone.stored.resolve("builds.json"), bindings = phone.stored.resolve("bindings.json");
@@ -432,6 +615,10 @@ public final class PublicationsTest {
         aCardWaitsForAHomeThatIsAway();
         anAnswerThatGotLostAddsNothing();
         anEarlierBuildDoesNotReplaceALaterOne();
+        aBuildPublishedAgainBySomebodyElseIsNotReplaced();
+        whatChangesDuringACompilationStays();
+        whatTheUserRemovedStaysRemoved();
+        aCancelledBuildIsNotShownLater();
         aRestartGoesOnWithWhatWasLeft();
         whatCannotBeShownGivesWayToWhatWas();
         aPanelIsMadeAndUpdated();

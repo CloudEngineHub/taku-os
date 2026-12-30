@@ -9,6 +9,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function2;
@@ -43,12 +45,17 @@ public final class ComposedCardsTest {
         CountDownLatch begun, goOn;
         /** Runs while a source is compiled, and while Home stores a card that is published. */
         Runnable compiling = () -> {}, publishing = () -> {};
+        /** Runs while the compiler is told to cancel a build. */
+        volatile Runnable cancelling = () -> {};
         int published = 4;
 
         @Override public String answer(String authority, String method, String argument) {
             if (method.equals("feed/projects")) return home;
             if (method.equals("view/list")) return views;
-            if (method.equals("cancel")) cancelled.add(new JSONObject(argument).getString("buildId"));
+            if (method.equals("cancel")) {
+                cancelling.run();
+                cancelled.add(new JSONObject(argument).getString("buildId"));
+            }
             if (method.equals("pruneArtifacts")) pruned = new JSONObject(argument);
             if (method.equals("feed/publish")) {
                 publishing.run();
@@ -70,6 +77,13 @@ public final class ComposedCardsTest {
             return new JSONObject().put("ok", true).put("result", GenUiToolchain.INSTANCE.stamp(
                     new JSONObject().put("artifactKey", new JSONObject(argument).getString("artifactKey")))).toString();
         }
+    }
+
+    /** The one build the compiler was told to cancel, which nobody waits for. */
+    private static String cancelled(Compiler compiler) throws InterruptedException {
+        for (int tries = 0; compiler.cancelled.isEmpty() && tries < 5_000; tries++) Thread.sleep(1);
+        check(compiler.cancelled.size() == 1, "one is cancelled: " + compiler.cancelled);
+        return compiler.cancelled.get(0);
     }
 
     private static final class Phone implements AutoCloseable {
@@ -618,7 +632,7 @@ public final class ComposedCardsTest {
             phone.compiler.compiling = () -> phone.elapsed += 30_001;
             check(phone.step(request()).equals("SOURCE_READY COMPILER_TIMEOUT") && left[0] == 45_000, "the model has 45 seconds and the compiler 30");
             JSONObject build = phone.coordinator.call("genui/builds/list", new JSONObject().put("presentationRef", REF), OWNER).getJSONArray("builds").getJSONObject(0);
-            check(phone.compiler.cancelled.equals(List.of(build.getString("buildId"))) && build.getString("state").equals("failed")
+            check(cancelled(phone.compiler).equals(build.getString("buildId")) && build.getString("state").equals("failed")
                     && build.getJSONObject("diagnostics").getString("code").equals("COMPILER_TIMEOUT"), "the build is cancelled by its name, and what came too late is not used: " + build);
             check(phone.poll(request()).getLong("retryAfterMs") == 2 * SECOND, "tried again after a while");
             phone.now += 2 * SECOND;
@@ -643,13 +657,40 @@ public final class ComposedCardsTest {
             check(phone.poll(request()).similar(BUSY), "handed over");
             phone.elapsed += 74_900;
             phone.work();
-            check(phone.design().getString("lastCode").equals("COMPILER_TIMEOUT") && phone.compiler.cancelled.size() == 1, "a compiler that does not answer is left behind");
+            check(phone.design().getString("lastCode").equals("COMPILER_TIMEOUT") && !cancelled(phone.compiler).isEmpty(), "a compiler that does not answer is left behind");
             goOn.countDown();
             await(ended);
             phone.compiler.compiling = () -> {};
             check(phone.poll(request()).getString("outcome").equals("waiting"), "and changes nothing when it does");
             phone.now += 300 * SECOND;
             check(phone.compose(request()).getString("outcome").equals("compiled") && phone.prompts.size() == 1, "the next one does");
+        }
+    }
+
+    /** A compiler that hangs does not hear that it is to stop either; the designer and its caller do not wait for that. */
+    private static void aCancellationThatHangsHoldsNobodyUp() throws Exception {
+        try (Phone phone = new Phone()) {
+            CountDownLatch goOn = new CountDownLatch(1), cancelling = new CountDownLatch(1);
+            phone.compiler.cancelling = () -> {
+                cancelling.countDown();
+                await(goOn);
+            };
+            phone.compiler.compiling = () -> phone.elapsed += 30_001;
+            phone.poll(request());
+            FutureTask<Void> designer = new FutureTask<>(phone::work, null);
+            Thread worker = new Thread(designer);
+            worker.setDaemon(true);
+            worker.start();
+            designer.get(10, TimeUnit.SECONDS);
+            await(cancelling);
+            check(phone.compiler.cancelled.isEmpty() && phone.design().getString("lastCode").equals("COMPILER_TIMEOUT"), "over, while the compiler still has not heard");
+            phone.compiler.compiling = () -> {};
+            phone.poll(request("other", "e:1"));
+            check(phone.designs.size() == 1, "the same caller is given a designer again");
+            phone.work();
+            check(phone.poll(request("other", "e:1")).getString("outcome").equals("compiled"), "who does the work");
+            goOn.countDown();
+            cancelled(phone.compiler);
         }
     }
 
@@ -700,6 +741,7 @@ public final class ComposedCardsTest {
         aSlowModelHoldsNobodyUp();
         designersThatAreTakenCostNothing();
         aDesignIsOverInTime();
+        aCancellationThatHangsHoldsNobodyUp();
         newDataMeanwhileIsWhatTheDesignIsFor();
         whatIsNotAskedFor();
         System.out.println("ComposedCardsTest passed");

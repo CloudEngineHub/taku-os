@@ -12,6 +12,8 @@ import java.util.concurrent.FutureTask;
 import java.util.stream.Stream;
 import kotlin.Unit;
 import org.agentos.assistant.GenUiCoordinator;
+import org.agentos.assistant.GenUiUnpublished;
+import org.agentos.assistant.PanelRegistry;
 import org.agentos.genui.GenUiToolchain;
 import org.json.JSONObject;
 
@@ -49,7 +51,10 @@ public final class TurnSubmissionsTest {
         final Path root = Files.createTempDirectory("taku-submissions");
         final Path builds = Files.createDirectories(root.resolve("nsh-genui")).resolve("builds.json");
         final Compiler compiler = new Compiler();
+        /** Of its own: a turn that was stopped stays so for as long as the process lives. */
+        final String thread = "t" + ++threads;
         GenUiCoordinator coordinator = start();
+        private static int threads;
 
         Phone() throws IOException {}
 
@@ -59,6 +64,8 @@ public final class TurnSubmissionsTest {
         JSONObject openAccess(String method, JSONObject payload) {
             try {
                 return new JSONObject().put("ok", true).put("result", coordinator.call(method, new JSONObject(payload.toString()), OWNER));
+            } catch (GenUiUnpublished unpublished) {
+                return new JSONObject().put("ok", false).put("code", unpublished.getCode()).put("details", unpublished.getDetails());
             } catch (Exception refused) {
                 return new JSONObject().put("ok", false).put("code", refused.getMessage());
             }
@@ -67,12 +74,14 @@ public final class TurnSubmissionsTest {
         JSONObject submit(String turn, JSONObject arguments) throws Exception { return submit(turn, arguments, this::openAccess); }
 
         JSONObject submit(String turn, JSONObject arguments, PhoneGenUi.Transport transport) throws Exception {
-            return new JSONObject(PhoneGenUi.execute(new JSONObject().put("threadId", "t").put("turnId", turn).put("arguments", arguments), transport).getString("text"));
+            return new JSONObject(PhoneGenUi.execute(new JSONObject().put("threadId", thread).put("turnId", turn).put("arguments", arguments), transport).getString("text"));
         }
 
-        void stop(String turn) { PhoneGenUi.cancelTurnBuilds("t", turn, this::openAccess); }
+        void stop(String turn) { PhoneGenUi.cancelTurnBuilds(thread, turn, this::openAccess); }
 
         String state(String buildId) throws Exception { return coordinator.call("genui/builds/get", new JSONObject().put("buildId", buildId), OWNER).getString("state"); }
+
+        String publish(String buildId) throws Exception { return coordinator.call("genui/builds/get", new JSONObject().put("buildId", buildId), OWNER).getJSONObject("publish").getString("status"); }
 
         JSONObject request(String requestId) throws IOException { return new JSONObject(Files.readString(builds)).getJSONObject("_requests").getJSONObject(requestId); }
 
@@ -186,6 +195,35 @@ public final class TurnSubmissionsTest {
         }
     }
 
+    /** The end of the turn is heard before the tool call that was still on its way. */
+    private static void aStoppedTurnSubmitsNothingAnyMore() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.stop("1");
+            List<String> sent = new ArrayList<>();
+            JSONObject late = phone.submit("1", card("r", "chat:t", "one"), (method, payload) -> {
+                sent.add(method);
+                return phone.openAccess(method, payload);
+            });
+            check(late.getString("code").equals("BUILD_CANCELLED") && sent.isEmpty(), "not even sent: " + late);
+            check(phone.submit("1", new JSONObject().put("action", "list_builds")).getBoolean("ok"), "it can still look");
+            check(build(phone.submit("2", card("r", "chat:t", "one"))).startsWith("bld-"), "the next turn is another");
+            for (int i = 0; i < 300; i++) phone.stop("other " + i);
+            check(build(phone.submit("1", card("s", "chat:t", "two"))).startsWith("bld-"), "only the turns stopped last are remembered");
+        }
+    }
+
+    private static void aStoppedTurnShowsNothingLater() throws Exception {
+        try (Phone phone = new Phone()) {
+            PanelRegistry.failBefore = "STORAGE_ERROR";
+            JSONObject waiting = phone.submit("1", card("r", "panel:trip", "one"));
+            PanelRegistry.failBefore = null;
+            String built = waiting.getJSONObject("details").getString("buildId");
+            check(waiting.getString("code").equals("STORAGE_ERROR") && phone.publish(built).equals("retry_wait"), "compiled, and shown later: " + waiting);
+            phone.stop("1");
+            check(phone.state(built).equals("compiled") && phone.publish(built).equals("cancelled"), "not any more");
+        }
+    }
+
     private static void aRetryThatIsStoppedEndsTheBuildItMade() throws Exception {
         try (Phone phone = new Phone()) {
             phone.compiler.failure = "COMPILER_BUSY";
@@ -213,7 +251,7 @@ public final class TurnSubmissionsTest {
     private static void aTurnThatEndedWellStopsNothing() throws Exception {
         try (Phone phone = new Phone()) {
             phone.compiler.meanwhile = () -> {
-                PhoneGenUi.clearTurnBuilds("t", "1");
+                PhoneGenUi.clearTurnBuilds(phone.thread, "1");
                 phone.stop("1");
             };
             check(phone.state(build(phone.submit("1", card("r", "chat:t", "one")))).equals("compiled") && phone.compiler.cancelled.isEmpty(), "its build goes on");
@@ -223,7 +261,7 @@ public final class TurnSubmissionsTest {
     private static void onlyTheTurnThatSubmittedStopsABuild() throws Exception {
         try (Phone phone = new Phone()) {
             phone.compiler.meanwhile = () -> {
-                JSONObject cancel = new JSONObject().put("submitRequestId", "r").put("threadId", "t").put("turnId", "2").put("requestId", "cancel-2");
+                JSONObject cancel = new JSONObject().put("submitRequestId", "r").put("threadId", phone.thread).put("turnId", "2").put("requestId", "cancel-2");
                 check(phone.openAccess("genui/builds/cancel", cancel).getString("code").equals("BUILD_NOT_FOUND"), "another turn's request");
                 check(phone.openAccess("genui/builds/cancel", cancel.put("buildId", "bld-any")).getString("code").equals("INVALID_ARGUMENT"), "named one way only");
             };
@@ -241,6 +279,8 @@ public final class TurnSubmissionsTest {
         anEarlierRecordIsRecognized();
         aStoppedTurnEndsEveryBuildUnderWay();
         aTurnStoppedBeforeItsSubmitArrivesHasNoBuild();
+        aStoppedTurnSubmitsNothingAnyMore();
+        aStoppedTurnShowsNothingLater();
         aRetryThatIsStoppedEndsTheBuildItMade();
         aTurnThatEndedWellStopsNothing();
         onlyTheTurnThatSubmittedStopsABuild();

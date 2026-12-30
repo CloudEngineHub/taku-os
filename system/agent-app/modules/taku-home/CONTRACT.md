@@ -276,8 +276,11 @@ passes `unlessRemovedSince`, the oldest revision whose removal it would not know
 if the user removed that publication or a later one, `feed/publish` answers `CARD_REMOVED`
 and changes nothing. A publisher that may have to repeat itself, as Taku Assistant does for the builds it
 publishes, passes `replaces`, the `publication` its card takes the place of (`""` for none), with a card that names its
-`ui.project.buildId`. The build the card shows already is then answered with the publication it is and changes
-nothing; a card that is any other publication by now, or was retracted, answers `VERSION_CONFLICT` and stays as it is.
+`ui.project.buildId`. The build that already took the place of that publication is then answered with the publication
+it is and changes nothing; a card that is any other publication by now, also one of the same build, or was retracted,
+answers `VERSION_CONFLICT` and stays as it is. A card the user removed answers `CARD_REMOVED` and stays removed, unless
+the publisher knew of the removal (`removed` in `feed/get`) and says `restores:true`. Home keeps on the card which
+publication it took the place of (`card.inPlaceOf`), absent for a publisher that named none and ignored in what is published.
 A restored or replaced card is no longer a leaving
 animation item, and appears at most once in the GUI and `feed/list` snapshot.
 

@@ -24,9 +24,11 @@ internal data class FeedPreferences(
   /**
    * [card] published in place of [current]. That brings a removed card back, unless its publisher does
    * not know of the removal yet: [unlessRemovedSince] is the `revision` of the oldest publication
-   * whose removal would be news to it.
+   * whose removal would be news to it. One that names no revisions says with [knowsOfRemoval] whether the
+   * card was removed already when it decided to publish.
    */
-  fun publishing(card: FeedCard, current: FeedCard?, unlessRemovedSince: Long?): FeedPreferences {
+  fun publishing(card: FeedCard, current: FeedCard?, unlessRemovedSince: Long?, knowsOfRemoval: Boolean = true): FeedPreferences {
+    if (card.id in removed && current != null && !knowsOfRemoval) throw FeedException("CARD_REMOVED", "the user removed ${card.id}")
     if (card.id in removed && unlessRemovedSince != null && (current?.revision ?: 0L) >= unlessRemovedSince) {
       throw FeedException("CARD_REMOVED", "the user removed ${card.id} after revision $unlessRemovedSince was published")
     }

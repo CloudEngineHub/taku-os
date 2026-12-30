@@ -9,8 +9,12 @@ import java.io.IOException
  * Any failure but [Refused] may pass.
  */
 internal interface GenUiDestination {
-    /** What is there now; both are empty when there is nothing, or nothing of a build. */
-    class Shown(val version: String, val buildId: String)
+    /**
+     * What is there now. [version] is empty where there never was anything; that the user removed what was
+     * there is a version of its own. [buildId] is empty when no build is shown, and [replaced] is the version
+     * its publisher named as the one it takes the place of, or null when it named none.
+     */
+    class Shown(val version: String, val buildId: String, val replaced: String?)
 
     /** [receipt] is kept with the build and answered to whoever submitted it. */
     class Landed(val receipt: JSONObject)
@@ -28,7 +32,8 @@ internal interface GenUiDestination {
         /** In a request: what the destination calls the presentation. */
         const val PLACE = "place"
         const val VERSION_CONFLICT = "VERSION_CONFLICT"
-        val NOTHING = Shown("", "")
+        const val CARD_REMOVED = "CARD_REMOVED"
+        val NOTHING = Shown("", "", null)
     }
 }
 
@@ -41,13 +46,16 @@ internal class HomeFeedDestination(private val call: (method: String, input: JSO
             if (code == "NOT_FOUND") return GenUiDestination.NOTHING
             throw IOException(code)
         }
-        val card = answer.optJSONObject("result")?.optJSONObject("card") ?: return GenUiDestination.NOTHING
-        return GenUiDestination.Shown(card.optString("publication"), card.optJSONObject("ui")?.optJSONObject("project")?.optString("buildId").orEmpty())
+        val held = answer.optJSONObject("result")
+        val card = held?.optJSONObject("card") ?: return GenUiDestination.NOTHING
+        val publication = card.optString("publication")
+        if (held.optBoolean("removed")) return GenUiDestination.Shown(publication + REMOVED, "", null)
+        return GenUiDestination.Shown(publication, card.optJSONObject("ui")?.optJSONObject("project")?.optString("buildId").orEmpty(), card.opt("inPlaceOf") as? String)
     }
 
     override fun publish(request: JSONObject, replaces: String): GenUiDestination.Landed {
         val card = request.getJSONObject("card")
-        val answer = call("feed/publish", JSONObject().put("card", card).put("replaces", replaces))
+        val answer = call("feed/publish", JSONObject().put("card", card).put("replaces", replaces.removeSuffix(REMOVED)).put("restores", replaces.endsWith(REMOVED)))
         if (!answer.optBoolean("ok", false)) {
             val code = answer.optString("code", UNAVAILABLE)
             throw if (code in PASSING) IOException(code) else GenUiDestination.Refused(code)
@@ -60,16 +68,19 @@ internal class HomeFeedDestination(private val call: (method: String, input: JSO
 
     companion object {
         const val UNAVAILABLE = "HOME_FEED_UNAVAILABLE"
+        /** Follows the publication in the version of a card that the user removed. */
+        private const val REMOVED = " removed"
         /** Home is starting, or could not read or write its store just now. */
         private val PASSING = setOf(UNAVAILABLE, "UNAVAILABLE", "FEED_UNAVAILABLE", "STATE_READ_FAILED", "STATE_WRITE_FAILED")
     }
 }
 
-/** The Panels, whose versions are the `sourceVersion` of a panel's record. */
+/** The Panels, whose versions are those of [PanelRegistry.nshPanelVersion]. */
 internal class PanelsDestination(private val registry: () -> PanelRegistry) : GenUiDestination {
     override fun shown(place: String): GenUiDestination.Shown {
-        val panel = registry().nshPanel(place) ?: return GenUiDestination.NOTHING
-        return GenUiDestination.Shown(panel.getLong("sourceVersion").toString(), panel.optJSONObject("nshGenUi")?.optString("buildId").orEmpty())
+        val panel = registry().nshPanel(place) ?: return GenUiDestination.Shown(version(registry().nshPanelVersion(place)), "", null)
+        val shown = panel.optJSONObject("nshGenUi")
+        return GenUiDestination.Shown(version(panel.getLong("sourceVersion")), shown?.optString("buildId").orEmpty(), shown?.takeIf { it.has("inPlaceOf") }?.let { version(it.getLong("inPlaceOf")) })
     }
 
     override fun publish(request: JSONObject, replaces: String): GenUiDestination.Landed {
@@ -86,4 +97,6 @@ internal class PanelsDestination(private val registry: () -> PanelRegistry) : Ge
         }
         return GenUiDestination.Landed(JSONObject().put("surface", "panels").put("panelId", panel.getString("panelId")))
     }
+
+    private fun version(sourceVersion: Long) = if (sourceVersion == 0L) "" else sourceVersion.toString()
 }

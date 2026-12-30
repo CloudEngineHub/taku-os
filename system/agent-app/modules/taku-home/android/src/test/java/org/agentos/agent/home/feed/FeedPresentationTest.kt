@@ -3,6 +3,7 @@ package org.agentos.agent.home.feed
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,6 +55,8 @@ class FeedPresentationTest {
     assertFalse(refused(publication(4), since = 9))
     assertFalse(refused(publication(4), since = null))
     assertFalse(refused(null, since = 4))
+    // One that numbers nothing says itself whether it knows.
+    assertEquals("CARD_REMOVED", assertThrows(FeedException::class.java) { removed.publishing(publication(9), publication(4), null, knowsOfRemoval = false) }.code)
     val present = FeedPreferences(pins = listOf("note"))
     assertEquals(present, present.publishing(publication(5), publication(4), 4))
   }

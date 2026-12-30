@@ -25,7 +25,8 @@ class RepeatedPublishTest {
      "ui":{"catalog":"taku-nsh-1","project":{"projectId":"plan","projectRevision":1,"artifactKey":"art-$build","buildId":"$build"}}}
   """)
 
-  private fun FeedRepository.publish(build: String, replaces: String?, say: String = build) = publishCard(card(build, say), FeedOrigin.AGENT, replaces = replaces)
+  private fun FeedRepository.publish(build: String, replaces: String?, say: String = build, restores: Boolean = false) =
+    publishCard(card(build, say), FeedOrigin.AGENT, replaces = replaces, restores = restores)
   private fun FeedRepository.head() = snapshot().getString("eventCursor")
   private fun refusal(publish: () -> Unit) = assertThrows(FeedException::class.java) { publish() }.code
 
@@ -64,6 +65,35 @@ class RepeatedPublishTest {
     feed.remove(id, FeedOrigin.GUI)
     feed.publish("one", "")
     assertTrue(feed.isRemoved(id))
+  }
+
+  @Test fun aBuildSubmittedBeforeTheRemovalDoesNotBringTheCardBack() {
+    val feed = feed()
+    val first = feed.publish("one", "").getString("publication")
+    feed.remove(id, FeedOrigin.GUI)
+    val head = feed.head()
+    for (repeated in 1..2) assertEquals("CARD_REMOVED", refusal { feed.publish("late", first) })
+    val restarted = feed()
+    assertEquals("CARD_REMOVED", refusal { restarted.publish("another", first) })
+    assertTrue(feed.isRemoved(id) && restarted.isRemoved(id))
+    assertEquals(listOf(first, head), listOf(restarted.card(id)!!.publication, restarted.head()))
+
+    restarted.publish("next", first, restores = true)
+    assertTrue("whoever knows of the removal can", !restarted.isRemoved(id))
+  }
+
+  @Test fun theSameBuildPublishedByAnotherIsNotTheOneThatWasSent() {
+    val feed = feed()
+    val first = feed.publish("one", "").getString("publication")
+    assertEquals("", feed.card(id)!!.inPlaceOf)
+    feed.publish("two", first)
+    assertEquals(first, feed().card(id)!!.inPlaceOf)
+
+    val copied = feed.card(id)!!.json.put("summary", "newer")
+    val again = feed.publishCard(copied, FeedOrigin.AGENT).getString("publication")
+    assertNull("what a publisher writes there says nothing", feed.card(id)!!.inPlaceOf)
+    assertEquals("VERSION_CONFLICT", refusal { feed.publish("two", first) })
+    assertEquals(listOf("newer", again), listOf(feed.card(id)!!.summary, feed.card(id)!!.publication))
   }
 
   @Test fun everyOtherPublisherPublishesEachTime() {

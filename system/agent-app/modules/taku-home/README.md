@@ -202,14 +202,14 @@ content call --uri $U --method feed/reset --arg '{}'
 | `feed/reorder-pins` | `ids` = permutation of the `pins` shown by `feed/list` (stored pins that do not resolve right now, e.g. a source page not loaded yet, keep their place) | `pins` |
 | `feed/action` | `id`, `actionId`, optional `values` (state path → JSON value), optional `revision` (the `card.revision` the action was chosen on; `CARD_CHANGED` if another one replaced it) | `eventCursor`, `effect` (`ask-taku`, `open-app`, `open-url`, `dismiss`, `none`), and details |
 | `feed/ask-taku` | `id` | `eventCursor`; opens the conversation with the card as an editable draft |
-| `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`), optional `unlessRemovedSince` (a `card.revision`), optional `replaces` (a `publication`, `""` for none; see `CONTRACT.md`) | `id`, `replaced`, `publication` |
+| `feed/publish` | `card` (`taku.feed-card/1`; `source.id` is forced to `agent`), optional `unlessRemovedSince` (a `card.revision`), optional `replaces` (a `publication`, `""` for none) with `restores` (the publisher knows that the user removed it; see `CONTRACT.md`) | `id`, `replaced`, `publication` |
 | `feed/generate` | exactly one of `prompt` (description) or `card` (full parsed `taku.feed-card/1`) | fresh `id`, `replaced:false`, actual `model` for description success |
 | `feed/retract` | `id` of an Agent card | `retracted` |
 | `feed/reset` | – | clears pins, removals, and Agent cards, reloads sources, preserves event history |
 
 Errors (`ok:false`, `code`): `NOT_FOUND` (card not loaded – call `feed/list` or
 `feed/load-more`), `INVALID_ARGUMENT`, `INVALID_CARD` (message names the field),
-`CARD_TOO_LARGE` (256 KiB), `CARD_REMOVED` (restore before pinning; or the user removed the card at or after `unlessRemovedSince`),
+`CARD_TOO_LARGE` (256 KiB), `CARD_REMOVED` (restore before pinning; or the user removed the card at or after `unlessRemovedSince`, or since the publication it `replaces`),
 `INVALID_ORDER`, `ID_CONFLICT` (id belongs to another source), `NOT_AGENT_CARD`,
 `UNKNOWN_ACTION`, `APP_NOT_INSTALLED`, `NO_ACTIVITY`, `STATE_READ_FAILED`,
 `STATE_WRITE_FAILED`, `EVENT_TOO_LARGE`, `TIMEOUT`, `UNKNOWN_METHOD`.

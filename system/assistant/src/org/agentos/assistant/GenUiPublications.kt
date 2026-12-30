@@ -13,10 +13,10 @@ internal class GenUiUnpublished(val code: String, val details: JSONObject) : IOE
  * things: the second is kept with the build as `publish` until it is settled, so that a destination that is
  * away, or the end of this process, only delays it, and nothing is compiled again for it.
  *
- * `pending` → `publishing` → `published`, or `retry_wait` and `publishing` again, or for good `failed` or
- * `superseded`. The build's binding is a candidate meanwhile; `failed` gives the presentation back what it
- * was bound to before. Whoever wants a build shown, a submit, its repetition, a timer or the next start of
- * this process, asks [publishIfCurrent], the only place that sends anything.
+ * `pending` → `publishing` → `published`, or `retry_wait` and `publishing` again, or for good `failed`,
+ * `cancelled` or `superseded`. The build's binding is a candidate meanwhile; one that is not shown gives the
+ * presentation back what it was bound to before. Whoever wants a build shown, a submit, its repetition, a
+ * timer or the next start of this process, asks [publishIfCurrent], the only place that sends anything.
  *
  * [builds] and [bindings] are the coordinator's records and are touched under its [lock] only; a
  * [GenUiDestination] is never called under it. [later] runs a task after a delay in milliseconds.
@@ -36,7 +36,8 @@ internal class GenUiPublications(
         val ended = CountDownLatch(1)
     }
 
-    private class Sending(val build: JSONObject, val flight: Flight, val destination: GenUiDestination, val request: JSONObject, var replaces: String)
+    /** [replaces] is null while nobody could say yet what the destination shows. */
+    private class Sending(val build: JSONObject, val flight: Flight, val destination: GenUiDestination, val request: JSONObject, val replaces: String?)
 
     private val flights = HashMap<String, Flight>()
     /** The builds whose next attempt has been given to [later]. */
@@ -47,28 +48,43 @@ internal class GenUiPublications(
         for (build in unsettled().toList()) {
             val publish = build.getJSONObject(PUBLISH)
             if (publish.getString(STATUS) == PUBLISHING) publish.put(STATUS, RETRY_WAIT).put(CODE, "INTERRUPTED").put(NEXT_RETRY_AT, clock())
-            schedule(build)
+            if (publish.getJSONObject(WORK).optBoolean(UNWANTED)) fail(build, CANCELLED_CODE) else schedule(build)
         }
     }
 
-    /** What [destination] shows at [place]; null when it cannot say. Not called under [lock]. */
-    fun shown(destination: String, place: String): GenUiDestination.Shown? = try {
-        destinations.getValue(destination).shown(place)
+    /**
+     * The version at [place] that a build submitted now is to replace; asked before it is compiled, since whatever
+     * happens there meanwhile is news to whoever submitted it. A [destination] that cannot say leaves it at the
+     * latest version known of the presentation, whose binding is [bound], and null where that has none. Not called
+     * under [lock].
+     */
+    fun replacedBy(destination: String, place: String, bound: JSONObject?): String? = try {
+        destinations.getValue(destination).shown(place).version
     } catch (failure: Exception) {
         Log.w(TAG, "$destination does not say what it shows at $place", failure)
-        null
+        if (bound == null) "" else GenUiBinding.newest(bound).ifEmpty { null }
     }
 
     /**
-     * Under [lock]: [build] is to be shown at [destination] as [request] says, and to be bound as [candidate].
-     * [shown] is what the destination shows by now, or null when it cannot say.
+     * Under [lock]: [build] is to be shown at [destination] as [request] says, in place of the version it was
+     * [replacedBy] before it was compiled, and to be bound as [candidate].
      */
-    fun intend(build: JSONObject, destination: String, request: JSONObject, candidate: JSONObject, shown: GenUiDestination.Shown?) {
-        val work = JSONObject().put(REQUEST, request).put(CANDIDATE, candidate)
-        if (shown != null) work.put(REPLACES, shown.version)
+    fun intend(build: JSONObject, destination: String, request: JSONObject, candidate: JSONObject, replaces: String?) {
+        val work = JSONObject().put(REQUEST, request).put(CANDIDATE, candidate).put(REPLACES, replaces)
         // One that was not even bound yet has nothing to take back.
         unsettled(build.getString("presentationRef")).filter { it.getJSONObject(PUBLISH).getJSONObject(WORK).has(CANDIDATE) }.toList().forEach(::supersede)
         build.put(PUBLISH, JSONObject().put(STATUS, PENDING).put("destination", destination).put(ATTEMPT, 0).put(WORK, work))
+        store()
+    }
+
+    /**
+     * Under [lock]: [build] is not to be shown any more. One that is being sent just now may still arrive, and
+     * is published then; it is not sent again.
+     */
+    fun cancel(build: JSONObject) {
+        if (!unsettled(build)) return
+        if (flights[build.getString("presentationRef")]?.buildId != build.getString("buildId")) return fail(build, CANCELLED_CODE)
+        build.getJSONObject(PUBLISH).getJSONObject(WORK).put(UNWANTED, true)
         store()
     }
 
@@ -114,19 +130,35 @@ internal class GenUiPublications(
         }
     }
 
-    private fun send(sending: Sending): GenUiDestination.Landed = try {
-        sending.destination.publish(sending.request, sending.replaces)
-    } catch (refused: GenUiDestination.Refused) {
-        if (refused.code != GenUiDestination.VERSION_CONFLICT) throw refused
-        // An earlier build of this presentation can have arrived without a word. It is what this one replaces.
+    private fun send(sending: Sending): GenUiDestination.Landed {
+        if (sending.replaces != null) {
+            try {
+                return sending.destination.publish(sending.request, sending.replaces)
+            } catch (refused: GenUiDestination.Refused) {
+                if (refused.code != GenUiDestination.VERSION_CONFLICT) throw refused
+            }
+        }
+        return sending.destination.publish(sending.request, predecessor(sending))
+    }
+
+    /**
+     * The version that is there because an earlier build of this presentation arrived, which nobody heard or
+     * which was after [sending]'s was submitted: that is what it replaces. That such a build is shown proves
+     * nothing, since others can publish it again; it has to be there in place of the very version it was sent for.
+     */
+    private fun predecessor(sending: Sending): String {
         val shown = sending.destination.shown(sending.request.getString(GenUiDestination.PLACE))
         synchronized(lock) {
-            val ref = sending.build.getString("presentationRef")
-            if (builds.optJSONObject(shown.buildId)?.takeIf { it.has(PUBLISH) && it.optString("presentationRef") == ref } == null) throw refused
-            sending.build.getJSONObject(PUBLISH).getJSONObject(WORK).put(REPLACES, shown.version)
+            val work = sending.build.getJSONObject(PUBLISH).getJSONObject(WORK)
+            if (work.optBoolean(UNWANTED)) throw GenUiDestination.Refused(CANCELLED_CODE)
+            val earlier = builds.optJSONObject(shown.buildId)?.takeIf { it.optString("presentationRef") == sending.build.getString("presentationRef") }?.optJSONObject(PUBLISH)
+            val arrived = shown.replaced != null && earlier?.opt(SENT_FOR) == shown.replaced
+            val nothingYet = sending.replaces == null && shown.version.isEmpty()
+            if (!arrived && !nothingYet) throw GenUiDestination.Refused(GenUiDestination.VERSION_CONFLICT)
+            work.put(REPLACES, shown.version)
             saveBuilds()
         }
-        sending.destination.publish(sending.request, shown.version)
+        return shown.version
     }
 
     /** Under [lock], with nothing on its way to the presentation: null when [build] is not sent now. */
@@ -137,7 +169,10 @@ internal class GenUiPublications(
         // Whoever asks before the next attempt is due gets one that does not count.
         if (remaining(publish) == 0L) publish.put(ATTEMPT, publish.getInt(ATTEMPT) + 1).remove(NEXT_RETRY_AT)
         try {
-            if (work.has(CANDIDATE)) install(ref, build, work)
+            if (work.has(CANDIDATE) && !install(ref, build, work)) {
+                fail(build, GenUiDestination.VERSION_CONFLICT)
+                return null
+            }
             if (!current(ref, build, work)) {
                 supersede(build)
                 saveBuilds()
@@ -151,19 +186,26 @@ internal class GenUiPublications(
             return null
         }
         val flight = Flight(build.getString("buildId")).also { flights[ref] = it }
-        return Sending(build, flight, destinations.getValue(publish.getString("destination")), JSONObject(work.getJSONObject(REQUEST).toString()), work.getString(REPLACES))
+        return Sending(build, flight, destinations.getValue(publish.getString("destination")), JSONObject(work.getJSONObject(REQUEST).toString()), work.opt(REPLACES) as? String)
     }
 
-    /** Binds the candidate. What it is to replace and to give back is stored first, for a process that ends in between. */
-    private fun install(ref: String, build: JSONObject, work: JSONObject) {
+    /**
+     * Binds the candidate. What it is to replace and to give back is stored first, for a process that ends in
+     * between. False when something else than the build bound before was published since this one was submitted.
+     */
+    private fun install(ref: String, build: JSONObject, work: JSONObject): Boolean {
         val bound = bindings.optJSONObject(ref)
         if (bound == null || !GenUiBinding.names(bound, build)) {
             val others = unsettled(ref).filter { it !== build }.toList()
             // A candidate that was never shown is not what the presentation goes back to.
             val unshown = others.firstOrNull { bound != null && GenUiBinding.names(bound, it) }
             val previous = if (unshown == null) bound else unshown.getJSONObject(PUBLISH).getJSONObject(WORK).optJSONObject(PREVIOUS)
-            val newest = bound?.let(GenUiBinding::newest).orEmpty()
-            if (!work.has(REPLACES) || bound != null && GenUiBinding.overtaken(bound, work.getString(REPLACES))) work.put(REPLACES, newest)
+            if (bound != null && GenUiBinding.overtaken(bound, work.optString(REPLACES))) {
+                val newest = GenUiBinding.newest(bound)
+                val landed = builds.optJSONObject(bound.optString("buildId"))?.takeIf { it.optJSONObject(PUBLISH)?.optString(STATUS) == PUBLISHED }
+                if (landed?.optString("publication") != newest) return false
+                work.put(REPLACES, newest)
+            }
             work.put(PREVIOUS, previous?.let { JSONObject(it.toString()) } ?: JSONObject.NULL)
             others.forEach(::supersede)
             saveBuilds()
@@ -175,6 +217,7 @@ internal class GenUiPublications(
         }
         saveBindings()
         work.remove(CANDIDATE)
+        return true
     }
 
     /** Whether the presentation is still bound to this very build, for its owner, and nothing was published there since. */
@@ -211,6 +254,7 @@ internal class GenUiPublications(
 
     private fun delayOrFail(build: JSONObject, code: String) {
         val publish = build.getJSONObject(PUBLISH)
+        if (publish.getJSONObject(WORK).optBoolean(UNWANTED)) return fail(build, CANCELLED_CODE)
         val attempt = publish.getInt(ATTEMPT)
         val wait = RetriedWork.WAITS_MS.getOrNull(attempt - 1) ?: return fail(build, code)
         publish.put(STATUS, RETRY_WAIT).put(CODE, code)
@@ -231,7 +275,12 @@ internal class GenUiPublications(
             supersede(build)
             return store()
         }
-        end(build, FAILED).put(CODE, code)
+        val status = when (code) {
+            GenUiDestination.VERSION_CONFLICT, GenUiDestination.CARD_REMOVED -> SUPERSEDED
+            CANCELLED_CODE -> CANCELLED
+            else -> FAILED
+        }
+        end(build, status).put(CODE, code)
         store()
     }
 
@@ -241,6 +290,7 @@ internal class GenUiPublications(
 
     private fun end(build: JSONObject, status: String): JSONObject {
         val publish = build.put("updatedAt", clock()).getJSONObject(PUBLISH).put(STATUS, status)
+        publish.optJSONObject(WORK)?.let { work -> publish.put(SENT_FOR, work.opt(REPLACES)) }
         for (field in arrayOf(WORK, CODE, NEXT_RETRY_AT)) publish.remove(field)
         return publish
     }
@@ -290,6 +340,8 @@ internal class GenUiPublications(
         private const val RETRY_WAIT = "retry_wait"
         private const val FAILED = "failed"
         private const val SUPERSEDED = "superseded"
+        private const val CANCELLED = "cancelled"
+        private const val CANCELLED_CODE = "BUILD_CANCELLED"
         private const val ATTEMPT = "attempt"
         private const val NEXT_RETRY_AT = "nextRetryAt"
 
@@ -300,8 +352,12 @@ internal class GenUiPublications(
         /** The version to bind, until it is bound. */
         private const val CANDIDATE = "candidate"
         private const val PREVIOUS = "previous"
-        /** The version the destination showed before; it takes the build in place of no other. */
+        /** The version the destination showed before; it takes the build in place of no other. Absent while nobody knows. */
         private const val REPLACES = "replaces"
+        /** Whoever submitted the build does not want it any more, and it was being sent just then. */
+        private const val UNWANTED = "unwanted"
+        /** Once settled: the version the build was last to replace. A build that arrived is told by it. */
+        private const val SENT_FOR = "sentFor"
         private val CODE_FORM = Regex("[A-Z][A-Z_]{2,80}")
 
         fun unsettled(build: JSONObject): Boolean = build.optJSONObject(PUBLISH)?.has(WORK) == true
@@ -310,6 +366,6 @@ internal class GenUiPublications(
         fun previous(build: JSONObject): JSONObject? = build.optJSONObject(PUBLISH)?.optJSONObject(WORK)?.optJSONObject(PREVIOUS)
 
         /** [build] as callers read it. */
-        fun view(build: JSONObject): JSONObject = JSONObject(build.toString()).apply { optJSONObject(PUBLISH)?.remove(WORK) }
+        fun view(build: JSONObject): JSONObject = JSONObject(build.toString()).apply { optJSONObject(PUBLISH)?.run { arrayOf(WORK, SENT_FOR).forEach(::remove) } }
     }
 }

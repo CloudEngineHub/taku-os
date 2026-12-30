@@ -360,7 +360,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             throw failed.cause ?: failed
         }
         if (outcome != null) return outcome
-        callRenderHostEnvelope(COMPILER_AUTHORITY, "cancel", JSONObject().put("buildId", buildId))
+        // A compiler that hangs may not hear this either, and whoever waited is not to be held up by it.
+        Thread({ callRenderHostEnvelope(COMPILER_AUTHORITY, "cancel", JSONObject().put("buildId", buildId)) }, "taku-genui-design-cancel").apply { isDaemon = true }.start()
         return Compilation.Failed("COMPILER_TIMEOUT", "The compiler did not finish the design in time")
     }
 
@@ -416,6 +417,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
 
         val buildId: String
         val project: JSONObject
+        val bound: JSONObject?
         synchronized(lock) {
             admitted(ownerKey, requestId, input, presentationRef, expectedRevision)?.let { return it }
             project = if (reusing) reusedProject(ownerKey, projectInput)
@@ -434,13 +436,14 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
             submissions().put(requestId, submission(ownerKey, input).put("hash", submissionHash(input)).put("buildId", buildId))
             saveJson(buildsFile, builds)
             leases.take(project, buildId)
+            bound = bindings.optJSONObject(presentationRef)?.let { JSONObject(it.toString()) }
         }
 
         val out = try {
+            val surface = publishedOn(input, presentationRef)
+            // Before it is compiled: a card or a panel that is changed or removed meanwhile is not the one it is for.
+            val replaces = surface?.let { publications.replacedBy(it, place(it, input, presentationRef), bound) }
             val outcome = compile(project) { put("buildId", buildId).put("minify", minify) }
-            val surface = if (outcome is Compilation.Done) publishedOn(input, presentationRef) else null
-            // Asked outside the lock, and before the presentation is bound to what is to replace it.
-            val shown = surface?.let { publications.shown(it, place(it, input, presentationRef)) }
             synchronized(lock) {
                 val build = builds.getJSONObject(buildId)
                 val stillWanted = build.optString("state") in UNDER_WAY
@@ -449,7 +452,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                     val previous = bindings.optJSONObject(presentationRef)
                     val candidate = candidate(previous, build, params, fallbackText, cardLayout(input), GenUiPin.asked(input))
                     if (surface == null) putBinding(ownerKey, presentationRef, GenUiBinding.next(previous, candidate), previous)
-                    else publications.intend(build, surface, publication(surface, input, presentationRef, project, build, candidate), candidate, shown)
+                    else publications.intend(build, surface, publication(surface, input, presentationRef, project, build, candidate), candidate, replaces)
                 }
                 if (!build.has(GenUiPublications.PUBLISH)) saveJson(buildsFile, builds)
                 JSONObject(build.toString())
@@ -917,7 +920,8 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
 
     /**
      * Cancels the build named by `buildId`, or whatever build the request `submitRequestId` of a turn made
-     * or is still to make: whoever stops a turn does not know yet which build its submit was given.
+     * or is still to make: whoever stops a turn does not know yet which build its submit was given. One that
+     * has compiled and still waits to be shown is not shown any more.
      */
     private fun buildsCancel(ownerKey: String, input: JSONObject): JSONObject {
         val buildId = input.optString("buildId").trim()
@@ -949,6 +953,7 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
                 saveJson(buildsFile, builds)
                 true
             } else {
+                publications.cancel(b)
                 false
             }
         }

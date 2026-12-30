@@ -89,7 +89,12 @@ public final class MatterRuntimeConcurrencyTest {
         rejects("VERSION_CONFLICT",()->restarted.panels.upsertNshPanel(slug,"Late",THREAD,nshBuild("one",7),7));
         restarted.panels.call("unpin",new JSONObject().put("panelId",next.getJSONObject("panel").getString("panelId")).put("expectedListRevision",list).put("requestId",UUID.randomUUID().toString()));
         rejects("VERSION_CONFLICT",()->restarted.panels.upsertNshPanel(slug,"Trip 3",THREAD,nshBuild("three",10),9));
+        rejects("VERSION_CONFLICT",()->restarted.panels.upsertNshPanel(slug,"Trip",THREAD,nshBuild("two",9),0));
         check(restarted.panels.nshPanel(slug)==null,"A late build brought back a panel the user removed");
+        Fixture later=new Fixture(f.context);
+        check(later.panels.nshPanelVersion(slug)==-9,"A restart forgot which panel the user removed");
+        check(later.panels.upsertNshPanel(slug,"Trip 4",THREAD,nshBuild("four",1),-9).getJSONObject("panel").getLong("sourceVersion")==10,"A build that knows of the removal did not make the panel anew");
+        rejects("VERSION_CONFLICT",()->later.panels.upsertNshPanel(slug,"Trip 5",THREAD,nshBuild("five",11),-9));
     }
     private static void primaryAdmissionAndPreferences() throws Exception {
         Fixture f=new Fixture();JSONObject partial=primary("primary",1,"streaming","Known first row");

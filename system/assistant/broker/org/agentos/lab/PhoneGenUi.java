@@ -1,10 +1,12 @@
 package org.agentos.lab;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -15,11 +17,47 @@ import org.json.JSONObject;
  */
 final class PhoneGenUi {
     private static final String OPEN_ACCESS_URI = "content://org.agentos.assistant.open-access";
-    /** By turn, the requests whose build is not known to be made. Which build each was given only the coordinator knows. */
-    private static final Map<Turn, Set<String>> SUBMISSIONS = new ConcurrentHashMap<>();
+    private static final TurnSubmissions SUBMISSIONS = new TurnSubmissions();
 
-    private record Turn(String threadId, String turnId) {
-        boolean known() { return !threadId.isEmpty() && !turnId.isEmpty(); }
+    /**
+     * By turn, the genui requests whose build is not known to be made. Which build each was given only the
+     * coordinator knows. A turn can be stopped while its last tool call is still on its way here, so the turns
+     * stopped last are remembered and submit nothing any more.
+     */
+    private static final class TurnSubmissions {
+        /** A call that was under way when its turn stopped arrives long before this many others have stopped. */
+        private static final int MAX_STOPPED = 256;
+
+        private record Turn(String threadId, String turnId) {}
+
+        private final Map<Turn, Set<String>> requests = new HashMap<>();
+        private final LinkedHashSet<Turn> stopped = new LinkedHashSet<>();
+
+        /** False when the turn was stopped before; its request is not to be sent then. */
+        synchronized boolean begin(String threadId, String turnId, String requestId) {
+            Turn turn = new Turn(threadId, turnId);
+            if (stopped.contains(turn)) return false;
+            requests.computeIfAbsent(turn, begun -> new HashSet<>()).add(requestId);
+            return true;
+        }
+
+        synchronized void made(String threadId, String turnId, String requestId) {
+            requests.computeIfPresent(new Turn(threadId, turnId), (turn, begun) -> {
+                begun.remove(requestId);
+                return begun.isEmpty() ? null : begun;
+            });
+        }
+
+        synchronized void forget(String threadId, String turnId) { requests.remove(new Turn(threadId, turnId)); }
+
+        /** The requests the turn still waited for. */
+        synchronized Set<String> stop(String threadId, String turnId) {
+            Turn turn = new Turn(threadId, turnId);
+            stopped.add(turn);
+            if (stopped.size() > MAX_STOPPED) stopped.remove(stopped.iterator().next());
+            Set<String> begun = requests.remove(turn);
+            return begun == null ? Set.of() : begun;
+        }
     }
 
     /** The way to the coordinator in Taku Assistant. */
@@ -174,20 +212,13 @@ final class PhoneGenUi {
                 return PhoneNativeTools.failure("UNKNOWN_ACTION");
         }
 
-        Turn turn = new Turn(threadId, turnId);
-        boolean submits = action.equals("submit_project") && turn.known();
-        if (submits) SUBMISSIONS.compute(turn, (begun, requests) -> {
-            if (requests == null) requests = ConcurrentHashMap.newKeySet();
-            requests.add(payload.optString("requestId"));
-            return requests;
-        });
+        boolean submits = action.equals("submit_project") && !threadId.isEmpty() && !turnId.isEmpty();
+        if (submits && !SUBMISSIONS.begin(threadId, turnId, payload.optString("requestId")))
+            return PhoneNativeTools.failure(new JSONObject().put("ok", false).put("code", "BUILD_CANCELLED").toString());
         JSONObject env = coordinator.call(method, payload);
         // Whatever else was answered, the same request can still have a build under way or be made again.
         JSONObject build = submits ? env.optJSONObject("result") : null;
-        if (build != null && build.optString("state").equals("compiled")) SUBMISSIONS.computeIfPresent(turn, (begun, requests) -> {
-            requests.remove(payload.optString("requestId"));
-            return requests.isEmpty() ? null : requests;
-        });
+        if (build != null && build.optString("state").equals("compiled")) SUBMISSIONS.made(threadId, turnId, payload.optString("requestId"));
         return env.optBoolean("ok", false)
             ? PhoneNativeTools.text(env.toString())
             : PhoneNativeTools.failure(env.toString());
@@ -222,15 +253,13 @@ final class PhoneGenUi {
     }
 
     /** The turn ended as it should; what it submitted goes on. */
-    static void clearTurnBuilds(String threadId, String turnId) { SUBMISSIONS.remove(new Turn(threadId, turnId)); }
+    static void clearTurnBuilds(String threadId, String turnId) { SUBMISSIONS.forget(threadId, turnId); }
 
     static void cancelTurnBuilds(String threadId, String turnId) { cancelTurnBuilds(threadId, turnId, PhoneGenUi::callOpenAccess); }
 
-    /** Ends every build the turn still waits for, also one whose request the coordinator has yet to hear of. */
+    /** Ends every build the turn still waits for, also one whose request the coordinator has yet to hear of, and lets it submit no other. */
     static void cancelTurnBuilds(String threadId, String turnId, Transport coordinator) {
-        Set<String> submitted = SUBMISSIONS.remove(new Turn(threadId, turnId));
-        if (submitted == null) return;
-        for (String requestId : submitted) {
+        for (String requestId : SUBMISSIONS.stop(threadId, turnId)) {
             try {
                 coordinator.call("genui/builds/cancel", new JSONObject().put("submitRequestId", requestId)
                     .put("threadId", threadId).put("turnId", turnId).put("requestId", "cancel-" + turnId));

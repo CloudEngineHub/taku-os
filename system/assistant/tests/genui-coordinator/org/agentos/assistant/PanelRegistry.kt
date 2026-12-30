@@ -6,17 +6,23 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.WeakHashMap
 
-/** Stands in for the Panels screen: it keeps the panels of each phone, and takes a build unless a test has it fail. */
+/** Stands in for the Panels screen: it keeps the panels of each phone, and takes a build unless a test has it fail. A removed panel leaves its version. */
 internal class PanelRegistry private constructor(private val panels: MutableMap<String, JSONObject>) {
-    fun nshPanel(rawPanelId: String): JSONObject? = panels[rawPanelId]?.let { JSONObject(it.toString()) }
+    fun nshPanel(rawPanelId: String): JSONObject? = panels[rawPanelId]?.takeIf { it.has("nshGenUi") }?.let { JSONObject(it.toString()) }
+
+    fun nshPanelVersion(rawPanelId: String): Long = panels[rawPanelId]?.let { if (it.has("nshGenUi")) it.getLong("sourceVersion") else -it.getLong("sourceVersion") } ?: 0L
+
+    fun unpin(rawPanelId: String) {
+        panels[rawPanelId] = JSONObject().put("sourceVersion", panels.getValue(rawPanelId).getLong("sourceVersion"))
+    }
 
     fun upsertNshPanel(rawPanelId: String, rawTitle: String, originThreadId: String, project: JSONObject, replaces: Long): JSONObject {
         failBefore?.let { throw IOException(it) }
-        val existing = panels[rawPanelId]
-        if (existing?.getJSONObject("nshGenUi")?.getString("buildId") != project.getString("buildId")) {
-            val version = existing?.getLong("sourceVersion") ?: 0L
+        if (nshPanel(rawPanelId)?.getJSONObject("nshGenUi")?.getString("buildId") != project.getString("buildId")) {
+            val version = nshPanelVersion(rawPanelId)
             if (version != replaces) throw IOException("VERSION_CONFLICT")
-            panels[rawPanelId] = JSONObject().put("panelId", rawPanelId).put("title", rawTitle).put("sourceVersion", version + 1).put("nshGenUi", JSONObject(project.toString()))
+            panels[rawPanelId] = JSONObject().put("panelId", rawPanelId).put("title", rawTitle).put("sourceVersion", Math.abs(version) + 1)
+                .put("nshGenUi", JSONObject(project.toString()).put("inPlaceOf", replaces))
         }
         failAfter?.let { throw IOException(it) }
         return JSONObject().put("panel", nshPanel(rawPanelId))

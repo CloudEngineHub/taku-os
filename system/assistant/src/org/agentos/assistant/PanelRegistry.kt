@@ -60,6 +60,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
                         expect(revision(), input.getLong("expectedListRevision"))
                         val old = panel(input.getString("panelId"))
                         store.remove("panel_records", old.getString("panelId"))
+                        if (old.has("nshGenUi")) store.put("panel_directory", removal(old.getString("panelId")), JSONObject().put("sourceVersion", old.getLong("sourceVersion")))
                         val revision = advance()
                         runtime.invalidateMatter(old.getString("matterId"))
                         JSONObject().put("removed", true).put("listRevision", revision)
@@ -89,9 +90,22 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
     fun nshPanel(rawPanelId: String): JSONObject? = runtime.state { store.get("panel_records", nshPanelUuid(rawPanelId)) }
 
     /**
+     * The version of the panel [rawPanelId] names: its `sourceVersion`, that of the panel the user removed
+     * as a negative number, and 0 where there never was one. No two states of a panel have the same.
+     */
+    @Throws(Exception::class)
+    fun nshPanelVersion(rawPanelId: String): Long = runtime.state { nshVersion(nshPanelUuid(rawPanelId)) }
+
+    private fun nshVersion(panelId: String): Long =
+        store.get("panel_records", panelId)?.optLong("sourceVersion", 0L) ?: -(store.get("panel_directory", removal(panelId))?.getLong("sourceVersion") ?: 0L)
+
+    /** In the panel directory: the version at which the user removed a panel. */
+    private fun removal(panelId: String) = "removed:$panelId"
+
+    /**
      * Shows [project] on the panel [rawPanelId] names, once: the build it shows already changes nothing.
-     * [replaces] is the `sourceVersion` the panel is to have, 0 for a new one; at any other a later version
-     * stays, and so does the user's choice to have the panel no more.
+     * [replaces] is the [nshPanelVersion] the panel is to have; at any other a later version stays, and so
+     * does the user's choice to have the panel no more.
      */
     @Throws(Exception::class)
     fun upsertNshPanel(
@@ -108,14 +122,15 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         val boundedTitle = cleanTitle.substring(0, cleanTitle.offsetByCodePoints(0, minOf(120, cleanTitle.codePointCount(0, cleanTitle.length))))
         val thread = originThreadId.trim().ifBlank { "nsh-genui" }
         val now = System.currentTimeMillis()
-        val shown = nshReference(JSONObject().put("presentationRef", "panel:$panelId").put("slug", rawSlug), project)
+        val shown = nshReference(JSONObject().put("presentationRef", "panel:$panelId").put("slug", rawSlug), project).put("inPlaceOf", replaces)
         var changed = false
         val result = runtime.state(true) {
             val existing = store.get("panel_records", panelId)
             if (existing?.optJSONObject("nshGenUi")?.optString("buildId") == project.getString("buildId")) {
                 return@state JSONObject().put("panel", existing).put("listRevision", revision())
             }
-            expect(existing?.optLong("sourceVersion", 0L) ?: 0L, replaces)
+            val version = nshVersion(panelId)
+            expect(version, replaces)
             changed = true
             if (legacyKey.isNotEmpty() && legacyKey != panelId && store.get("panel_records", legacyKey) != null) {
                 store.remove("panel_records", legacyKey)
@@ -132,6 +147,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
                     .put("updatedAt", now)
                     .put("nshGenUi", shown)
             } else {
+                store.remove("panel_directory", removal(panelId))
                 val rows = store.all("panel_records")
                 var position = 0L
                 for (i in 0 until rows.length()) position = maxOf(position, rows.getJSONObject(i).getLong("position") + 1)
@@ -139,7 +155,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
                     .put("panelId", panelId)
                     .put("originThreadId", thread)
                     .put("matterId", "nsh:$panelId")
-                    .put("sourceVersion", project.getLong("projectRevision"))
+                    .put("sourceVersion", maxOf(1L - version, project.getLong("projectRevision")))
                     .put("metadataRevision", 0L)
                     .put("title", boundedTitle)
                     .put("position", position)
@@ -161,7 +177,7 @@ internal class PanelRegistry(private val context: Context, private val runtime: 
         val restored = runtime.state(true) {
             val record = store.get("panel_records", panelId) ?: return@state false
             val shown = record.optJSONObject("nshGenUi") ?: return@state false
-            nshReference(shown, project)
+            nshReference(shown, project).remove("inPlaceOf")
             record.put("sourceVersion", record.optLong("sourceVersion", 0L) + 1L).put("updatedAt", System.currentTimeMillis())
             store.put("panel_records", panelId, record)
             advance()

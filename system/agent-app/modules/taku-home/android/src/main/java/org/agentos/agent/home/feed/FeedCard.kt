@@ -102,6 +102,13 @@ data class FeedCard(
    */
   val publication: String? get() = json.optString("publication").ifEmpty { null }
 
+  /**
+   * The publication this one was published in place of, "" for none; null when its publisher named none. With
+   * the build it tells a publisher whose answer got lost that this is what it sent, and not the same build
+   * published by somebody else since.
+   */
+  val inPlaceOf: String? get() = json.opt("inPlaceOf") as? String
+
   /** The publisher's own number for this publication, where it has one (automatic reminders). */
   val revision: Long? get() = (json.opt("revision") as? Number)?.toLong()
 

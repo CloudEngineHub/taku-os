@@ -55,6 +55,9 @@ internal fun FeedCard.withBody(project: JSONObject?): FeedCard {
 
 internal fun FeedCard.withPublication(publication: String): FeedCard = copy(json = JSONObject(json.toString()).put("publication", publication))
 
+/** Home says what a publication took the place of, as it names it: what the publisher put there is ignored. */
+internal fun FeedCard.withPlaceOf(publication: String?): FeedCard = copy(json = JSONObject(json.toString()).put("inPlaceOf", publication))
+
 internal val FeedCard.body: JSONObject? get() = json.getJSONObject("ui").optJSONObject("project")
 
 /**
