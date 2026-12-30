@@ -107,12 +107,9 @@ def ensure_report_server():
     with (OUT/'publication.log').open('a') as log:
         subprocess.Popen([sys.executable,str(ROOT/'scripts/serve-image-status.py')],stdout=log,stderr=log,start_new_session=True)
 def snapshot(preinstall_tryon=False):
-    subprocess.run(['node',str(ROOT/'system/agent-app/scripts/export-reply-contract.ts')],check=True,stdout=subprocess.DEVNULL)
     runpy.run_path(str(ROOT/'image/agent_ui.py'))['validate_inputs'](ROOT)
     asset_lock=json.loads((ROOT/'image/runtime-assets.lock.json').read_text())
     asset_lock['assets']+=json.loads((ROOT/'system/assistant/markdown-dependencies.json').read_text())['assets']
-    reply_contract='system/assistant/out/reply-assets/native/reply-contract.json'
-    asset_lock['assets'].append({'path':reply_contract,'sha256':digest(ROOT/reply_contract)})
     ime=json.loads((ROOT/'system/inputmethod/rom-input-lock.json').read_text())
     for name,expected in ime['sourceInputs'].items():
         if digest(ROOT/name)!=expected:raise SystemExit('ROM IME release source differs: '+name)
@@ -157,6 +154,9 @@ def snapshot(preinstall_tryon=False):
             if (ROOT/name).is_file() and not (ROOT/name).is_symlink():files.append(name)
     files += runpy.run_path(str(ROOT / 'image/app-kit-native.py'))['stage'](ROOT, ROOT)
     files+=list(audio['sourceInputs'])
+    # Include these before computing the digest so a clean carrier re-seal sees identical bytes.
+    from nightly_pipeline import tokay_extra_inputs
+    files += tokay_extra_inputs(ROOT)
     files+= [x['path'] for x in asset_lock['assets']]
     files+=codex_prebuilts
     acp_assets = [item for item in asset_lock['assets']
@@ -200,6 +200,7 @@ UPDATER_OVERLAYS = (
 UPDATER_ADDITIONS = frozenset(UPDATER_OVERLAYS[3:])
 BRANDING_OVERLAYS = (
     'image/build.sh', 'image/taku.mk', 'image/verify-artifacts.py', 'image/apply-updater-patches.py',
+    'image/branding/updater-v13.patch', 'image/branding/previous-v12-manifest.json',
     'image/branding/updater-v12.patch', 'image/branding/previous-v11-manifest.json',
     'image/branding/updater-v11.patch', 'image/branding/previous-v10-manifest.json',
     'image/branding/updater-v10.patch', 'image/branding/previous-v9-manifest.json',
@@ -215,6 +216,7 @@ BRANDING_OVERLAYS = (
 )
 BRANDING_ADDITIONS = frozenset(BRANDING_OVERLAYS[4:])
 BRANDING_VERSION_OVERLAYS = (
+    'image/branding/updater-v13.patch', 'image/branding/previous-v12-manifest.json',
     'image/branding/updater-v12.patch', 'image/branding/previous-v11-manifest.json',
     'image/branding/updater-v11.patch', 'image/branding/previous-v10-manifest.json',
     'image/branding/updater-v10.patch', 'image/branding/previous-v9-manifest.json',
