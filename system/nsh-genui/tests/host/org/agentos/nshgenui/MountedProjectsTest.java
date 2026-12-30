@@ -73,8 +73,6 @@ public final class MountedProjectsTest {
                 check(host.send(target) == Delivery.SENT && view.received.equals(List.of("message")), "sent to " + target);
             }
             View feed = host.show(FEED);
-            check(host.send(FEED.copy(FEED.getPresentationRef(), "gate", 1, "art-1", "bld-1", null)) == Delivery.SENT && feed.received.size() == 1,
-                    "a target from before publications were told apart does not tell them apart");
             feed.takes = false;
             check(host.send(FEED) == Delivery.REFUSED, "a view that does not take it is no delivery");
         }
@@ -94,6 +92,28 @@ public final class MountedProjectsTest {
                 View before = host.show(FEED), now = host.show(shown);
                 check(host.send(FEED) == Delivery.OTHER_VERSION && before.received.isEmpty() && now.received.isEmpty(), "nothing is sent to " + shown);
             }
+        }
+    }
+
+    /** The same build is published again with other data: what was meant for the card before does not reach it. */
+    private static void aTargetWithoutItsPublicationIsNoWildcard() {
+        RenderTarget unnamed = new RenderTarget(FEED.getPresentationRef(), "gate", 1, "art-1", "bld-1", null);
+        for (RenderTarget shown : List.of(FEED, unnamed)) {
+            try (Host host = new Host(5_000)) {
+                View view = host.show(shown);
+                check(host.send(unnamed) == Delivery.OTHER_VERSION && view.received.isEmpty(), "a Feed card is not sent what does not name its publication: " + shown);
+            }
+        }
+        try (Host host = new Host(5_000)) {
+            RenderTarget again = new RenderTarget(FEED.getPresentationRef(), "gate", 1, "art-1", "bld-1", "e:5");
+            View before = host.show(FEED);
+            check(host.send(FEED) == Delivery.SENT, "sent while it is shown");
+            View now = host.show(again);
+            check(host.send(FEED) == Delivery.OTHER_VERSION && before.received.size() == 1 && now.received.isEmpty() && host.send(again) == Delivery.SENT, "and not once the build is published again");
+        }
+        try (Host host = new Host(5_000)) {
+            View view = host.show(new RenderTarget(CHAT.getPresentationRef(), "plan", 2, "art-2", "bld-2", "e:4"));
+            check(host.send(CHAT) == Delivery.OTHER_VERSION && view.received.isEmpty(), "nor any other view that names a publication");
         }
     }
 
@@ -162,6 +182,7 @@ public final class MountedProjectsTest {
     public static void main(String[] args) throws Exception {
         theVersionThatIsShownIsSentTo();
         anotherVersionUnderTheSameReferenceGetsNothing();
+        aTargetWithoutItsPublicationIsNoWildcard();
         aViewThatIsNotMountedGetsNothing();
         aCardReplacedJustBeforeSendingGetsNothing();
         whatIsReportedAsNotSentIsNeverSentLater();

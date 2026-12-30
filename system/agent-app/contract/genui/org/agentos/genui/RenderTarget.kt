@@ -14,21 +14,25 @@ data class RenderTarget(
   val artifactKey: String,
   /** Empty on a card from before builds were named. It can be shown, and nothing is sent to it. */
   val buildId: String,
-  /** Which publication of a Home Feed card this is; null where publications are not told apart. */
+  /** Which publication of a Home Feed card this is; null outside the Feed, and where nobody said. */
   val publication: String? = null,
 ) {
   private val complete: Boolean
     get() = presentationRef.isNotEmpty() && projectId.isNotEmpty() && projectRevision > 0L && artifactKey.isNotEmpty() && buildId.isNotEmpty()
 
-  /** Whether [mounted] is this version. A target that names no publication does not tell them apart. */
-  fun isShownBy(mounted: RenderTarget): Boolean =
-    complete && copy(publication = null) == mounted.copy(publication = null) && (publication == null || publication == mounted.publication)
+  /** The same build can be published on a Feed card again, with other data: there a version without its publication is any of them. */
+  val namesPublication: Boolean get() = publication != null || !presentationRef.startsWith(FEED)
+
+  /** Whether [mounted] is this very version, the publication included. */
+  fun isShownBy(mounted: RenderTarget): Boolean = complete && namesPublication && this == mounted
 
   fun toJson(): JSONObject = JSONObject().put("presentationRef", presentationRef).put("projectId", projectId)
     .put("projectRevision", projectRevision).put("artifactKey", artifactKey).put("buildId", buildId)
     .also { out -> publication?.let { out.put("publication", it) } }
 
   companion object {
+    private const val FEED = "feed:"
+
     /** Null unless [raw] names its version completely. */
     fun from(raw: JSONObject): RenderTarget? = RenderTarget(
       presentationRef = raw.optString("presentationRef").trim(),

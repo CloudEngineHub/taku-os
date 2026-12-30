@@ -253,6 +253,17 @@ public final class CardDeliveryTest {
         }
     }
 
+    /** Whoever compiles a card and publishes it itself knows which publication it is; here nobody does. */
+    private static void aCardOfAnUnknownPublicationIsSentNothing() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.call("genui/builds/submit", new JSONObject().put("requestId", "own").put("presentationRef", "feed:own").put("expectedProjectRevision", 0).put("skipAutoPublish", true)
+                    .put("project", new JSONObject().put("projectId", "plan").put("files", new JSONObject().put("App.tsx", "own"))));
+            check(phone.refused("genui/views/pushData", new JSONObject().put("presentationRef", "feed:own").put("data", new JSONObject())).equals("PUBLICATION_UNKNOWN")
+                    && phone.refused("genui/views/dispatch", operation("own").put("presentationRef", "feed:own")).equals("PUBLICATION_UNKNOWN") && phone.host.sent.isEmpty(),
+                    "it could be any publication of that build");
+        }
+    }
+
     private static void dataCountsOnceTheCardHasIt() throws Exception {
         try (Phone phone = new Phone()) {
             phone.submit(REF, "one");
@@ -310,6 +321,7 @@ public final class CardDeliveryTest {
         aRestartDuringAnOperationLeavesItUnknown();
         nothingIsSentWithoutAStoredReceipt();
         everythingNamesTheVersionItIsFor();
+        aCardOfAnUnknownPublicationIsSentNothing();
         dataCountsOnceTheCardHasIt();
         aCardReplacedMeanwhileDoesNotCountTheData();
         System.out.println("CardDeliveryTest passed");

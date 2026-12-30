@@ -1177,7 +1177,10 @@ internal class GenUiCoordinator @JvmOverloads internal constructor(
         val binding = bindings.optJSONObject(ref) ?: throw IOException("VIEW_NOT_FOUND")
         if (binding.optString("ownerKey") != ownerKey) throw IOException("PERMISSION_DENIED")
         // A card from before builds were named, or one that is only its text, can be read but not told from another.
-        return binding to (RenderTarget.from(binding) ?: throw IOException("BUILD_NOT_FOUND"))
+        val target = RenderTarget.from(binding) ?: throw IOException("BUILD_NOT_FOUND")
+        // Whoever compiled it published the card itself, or it is not published yet.
+        if (!target.namesPublication) throw IOException("PUBLICATION_UNKNOWN")
+        return binding to target
     }
 
     /** Gives a card new data. Its `dataRevision` counts what the card has taken, so data that did not arrive leaves it as it was. */
