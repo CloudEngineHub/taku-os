@@ -149,6 +149,22 @@ test('a long press on a Task offers Pin, Archive and Delete; one at work cannot 
   assert.equal(row.onAccessibilityAction, row.onLongPress);
 });
 
+test('a release opens the Task after a short touch, and its menu after a long one JavaScript heard of too late', async t => {
+  const opened = [];
+  await mount(t, {initialSidebar: true, onSelectThread: id => { opened.push(id); }});
+  // React Native calls no onLongPress when the touch and its release reach JavaScript together.
+  const touch = (from, to) => act(async () => {
+    const row = runtime.pressables.get('Plan the trip');
+    row.onPressIn({nativeEvent: {timestamp: from}});
+    row.onPress({nativeEvent: {timestamp: to}});
+  });
+  await touch(1000, 1700);
+  assert.deepEqual([opened, runtime.pressables.has('menu-pin')], [[], true]);
+  await mount(t, {initialSidebar: true, onSelectThread: id => { opened.push(id); }});
+  await touch(1000, 1499);
+  assert.deepEqual([opened, runtime.pressables.has('menu-pin')], [['trip'], false]);
+});
+
 test('whether a Task can be archived is asked of the Task as its menu opens, not taken from the list', async t => {
   const asked = [];
   let turn = '';
