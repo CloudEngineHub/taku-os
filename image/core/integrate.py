@@ -10,28 +10,33 @@ import runpy
 
 IMAGE = Path(__file__).resolve().parents[1]
 # Lock screen changes layer on Island's SystemUI manifest. Keep this order for
-# fresh, incremental and verify-only builds alike.
-PATCHES = (
-    'apply-home-policy.py',
-    'apply-trust-onboarding.py',
-    'apply-launcher-patches.py',
-    'apply-recents-patches.py',
-    'apply-display-audio-patch.py',
-    'apply-display-power-patch.py',
-    'apply-system-uid-cli-patch.py',
-    'apply-bash-getcwd-patch.py',
-    'apply-localapp-install-policy.py',
-    'apply-island-patches.py',
-    'apply-lockscreen-patches.py',
-    'apply-deskclock-patch.py',
-    'apply-fingerprint-enrollment.py',
-    'apply-face-enrollment.py',
-    'apply-credential-setup.py',
-    'apply-seedvault-setup.py',
-    'apply-emergency-dialer.py',
-    'apply-emergency-incall.py',
-    'apply-recovery-branding.py',
+# fresh, incremental and verify-only builds alike. Each entry pairs a Core patch
+# script with every AOSP subrepo it modifies so Nightly OverlayFS resets stay in
+# lockstep with Core integration.
+PATCH_SPECS = (
+    ('apply-home-policy.py', ('frameworks/base', 'packages/modules/Permission')),
+    ('apply-trust-onboarding.py', ('lineage-sdk',)),
+    ('apply-launcher-patches.py', ('packages/apps/Launcher3',)),
+    ('apply-recents-patches.py', ('packages/apps/Launcher3',)),
+    ('apply-display-audio-patch.py', ('frameworks/base',)),
+    ('apply-display-power-patch.py', ('frameworks/base',)),
+    ('apply-system-uid-cli-patch.py', ('frameworks/base',)),
+    ('apply-bash-getcwd-patch.py', ('external/bash',)),
+    ('apply-localapp-install-policy.py', ('frameworks/base',)),
+    ('apply-island-patches.py', ('frameworks/base',)),
+    ('apply-lockscreen-patches.py', ('frameworks/base',)),
+    ('apply-deskclock-patch.py', ('packages/apps/DeskClock',)),
+    ('apply-jelly-selection.py', ('packages/apps/Jelly',)),
+    ('apply-fingerprint-enrollment.py', ('packages/apps/Settings',)),
+    ('apply-face-enrollment.py', ('packages/apps/Settings',)),
+    ('apply-credential-setup.py', ('packages/apps/Settings',)),
+    ('apply-seedvault-setup.py', ('packages/apps/Seedvault',)),
+    ('apply-emergency-dialer.py', ('packages/services/Telephony',)),
+    ('apply-emergency-incall.py', ('packages/apps/Dialer',)),
+    ('apply-recovery-branding.py', ('bootable/recovery',)),
 )
+PATCHES = tuple(name for name, _ in PATCH_SPECS)
+CORE_PATCHED_REPOS = tuple(dict.fromkeys(repo for _, repos in PATCH_SPECS for repo in repos))
 
 
 def integrate(source_root, results_dir, verify_only=False):

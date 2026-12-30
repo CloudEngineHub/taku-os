@@ -41,7 +41,7 @@ npm run verify
 
 ## Build the native Android components
 
-The default toolchain is Android SDK `platforms;android-36`, `build-tools;36.0.0`, JDK 17+, Kotlin JVM compiler (`kotlinc`, configurable via `TAKU_KOTLINC`), Python 3.11+ (3.12 recommended), Node.js 22.18+ (CI pins `24.22.2` for `system/agent-app`), zip and unzip. Component scripts resolve the Android and Kotlin toolchains through [android-env.sh](../scripts/android-env.sh) and [kotlin-env.sh](../scripts/kotlin-env.sh). Before building `system/assistant`, install `system/agent-app` dependencies once (`npm --prefix system/agent-app ci`) so `export-reply-contract.ts` can resolve `zod`.
+The default toolchain is Android SDK `platforms;android-36`, `build-tools;36.0.0`, JDK 17+, Kotlin JVM compiler (`kotlinc`, configurable via `TAKU_KOTLINC`), Python 3.11+ (3.12 recommended), Node.js 22.18+ (CI pins `24.22.2` for `system/agent-app`), zip and unzip. Component scripts resolve the Android and Kotlin toolchains through [android-env.sh](../scripts/android-env.sh) and [kotlin-env.sh](../scripts/kotlin-env.sh).
 
 ```sh
 export ANDROID_SDK_ROOT=/absolute/path/to/android-sdk

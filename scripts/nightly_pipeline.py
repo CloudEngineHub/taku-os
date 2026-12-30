@@ -93,18 +93,60 @@ REQUIRED_OTA_HOST_TOOLS = (
     "avbtool",
     "aapt2",
 )
-PATCHED_AOSP_REPOS_COMMON = (
+class NightlyError(RuntimeError):
+    """Raised when an invariant or external pipeline operation fails."""
+
+    def __init__(self, message: str, *, public_message: str | None = None) -> None:
+        super().__init__(message)
+        self.public_message = public_message
+
+
+def require(condition: object, message: str, *, public_message: str | None = None) -> None:
+    if not condition:
+        raise NightlyError(message, public_message=public_message)
+
+
+def _load_core_patched_repos(repo: Path = ROOT) -> tuple[str, ...]:
+    """Load the authoritative Core patched AOSP subrepo list from image/core/integrate.py."""
+    integrate_path = repo / "image/core/integrate.py"
+    require(
+        integrate_path.is_file() and not integrate_path.is_symlink(),
+        f"Missing Core integrator: {integrate_path}",
+    )
+    namespace = runpy.run_path(str(integrate_path), run_name="taku_core_integrate")
+    raw_repos = namespace.get("CORE_PATCHED_REPOS")
+    require(
+        isinstance(raw_repos, tuple) and bool(raw_repos),
+        f"Invalid CORE_PATCHED_REPOS in {integrate_path}",
+    )
+    validated: list[str] = []
+    for entry in raw_repos:
+        require(isinstance(entry, str) and bool(entry), f"Invalid Core patched repo entry: {entry!r}")
+        rel = PurePosixPath(entry)
+        require(
+            not rel.is_absolute()
+            and bool(rel.parts)
+            and all(part not in ("", ".", "..") and not part.startswith("-") for part in rel.parts)
+            and rel.as_posix() == entry,
+            f"Unsafe Core patched repo path: {entry!r}",
+        )
+        validated.append(entry)
+    return tuple(dict.fromkeys(validated))
+
+
+# Device-pack / branding / carrier integrators outside image/core/integrate.py.
+DEVICE_PATCHED_AOSP_REPOS = (
     "packages/apps/Updater",
     "packages/apps/Settings",
     "packages/services/Telephony",
-    "packages/apps/Launcher3",
     "packages/apps/Aperture",
-    "packages/modules/Permission",
-    "frameworks/base",
-    "external/bash",
     "device/google/caimito",
     "vendor/google/tokay",
 )
+PATCHED_AOSP_REPOS_COMMON = tuple(dict.fromkeys((
+    *DEVICE_PATCHED_AOSP_REPOS,
+    *_load_core_patched_repos(),
+)))
 PATCHED_AOSP_REPOS_WITH_AV = (*PATCHED_AOSP_REPOS_COMMON, "frameworks/av")
 BUILD_WORKAROUND_REPOS = ("build/soong", "build/blueprint")
 LOCAL_DEVICE_REPOS = (
@@ -119,19 +161,6 @@ PRE_SYNC_RESET_REPOS = tuple(dict.fromkeys((
     *BUILD_WORKAROUND_REPOS,
     *LOCAL_DEVICE_REPOS,
 )))
-
-
-class NightlyError(RuntimeError):
-    """Raised when an invariant or external pipeline operation fails."""
-
-    def __init__(self, message: str, *, public_message: str | None = None) -> None:
-        super().__init__(message)
-        self.public_message = public_message
-
-
-def require(condition: object, message: str, *, public_message: str | None = None) -> None:
-    if not condition:
-        raise NightlyError(message, public_message=public_message)
 
 
 def utc_now() -> datetime.datetime:

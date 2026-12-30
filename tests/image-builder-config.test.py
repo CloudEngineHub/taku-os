@@ -173,11 +173,6 @@ class BuilderIsolation(unittest.TestCase):
             'scripts/image_build_config.py': 'host only',
             'tooling/build-machines/fixture-host.json': 'host resources only',
             'docs/user-notes.md': 'unrelated work',
-            'system/agent-app/scripts/export-reply-contract.ts': (
-                'const fs=require("node:fs"),p=require("node:path");'
-                'const target=p.resolve(__dirname,"../../assistant/out/reply-assets/native/reply-contract.json");'
-                'fs.mkdirSync(p.dirname(target),{recursive:true});'
-                'fs.writeFileSync(target,JSON.stringify({schema:"taku.reply-contract/1",fixture:true}));'),
         }
         for name, content in files.items():
             path = self.root / name

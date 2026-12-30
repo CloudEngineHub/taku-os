@@ -2,6 +2,7 @@
 """Unit tests for scripts/nightly_pipeline.py and .github/workflows/taku-nightly.yml."""
 from __future__ import annotations
 
+import ast
 from contextlib import contextmanager, redirect_stderr
 import hashlib
 import http.server
@@ -10,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,6 +21,7 @@ import types
 import unittest
 from unittest import mock
 import urllib.parse
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("nightly_pipeline", ROOT / "scripts/nightly_pipeline.py")
@@ -792,8 +795,18 @@ class NightlyPipelineTests(unittest.TestCase):
             self.assertEqual(status, "")
 
     def test_reset_patched_aosp_repos(self):
-        self.assertIn("packages/apps/Updater", NP.PATCHED_AOSP_REPOS_COMMON)
-        self.assertIn("frameworks/base", NP.PATCHED_AOSP_REPOS_COMMON)
+        for required in (
+            "packages/apps/Updater",
+            "frameworks/base",
+            "packages/apps/Seedvault",
+            "packages/apps/DeskClock",
+            "packages/apps/Dialer",
+            "bootable/recovery",
+            "lineage-sdk",
+        ):
+            self.assertIn(required, NP.PATCHED_AOSP_REPOS_COMMON)
+            self.assertIn(required, NP.PATCHED_AOSP_REPOS_WITH_AV)
+            self.assertIn(required, NP.PRE_SYNC_RESET_REPOS)
         for excluded in ("frameworks/av", "build/soong", "build/blueprint", "device/google/caimito-kernels"):
             self.assertNotIn(excluded, NP.PATCHED_AOSP_REPOS_COMMON)
         self.assertIn("frameworks/av", NP.PATCHED_AOSP_REPOS_WITH_AV)
@@ -819,6 +832,159 @@ class NightlyPipelineTests(unittest.TestCase):
             self.assertEqual(kwargs["cmd"][:2], ["bash", "-c"])
             self.assertEqual(kwargs["cmd"][3], "reset-aosp")
             self.assertEqual(tuple(kwargs["cmd"][4:]), NP.PATCHED_AOSP_REPOS_COMMON)
+
+    def test_patched_aosp_repos_cover_all_image_integrators(self):
+        manifest_projects: set[str] = set()
+        for manifest_rel in ("image/manifests/platform.xml", "image/manifests/devices.xml"):
+            for elem in ET.parse(ROOT / manifest_rel).getroot().findall("project"):
+                path = elem.attrib.get("path") or elem.attrib.get("name")
+                if path:
+                    manifest_projects.add(path)
+        self.assertTrue(manifest_projects)
+
+        # Every repo listed in Nightly reset tuples must exist in platform/devices manifests.
+        for label, repos in (
+            ("PATCHED_AOSP_REPOS_COMMON", NP.PATCHED_AOSP_REPOS_COMMON),
+            ("PATCHED_AOSP_REPOS_WITH_AV", NP.PATCHED_AOSP_REPOS_WITH_AV),
+            ("BUILD_WORKAROUND_REPOS", NP.BUILD_WORKAROUND_REPOS),
+            ("LOCAL_DEVICE_REPOS", NP.LOCAL_DEVICE_REPOS),
+            ("PRE_SYNC_RESET_REPOS", NP.PRE_SYNC_RESET_REPOS),
+        ):
+            unknown = sorted(set(repos) - manifest_projects)
+            self.assertEqual(unknown, [], f"{label} contains unknown manifest paths: {unknown}")
+
+        readonly_host_paths = {
+            "build/make/target/product/security/platform.x509.pem",
+            "prebuilts/jdk/jdk21/linux-x86",
+        }
+
+        def match_project(value: str) -> str | None:
+            if value in readonly_host_paths:
+                return None
+            best: str | None = None
+            for project in manifest_projects:
+                if value == project or value.startswith(project + "/"):
+                    if best is None or len(project) > len(best):
+                        best = project
+            return best
+
+        def scan_py(path: Path) -> set[str]:
+            found: set[str] = set()
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    project = match_project(node.value)
+                    if project:
+                        found.add(project)
+            return found
+
+        def scan_json(path: Path) -> set[str]:
+            found: set[str] = set()
+            data = json.loads(path.read_text(encoding="utf-8"))
+
+            def walk(obj: object) -> None:
+                if isinstance(obj, dict):
+                    for key, value in obj.items():
+                        if key in ("repository", "path") and isinstance(value, str):
+                            project = match_project(value)
+                            if project:
+                                found.add(project)
+                        else:
+                            walk(value)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        walk(item)
+
+            walk(data)
+            return found
+
+        # Verify image/core/integrate.py PATCH_SPECS accurately declares every Core patch's repo(s).
+        integrate_ns = runpy.run_path(str(ROOT / "image/core/integrate.py"), run_name="taku_core_integrate_test")
+        patch_specs = integrate_ns["PATCH_SPECS"]
+        self.assertEqual(integrate_ns["PATCHES"], tuple(name for name, _ in patch_specs))
+        self.assertEqual(
+            integrate_ns["CORE_PATCHED_REPOS"],
+            tuple(dict.fromkeys(repo for _, repos in patch_specs for repo in repos)),
+        )
+        for script_name, declared_repos in patch_specs:
+            script_path = ROOT / "image" / script_name
+            self.assertTrue(script_path.is_file(), f"Missing Core patch script: {script_name}")
+            self.assertTrue(declared_repos, f"{script_name} must declare at least one AOSP repo")
+            discovered = scan_py(script_path)
+            if not discovered and "settings-layer.py" in script_path.read_text(encoding="utf-8"):
+                discovered = {"packages/apps/Settings"}
+            self.assertEqual(
+                set(declared_repos),
+                discovered,
+                f"PATCH_SPECS entry for {script_name} drifted from script targets",
+            )
+
+        # Independently discover every AOSP repo touched by any integrator script or manifest.
+        integrator_scripts = sorted((ROOT / "image").glob("apply-*.py")) + [
+            ROOT / "image/carrier_defaults.py",
+            ROOT / "image/devices/tokay/board_config.py",
+            ROOT / "image/emulator/prepare-audio.py",
+            ROOT / "system/camera-pipeline/pixel/framework/apply.py",
+        ]
+        discovered_all: set[str] = set()
+        for script_path in integrator_scripts:
+            discovered_all.update(scan_py(script_path))
+        for manifest_path in sorted((ROOT / "image").glob("*/*manifest.json")):
+            discovered_all.update(scan_json(manifest_path))
+
+        special_non_common = {"frameworks/av", *NP.BUILD_WORKAROUND_REPOS}
+        self.assertEqual(
+            set(NP.PATCHED_AOSP_REPOS_COMMON),
+            discovered_all - special_non_common,
+            "PATCHED_AOSP_REPOS_COMMON drifted from actual AOSP repos patched under image/",
+        )
+        self.assertEqual(
+            set(NP.PATCHED_AOSP_REPOS_WITH_AV) | set(NP.BUILD_WORKAROUND_REPOS),
+            discovered_all,
+        )
+        self.assertTrue(
+            set(NP.PATCHED_AOSP_REPOS_COMMON).isdisjoint(
+                {"frameworks/av", "build/soong", "build/blueprint", "device/google/caimito-kernels"}
+            )
+        )
+
+    def test_load_core_patched_repos_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(NP.NightlyError, "Missing Core integrator"):
+                NP._load_core_patched_repos(root)
+
+            integrate_path = root / "image/core/integrate.py"
+            integrate_path.parent.mkdir(parents=True)
+            real_target = root / "other.py"
+            real_target.write_text("CORE_PATCHED_REPOS = ('packages/apps/Seedvault',)\n", encoding="utf-8")
+            integrate_path.symlink_to(real_target)
+            with self.assertRaisesRegex(NP.NightlyError, "Missing Core integrator"):
+                NP._load_core_patched_repos(root)
+            integrate_path.unlink()
+
+            for bad_src, pattern in (
+                ("CORE_PATCHED_REPOS = ()\n", "Invalid CORE_PATCHED_REPOS"),
+                ("CORE_PATCHED_REPOS = ['packages/apps/Seedvault']\n", "Invalid CORE_PATCHED_REPOS"),
+                ("CORE_PATCHED_REPOS = ('',)\n", "Invalid Core patched repo entry"),
+                ("CORE_PATCHED_REPOS = ('/etc/passwd',)\n", "Unsafe Core patched repo path"),
+                ("CORE_PATCHED_REPOS = ('../escape',)\n", "Unsafe Core patched repo path"),
+                ("CORE_PATCHED_REPOS = ('packages/apps/../Seedvault',)\n", "Unsafe Core patched repo path"),
+                ("CORE_PATCHED_REPOS = ('.',)\n", "Unsafe Core patched repo path"),
+                ("CORE_PATCHED_REPOS = ('-rf',)\n", "Unsafe Core patched repo path"),
+            ):
+                integrate_path.write_text(bad_src, encoding="utf-8")
+                with self.assertRaisesRegex(NP.NightlyError, pattern):
+                    NP._load_core_patched_repos(root)
+
+            integrate_path.write_text(
+                "CORE_PATCHED_REPOS = ('frameworks/base', 'packages/apps/Seedvault', 'frameworks/base')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                NP._load_core_patched_repos(root),
+                ("frameworks/base", "packages/apps/Seedvault"),
+            )
 
     def test_seal_emulator_input_tools_and_file_digest_polyfill(self):
         with tempfile.TemporaryDirectory() as tmp:
