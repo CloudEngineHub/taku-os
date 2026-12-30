@@ -35,10 +35,10 @@ internal class GenUiImages(
     /**
      * Takes the pictures [assets] names. One that has expired or is gone is taken from [origin], the assets of
      * the project this one derives from, and otherwise becomes a gray placeholder of the same format. A
-     * reference of another account, or a malformed one, is refused.
+     * reference that is not of the account signed in at the start, or a malformed one, is refused.
      */
     fun resolve(assets: JSONObject, origin: JSONObject?): Resolved {
-        val owner = ownership.current()
+        val account = ownership.current()
         val stored = JSONObject()
         val warnings = JSONArray()
         var named = 0
@@ -52,9 +52,9 @@ internal class GenUiImages(
             val id = CACHED.matchEntire(ref)?.groupValues?.get(1) ?: throw IOException("INVALID_IMAGE_REF")
             if (++named > MAX_IMAGES) throw IOException("TOO_MANY_IMAGES")
             val format = FORMATS[path.substringAfterLast('/').substringAfterLast('.', "").lowercase()] ?: throw IOException("IMAGE_FORMAT_MISMATCH")
-            val picture = cached(id)
+            val picture = cached(id, account)
             if (picture != null && picture.format != format) throw IOException("IMAGE_FORMAT_MISMATCH")
-            val image = JSONObject().put(REFERENCE, ref).put("format", format).put("account", owner)
+            val image = JSONObject().put(REFERENCE, ref).put("format", format).put("account", account.owner)
             val kept = if (picture == null) origin?.let { keptBy(it, image) } else null
             when {
                 picture != null -> image.put(DIGEST, keep(picture))
@@ -70,11 +70,15 @@ internal class GenUiImages(
     }
 
     /** Refuses the stored [assets] when one of their pictures was fetched for another account than the one signed in now. */
-    fun requireOwn(assets: JSONObject) = images(assets).forEach { (_, image) -> ownership.require(image.getString("account")) }
+    fun requireOwn(assets: JSONObject) {
+        val pictures = images(assets).ifEmpty { return }
+        val account = ownership.current()
+        pictures.forEach { (_, image) -> account.require(image.getString("account")) }
+    }
 
     /**
      * The files of [assets] as the compiler takes them beside its request; null when no picture is named. The
-     * caller closes them. Pictures of another account are refused.
+     * caller closes them. Pictures of another account are refused, also when it signs in while they are opened.
      */
     fun open(assets: JSONObject): Files? {
         requireOwn(assets)
@@ -86,6 +90,7 @@ internal class GenUiImages(
                     ?: snapshot(keep(placeholder(format)), format).also { Log.w(TAG, "a stored picture is gone") }
                 opened[path] = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             }
+            requireOwn(assets)
         } catch (failure: Exception) {
             opened.values.forEach(ParcelFileDescriptor::close)
             throw failure
@@ -106,8 +111,8 @@ internal class GenUiImages(
         snapshots.listFiles()?.filter { it.name.substringBefore('.') !in kept && it.lastModified() < before }?.forEach(File::delete)
     }
 
-    /** Null when the cache has no such picture any more. */
-    private fun cached(id: String): Picture? {
+    /** Null when the cache has no such picture any more. One that is not of [account] is refused. */
+    private fun cached(id: String, account: CardImageOwnership.Account): Picture? {
         val meta = try {
             JSONObject(File(cache, "$id.json").readText(StandardCharsets.UTF_8))
         } catch (_: IOException) {
@@ -115,9 +120,7 @@ internal class GenUiImages(
         } catch (_: JSONException) {
             return null
         }
-        // Pictures fetched by earlier versions say nothing of an account; they are for data records only.
-        val fetchedFor = meta.opt("owner") as? String ?: return null
-        ownership.require(fetchedFor)
+        account.require(meta.opt("owner") as? String)
         val format = meta.optString("format")
         if (meta.optLong("expiresAt") <= clock() || format !in FORMATS.values) return null
         val bytes = try {

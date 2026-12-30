@@ -10,6 +10,7 @@ import java.security.MessageDigest
 /**
  * Whose a fetched picture is: the Taku account it was fetched for. Whatever hands one on asks here first,
  * each time: a submit that names it, a stored project that is used or compiled again, and the gateway.
+ * A picture that names no account is nobody's, and nobody gets it.
  */
 internal class CardImageOwnership(
     /** Names who is signed in to Taku; empty when nobody is. */
@@ -17,11 +18,21 @@ internal class CardImageOwnership(
 ) {
     class Denied : IOException("PERMISSION_DENIED")
 
-    /** Who is signed in now, as the broker writes it beside a picture (`TakuServices.cardImageOwner`). */
-    fun current(): String = account().let { if (it.isEmpty()) "" else sha256(it.toByteArray(StandardCharsets.UTF_8)) }
+    /**
+     * One reading of who is signed in, with [owner] as the broker writes it beside a picture
+     * (`TakuServices.cardImageOwner`). What belongs together is checked and recorded with the same one, since
+     * the account may change at any time.
+     */
+    class Account(val owner: String) {
+        fun require(owner: String?) {
+            if (owner != this.owner) throw Denied()
+        }
+    }
 
-    fun require(owner: String) {
-        if (owner != current()) throw Denied()
+    /** Who is signed in now. Refused when nobody is. */
+    fun current(): Account {
+        val subject = account().ifEmpty { throw Denied() }
+        return Account(sha256(subject.toByteArray(StandardCharsets.UTF_8)))
     }
 
     companion object {
@@ -47,8 +58,7 @@ internal class CardImages(private val root: File, private val ownership: CardIma
         } catch (_: JSONException) {
             throw IOException("MEDIA_UNAVAILABLE")
         }
-        // Pictures fetched by earlier versions name no account. The cards that show them are still in the chat.
-        if (saved.has("owner")) ownership.require(saved.getString("owner"))
+        ownership.current().require(saved.opt("owner") as? String)
     }
 
     private companion object {

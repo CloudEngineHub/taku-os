@@ -45,7 +45,7 @@ public final class CardImagesTest {
     }
 
     private static JSONObject fetchedFor(String account) {
-        return new JSONObject().put("owner", account.isEmpty() ? "" : CardImageOwnership.Companion.sha256(account.getBytes(StandardCharsets.UTF_8)));
+        return new JSONObject().put("owner", CardImageOwnership.Companion.sha256(account.getBytes(StandardCharsets.UTF_8)));
     }
 
     public static void main(String[] args) throws Exception {
@@ -61,17 +61,18 @@ public final class CardImagesTest {
             account = ADA;
             check(Arrays.equals(images.read("cache", ID), cover), "it is there again when its account is back");
 
-            store(root, "cache", OTHER, "jpg", fetchedFor(""));
-            denied(images, OTHER, "one fetched while nobody was signed in is not an account's");
-            account = "";
-            images.read("cache", OTHER);
+            for (JSONObject unowned : new JSONObject[] {new JSONObject().put("kind", "cache"), new JSONObject().put("owner", ""), new JSONObject().put("owner", JSONObject.NULL)}) {
+                store(root, "cache", OTHER, "jpg", unowned);
+                for (String anyone : new String[] {ADA, BOB, ""}) {
+                    account = anyone;
+                    denied(images, OTHER, "a picture that names no account is given to nobody: " + unowned);
+                }
+            }
 
-            account = BOB;
             byte[] crop = store(root, "crop", ID, "jpg", new JSONObject().put("kind", "crop"));
             check(Arrays.equals(images.read("crop", ID), crop), "a crop of the phone's own screen has no account");
-            byte[] earlier = store(root, "cache", OTHER, "jpg", new JSONObject().put("kind", "cache"));
-            check(Arrays.equals(images.read("cache", OTHER), earlier), "cards of earlier versions keep their pictures, which name no account");
 
+            account = ADA;
             Files.writeString(root.resolve("cache/" + OTHER + ".json"), "{");
             refused(images, "cache", OTHER, "a damaged record says nothing of whose it is");
             Files.delete(root.resolve("cache/" + OTHER + ".json"));

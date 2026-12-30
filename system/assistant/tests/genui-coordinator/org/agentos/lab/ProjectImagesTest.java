@@ -15,6 +15,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import kotlin.Unit;
 import org.agentos.assistant.GenUiCoordinator;
@@ -83,8 +84,8 @@ public final class ProjectImagesTest {
         final RenderHost host = new RenderHost();
         final ArrayDeque<Runnable> background = new ArrayDeque<>();
         String account = ADA;
-        /** Who is signed in from the moment a build is recorded, which is after its pictures were taken; null for no change. */
-        String accountWhileBuilding;
+        /** Asked each time the Assistant reads who is signed in; a test replaces it to change the account in the middle of a submit. */
+        Supplier<String> signedIn = () -> account;
         long now = System.currentTimeMillis();
         private int submissions;
         GenUiCoordinator coordinator = start();
@@ -93,16 +94,12 @@ public final class ProjectImagesTest {
 
         GenUiCoordinator start() {
             return new GenUiCoordinator(new Context(root.toFile(), host), (delay, work) -> { background.add(work); return Unit.INSTANCE; },
-                    request -> { throw new UnsupportedOperationException(); }, this::signedIn, () -> now, cache.toFile());
-        }
-
-        private String signedIn() {
-            return accountWhileBuilding != null && Files.exists(root.resolve("nsh-genui/builds.json")) ? accountWhileBuilding : account;
+                    request -> { throw new UnsupportedOperationException(); }, () -> signedIn.get(), () -> now, cache.toFile());
         }
 
         /** What the broker's CardMedia leaves behind for a picture {@code account} fetched. */
         String fetched(String account, byte[] bytes, String format) throws Exception {
-            String owner = account.isEmpty() ? "" : sha256(account.getBytes(StandardCharsets.UTF_8)), id = sha256((owner + "\n" + sha256(bytes)).getBytes(StandardCharsets.UTF_8));
+            String owner = sha256(account.getBytes(StandardCharsets.UTF_8)), id = sha256((owner + "\n" + sha256(bytes)).getBytes(StandardCharsets.UTF_8));
             Files.write(cache.resolve(id + "." + format), bytes);
             Files.writeString(cache.resolve(id + ".json"), new JSONObject().put("id", id).put("owner", owner).put("sha256", sha256(bytes))
                     .put("format", format).put("expiresAt", now + DAY).toString());
@@ -120,6 +117,12 @@ public final class ProjectImagesTest {
 
         JSONObject submit(JSONObject request) throws Exception { return coordinator.call("genui/builds/submit", request, OWNER); }
         JSONObject submit(String path, String ref) throws Exception { return submit(request(named(path, ref))); }
+
+        /** Leaves the picture {@code ref} names in the cache with {@code owner} in its record, or none for null. */
+        void disown(String ref, Object owner) throws Exception {
+            Path record = cache.resolve(ref.substring(19) + ".json");
+            Files.writeString(record, new JSONObject(Files.readString(record)).put("owner", owner).toString());
+        }
 
         long kept() throws Exception {
             if (!Files.isDirectory(snapshots)) return 0;
@@ -207,6 +210,20 @@ public final class ProjectImagesTest {
         }
     }
 
+    private static void aPictureThatNamesNoAccountIsRefused() throws Exception {
+        try (Phone phone = new Phone()) {
+            String ref = phone.fetched(ADA, picture(8, 100), "jpg");
+            for (Object owner : new Object[] {null, "", JSONObject.NULL}) {
+                phone.disown(ref, owner);
+                for (String account : new String[] {ADA, ""}) {
+                    phone.account = account;
+                    refused(() -> phone.submit("assets/cover.jpg", ref), "PERMISSION_DENIED");
+                }
+            }
+            check(phone.host.requests == 0 && phone.kept() == 0 && !Files.exists(phone.projects), "nothing of it is read or compiled");
+        }
+    }
+
     private static void aStoredProjectIsReusedByItsAccountOnly() throws Exception {
         try (Phone phone = new Phone()) {
             byte[] cover = picture(14, 100);
@@ -251,28 +268,60 @@ public final class ProjectImagesTest {
     private static void anAccountThatChangesDuringASubmitGetsNothing() throws Exception {
         try (Phone phone = new Phone()) {
             JSONObject request = phone.request(named("assets/cover.jpg", phone.fetched(ADA, picture(16, 100), "jpg")));
-            phone.accountWhileBuilding = BOB;
+            phone.signedIn = () -> Files.exists(phone.root.resolve("nsh-genui/builds.json")) ? BOB : ADA;
             JSONObject build = phone.submit(request);
             check(build.getString("state").equals("failed") && build.getJSONObject("diagnostics").getString("code").equals("PERMISSION_DENIED"), "the build says why: " + build);
             check(phone.host.requests == 0, "the compiler is not asked");
-            phone.accountWhileBuilding = null;
+            phone.signedIn = () -> ADA;
             check(phone.submit(request).getString("state").equals("compiled"), "the same request works for its own account");
+        }
+    }
+
+    private static void aPictureIsCheckedAndRecordedForOneAccount() throws Exception {
+        try (Phone phone = new Phone()) {
+            byte[] cover = picture(17, 100);
+            JSONObject request = phone.request(named("assets/cover.jpg", phone.fetched(ADA, cover, "jpg")));
+            ArrayDeque<String> readings = new ArrayDeque<>(Arrays.asList(BOB, ADA));
+            phone.signedIn = () -> readings.isEmpty() ? BOB : readings.remove();
+            refused(() -> phone.submit(request), "PERMISSION_DENIED");
+            check(phone.host.requests == 0 && phone.kept() == 0 && !Files.exists(phone.projects), "Ada's picture does not become Bob's when Ada signs in after the first reading");
+
+            readings.clear();
+            readings.add(ADA);
+            JSONObject build = phone.submit(request);
+            check(build.getJSONObject("diagnostics").getString("code").equals("PERMISSION_DENIED") && phone.host.requests == 0, "Bob, who signs in after it, gets nothing: " + build);
+            phone.signedIn = () -> ADA;
+            check(phone.submit(request).getString("state").equals("compiled") && Arrays.equals(phone.host.files.get("assets/cover.jpg"), cover), "and it is still Ada's");
+        }
+    }
+
+    private static void anAccountThatChangesWhileFilesAreOpenedGetsNoFile() throws Exception {
+        try (Phone phone = new Phone()) {
+            JSONObject request = phone.request(named("assets/cover.jpg", phone.fetched(ADA, picture(18, 100), "jpg"))
+                    .put("assets/logo.png", new JSONObject().put("imageRef", phone.fetched(ADA, picture(19, 100), "png"))));
+            int[] mostOpen = {0};
+            phone.signedIn = () -> {
+                mostOpen[0] = Math.max(mostOpen[0], ParcelFileDescriptor.open);
+                return ParcelFileDescriptor.open > 0 ? BOB : ADA;
+            };
+            JSONObject build = phone.submit(request);
+            check(mostOpen[0] == 2, "the account is asked for once more when all files are open");
+            check(build.getJSONObject("diagnostics").getString("code").equals("PERMISSION_DENIED") && phone.host.requests == 0, "the compiler is not asked: " + build);
+            check(ParcelFileDescriptor.open == 0, "and every file is closed again");
         }
     }
 
     private static void aPictureThatIsGoneLeavesAGrayOne() throws Exception {
         try (Phone phone = new Phone()) {
-            String expired = phone.fetched(ADA, picture(5, 100), "jpg"), damaged, legacy, evicted;
+            String expired = phone.fetched(ADA, picture(5, 100), "jpg"), damaged, evicted;
             phone.now += DAY;
             damaged = phone.fetched(ADA, picture(6, 100), "jpg");
             Files.write(phone.cache.resolve(damaged.substring(19) + ".jpg"), picture(7, 100));
-            legacy = phone.fetched(ADA, picture(8, 100), "jpg");
-            Files.writeString(phone.cache.resolve(legacy.substring(19) + ".json"), new JSONObject().put("expiresAt", phone.now + DAY).toString());
             evicted = phone.fetched(ADA, picture(9, 100), "jpg");
             Files.delete(phone.cache.resolve(evicted.substring(19) + ".jpg"));
             byte[] good = picture(10, 100);
             String present = phone.fetched(ADA, good, "png");
-            for (String ref : new String[] {expired, damaged, legacy, evicted, "taku-media://cache/" + "0".repeat(64)}) {
+            for (String ref : new String[] {expired, damaged, evicted, "taku-media://cache/" + "0".repeat(64)}) {
                 JSONObject build = phone.submit(phone.request(named("assets/cover.jpeg", ref).put("assets/logo.png", new JSONObject().put("imageRef", present))));
                 check(build.getString("state").equals("compiled") && warned(build, "assets/cover.jpeg"), "the rest is compiled: " + build);
                 byte[] gray = phone.host.files.get("assets/cover.jpeg");
@@ -323,9 +372,12 @@ public final class ProjectImagesTest {
         theSamePictureIsTheSameBundle();
         aProjectOutlivesTheCache();
         aPictureBelongsToItsAccount();
+        aPictureThatNamesNoAccountIsRefused();
         aStoredProjectIsReusedByItsAccountOnly();
         aStoredProjectWaitsForItsAccountToBeCompiledAgain();
         anAccountThatChangesDuringASubmitGetsNothing();
+        aPictureIsCheckedAndRecordedForOneAccount();
+        anAccountThatChangesWhileFilesAreOpenedGetsNoFile();
         aPictureThatIsGoneLeavesAGrayOne();
         onlyAReferenceIsTaken();
         aPictureGoesWithItsLastProject();
