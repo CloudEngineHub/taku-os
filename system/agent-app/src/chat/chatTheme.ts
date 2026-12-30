@@ -183,8 +183,11 @@ export const chatTitle = 'TAKU';
  */
 export const chatMetrics = {side: 16, header: 64, itemGap: 24, replyGap: 12, composerBottom: 40, bubbleMinInset: 48, composerMax: 380, strip: 80};
 
-/** Motion: the sidebar's push in and out (the drawer's curve, kept quick) and the shared press fade. */
-export const chatMotion = {drawerMs: 280, drawerCloseMs: 220, drawerEase: [0.22, 1, 0.36, 1] as const, colorMs: 200};
+/**
+ * Motion: the sidebar's push in and out (the drawer's curve, kept quick), what fades, darkens or blurs
+ * (CSS `ease`; EdgeBlurView has it too), and the shared press fade.
+ */
+export const chatMotion = {drawerMs: 280, drawerCloseMs: 220, drawerEase: [0.22, 1, 0.36, 1] as const, fadeEase: [0.25, 0.1, 0.25, 1] as const, colorMs: 200};
 
 type Weight = 'regular' | 'medium';
 const latin = {regular: 'TakuBody', medium: 'TakuBodyMedium'};
