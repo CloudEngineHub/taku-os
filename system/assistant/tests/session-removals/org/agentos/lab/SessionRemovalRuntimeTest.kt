@@ -11,6 +11,7 @@ import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +39,9 @@ object SessionRemovalRuntimeTest {
             anArchivedConversationIsReadButNotRun()
             theArchivedListHoldsEveryRuntime()
             deletingStopsTheTurnOfAnotherRuntime()
+            otherRuntimesNeedNoCodex()
+            anUnreadableCodexFamilyIsRetried()
+            aRestoredConversationIsInTheSavedListAtOnce()
         } finally { root.deleteRecursively() }
         println("Session removal runtime passed: every runtime's conversations archive, restore, delete, pin and list alike")
         System.exit(0)
@@ -58,16 +62,24 @@ object SessionRemovalRuntimeTest {
 
     /** Codex as the broker's queue sees it: the conversations it holds, active or archived. */
     private object FakeCodex {
+        /** Codex is away: whatever it is asked fails, and is counted. */
+        @Volatile var away = false
+        val asked = AtomicInteger()
+        /** The next requests for a conversation's sub-agents fail. */
+        @Volatile var familyUnreadable = false
         val active: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
         val archived: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
         fun start() = thread(isDaemon = true, name = "fake-codex") {
             while (true) {
                 val call = NativeBridge.inbox.take()
+                asked.incrementAndGet()
                 try { call.result.complete(answer(call.method, call.params)) } catch (error: Exception) { call.result.completeExceptionally(error) }
             }
         }
         private fun row(id: String) = JSONObject().put("id", id).put("name", "Codex").put("preview", "").put("createdAt", 1).put("updatedAt", 1)
         fun answer(method: String, params: JSONObject): JSONObject {
+            if (away) throw IOException("Codex is away")
+            if (familyUnreadable && params.has("ancestorThreadId")) throw IOException("SESSION_FAMILY_INCOMPLETE")
             val id = params.optString("threadId")
             if (id.isNotEmpty() && id !in active && id !in archived) throw IOException("Codex has no conversation $id")
             when (method) {
@@ -236,5 +248,65 @@ object SessionRemovalRuntimeTest {
             check(state.getString("state") == "cancelled") { "its task ends as stopped: $state" }
             check(id !in listed(false)) { "and nothing of it comes back" }
         }
+    }
+
+    /** What [id]'s removal came to, waiting for its record to reach [phase]. */
+    private fun awaitPhase(id: String, phase: String): JSONObject {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (true) {
+            val now = SessionRemovalRuntime.control(JSONObject().put("action", "get").put("threadId", id))
+            if (now.optString("phase") == phase) return now
+            check(System.nanoTime() < until) { "$id never reached $phase: $now" }
+            Thread.sleep(10)
+        }
+    }
+
+    /** Codex may be unable to start for good, and a conversation it never had must still go. */
+    private fun otherRuntimesNeedNoCodex() {
+        FakeCodex.away = true
+        val before = FakeCodex.asked.get()
+        try {
+            for ((target, marker) in listOf("archive" to "archived", "delete" to "deleted")) {
+                val id = conversation("claude", "Without Codex"); val child = conversation("claude", "Its recorded child")
+                families()[child] = listOf(child, id)
+                carryOut(id, target)
+                val receipt = SessionRemovalRuntime.control(JSONObject().put("action", "get").put("threadId", id))
+                check(receipt.getInt("sessionCount") == 2 && receipt.getInt("cancelledCount") == 2) { "the child on record goes with it: $receipt" }
+                check(!AgentViews.threads.containsKey(child) && child !in families()) { "nothing of the child is kept" }
+                val saved = JSONObject(File(TaskBroker.ROOT, "thread-availability/$id.json").readText())
+                check(saved.getString("state") == marker) { "$target: $saved" }
+                check(!SessionRemovalRuntime.pending(id) && !SessionRemovalRuntime.pending(child)) { "$target lifts its fence" }
+            }
+            check(FakeCodex.asked.get() == before) { "Codex is asked nothing: ${FakeCodex.asked.get() - before}" }
+        } finally { FakeCodex.away = false }
+    }
+    @Suppress("UNCHECKED_CAST")
+    private fun families(): MutableMap<String, List<String>> = DedicatedScreens::class.java.getDeclaredField("sessionFamilies")
+        .apply { isAccessible = true }.get(DedicatedScreensOnDevice.shared()) as MutableMap<String, List<String>>
+
+    private fun anUnreadableCodexFamilyIsRetried() {
+        val id = conversation(RuntimeRegistry.CODEX_ID, "Family unknown")
+        FakeCodex.familyUnreadable = true
+        try {
+            SessionRemovalRuntime.submit(id, "archive")
+            val waiting = awaitPhase(id, "retry")
+            check(!waiting.getBoolean("completed") && id in FakeCodex.active && SessionRemovalRuntime.pending(id)) { "nothing is archived without its family: $waiting" }
+        } finally { FakeCodex.familyUnreadable = false }
+        carryOut(id, "delete")
+    }
+
+    /** The saved list itself, which others read without asking for it to be made. */
+    private fun savedRow(id: String): JSONObject? {
+        val rows = JSONObject(File(AgentViews.ROOT, "threads.json").readText()).getJSONArray("data")
+        return (0 until rows.length()).map { rows.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
+    }
+    private fun aRestoredConversationIsInTheSavedListAtOnce() {
+        val id = conversation("claude", "Back at once")
+        ThreadActivity.pinToTop(id, true, 1)
+        carryOut(id, "archive")
+        check(savedRow(id) == null) { "archived: not in the saved list" }
+        carryOut(id, "restore")
+        val row = checkNotNull(savedRow(id)) { "restored: in the saved list before anyone opens or lists it" }
+        check(row.getString("name") == "Back at once" && !row.optBoolean("pinnedToTop")) { "as it was, but not on top: $row" }
     }
 }

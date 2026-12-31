@@ -40,6 +40,8 @@ a restore is refused (`SESSION_REMOVAL_IN_PROGRESS`), because its cleanup cannot
 delete submitted while a restore is unfinished replaces it. Whatever archiving stopped stays stopped: the interrupted
 turn, the dedicated screen, event bindings, and proposals. Archiving keeps the list's record of the conversation
 (latest messages, title, read mark) and ends its pin to the top; only deletion erases the record.
+A sub-agent whose unarchive fails is looked up in the complete lists: active or gone for good, it is settled; still
+archived, or not provable, the whole restore goes to the retry path with the conversation itself still archived.
 Codex stamps a restored conversation as just updated; the list keeps the time it was last used.
 An archived conversation can be read, which neither lists it nor makes it current again. It cannot run a turn:
 a message submitted to it is queued and then fails, so the app restores one before it sends to it, and an agent
@@ -47,7 +49,9 @@ has to as well.
 
 Codex knows only its own conversations. One of another runtime (ACP) is archived, restored and deleted by its marker
 in `thread-availability`, which already decides whether the list shows it; asking Codex about it found no record, so
-an archive did nothing and a deleted conversation came back with the next listing. Nor does its runtime hear
+an archive did nothing and a deleted conversation came back with the next listing. Its family is therefore what the
+phone has on record, without a request to Codex, and restoring it puts its row back into the saved list before the
+record closes. Nor does its runtime hear
 of the removal, so cancelling one of its members interrupts the turn that member is running. The same marker keeps an
 archived one from being pinned or given a turn. While Codex cannot start, both lists (`threads/list`, with and without
 `archived`) hold the conversations of the other runtimes; with none of those they fail with Codex's error.

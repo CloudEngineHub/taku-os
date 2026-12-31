@@ -25,6 +25,7 @@ final class AgentViews {
     static void mergeTurnPage(String id,JSONArray turns,boolean descending,boolean hasOlder,boolean full) {
         throw new AssertionError("History paging is outside this routing test");
     }
+    static JSONObject restoreAcp(String id) { return snapshot(id); }
     static void index() {}
     static JSONObject snapshot(String id) {return threads.get(id);}
     static void interruptReply(String thread,String turn) {}

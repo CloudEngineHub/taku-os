@@ -16,8 +16,11 @@ final class SessionRemovalRuntime {
                 new SessionRemovals.Backend() {
                     public Set<String> family(String root) throws Exception {
                         Set<String> result = screens.removalFamily(root);
-                        result.addAll(PhoneSubAgents.gone(NativeBridge::askCleanupCodex, root));
-                        result.addAll(screens.removalFamily(root));
+                        // Only Codex spawns sub-agents of its own; the other runtimes' conversations must not wait for it.
+                        if (RuntimeManager.isCodexThread(root)) {
+                            result.addAll(PhoneSubAgents.gone(NativeBridge::askCleanupCodex, root));
+                            result.addAll(screens.removalFamily(root));
+                        }
                         return result;
                     }
                     public JSONArray resources(Set<String> sessions) throws Exception { return screens.removalResources(sessions); }
@@ -52,7 +55,8 @@ final class SessionRemovalRuntime {
                             case "restore":
                                 NativeBridge.threadAvailability(root, "current");
                                 if (RuntimeManager.isCodexThread(root)) AgentViews.saveMetadata(readThread(root));
-                                else RuntimeManager.restoreAcpThreads();
+                                // Listing skips it while this record is pending, so its own row is put back here.
+                                else if (AgentViews.restoreAcp(root) == null) throw new IOException("SESSION_RESTORE_UNCONFIRMED");
                                 AgentViews.index();
                         }
                     }
