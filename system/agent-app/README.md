@@ -119,7 +119,10 @@ leaves the open conversation the one it is: another archive, closing the sidebar
 leaving the app sends it at once, a Task that has started working again by then stays, and an app killed
 before that has archived nothing. Archiving and restoring one Task reach the broker in the order they were asked
 for, each once the one before is done; a delete only waits until the broker has answered the one before, whose place
-it takes. The rows move with any change of the list (`chat/useListMotion.ts`):
+it takes. Pin changes of one Task are saved one after the other as well. A removal or restore counts as done only when the
+broker's own record of that request says that its target was reached; until then its change stays shown and the broker is asked
+again, and when another request took its place both lists are read again. A message to a Task that is on its way back
+waits for that, and stays the draft when the Task does not come back. The rows move with any change of the list (`chat/useListMotion.ts`):
 one that goes fades before the others close up (280 ms), one that comes fades in once there is room, one that
 changes its order among the others does both rather than pass over them, and a pinned Task's card flies to its new
 place (340 ms), hiding what it crosses, or, when that is out of sight, fades where it is. With the system's

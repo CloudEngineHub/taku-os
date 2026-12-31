@@ -2,10 +2,18 @@ import {callAgent} from './agent';
 
 /** `restore` brings an archived conversation back into the list. */
 export type RemovalTarget = 'archive' | 'delete' | 'restore';
+/** The broker's record of a request. One it no longer has, or never had, is answered without a `requestId`. */
 export type RemovalReceipt = {
   threadId: string; requestId: string; target: RemovalTarget; accepted: boolean; completed: boolean;
-  phase: string; targetReached: boolean; cleanedCount: number; resourceCount: number;
+  phase: string; targetReached: boolean; outcome?: string; cleanedCount: number; resourceCount: number;
 };
+/** What was asked for: the target as the user chose it, which the broker's record may no longer have. */
+export type RemovalRequest = {threadId: string; target: RemovalTarget; requestId: string};
+/**
+ * What became of a request. Only `reached` says that it was carried out; `pending` that nobody can
+ * say yet; `noRecord` that there was no such conversation; `superseded` that another request took its place.
+ */
+export type RemovalOutcome = 'reached' | 'pending' | 'noRecord' | 'superseded';
 
 const ASK_EVERY_MS = 300, ASK_FOR_MS = 30_000;
 
@@ -20,15 +28,35 @@ export function submitRemoval(threadId: string, target: RemovalTarget): Promise<
   return removals({action: 'submit', threadId, target});
 }
 
+/** A deletion takes an unfinished request over under the same request ID, so the target has to match as well. */
+function outcomeOf({threadId, target, requestId}: RemovalRequest, now: RemovalReceipt): RemovalOutcome {
+  if (!now.requestId || now.threadId !== threadId) return 'pending';
+  if (now.target !== target || requestId && now.requestId !== requestId) return 'superseded';
+  if (!now.accepted || !now.completed) return 'pending';
+  return now.targetReached ? 'reached' : now.outcome === 'no_record' ? 'noRecord' : 'pending';
+}
+
+/** Asks the broker once what became of [request]; `pending` when it cannot say. Never rejects. */
+export async function checkRemoval(request: RemovalRequest): Promise<RemovalOutcome> {
+  const {threadId, requestId} = request;
+  try {
+    let now = await removals({action: 'get', threadId, ...(requestId ? {requestId} : {})});
+    // Asked for by its ID, a request that another one replaced is merely unavailable: the conversation's current record tells.
+    if (requestId && !now.requestId) now = await removals({action: 'get', threadId});
+    return outcomeOf(request, now);
+  } catch { return 'pending'; }
+}
+
 /**
- * Resolves once the broker has carried out [receipt]'s request, or a later one took its place. A
- * cleanup that keeps failing is retried by the broker for as long as it takes, but not waited for.
+ * Follows [request], answered with [receipt], closely until the broker is done with it. It gives up after
+ * a while with `pending`: a cleanup that keeps failing is retried by the broker for as long as it takes.
  */
-export async function removalDone({threadId, requestId, completed}: RemovalReceipt): Promise<void> {
+export async function removalDone(request: RemovalRequest, receipt: RemovalReceipt): Promise<RemovalOutcome> {
   const until = Date.now() + ASK_FOR_MS;
-  while (!completed && Date.now() < until) {
+  let outcome = outcomeOf(request, receipt);
+  while (outcome === 'pending' && Date.now() < until) {
     await new Promise(resolve => setTimeout(resolve, ASK_EVERY_MS));
-    const now = await removals({action: 'get', threadId, requestId}).catch(() => null);
-    completed = !!now && (now.completed || now.requestId !== requestId);
+    outcome = await checkRemoval(request);
   }
+  return outcome;
 }

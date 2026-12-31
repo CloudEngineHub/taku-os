@@ -4,26 +4,38 @@
  * goes, since the broker starts cleaning up as soon as it has it: until then it can be undone, and
  * an app that dies has archived nothing. Free of React.
  */
-import type {RemovalTarget} from '../native/sessionRemovals.ts';
+import type {RemovalOutcome, RemovalTarget} from '../native/sessionRemovals.ts';
 import type {ThreadSummary} from '../model/session.ts';
 import type {TaskEdit, TaskEdits} from '../model/taskEdits.ts';
 
 /** How long an archived Task can be taken back. */
 export const UNDO_MS = 6000;
+/** How long until a request the broker is not known to be done with is asked about again: each time twice as long, up to the broker's own retry. */
+export const RECHECK_MS = 5000, RECHECK_MAX_MS = 30_000;
 /** Why an archive that waited did not happen: its Task has started working again, or the broker did not take it. */
 export type ArchiveRefusal = 'atWork' | 'failed';
+
+/** A request the broker durably took. Neither rejects. */
+export interface Removal {
+  /** What became of it, watched closely for a while: `pending` when that was not enough. */
+  done: Promise<RemovalOutcome>;
+  /** Asks once more. */
+  check: () => Promise<RemovalOutcome>;
+}
 
 export interface TaskEditorHost {
   /** Resolves once the broker saved it. */
   pin: (id: string, pinned: boolean) => Promise<unknown>;
-  /** Resolves once the broker durably took the request, which it then carries out; [done] follows it to the end and never rejects. */
-  submit: (id: string, target: RemovalTarget) => Promise<{done: Promise<void>}>;
+  /** Resolves once the broker durably took the request, which it then carries out. */
+  submit: (id: string, target: RemovalTarget) => Promise<Removal>;
   /** Whether Taku is working in the Task right now. */
   atWork: (id: string) => Promise<boolean>;
   /** Shows TAKU in place of the Task when that is the open conversation. */
   leave: (id: string) => void;
   /** The broker carried [edits] out: they belong to the lists themselves now, which are then read again. */
   confirm: (edits: TaskEdits) => void;
+  /** The broker did something else than it was asked, or may have: both lists are read again. */
+  reread: () => void;
   /** Called with every change of the edits still lying over the lists; [undoable] is the Task whose archive can be undone, '' for none. */
   publish: (edits: TaskEdits, undoable: string) => void;
   /** An archive that had waited did not happen: its Task is back in the list. */
@@ -34,7 +46,7 @@ export interface TaskEditorHost {
 }
 
 export interface TaskEditor {
-  /** Rejects when the broker did not save it; the Task is then back where it was. */
+  /** One after the other for the same Task. Rejects when the broker did not save it; the Task is then where the broker last had it. */
   pin(id: string, pinned: boolean): Promise<void>;
   /** Moves the Task to the archived ones and archives it after [UNDO_MS]; the archive before it, if still waiting, goes now. */
   archive(task: ThreadSummary): void;
@@ -42,8 +54,13 @@ export interface TaskEditor {
   undoArchive(): void;
   /** Sends the archive still waiting, if any, now. */
   settleArchive(): Promise<void>;
-  /** Moves an archived Task back to the others; [done] once it can be used again. Rejects when the broker did not take the request; it then stays archived. */
-  restore(task: ThreadSummary): Promise<{done: Promise<void>}>;
+  /** Moves an archived Task back to the others. Rejects when the broker did not take the request; it then stays archived. */
+  restore(task: ThreadSummary): Promise<void>;
+  /**
+   * The restore of a Task that is not known to have ended, from the moment it was asked for: the Task is
+   * among the others by then, but takes messages only once this says `reached`. Rejects like [restore].
+   */
+  restoring(id: string): Promise<RemovalOutcome> | undefined;
   /** Deletes the Task. Rejects when the broker did not take the request; the Task then stays. */
   remove(id: string): Promise<void>;
 }
@@ -61,6 +78,8 @@ export function createTaskEditor(host: TaskEditorHost): TaskEditor {
   const unanswered = new Map<string, Promise<void>>(), underway = new Map<string, Promise<void>>();
   /** The Tasks whose deletion the broker took: nothing asked for one before it matters any more. */
   const deleted = new Set<string>();
+  const restores = new Map<string, Promise<RemovalOutcome>>();
+  const pins = new Map<string, Promise<void>>();
   const publish = () => host.publish(edits, waiting?.id ?? '');
   const hold = (id: string, edit: TaskEdit): TaskEdit => {
     edits = {...edits, [id]: edit};
@@ -71,22 +90,39 @@ export function createTaskEditor(host: TaskEditorHost): TaskEditor {
     if (edits[id] === edit) edits = Object.fromEntries(Object.entries(edits).filter(([other]) => other !== id));
     publish();
   };
-  const until = (requests: Map<string, Promise<void>>, id: string, end: Promise<void>) => {
+  /** Keeps [end] as the last of its Task's [requests] until it is over. */
+  const until = <T>(requests: Map<string, Promise<T>>, id: string, end: Promise<T>) => {
     requests.set(id, end);
-    void end.then(() => { if (requests.get(id) === end) requests.delete(id); });
+    const over = () => { if (requests.get(id) === end) requests.delete(id); };
+    end.then(over, over);
+  };
+  const settled = async ({done, check}: Removal): Promise<RemovalOutcome> => {
+    let outcome = await done;
+    for (let wait = RECHECK_MS; outcome === 'pending'; wait = Math.min(2 * wait, RECHECK_MAX_MS)) {
+      await new Promise<void>(resolve => { schedule(resolve, wait); });
+      outcome = await check();
+    }
+    return outcome;
   };
   /** Sends a request; [taken] gives its edit once the broker took it. The broker lists the Task nowhere until it is done: the edit stands in for it. */
   const send = (id: string, target: RemovalTarget, taken: () => TaskEdit) => {
-    const sent = host.submit(id, target).then(({done}) => {
+    const sent = host.submit(id, target).then(removal => {
       const edit = taken();
-      return {done: done.then(() => {
-        // The request a deletion took the place of ends with it, not carried out.
-        if (target === 'delete' || !deleted.has(id)) host.confirm({[id]: edit});
+      return {done: settled(removal).then(outcome => {
+        // What was asked for before a deletion can be heard of after it.
+        const carriedOut = outcome === 'reached' && (target === 'delete' || !deleted.has(id));
+        if (carriedOut) host.confirm({[id]: edit});
         release(id, edit);
+        if (!carriedOut) host.reread();
+        return outcome;
       })};
+    }, refused => {
+      // The broker can fail to answer for a request it carries out nonetheless.
+      host.reread();
+      throw refused;
     });
     until(unanswered, id, sent.then(() => {}, () => {}));
-    until(underway, id, sent.then(({done}) => done, () => {}));
+    until(underway, id, sent.then(({done}) => done).then(() => {}, () => {}));
     return sent;
   };
   const stopWaiting = () => {
@@ -124,12 +160,19 @@ export function createTaskEditor(host: TaskEditorHost): TaskEditor {
   };
   return {
     async pin(id, pinned) {
-      const edit = hold(id, {kind: 'pin', pinned});
+      const edit = hold(id, {kind: 'pin', pinned}), write = () => host.pin(id, pinned), before = pins.get(id);
       publish();
+      const saved = before ? before.then(write) : write();
+      until(pins, id, saved.then(() => {}, () => {}));
       try {
-        await host.pin(id, pinned);
+        await saved;
         host.confirm({[id]: edit});
-      } finally { release(id, edit); }
+        release(id, edit);
+      } catch (refused) {
+        release(id, edit);
+        host.reread();
+        throw refused;
+      }
     },
     archive(task) {
       const {id} = task;
@@ -144,17 +187,22 @@ export function createTaskEditor(host: TaskEditorHost): TaskEditor {
     settleArchive,
     async restore(task) {
       const {id} = task;
-      if (waiting?.id === id) { undoArchive(); return {done: Promise.resolve()}; }
+      if (waiting?.id === id) { undoArchive(); return; }
       const edit = hold(id, {kind: 'restore', thread: task});
-      publish();
-      try {
+      const sent = (async () => {
         while (underway.has(id)) await underway.get(id);
-        return deleted.has(id) ? {done: Promise.resolve()} : await send(id, 'restore', () => edit);
-      } catch (refused) {
+        return deleted.has(id) ? {done: Promise.resolve<RemovalOutcome>('superseded')} : send(id, 'restore', () => edit);
+      })();
+      // Known before the Task is seen among the others, where a message can be sent to it.
+      until(restores, id, sent.then(({done}) => done));
+      publish();
+      try { await sent; }
+      catch (refused) {
         release(id, edit);
         throw refused;
       }
     },
+    restoring: id => restores.get(id),
     async remove(id) {
       while (unanswered.has(id)) await unanswered.get(id);
       await send(id, 'delete', () => {

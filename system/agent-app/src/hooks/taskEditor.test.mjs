@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTaskEditor, UNDO_MS} from './taskEditor.ts';
+import {createTaskEditor, RECHECK_MAX_MS, RECHECK_MS, UNDO_MS} from './taskEditor.ts';
 import {editArchived, editThreads} from '../model/taskEdits.ts';
 
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return {promise, resolve, reject}; };
@@ -9,8 +9,10 @@ const thread = (id, extra = {}) => ({id, title: id, pinnedToTop: false, updatedA
 /** The broker's lists and an editor over them, its timers in the test's hands; [shown] and [put] are what the sidebar draws. */
 function world(...threads) {
   const answers = [], timers = [];
-  const state = {threads, archived: [], edits: {}, undoable: '', open: '', working: new Set(), sent: [], refusals: [], answers, timers,
-    /** Set to a promise, the broker carries out what it took, answers a request, or says whether a Task is at work, only once that resolves. */
+  const state = {threads, archived: [], edits: {}, undoable: '', open: '', working: new Set(), sent: [], refusals: [], rereads: 0, answers, timers,
+    /** What the broker says when it is asked again, one after the other; in the end that it is done. */
+    checks: [],
+    /** Set to a promise, the broker carries out what it took (or resolves what became of it instead), answers a request, or says whether a Task is at work, only once that resolves. */
     busy: Promise.resolve(), answering: Promise.resolve(), asking: Promise.resolve(),
     shown: () => editThreads(state.threads, state.edits), ids: () => state.shown().map(row => row.id),
     put: () => editArchived(state.archived, state.edits).map(row => row.id),
@@ -19,10 +21,11 @@ function world(...threads) {
     elapse: async () => { for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run(); await settle(); }};
   state.editor = createTaskEditor({
     pin: (id, pinned) => { const answer = deferred(); answers.push({id, pinned, ...answer}); return answer.promise; },
-    submit: async (id, target) => { state.sent.push([id, target]); const {busy} = state; await state.answering; if (state.offline) throw new Error('offline'); return {done: busy}; },
+    submit: async (id, target) => { state.sent.push([id, target]); const {busy} = state; await state.answering; if (state.offline) throw new Error('offline'); return {done: busy.then(outcome => outcome ?? 'reached'), check: async () => state.checks.shift() ?? 'reached'}; },
     atWork: async id => { await state.asking; return state.working.has(id); },
     leave: id => { if (state.open === id) state.open = 'main'; },
     confirm: edits => { state.threads = editThreads(state.threads, edits); state.archived = editArchived(state.archived, edits); },
+    reread: () => { state.rereads++; },
     publish: (edits, undoable) => { state.edits = edits; state.undoable = undoable; },
     refused: reason => state.refusals.push(reason),
     schedule: (run, ms) => { const timer = {run, ms, cancelled: false}; timers.push(timer); return timer; },
@@ -52,15 +55,47 @@ test('a pin the broker could not save is taken back and reported', async () => {
   assert.deepEqual([pinned(state), state.edits], [[], {}]);
 });
 
-test('the answer to an earlier pin does not lift off what the user did since', async () => {
+test('Pin and Unpin of one Task reach the broker one after the other and end as the last one, shown at once', async () => {
+  const state = world(thread('a'));
+  const first = state.editor.pin('a', true), second = state.editor.pin('a', false);
+  await settle();
+  assert.deepEqual([state.answers.map(answer => answer.pinned), pinned(state)], [[true], []], 'the second one waits');
+  state.answers[0].resolve();
+  await first; await settle();
+  assert.deepEqual([state.answers.map(answer => answer.pinned), pinned(state)], [[true, false], []], 'the answer to the first does not lift off the second');
+  state.answers[1].resolve();
+  await second;
+  assert.deepEqual([pinned(state), state.threads[0].pinnedToTop, state.edits, state.rereads], [[], false, {}, 0]);
+});
+
+test('a second pin change that fails goes back to what the first one saved, and the lists are read again', async () => {
   const state = world(thread('a'));
   const first = state.editor.pin('a', true), second = state.editor.pin('a', false);
   state.answers[0].resolve();
-  await first;
-  assert.deepEqual(pinned(state), [], 'it was unpinned after that');
-  state.answers[1].resolve();
-  await second;
+  await first; await settle();
+  state.answers[1].reject(new Error('PIN_NOT_SAVED'));
+  await assert.rejects(second, /PIN_NOT_SAVED/);
+  assert.deepEqual([pinned(state), state.edits, state.rereads], [['a'], {}, 1]);
+});
+
+test('a second pin change goes out and is saved although the first one failed', async () => {
+  const state = world(thread('a', {pinnedToTop: true}));
+  const first = state.editor.pin('a', false), second = state.editor.pin('a', true), third = state.editor.pin('a', false);
+  state.answers[0].reject(new Error('PIN_NOT_SAVED'));
+  await assert.rejects(first, /PIN_NOT_SAVED/); await settle();
+  assert.deepEqual([state.answers.length, pinned(state)], [2, []], 'what the user wants last stays shown');
+  state.answers[1].resolve(); await second; await settle();
+  state.answers[2].resolve(); await third;
   assert.deepEqual([pinned(state), state.edits], [[], {}]);
+});
+
+test('pin changes of different Tasks do not wait for each other', async () => {
+  const state = world(thread('a'), thread('b'));
+  const first = state.editor.pin('a', true), second = state.editor.pin('b', true);
+  assert.deepEqual(state.answers.map(answer => answer.id), ['a', 'b']);
+  state.answers[1].resolve(); await second;
+  state.answers[0].resolve(); await first;
+  assert.deepEqual([pinned(state), state.edits], [['a', 'b'], {}]);
 });
 
 test('edits that change nothing keep the same list', () => {
@@ -98,6 +133,7 @@ test('an archived Task goes back to its place among the others; a refused one st
   assert.deepEqual([state.ids(), state.put(), state.edits], [['b', 'c'], ['a'], {}]);
   state.offline = false;
   const done = state.editor.restore(state.archived[0]);
+  assert.equal(state.rereads, 1, 'the broker may carry out what it failed to answer for');
   assert.deepEqual([state.ids(), state.put()], [['b', 'a', 'c'], []]);
   await done; await settle();
   assert.deepEqual([state.sent.at(-1), state.threads.map(row => row.id), state.archived, state.edits], [['a', 'restore'], ['b', 'a', 'c'], [], {}]);
@@ -163,7 +199,7 @@ test('a delete does not wait for the broker to finish an archive, nor for a rest
     assert.deepEqual([taken, state.sent, state.ids(), state.put()], [true, [['a', 'archive'], ['a', 'delete']], ['b'], []]);
     // The archive's request ends with the deletion that took its place, seen a moment later than that.
     deleting.resolve(); await settle();
-    archiving.resolve(); await restored; await settle();
+    archiving.resolve('superseded'); await restored; await settle();
     assert.deepEqual([state.sent.length, state.ids(), state.put(), state.archived, state.edits, state.refusals], [2, ['b'], [], [], {}, []]);
   }
 });
@@ -263,4 +299,56 @@ test('a deleted Task leaves once the broker took it; a refused one stays', async
   state.offline = false;
   await state.editor.remove('a'); await settle();
   assert.deepEqual([state.ids(), state.open, state.edits], [['b'], 'main', {}]);
+});
+
+test('a restore is known from before its Task shows among the others until it is verified, and not after', async () => {
+  const state = world(thread('b')), answer = deferred(), broker = deferred();
+  state.archived = [thread('a')];
+  state.answering = answer.promise; state.busy = broker.promise;
+  const restored = state.editor.restore(state.archived[0]), known = state.editor.restoring('a');
+  assert.deepEqual([state.put(), !!known, state.editor.restoring('b')], [[], true, undefined]);
+  let outcome;
+  void known.then(end => { outcome = end; });
+  answer.resolve(); await restored; await settle();
+  assert.deepEqual([outcome, state.editor.restoring('a') === known], [undefined, true], 'taken is not done');
+  broker.resolve(); await settle();
+  assert.deepEqual([outcome, state.editor.restoring('a'), state.edits], ['reached', undefined, {}]);
+});
+
+test('a refused restore rejects for whoever waits for it, and is over', async () => {
+  const state = world(thread('b'));
+  state.archived = [thread('a')]; state.offline = true;
+  const restored = state.editor.restore(state.archived[0]), waited = state.editor.restoring('a');
+  await assert.rejects(restored, /offline/);
+  await assert.rejects(waited, /offline/);
+  assert.deepEqual([state.editor.restoring('a'), state.put()], [undefined, ['a']]);
+});
+
+test('a request nobody can say the end of keeps its edit and is asked about again, less and less often', async () => {
+  const state = world(thread('b'));
+  state.archived = [thread('a')];
+  state.busy = Promise.resolve('pending');
+  state.checks = ['pending', 'pending', 'pending', 'pending'];
+  await state.editor.restore(state.archived[0]); await settle();
+  const waits = [];
+  while (state.timers.length) {
+    assert.deepEqual([state.ids().sort(), state.put(), state.archived.length, !!state.editor.restoring('a')], [['a', 'b'], [], 1, true], 'nothing is confirmed');
+    waits.push(state.timers[0].ms);
+    await state.elapse();
+  }
+  assert.deepEqual(waits, [RECHECK_MS, 2 * RECHECK_MS, 4 * RECHECK_MS, RECHECK_MAX_MS, RECHECK_MAX_MS]);
+  assert.deepEqual([state.ids().sort(), state.archived, state.edits, state.editor.restoring('a')], [['a', 'b'], [], {}, undefined]);
+});
+
+test('a request that was replaced or found no conversation is taken back, and both lists are read again', async () => {
+  for (const outcome of ['superseded', 'noRecord']) for (const late of [false, true]) {
+    const state = world(thread('b'));
+    state.archived = [thread('a')];
+    state.busy = Promise.resolve(late ? 'pending' : outcome);
+    state.checks = [outcome];
+    await state.editor.restore(state.archived[0]);
+    const waited = state.editor.restoring('a');
+    await settle(); await state.elapse();
+    assert.deepEqual([await waited, state.threads.map(row => row.id), state.edits, state.rereads], [outcome, ['b'], {}, 1]);
+  }
 });
