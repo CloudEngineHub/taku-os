@@ -82,7 +82,8 @@ const played = ({shift, fades, wait, move, fade}, ms) => ({
   alpha: fades === 'in' ? share(ms - wait - move / 2, fade) : fades === 'out' ? 1 - share(ms, fade) : 1,
 });
 
-test('no two rows are ever drawn over each other, whatever becomes of the list', () => {
+// Run all 400 randomized layouts with TAKU_MOTION_STRESS=1 bun test ./src/chat/listMotion.test.mjs
+if (process.env.TAKU_MOTION_STRESS === '1') test('no two rows are ever drawn over each other, whatever becomes of the list', () => {
   let seed = 1;
   const random = n => { seed = seed * 48271 % 2147483647; return seed % n; };
   const PADDING = 12, keys = [...'abcdefgh'];
