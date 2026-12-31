@@ -174,6 +174,17 @@ test('a release opens the Task after a short touch, and its menu after a long on
   await mount(t, {initialSidebar: true, onSelectThread: id => { opened.push(id); }});
   await touch(1000, 1499);
   assert.deepEqual([opened, runtime.pressables.has('menu-pin')], [['trip'], false]);
+  // Moving beyond Pressability's long-press tolerance cancels the hold even after returning.
+  await mount(t, {initialSidebar: true, onSelectThread: id => { opened.push(id); }});
+  await act(async () => {
+    const row = runtime.pressables.get('Plan the trip');
+    const event = (timestamp, pageX) => ({nativeEvent: {timestamp, pageX, pageY: 25}});
+    row.onPressIn(event(2000, 100));
+    row.onPressMove?.(event(2100, 120));
+    row.onPressMove?.(event(2200, 100));
+    row.onPress(event(2650, 100));
+  });
+  assert.deepEqual([opened, runtime.pressables.has('menu-pin')], [['trip', 'trip'], false]);
 });
 
 test('whether a Task can be archived is asked of the Task as its menu opens, not taken from the list', async t => {

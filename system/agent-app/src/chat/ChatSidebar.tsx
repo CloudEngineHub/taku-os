@@ -8,10 +8,11 @@
  * actions, and slides it in and out.
  */
 import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, BackHandler, Easing, FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, ToastAndroid, View, type GestureResponderEvent} from 'react-native';
+import {Animated, BackHandler, Easing, FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, ToastAndroid, View} from 'react-native';
 import * as Haptics from 'expo-haptics';
 import {EdgeBlur} from '../native/EdgeBlur';
 import {RowMotionView} from '../native/RowMotion';
+import {useTaskPress} from './useTaskPress';
 import {ChatDim} from './ChatDim';
 import {GlassRim} from './ChatSurfaces';
 import {ChromeIcon, type ChromeIconName} from './ChromeIcon';
@@ -78,9 +79,6 @@ type Deleting = {thread: ThreadSummary; leaving: false} | {thread: ThreadSummary
 
 /** Held, Taku Bot does nothing: it has no menu, and without this its release would count as a tap. */
 const nothing = () => {};
-
-/** How long a finger rests on a Task until its menu opens. */
-const LONG_PRESS_MS = 500;
 
 /** The search field: 48 dp, 16 dp above the gesture bar (or the keyboard). */
 const SEARCH_HEIGHT = 48;
@@ -400,18 +398,14 @@ const TaskRow = memo(function TaskRow({rowKey, hidden, motion, sinks, onOpen, on
   };
   const rise = () => Animated.timing(scale, {toValue: 1, duration: 190, easing: Easing.bezier(...chatMotion.drawerEase), useNativeDriver: true}).start();
   const lift = () => onLift(rowKey, thread);
-  const touchedAt = useRef(0);
-  // React Native counts a long press from when JavaScript hears of the touch: while that is late, the release of one arrives as a tap.
-  const release = ({nativeEvent}: GestureResponderEvent) => {
-    if (nativeEvent.timestamp - touchedAt.current >= LONG_PRESS_MS) lift(); else onOpen(thread.id);
-  };
+  const touches = useTaskPress(lift, () => onOpen(thread.id));
   return <View onLayout={event => onMeasure(rowKey, event.nativeEvent.layout.height)} style={hidden && styles.hidden}>
     <RowMotionView motion={motion}><Animated.View style={{transform: [{scale}]}}>
       <Pressable accessibilityRole="button" accessibilityState={{selected: current}}
         accessibilityLabel={[title, badge?.text ?? time, request, unread ? t('unread') : '', thread.pinnedToTop ? t('pinnedToTop') : ''].filter(Boolean).join(', ')}
         accessibilityActions={[{name: 'longpress', label: t('moreActions')}]} onAccessibilityAction={lift}
-        delayLongPress={LONG_PRESS_MS} onLongPress={lift} onPress={release} onPressOut={rise}
-        onPressIn={({nativeEvent}) => { touchedAt.current = nativeEvent.timestamp; sink(); }}
+        {...touches} onPressOut={rise}
+        onPressIn={event => { touches.onPressIn(event); sink(); }}
         style={({pressed}) => [styles.rowFill, current && styles.current, pressed && styles.pressed]}>
         <TaskRowContent {...props}/>
       </Pressable>
