@@ -152,17 +152,17 @@
     {
       "path": "system/agent-app/out/TakuAgent.apk",
       "bytes": 63826614,
-      "sha256": "05cc873be530c6acb32115ff39fdc36775a7bed8bc40305a7bc5ee0aa6d60c5e",
+      "sha256": "996fe32e92b2cc43fe06d2d6ab2ef279f79286d8e9939162f3b042a71471c960",
       "package": "org.agentos.agent",
-      "versionCode": 118,
-      "versionName": "0.5.105",
+      "versionCode": 120,
+      "versionName": "0.5.107",
       "certificateSha256": "c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8",
       "homeActivity": "org.agentos.agent.home.HomeActivity",
-      "sourceCommit": "56f7c47662e394420cc51fc9348c1a8b0c4924f4",
+      "sourceCommit": "98f494f066619a82ae28c61fc880b996936265ca",
       "sourceInputs": {
         "system/agent-app/.gitignore": "dcabecbba3d00a4b785b977b894fdfb2ac1f59b6a6efa1750646473694de228b",
         "system/agent-app/.npmrc": "d1c42404143c006922404cbb43573a3e217b2fe9700d9cfb72cd6d8689e4ad26",
-        "system/agent-app/app.json": "c0f026f86848f6b498b5cbb855416db4707e3d1bcf2a80f70b570ade4999b864",
+        "system/agent-app/app.json": "79a458bfd8f7d9868dd198299c21068b3e0bdfc82a6d888bda3d4b6f05bf527b",
         "system/agent-app/contract/genui/org/agentos/genui/GenUiPin.kt": "ab0718adfd06697c10542d445a865a9fd23c10e9c3221ae0985a62db1540d32d",
         "system/agent-app/contract/genui/org/agentos/genui/GenUiToolchain.kt": "70d915666bccf172c3da1d55445e9f6b2251bf6e7c3d9e752a0fbcc89a8bfaa6",
         "system/agent-app/contract/genui/org/agentos/genui/InlineRenderContract.kt": "b3adf21ef8d660426900f8a8556540693dce4a61814c200b2b5efc9da3e1aadf",
@@ -350,7 +350,7 @@
         "system/agent-app/modules/taku-home/android/src/main/assets/voice-effects.html": "ed7c84c75770752acbf080f6eda2ed5beb9d02fb43056eab03d793122bcd8556",
         "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/ActivityHostLifecycle.kt": "05c6d193a66c0a24fb119876b2d4f409c35111f6b38a4cecae8540c59e43ddd8",
         "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/DeviceSetup.kt": "e617b4355b7df4fec3aa2029a28c23188ae19fc61bce402c01523f6a13d1b206",
-        "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/HomeActivity.kt": "7f329dcf902d6b1b5a1d94fa22d9945505263986f4c92931ada85936b653954c",
+        "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/HomeActivity.kt": "af0cd34562f26f9cc10da955f6e14493edaeb11098ae6cdafd5f8fdb536fbeed",
         "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/HomeRole.kt": "1e14cd59fba8f1d7eabf7bb170a69dcacc513856c07119c6731a32bcb0b380c8",
         "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/MainMutation.java": "d66f31dd8af51b102c0440ef02c806eebb90d55ad0abbd25ad7482f4b192df48",
         "system/agent-app/modules/taku-home/android/src/main/java/org/agentos/agent/home/MainThread.kt": "4df33cc216a3e2311478719d1320d1b96df60a953e4993bc894141e4f6d6e405",
@@ -685,7 +685,7 @@
         "system/agent-app/scripts/check-dependency-lock.cjs": "7154d66655146c0de0d470f7cb8c753cad8184b7dfed65b7fa1e0a8264b7a591",
         "system/agent-app/scripts/patch-enriched-markdown.cjs": "d4087334ad7e5f2c4ec5b8219e1e27d911c81f665597fd11187b3543532ceeec",
         "system/agent-app/scripts/prepare-feed-assets.cjs": "06512a4f5eda6d45ad896b6e0df569cd445a887f3c426dc7f1c2222e6be9b4ba",
-        "system/agent-app/scripts/test-lifecycle-device.py": "3f737a0c730dcda42beba79a952987bda7862fb6ec40bbf4739a858c0e5a6540",
+        "system/agent-app/scripts/test-lifecycle-device.py": "e2eb9bd218065973abdb99ea8efb551ba5083db603df7a2d8ef78f1fa1992751",
         "system/agent-app/security/npm-audit-exception.json": "807ba1eb56da8acfd91f5525f0e6365842e0ea83c86dc8c882bba1ea54431972",
         "system/agent-app/src/app/+native-intent.ts": "1e72427969542820e082a3bbd6860f70040c6b1c7578d0c583b2ef8e5d531b2d",
         "system/agent-app/src/app/_layout.tsx": "7d046c6e97017617bc4d476b04787504f7c09428b83c06444f35e67560f807f1",
@@ -1055,11 +1055,11 @@
         "system/tryon/contract/org/taku/cosplay/api/CosplayContract.java": "6f8912c0e55bfb80ed6a72b267603af0efc1b0d57fc743b3415aabace139fb62",
         "system/tryon/contract/org/taku/tryon/contract/LiveTryOnContract.java": "ce6299508700e912710583da1a32aa67e1b6e748adbe15a1237a3458996550d4"
       },
-      "url": "https://github.com/Taku-OS/taku-os/releases/download/agent-ui-0.5.105-code118-56f7c476/TakuAgent-0.5.105-code118-arm64.apk",
+      "url": "https://github.com/Taku-OS/taku-os/releases/download/agent-ui-0.5.107-code120-98f494f0/TakuAgent-0.5.107-code120-arm64.apk",
       "githubRelease": {
         "repo": "Taku-OS/taku-os",
-        "tag": "agent-ui-0.5.105-code118-56f7c476",
-        "asset": "TakuAgent-0.5.105-code118-arm64.apk"
+        "tag": "agent-ui-0.5.107-code120-98f494f0",
+        "asset": "TakuAgent-0.5.107-code120-arm64.apk"
       }
     }
   ],
