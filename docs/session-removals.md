@@ -113,6 +113,9 @@ with parameters/examples in preinstalled `taku-open-access/SKILL.md`.
 | `target` | Required by submit: archive, delete, or restore |
 | `requestId` | Optional for get; read only the matching receipt |
 
+Trusted callers only (root, system, shell, platform-signed), here and through `manageAssistant`, together with
+`threads/list`, `thread/markRead`, and `thread/pinToTop/set`: conversations belong to the phone's owner, and no grant of an app extends to them.
+
 Outer `ok` means the interface call succeeded. `accepted` means persistence is confirmed, `targetReached`
 means the Codex target is verified, and `completed` means processing and whole-family cleanup are complete. These are independent.
 When absence of an archive target is confirmed, the response is `completed: true`, `targetReached: false`,

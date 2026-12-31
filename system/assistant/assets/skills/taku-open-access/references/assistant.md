@@ -4,7 +4,7 @@ Use the [shell helpers and access rules](../SKILL.md) for these commands.
 
 ### Advanced assistant management
 
-Call `manageAssistant` on `$D` with a JSON `operation` and the fields below. Extra fields return `UNSUPPORTED_PARAMETER`; unsupported users return `USER_UNAVAILABLE`. Use native IDs from the relevant read.
+Call `manageAssistant` on `$D` with a JSON `operation` and the fields below. Extra fields return `UNSUPPORTED_PARAMETER`; unsupported users return `USER_UNAVAILABLE`. `threads/list`, `thread/markRead`, `thread/pinToTop/set` and `sessions/removals` are for trusted callers only (root, system, shell, platform-signed); any other app gets `PERMISSION_DENIED`, even with `taku.root`. Use native IDs from the relevant read.
 
 ```sh
 taku_call "$D" manageAssistant '{"operation":"thread/goal/get","threadId":"THREAD_UUID"}'

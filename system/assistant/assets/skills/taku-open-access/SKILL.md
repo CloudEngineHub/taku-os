@@ -87,7 +87,7 @@ Check the JSON in `Bundle.result` for `ok` before using `result`. Error shape va
 ### Open-access permission boundary
 
 On `$D`, third-party callers need an explicit `taku.root` grant for `manageAssistant`
-(the whole endpoint, regardless of its inner `operation`), plugin installation/removal,
+(every inner `operation`, but for the trusted-only ones below), plugin installation/removal,
 configuration writes/reloads, System AI mutations, and writes under `accounts/` and
 `skills/`. This includes account login/cancel/refresh/key changes.
 Answers to requests (`requests/respond`, `requests/submit`, `requests/cancel`), every
@@ -97,11 +97,13 @@ system, shell, platform-signed): a third-party app gets `PERMISSION_DENIED` what
 was granted, because an answer confirms, approves or chooses for the user, a composer
 write is the user's message or a conversation's options, and the event bus acts as the user.
 So is every `genui/*` call but `genui/capabilities`: cards and their source are the owner's, shared by the trusted callers.
+So are the owner's conversations as a whole: `threads/list`, `thread/markRead`, `thread/pinToTop/set`
+and every action of `sessions/removals`, directly or through `manageAssistant`.
 All `capture/*`, `jev/*` and `account/login/*` operations (including reads) also require root:
 capture can analyze screenshots and start tasks. `interrupt`, `cancelQueued` and
 `readTaskDetail` are for trusted callers only, like answers to requests: they stop or read
 any conversation's tasks, and no conversation belongs to a third-party app.
-`taku.control` alone returns `PERMISSION_DENIED` before argument parsing or execution,
+`taku.control` alone returns `PERMISSION_DENIED` before execution,
 including in auto and yolo mode: `taku.root` always needs a manual grant for that app,
 bound to its signing certificate (a reinstalled, differently signed app loses it).
 `allowRootInYolo` is always `false`; setting it returns `ROOT_FOR_ALL_UNSUPPORTED`.
