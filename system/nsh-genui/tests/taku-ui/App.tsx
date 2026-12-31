@@ -2,7 +2,7 @@ import { host, mount, signal, Text, token, View } from "nsh";
 import { DOT_SIGN_NAMES } from "./.taku-deps/taku-ui/dots";
 import picture from "./.taku-deps/taku-ui/media/plane.svg";
 import {
-  TAKU_UI_VERSION, TakuAvatars, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuCheckRow, TakuChip, TakuCover, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuDotTrend, TakuGlassFrame, TakuIcon, TakuInput, TakuListRow,
+  TAKU_UI_VERSION, TakuAvatars, TakuBadge, TakuBrandMark, TakuButton, TakuCard, TakuChange, TakuCheckRow, TakuChip, TakuCover, TakuCoverText, TakuDialog, TakuDotGlyph, TakuDotGrid, TakuDotTrend, TakuGlassFrame, TakuIcon, TakuInput, TakuListRow,
   TakuMatrixCell, TakuMetric, TakuMotion, TakuPhotoStack, TakuPill, TakuPressable, TakuProgress, TakuRangeScale, TakuRingGauge, TakuRings, TakuRollingNumber, TakuRoute, TakuSceneCard, TakuSegmented, TakuSegmentedBar, TakuSlider, TakuStatRow, TakuSteps, TakuSurface, TakuSwitch, TakuTabs, TakuTextRoll, TakuTokens, TakuWeekStrip,
 } from "taku-ui";
 import type { TakuDotGlyphName } from "taku-ui";
@@ -314,6 +314,13 @@ function Charts() {
       <View testID="sources" class="flex-row"><TakuAvatars size={16} items={[{ name: "Kim" }, { name: "Lee" }]} /></View>
       <TakuMetric value={72} unit="BPM" />
       <TakuMetric value={80} unit="/100" />
+      <View testID="headline" style={{ width: 356 }}>
+        <TakuCoverText image={picture} shade="#4A7FB5" accessibilityLabel="A street in Gion" meta="Kyoto" title="Gion at dusk" detail="Tea at 15:00, then the lanterns" />
+      </View>
+      <View testID="tile" style={{ width: 182 }}>
+        <TakuCoverText class="aspect-square" image={picture} title="Without a shade" onPress={() => log.update((all) => [...all, "opened"])} />
+      </View>
+      <TakuCard><View testID="in a card"><TakuCoverText image={picture} title="In a card" /></View></TakuCard>
       <Text>{`did ${log().join(", ")}`}</Text>
     </TakuSurface>
   );
@@ -333,6 +340,9 @@ function LooseCharts() {
       <TakuPhotoStack {...loose({ items: null }) as { items: [] }} />
       <TakuPhotoStack {...loose({ items: [{ name: 5 }, null, { name: "Eve" }], index: 9 }) as { items: [] }} />
       <TakuCover {...loose({ name: undefined }) as { name: string }} />
+      <TakuDotGlyph {...loose({ rows: "sun" })} />
+      <TakuDotGlyph {...loose({ rows: [7, null, "#.#"] })} />
+      <TakuCoverText {...loose({ image: picture, title: 7, shade: "blue", meta: 5, detail: null }) as { image: typeof picture; title: string }} />
       <TakuCover {...loose({ name: 7, record: true, playing: "yes" }) as { name: string }} />
       <Text>all of it stands</Text>
     </TakuSurface>
@@ -436,6 +446,9 @@ function Signs() {
       {signs("page")}
       <TakuCard tone="accent" title="Signs">{signs("accent")}</TakuCard>
       <View testID="charged"><TakuDotGlyph name="bolt" tone="positive" level={62} size={64} /></View>
+      <View testID="own"><TakuDotGlyph rows={["....#....", "...###...", "..#####..", ".#######.", "#########", ".#######.", "..#####..", "...###...", "....#...."]} /></View>
+      <View testID="own or named"><TakuDotGlyph name="sun" rows={["##", "##"]} size={64} /></View>
+      <View testID="neither"><TakuDotGlyph /></View>
       <Text>all signs</Text>
     </TakuSurface>
   );

@@ -81,17 +81,39 @@ export interface DotSign {
   tone: "primary" | (typeof CHARGES)[keyof typeof CHARGES]["tone"];
 }
 
-/** The sign called [name]. One that is not known has no dots: nothing on the phone checks what a card asks for. */
-export function dotSign(name: DotSignName | undefined): DotSign {
-  const charge = CHARGES[name as keyof typeof CHARGES];
-  const shape = charge ? "bolt" : (LABELS[name as keyof typeof LABELS] ?? name);
-  const rows = SHAPES[shape as keyof typeof SHAPES] ?? [];
-  const first = (places: number) => ORIGINS[shape as keyof typeof SHAPES] ?? (10 - places) / 2 + 0.5;
+/** The dots of [rows], one character each and "#" where a dot stands: of ten places the first is at 0.5, of nine at 1. */
+function placed(rows: readonly string[], origin?: number): Map<string, Dot> {
+  const first = (places: number) => origin ?? (10 - places) / 2 + 0.5;
   const dots = new Map<string, Dot>();
   rows.forEach((row, line) => [...row].forEach((dot, column) => {
     if (dot !== "#") return;
     const [x, y] = [first(row.length) + column, first(rows.length) + line];
     dots.set(`${x} ${y}`, { x, y, height: ((rows.length - line - 0.5) * 100) / rows.length });
   }));
-  return { dots, ...(charge ?? { level: 100, tone: "primary" }) };
+  return dots;
+}
+
+/** The sign called [name]. One that is not known has no dots: nothing on the phone checks what a card asks for. */
+export function dotSign(name: DotSignName | undefined): DotSign {
+  const charge = CHARGES[name as keyof typeof CHARGES];
+  const shape = charge ? "bolt" : (LABELS[name as keyof typeof LABELS] ?? name);
+  return { dots: placed(SHAPES[shape as keyof typeof SHAPES] ?? [], ORIGINS[shape as keyof typeof SHAPES]), ...(charge ?? { level: 100, tone: "primary" }) };
+}
+
+/** The squares a sign is drawn on. Never nine one way and ten the other: the dots would stand between those of every other sign. */
+const GRIDS = [9, 10] as const;
+
+/**
+ * A sign a card draws itself, as the named ones are written: a row of characters for each row of dots, "#" where
+ * one stands. It is put on the design's grid whatever is given: nine by nine, or ten by ten once a row or the
+ * number of rows needs the tenth place; what is smaller stands in the middle, and what is beyond the tenth is left out.
+ */
+export function dotRows(rows: unknown): DotSign {
+  const most = GRIDS[1];
+  const lines = (Array.isArray(rows) ? rows : []).slice(0, most).map((row) => (typeof row === "string" ? [...row].slice(0, most).join("") : ""));
+  const widest = Math.max(0, ...lines.map((line) => line.length));
+  const grid = Math.max(lines.length, widest) > GRIDS[0] ? most : GRIDS[0];
+  const [above, before] = [Math.floor((grid - lines.length) / 2), Math.floor((grid - widest) / 2)];
+  const square = Array.from({ length: grid }, (_, line) => (".".repeat(before) + (lines[line - above] ?? "")).padEnd(grid, "."));
+  return { dots: placed(square), level: 100, tone: "primary" };
 }

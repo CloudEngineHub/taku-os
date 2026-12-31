@@ -1,7 +1,8 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import { percent } from "./.taku-deps/taku-ui/amounts";
-import { dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
+import { blend, COVER_CONTRAST, COVER_WASH, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
+import { dotRows, dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
 import glyphs from "./.taku-deps/taku-ui/icons.json";
 import lines from "./.taku-deps/taku-ui/lines.json";
 import manifest from "./.taku-deps/taku-ui/package.json";
@@ -1237,6 +1238,7 @@ describe("signs made of dots", () => {
     leaf: 55, flame: 48, energy: 25, lamp: 24, "air-conditioner": 28, walk: 22, "power-low": 36, "power-medium": 36, "power-high": 36, lock: 44,
   };
   const at = (name: DotSignName) => [...dotSign(name).dots.keys()].sort();
+  const SUN = ["....#....", ".#.....#.", "...###...", "..#####..", "#.#####.#", "..#####..", "...###...", ".#.....#.", "....#...."];
   const rowsOf = (name: DotSignName) => [...new Set([...dotSign(name).dots.values()].map(({ y }) => y))].sort((a, b) => a - b);
 
   test("has every icon of the design on the grid it is drawn on", () => {
@@ -1301,6 +1303,105 @@ describe("signs made of dots", () => {
       expect(app.texts()).toContain("all signs");
       for (const name of DOT_SIGN_NAMES) for (const ground of ["page", "accent"]) expect(app.layout(`id:${ground} ${name}`)!.height).toBe(40);
       expect(app.layout("id:charged")!.height).toBe(64);
+      expect([app.layout("id:own")!.height, app.layout("id:own or named")!.height, app.layout("id:neither")!.height]).toEqual([40, 64, 40]);
     }
+  });
+
+  test("a sign of a card's own stands on the grid of the others", () => {
+    const places = (rows: unknown) => [...dotRows(rows).dots.values()];
+    const diamond = ["....#....", "...###...", "..#####..", ".#######.", "#########", ".#######.", "..#####..", "...###...", "....#...."];
+    // Nine by nine: 41 dots on the whole numbers, as the sun's are, the first at 1 of 10.
+    expect(places(diamond).length).toBe(41);
+    for (const { x, y } of places(diamond)) for (const place of [x, y]) expect(place % 1).toBe(0);
+    expect([Math.min(...places(diamond).map(({ x }) => x)), Math.max(...places(diamond).map(({ y }) => y))]).toEqual([1, 9]);
+    expect([...dotRows(SUN).dots.keys()].sort()).toEqual(at("sun"));
+    // Ten by ten: on the halves, the first at 0.5.
+    const pair = Array.from({ length: 10 }, () => "....##....");
+    expect(places(pair).map(({ x }) => x).sort().slice(0, 1).concat(places(pair).length)).toEqual([4.5, 20]);
+    expect(Math.min(...places(pair).map(({ y }) => y))).toBe(0.5);
+    // Nine rows of which one has ten places are a sign of ten by ten, never nine one way and ten the other.
+    const uneven = [...diamond.slice(0, 8), "##########"];
+    for (const { x, y } of places(uneven)) for (const place of [x, y]) expect(place % 1).toBe(0.5);
+    // A small one stands in the middle; what is beyond the tenth place is left out; anything but "#" is no dot.
+    expect(places(["##", "##"]).map(({ x, y }) => `${x} ${y}`).sort()).toEqual(["4 4", "4 5", "5 4", "5 5"]);
+    expect(places(Array.from({ length: 14 }, () => "#".repeat(14))).length).toBe(100);
+    expect(places(["#x#", "o.O"]).length).toBe(2);
+    for (const nothing of [undefined, null, "sun", 7, [], [7, null, {}]]) expect(places(nothing).length).toBe(0);
+    expect([dotRows(diamond).level, dotRows(diamond).tone]).toEqual([100, "primary"]);
+  });
+});
+
+describe("words on a photograph", () => {
+  const SHADES = ["#000000", "#1B2A41", "#4A7FB5", "#7A5C3E", "#C0392B", "#2ECC71", "#F1C40F", "#E8E4DA", "#FFFFFF", "#808080", "#FF5A1F", "#00FFFF"];
+  const turns = (a: number, b: number) => Math.min(Math.abs(a - b), 1 - Math.abs(a - b));
+
+  test("white text is read where it begins, on any picture", () => {
+    for (const shade of [...SHADES, undefined, "blue", 7]) {
+      const picture = shadeOf(shade) ?? ([191, 191, 191] as Rgb);
+      const wash = coverWash(shade);
+      expect(`${shade} ${onWhite(blend(shadeOf(wash.color)!, picture, wash.text)) >= COVER_CONTRAST}`).toBe(`${shade} true`);
+      // Below it there is only more of the wash.
+      expect(wash.end).toBeGreaterThan(wash.text);
+      expect(onWhite(blend(shadeOf(wash.color)!, picture, wash.end))).toBeGreaterThan(COVER_CONTRAST);
+    }
+  });
+
+  test("the wash keeps the picture's hue and is never lighter than the picture", () => {
+    for (const shade of SHADES) {
+      const [hue, saturation, lightness] = hsl(shadeOf(shade)!);
+      const [washHue, washSaturation, washLightness] = hsl(shadeOf(coverWash(shade).color)!);
+      expect(`${shade} ${washLightness <= lightness + 0.005 || lightness < 0.06}`).toBe(`${shade} true`);
+      if (saturation > 0.2 && washSaturation > 0.2) expect(`${shade} ${turns(hue, washHue) < 0.02}`).toBe(`${shade} true`);
+    }
+  });
+
+  test("it is only as deep as the picture needs", () => {
+    // A dark picture has the design's 40% at the text and 62% at the lower edge, in its own color.
+    expect(coverWash("#1B2A41")).toEqual({ color: "#1b2a41", ...COVER_WASH });
+    expect(coverWash("#000000")).toEqual({ color: "#000000", ...COVER_WASH });
+    // A picture of medium depth gets a darker wash before it gets more of it.
+    const medium = coverWash("#4A7FB5");
+    expect([medium.text, medium.end]).toEqual([COVER_WASH.text, COVER_WASH.end]);
+    expect(hsl(shadeOf(medium.color)!)[2]).toBeLessThan(hsl(shadeOf("#4A7FB5")!)[2]);
+    // A white one needs more of it, and still shows through.
+    const white = coverWash("#FFFFFF");
+    expect(white.text).toBeGreaterThan(COVER_WASH.text);
+    expect(white.end).toBeLessThan(1);
+    // Nothing known of the picture: a neutral dark.
+    const [, saturation, lightness] = hsl(shadeOf(coverWash(undefined).color)!);
+    expect([saturation, lightness < 0.2]).toEqual([0, true]);
+  });
+
+  test("reads a color in six digits and nothing else", () => {
+    expect([shadeOf("#7A5C3E"), shadeOf("7a5c3e"), shadeOf(" #7a5c3e ")]).toEqual([[122, 92, 62], [122, 92, 62], [122, 92, 62]]);
+    for (const other of ["#fff", "blue", "rgb(1,2,3)", "#7A5C3E80", 7, null, undefined]) expect(shadeOf(other)).toBe(undefined);
+  });
+
+  test("the text lies at the foot of the picture, white in light and dark", async () => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { platform: "android", width: 380, height: 4800, colorScheme, host: { params: { surface: "chat", rows: "charts", entered: true } } });
+      const cover = app.layout("id:headline")!;
+      // Four to three, to its edges.
+      expect([cover.width, Math.round(cover.height)]).toEqual([356, 267]);
+      const [meta, title, detail] = ["Kyoto", "Gion at dusk", "Tea at 15:00, then the lanterns"].map((said) => app.layout(`id:headline >> text:${said}`)!);
+      expect([meta.x - cover.x, title.x - cover.x, detail.x - cover.x]).toEqual([16, 16, 16]);
+      expect(Math.round(cover.y + cover.height - detail.y - detail.height)).toBe(16);
+      expect(meta.y < title.y && title.y < detail.y).toBe(true);
+      // Above the text at least as much of the picture again stays clear of it.
+      expect(meta.y - cover.y).toBeGreaterThan(cover.height / 2);
+      const size = (said: string) => app.spanStyle(`id:headline >> text:${said}`).fontSize;
+      expect([size("Kyoto"), size("Gion at dusk"), size("Tea at 15:00, then the lanterns")]).toEqual([14, 24, 14]);
+      for (const said of ["Kyoto", "Gion at dusk", "Tea at 15:00, then the lanterns"]) expect(app.spanStyle(`id:headline >> text:${said}`).color).toBe("#ffffffff");
+      expect(app.count("label:A street in Gion")).toBe(1);
+    }
+  });
+
+  test("it is a square for half the width, a part of a card inside one, and answers a press", async () => {
+    const app = await open("./App.tsx", { platform: "android", width: 380, height: 4800, host: { params: { surface: "chat", rows: "charts", entered: true } } });
+    const tile = app.layout("id:tile")!;
+    expect([tile.width, tile.height]).toEqual([182, 182]);
+    expect(app.layout("id:in a card")!.height).toBeGreaterThan(100);
+    await app.press("text:Without a shade");
+    expect(app.texts()).toContain("did opened");
   });
 });

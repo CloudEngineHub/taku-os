@@ -13,7 +13,8 @@ import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } 
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import { amount, percent, sized } from "./amounts";
 import brands from "./brands.json";
-import { dotSign } from "./dots";
+import { coverWash } from "./cover";
+import { dotRows, dotSign } from "./dots";
 import type { Dot, DotSign } from "./dots";
 import glyphs from "./icons.json";
 import lines from "./lines.json";
@@ -2330,7 +2331,14 @@ const GLYPH_ENTER_MS = 270;
 const GLYPH_DOT_SHARE = 0.75;
 
 export interface TakuDotGlyphProps {
-  name: TakuDotGlyphName;
+  /** One of the design's signs. */
+  name?: TakuDotGlyphName;
+  /**
+   * A sign there is no name for, in place of `name`: nine rows of nine characters, for one with a dot or a stroke in
+   * the middle, or ten of ten, for one with paired columns or a gap there; "#" is a dot and "." none. One plain
+   * silhouette, as the named ones are; a chart is not a sign.
+   */
+  rows?: string[];
   /** By default 40, to lead a pill; 32 in a row of hours, 64 beside a large number. */
   size?: number;
   /** By default the ink, and a charge's own color. */
@@ -2343,14 +2351,17 @@ export interface TakuDotGlyphProps {
 export function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element {
   const { fill } = inks();
   const size = () => sized(props.size, token("size-button-default"));
-  const change = createChange<TakuDotGlyphName | undefined>(() => props.name, undefined, GLYPH_ENTER_MS + GLYPH_STEP_MS * 18);
+  // Rows of its own as one text, which begins as no name does.
+  const shown = () => (Array.isArray(props.rows) ? `\n${props.rows.join("\n")}` : props.name);
+  const signOf = (sign: string | undefined) => (sign?.startsWith("\n") ? dotRows(sign.slice(1).split("\n")) : dotSign(sign as TakuDotGlyphName | undefined));
+  const change = createChange<string | undefined>(shown, undefined, GLYPH_ENTER_MS + GLYPH_STEP_MS * 18);
   return (
     <Canvas
       // In a line of text it stands in the middle of it.
       style={{ width: size(), height: size(), verticalAlign: "middle" }}
       draw={(cx, { width }) => {
         const { from, to, clock } = change();
-        const [before, after] = [dotSign(from), dotSign(to)];
+        const [before, after] = [signOf(from), signOf(to)];
         const pitch = width / 10;
         const full = (pitch * GLYPH_DOT_SHARE) / 2;
         const place = (sign: DotSign, { x, y, height }: Dot, radius: number | AnimatedNode) => {
@@ -3223,6 +3234,72 @@ export function TakuCover(props: TakuCoverProps): JSX.Element {
       </If>
     </View>
   );
+}
+
+export interface TakuCoverTextProps {
+  /** The photograph, imported. */
+  image: ImageAsset;
+  /** What the picture shows, for a screen reader. */
+  accessibilityLabel?: string;
+  /**
+   * The picture's representative color as "#" and six digits, red, green and blue. The wash below the text keeps
+   * its hue and is only as deep as white text needs on it. Without one the wash is a neutral dark.
+   */
+  shade?: string;
+  /** A small line above the title: where it is from, when. */
+  meta?: string;
+  title: string;
+  /** What follows the title, in up to two lines. */
+  detail?: string;
+  /** Its shape. By default four to three; `class="aspect-square"` for half the width. */
+  class?: string;
+  onPress?: () => void;
+}
+
+/** The copy of a cover takes this share of it until it is measured. */
+const COVER_COPY = 0.4;
+
+/**
+ * Words on a photograph: a headline, a place, a story. The picture is sharp above; toward the text it goes out of
+ * focus and takes a wash of its own hue, so the text is read on any picture, in light and dark alike.
+ */
+export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
+  const inside = InsideCard();
+  const height = signal(0);
+  const copy = signal(0);
+  const wash = () => coverWash(props.shade);
+  // In percent of the height: where the picture begins to change, where it is halfway, and where the text begins.
+  const stops = () => {
+    const text = height() > 0 && copy() > 0 ? Math.min(1, copy() / height()) : COVER_COPY;
+    // The change takes as much room as the text, and at most half of what is above it, which stays clear.
+    const ramp = Math.min(text, (1 - text) / 2);
+    const at = (share: number) => Math.round(share * 1000) / 10;
+    return { from: at(1 - text - ramp), half: at(1 - text - ramp / 2), text: at(1 - text) };
+  };
+  const layer = "absolute inset-(--space-none) size-full object-cover";
+  const cover = (
+    <View
+      class={`overflow-hidden ${inside ? "rounded-(--radius-medium-elements)" : "rounded-(--radius-cards-and-menus)"} bg-muted ${props.class ?? "aspect-4/3"}`}
+      onLayout={({ bounds }) => height.set(bounds.size.height)}
+    >
+      <Image src={props.image} fadeDuration={0} class={layer} accessible role="image" accessibilityLabel={given(props.accessibilityLabel)} />
+      {/* The picture again, out of focus by 4 and then by 12, each let in by a mask: the text stands on the last. */}
+      <Image src={props.image} fadeDuration={0} blurRadius={token("blur-sm")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().from}%, black ${stops().half}%)` }} />
+      <Image src={props.image} fadeDuration={0} blurRadius={token("blur-md")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().half}%, black ${stops().text}%)` }} />
+      {/* Once, over all of it: a wash on each blurred picture would show where they meet. */}
+      <View
+        testID="cover-wash"
+        class="absolute inset-(--space-none)"
+        style={{ backgroundImage: `linear-gradient(${faded(wash().color, 0)} ${stops().from}%, ${faded(wash().color, wash().text)} ${stops().text}%, ${faded(wash().color, wash().end)} 100%)` }}
+      />
+      <View class="absolute inset-x-(--space-none) bottom-(--space-none) gap-(--space-tight) p-(--space-standard)" onLayout={({ bounds }) => copy.set(bounds.size.height)}>
+        <If when={given(props.meta)}>{(meta) => <Text class="truncate text-sm font-medium text-labels-on-ink">{meta()}</Text>}</If>
+        <Text role="header" class="line-clamp-2 text-2xl font-medium text-labels-on-ink">{wording(props.title)}</Text>
+        <If when={given(props.detail)}>{(detail) => <Text class="line-clamp-2 text-sm text-labels-on-ink">{detail()}</Text>}</If>
+      </View>
+    </View>
+  );
+  return props.onPress ? <TakuPressable size="card" onPress={props.onPress}>{cover}</TakuPressable> : cover;
 }
 
 /** How wide the label of a record is, as a share of it. */
