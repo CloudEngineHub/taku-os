@@ -7,7 +7,7 @@ import {callAgent, closeAgent, consumePanelLaunch, conversationRoute, isPanelLau
 import {handoffCandidate, sendInFlight} from '../model/islandHandoff';
 import {checkRemoval, removalDone, submitRemoval, type RemovalOutcome} from '../native/sessionRemovals';
 import {editArchived, editThreads, type TaskEdits} from '../model/taskEdits';
-import {taskState} from '../model/taskStatus';
+import {taskState, taskWork} from '../model/taskStatus';
 import {createTaskEditor, type ArchiveRefusal} from './taskEditor';
 import {onComposerAttachment, pickComposerAttachment, type ComposerPickerKind} from '../native/composerPicker';
 import {continuedSessionRoot, dismissedSessionRoot, projectSession, projectThreads, projectWorkspaces, record, string, NATIVE_PENDING, type Json, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
@@ -1628,12 +1628,12 @@ export function useAgentController() {
     // A mark in the broker's own list record (ThreadActivity), which agents set the same way.
     pin: (id, pinned) => callAgent('manageAssistant', {operation: 'thread/pinToTop/set', threadId: id, pinned}),
     submit: async (id, target) => {
-      const receipt = await submitRemoval(id, target);
+      const receipt = await submitRemoval(id, target, {requireIdle: target === 'archive'});
       if (!receipt.accepted) throw new AgentGatewayError('The removal was not saved', 'REMOVAL_NOT_SAVED');
       const request = {threadId: id, target, requestId: receipt.requestId};
       return {done: removalDone(request, receipt), check: () => checkRemoval(request)};
     },
-    atWork: async id => taskState(await callAgent('readSession', {threadId: id, statusOnly: true}), id)?.status === 'inProgress',
+    work: async id => taskWork(taskState(await callAgent('readSession', {threadId: id, statusOnly: true}), id)),
     leave: id => { if (selectedRef.current === id) selectMainChat(); },
     confirm: edits => {
       setThreads(rows => rows && editThreads(rows, edits));

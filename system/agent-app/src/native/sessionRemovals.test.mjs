@@ -85,7 +85,8 @@ test('an answer to the submission that names another target is no success, howev
   assert.deepEqual(runtime.asked, [], 'both are known from the submission');
 });
 
-test('a removal goes to the durable records', async () => {
+test('a removal goes to the durable records, an archive with its condition', async () => {
   await submitRemoval('a', 'delete');
-  assert.deepEqual(runtime.asked, [{action: 'submit', threadId: 'a', target: 'delete'}]);
+  await submitRemoval('a', 'archive', {requireIdle: true});
+  assert.deepEqual(runtime.asked, [{action: 'submit', threadId: 'a', target: 'delete'}, {action: 'submit', threadId: 'a', target: 'archive', requireIdle: true}]);
 });

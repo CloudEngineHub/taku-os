@@ -23,9 +23,11 @@ const removals = (params: Record<string, unknown>) => callAgent<RemovalReceipt>(
  * Archives, deletes or restores a conversation: the one path from this app into the broker's durable
  * removal records, which agents write through the same `sessions/removals`. `accepted` says the request
  * is on disk; the broker then hides the conversation from both lists until it has carried it out.
+ * With [requireIdle] an archive is refused rather than stop anything (`THREAD_BUSY`, `THREAD_QUEUED`,
+ * `SESSION_IDLE_UNCONFIRMED`): the broker checks and accepts in one step.
  */
-export function submitRemoval(threadId: string, target: RemovalTarget): Promise<RemovalReceipt> {
-  return removals({action: 'submit', threadId, target});
+export function submitRemoval(threadId: string, target: RemovalTarget, {requireIdle = false} = {}): Promise<RemovalReceipt> {
+  return removals({action: 'submit', threadId, target, ...(requireIdle ? {requireIdle} : {})});
 }
 
 /** A deletion takes an unfinished request over under the same request ID, so the target has to match as well. */

@@ -21,8 +21,8 @@ function world(...threads) {
     elapse: async () => { for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run(); await settle(); }};
   state.editor = createTaskEditor({
     pin: (id, pinned) => { const answer = deferred(); answers.push({id, pinned, ...answer}); return answer.promise; },
-    submit: async (id, target) => { state.sent.push([id, target]); const {busy} = state; await state.answering; if (state.offline) throw new Error('offline'); return {done: busy.then(outcome => outcome ?? 'reached'), check: async () => state.checks.shift() ?? 'reached'}; },
-    atWork: async id => { await state.asking; return state.working.has(id); },
+    submit: async (id, target) => { state.sent.push([id, target]); const {busy} = state; await state.answering; if (state.offline) throw new Error('offline'); if (state.refusal) throw Object.assign(new Error('refused'), {code: state.refusal}); return {done: busy.then(outcome => outcome ?? 'reached'), check: async () => state.checks.shift() ?? 'reached'}; },
+    work: async id => { await state.asking; if (state.unreadable) throw new Error('offline'); return state.unknown ? 'unknown' : state.working.has(id) ? 'busy' : 'idle'; },
     leave: id => { if (state.open === id) state.open = 'main'; },
     confirm: edits => { state.threads = editThreads(state.threads, edits); state.archived = editArchived(state.archived, edits); },
     reread: () => { state.rereads++; },
@@ -289,6 +289,26 @@ test('a Task that started working again is not archived but put back, and so is 
   state.archive('a');
   await state.elapse();
   assert.deepEqual([state.ids(), state.sent, state.refusals], [['a'], [['a', 'archive']], ['failed']]);
+});
+
+test('an archive whose Task cannot be shown to be idle is not sent: the Task is back in the list', async () => {
+  for (const doubt of ['unknown', 'unreadable']) {
+    const state = world(thread('a', {pinnedToTop: true}));
+    state[doubt] = true;
+    state.archive('a');
+    await state.elapse();
+    assert.deepEqual([state.ids(), pinned(state), state.put(), state.sent, state.edits, state.refusals], [['a'], ['a'], [], [], {}, ['unconfirmed']], doubt);
+  }
+});
+
+test('an archive the broker refuses for work that began after the Task was asked is taken back, and says why', async () => {
+  for (const [code, reason] of [['THREAD_BUSY', 'atWork'], ['THREAD_QUEUED', 'atWork'], ['SESSION_IDLE_UNCONFIRMED', 'unconfirmed'], ['GATEWAY_UNAVAILABLE', 'failed']]) {
+    const state = world(thread('a'));
+    state.refusal = code;
+    state.archive('a');
+    await state.elapse();
+    assert.deepEqual([state.ids(), state.put(), state.sent, state.edits, state.refusals, state.rereads], [['a'], [], [['a', 'archive']], {}, [reason], 1], code);
+  }
 });
 
 test('a deleted Task leaves once the broker took it; a refused one stays', async () => {

@@ -30,7 +30,7 @@ import {useListMotion} from './useListMotion';
 import {useMotionAllowed} from './useMotionAllowed';
 import type {ThreadSummary} from '../model/session';
 import {partitionThreads} from '../model/singleChat';
-import type {TaskBoard, TaskState, TaskStatus} from '../model/taskStatus';
+import {taskWork, type TaskBoard, type TaskState, type TaskStatus, type TaskWork} from '../model/taskStatus';
 import {containsChinese} from '../theme';
 
 type Language = 'en' | 'zh';
@@ -150,8 +150,11 @@ export function ChatSidebar({language, threads, archived, threadId, primaryThrea
     const end = geometry.place(rows, frame, Infinity).scroll, entry = geometry.place(rows, frame, 0).tops.get(ARCHIVED.key) ?? end;
     list.current?.scrollToOffset({offset: Math.min(end, entry - top), animated: motion});
   };
-  // The list's word on a Task beyond the followed ones is as old as the list: the lifted Task is asked itself.
-  const [checked, setChecked] = useState<{id: string; status: TaskStatus} | null>(null);
+  // The board's word on a Task is as old as its last read: the lifted Task is asked itself. [board] is what the board said when the
+  // answer came; what it has come to say since is newer still.
+  const [checked, setChecked] = useState<{id: string; state: TaskState | null; board: TaskState | undefined} | null>(null);
+  const lastCheck = useRef(0), board = useRef(taskStates);
+  useEffect(() => { board.current = taskStates; }, [taskStates]);
   const [menuHeight, setMenuHeight] = useState<number>();
   const [undoPlace, setUndoPlace] = useState<GlassRect | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
@@ -161,7 +164,9 @@ export function ChatSidebar({language, threads, archived, threadId, primaryThrea
     // Asking the row for its place would answer with the scroll offset React last heard of.
     const row = rows.find(one => one.key === key), y = topOf(key);
     if (!row || y === undefined) return;
-    void checkTask(thread.id).then(state => { if (state) setChecked({id: thread.id, status: state.status}); });
+    const check = ++lastCheck.current;
+    setChecked(null);
+    void checkTask(thread.id).then(state => { if (lastCheck.current === check) setChecked({id: thread.id, state, board: board.current?.[thread.id]}); });
     void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Long_Press).catch(() => {});
     setMenuHeight(undefined);
     setLifted({key, thread, status: taskStates?.[thread.id]?.status, y, height: geometry.height(row), exit: null});
@@ -187,7 +192,12 @@ export function ChatSidebar({language, threads, archived, threadId, primaryThrea
   const rowProps = (thread: ThreadSummary) => ({thread, language, current: thread.id === threadId, now, status: taskStates?.[thread.id]?.status});
   // A card on its way out keeps its look: archived, the Task is a different row by then.
   const cardProps = lifted && liftedThread && (exit === 'leave' ? {...rowProps(lifted.thread), status: lifted.status} : rowProps(liftedThread));
-  const atWork = (thread: ThreadSummary) => taskAtWork(thread, taskStates?.[thread.id]?.status ?? (checked?.id === thread.id ? checked.status : undefined));
+  const workOf = ({id}: ThreadSummary): TaskWork => checked?.id !== id ? 'unknown'
+    : taskWork(taskStates?.[id] === checked.board ? checked.state : taskStates?.[id]);
+  const atWork = (thread: ThreadSummary) => {
+    const work = workOf(thread);
+    return taskAtWork(thread, work === 'unknown' ? taskWork(taskStates?.[thread.id]) : work);
+  };
   const remove = (thread: ThreadSummary) => { exitMenu('sink'); setDeletion({busy: false, error: ''}); setDeleting({thread, leaving: false}); };
   const menuItems: readonly MenuItem[] = !lifted || !liftedThread ? [] : lifted.key !== lifted.thread.id ? [
     {key: 'unarchive', label: t('unarchive'), icon: 'archive', onPress: () => { exitMenu('fly'); void actions.restoreTask(liftedThread).catch(report); }},
@@ -196,8 +206,8 @@ export function ChatSidebar({language, threads, archived, threadId, primaryThrea
     // As it was when lifted: the menu keeps its word while it closes over the changed Task.
     {key: 'pin', label: t(lifted.thread.pinnedToTop ? 'unpin' : 'pinToTop'), icon: lifted.thread.pinnedToTop ? 'unpin' : 'pinToTop',
       onPress: () => { exitMenu('fly'); void actions.pinTaskToTop(liftedThread.id, !lifted.thread.pinnedToTop).catch(report); }},
-    // Archiving also stops a Task's background work, which nobody expects of it: one at work can't be archived.
-    {key: 'archive', label: t('archive'), icon: 'archive', disabled: atWork(liftedThread),
+    // Archiving also stops a Task's background work, which nobody expects of it: only one known to be idle can be archived.
+    {key: 'archive', label: t('archive'), icon: 'archive', disabled: workOf(liftedThread) !== 'idle',
       onPress: () => {
         setLifted({...lifted, thread: liftedThread, status: taskStates?.[liftedThread.id]?.status, exit: 'leave'});
         actions.archiveTask(liftedThread);

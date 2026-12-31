@@ -113,7 +113,7 @@ export function createTaskFollower(host: TaskFollowerHost): TaskFollower {
         const remaining = (board.states[id]?.questions ?? []).filter(question => question.key !== key);
         ticketFor(id);
         publish(applyTaskState(markAnswered(board, id, label), id,
-          {status: remaining.length ? 'needsYou' : 'inProgress', questions: remaining}));
+          {status: remaining.length ? 'needsYou' : 'inProgress', atWork: true, questions: remaining}));
       }
       await read(id);
       return accepted;

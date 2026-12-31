@@ -137,7 +137,18 @@ async function lift(title) {
   return [...runtime.pressables].filter(([name]) => name?.startsWith('menu-')).map(([name, props]) => [name.slice(5), !props.disabled]);
 }
 
+/** The gateway answers what each Task is doing with [read], and nothing else. */
+function tasksRead(t, read) {
+  runtime.native = async (action, {threadId}) => {
+    if (action !== 'readSession') throw new Error('unused');
+    return read(threadId);
+  };
+  t.after(() => { runtime.native = null; });
+}
+const doing = (native = {}, task = {}) => ({native: {ready: true, requests: [], activeTurnId: '', ...native}, task});
+
 test('a long press on a Task offers Pin, Archive and Delete; one at work cannot be archived, and Taku Bot has no menu', async t => {
+  tasksRead(t, id => doing({activeTurnId: id === 'taxes' ? 'turn-1' : ''}));
   await mount(t, {initialSidebar: true, threads: [main, trip, {...taxes, working: true}]});
   assert.deepEqual(await lift('Plan the trip'), [['pin', true], ['archive', true], ['delete', true]]);
   assert.deepEqual(await lift('File the taxes'), [['pin', true], ['archive', false], ['delete', true]]);
@@ -168,12 +179,7 @@ test('a release opens the Task after a short touch, and its menu after a long on
 test('whether a Task can be archived is asked of the Task as its menu opens, not taken from the list', async t => {
   const asked = [];
   let turn = '';
-  runtime.native = async (action, {threadId}) => {
-    if (action !== 'readSession') throw new Error('unused');
-    asked.push(threadId);
-    return {native: {ready: true, requests: [], activeTurnId: turn}, task: {}};
-  };
-  t.after(() => { runtime.native = null; });
+  tasksRead(t, id => { asked.push(id); return doing({activeTurnId: turn}); });
   // `loading` keeps the status board from following either Task: only the list's old word is known.
   const old = {initialSidebar: true, loading: true, threads: [main, trip, {...taxes, working: true}]};
   await mount(t, old);
@@ -181,6 +187,47 @@ test('whether a Task can be archived is asked of the Task as its menu opens, not
   turn = 'turn-1';
   assert.deepEqual(await lift('Plan the trip'), [['pin', true], ['archive', false], ['delete', true]], 'and this one has started');
   assert.deepEqual(asked, ['taxes', 'trip']);
+});
+
+test('Archive stays off until the Task is confirmed to be idle, a request it waits on with its turn included', async t => {
+  let answer;
+  tasksRead(t, () => answer());
+  await mount(t, {initialSidebar: true, loading: true});
+  const offered = async () => (await lift('Plan the trip')).find(([key]) => key === 'archive')[1];
+  answer = () => doing();
+  assert.equal(await offered(), true);
+  for (const [name, read] of [
+    ['no answer yet', () => new Promise(() => {})],
+    ['unreadable', () => { throw new Error('offline'); }],
+    ['not ready', () => doing({ready: false})],
+    ['no status', () => ({})],
+    ['asks with its turn open', () => doing({activeTurnId: 'turn-1', requests: [{key: 'q-1', method: 'phone/askUser', params: {threadId: 'trip'}}]})],
+    ['queued', () => doing({}, {id: '7', state: 'queued', published: true})],
+    ['running', () => doing({}, {id: '7', state: 'running', published: true})],
+  ]) {
+    answer = read;
+    assert.equal(await offered(), false, name);
+  }
+});
+
+test('what was known of a Task before does not overrule what its open menu has learned', async t => {
+  let answer = () => doing();
+  tasksRead(t, id => id === 'trip' ? answer() : doing());
+  await mount(t, {initialSidebar: true});
+  const offered = () => !runtime.pressables.get('menu-archive').disabled;
+  await lift('Plan the trip');
+  assert.equal(offered(), true, 'followed, and idle');
+  answer = () => { throw new Error('offline'); };
+  await lift('Plan the trip');
+  assert.equal(offered(), false, 'the board still says idle, but nobody could confirm it');
+  // Two long presses, answered in the other order.
+  const answers = [];
+  answer = () => new Promise(resolve => answers.push(resolve));
+  await lift('Plan the trip');
+  await lift('Plan the trip');
+  await act(async () => answers[1](doing({activeTurnId: 'turn-1'})));
+  await act(async () => answers[0](doing()));
+  assert.equal(offered(), false, 'the later question counts');
 });
 
 test('pinned Tasks come first, the latest active on top, and their menu unpins', async t => {

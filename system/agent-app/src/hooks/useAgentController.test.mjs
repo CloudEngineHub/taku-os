@@ -844,9 +844,44 @@ test('archiving the open Task shows TAKU at once; undoing puts it back in the li
   assert.deepEqual([host.result.threads.length, submitted, host.result.archiveRefusal], [2, [], {reason: 'atWork'}], 'it started again while it waited');
   turn = '';
   host.result.onArchiveTask(threadB()); await host.result.onSettleArchive(); await flush(host);
-  assert.deepEqual([view(), archived(), submitted.map(({threadId, target}) => [threadId, target])], [['thread-a', ['thread-a'], ''], ['thread-b'], [['thread-b', 'archive']]]);
+  assert.deepEqual([view(), archived(), submitted.map(({threadId, target, requireIdle}) => [threadId, target, requireIdle])], [['thread-a', ['thread-a'], ''], ['thread-b'], [['thread-b', 'archive', true]]]);
   await host.result.onRestoreTask(host.result.archivedThreads[0]); await flush(host);
-  assert.deepEqual([view(), archived(), submitted.at(-1).target], [['thread-a', ['thread-a', 'thread-b'], ''], [], 'restore']);
+  assert.deepEqual([view(), archived(), submitted.at(-1)], [['thread-a', ['thread-a', 'thread-b'], ''], [],
+    {operation: 'sessions/removals', action: 'submit', threadId: 'thread-b', target: 'restore'}]);
+});
+
+test('an archive goes out only for a Task read as idle just before, and one the broker refuses is taken back', async t => {
+  const waiting = {key: 'q-1', method: 'phone/askUser', params: {threadId: 'thread-b'}}, idle = {native: {ready: true, activeTurnId: '', requests: []}, task: {}};
+  for (const [name, read, code, reason] of [
+    ['not ready', {native: {ready: false, activeTurnId: ''}}, '', 'unconfirmed'],
+    ['no status', {}, '', 'unconfirmed'],
+    ['unreadable', null, '', 'unconfirmed'],
+    ['a turn waits for the user', {native: {ready: true, activeTurnId: 'turn-1', requests: [waiting]}}, '', 'atWork'],
+    ['queued', {native: {ready: true}, task: {id: '7', state: 'queued', published: true}}, '', 'atWork'],
+    ['running', {native: {ready: true}, task: {id: '7', state: 'running', published: true}}, '', 'atWork'],
+    ['a turn started since', idle, 'THREAD_BUSY', 'atWork'],
+    ['a message was queued since', idle, 'THREAD_QUEUED', 'atWork'],
+    ['the broker cannot tell', idle, 'SESSION_IDLE_UNCONFIRMED', 'unconfirmed'],
+  ]) await t.test(name, async t => {
+    plainChat(t);
+    runtime.storage.set(primaryKey, 'thread-a');
+    const gateway = runtime.callAgent, submitted = [];
+    runtime.callAgent = async (action, params = {}) => {
+      if (action === 'manageAssistant' && params.operation === 'threads/list') return {data: []};
+      if (action === 'manageAssistant') { submitted.push(params.requireIdle); throw new AgentGatewayError(code, code); }
+      if (action === 'readSession' && params.statusOnly) {
+        if (!read) throw new AgentGatewayError('Offline');
+        return read;
+      }
+      return gateway(action, params);
+    };
+    const host = mount(); await flush(host);
+    host.result.onArchiveTask(host.result.threads.find(row => row.id === 'thread-b')); await flush(host);
+    assert.deepEqual(host.result.threads.map(row => row.id), ['thread-a']);
+    await host.result.onSettleArchive(); await flush(host);
+    assert.deepEqual([submitted, host.result.threads.map(row => row.id), host.result.archivedThreads, host.result.archiveRefusal],
+      [code ? [true] : [], ['thread-a', 'thread-b'], [], {reason}]);
+  });
 });
 
 test('a message to an archived Task brings it back first and goes out once it is; it is not sent while that is refused', async t => {

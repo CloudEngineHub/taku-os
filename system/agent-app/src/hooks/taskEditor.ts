@@ -7,13 +7,17 @@
 import type {RemovalOutcome, RemovalTarget} from '../native/sessionRemovals.ts';
 import type {ThreadSummary} from '../model/session.ts';
 import type {TaskEdit, TaskEdits} from '../model/taskEdits.ts';
+import type {TaskWork} from '../model/taskStatus.ts';
 
 /** How long an archived Task can be taken back. */
 export const UNDO_MS = 6000;
 /** How long until a request the broker is not known to be done with is asked about again: each time twice as long, up to the broker's own retry. */
 export const RECHECK_MS = 5000, RECHECK_MAX_MS = 30_000;
-/** Why an archive that waited did not happen: its Task has started working again, or the broker did not take it. */
-export type ArchiveRefusal = 'atWork' | 'failed';
+/** Why an archive that waited did not happen: its Task is at work again, nobody can say whether it is, or the broker did not take it. */
+export type ArchiveRefusal = 'atWork' | 'unconfirmed' | 'failed';
+/** The broker's own word on that, for a Task that started after it was asked about. */
+const REFUSALS: Readonly<Record<string, ArchiveRefusal>> = {THREAD_BUSY: 'atWork', THREAD_QUEUED: 'atWork', SESSION_IDLE_UNCONFIRMED: 'unconfirmed'};
+const refusalOf = (problem: unknown): ArchiveRefusal => REFUSALS[String((problem as {code?: unknown} | null)?.code)] ?? 'failed';
 
 /** A request the broker durably took. Neither rejects. */
 export interface Removal {
@@ -26,10 +30,10 @@ export interface Removal {
 export interface TaskEditorHost {
   /** Resolves once the broker saved it. */
   pin: (id: string, pinned: boolean) => Promise<unknown>;
-  /** Resolves once the broker durably took the request, which it then carries out. */
+  /** Resolves once the broker durably took the request, which it then carries out. It takes an archive only while nothing runs or waits in the Task. */
   submit: (id: string, target: RemovalTarget) => Promise<Removal>;
-  /** Whether Taku is working in the Task right now. */
-  atWork: (id: string) => Promise<boolean>;
+  /** Whether Taku is working in the Task right now; rejects when it cannot be asked. */
+  work: (id: string) => Promise<TaskWork>;
   /** Shows TAKU in place of the Task when that is the open conversation. */
   leave: (id: string) => void;
   /** The broker carried [edits] out: they belong to the lists themselves now, which are then read again. */
@@ -144,14 +148,14 @@ export function createTaskEditor(host: TaskEditorHost): TaskEditor {
     };
     try {
       while (underway.has(id)) await underway.get(id);
-      const working = await host.atWork(id);
+      const work = await host.work(id).catch((): TaskWork => 'unknown');
       // Its deletion may have gone out while it was asked.
       while (unanswered.has(id)) await unanswered.get(id);
       if (!wanted()) return;
-      // The menu offers Archive for a Task at rest; one that has started again keeps running instead.
-      if (working) refuse('atWork');
-      else await send(id, 'archive', () => edit);
-    } catch { refuse('failed'); }
+      // The menu offers Archive for a Task at rest; one that may have started again keeps running instead.
+      if (work === 'idle') await send(id, 'archive', () => edit);
+      else refuse(work === 'busy' ? 'atWork' : 'unconfirmed');
+    } catch (problem) { refuse(refusalOf(problem)); }
   };
   const undoArchive = () => {
     const archive = stopWaiting();

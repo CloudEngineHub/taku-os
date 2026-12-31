@@ -39,7 +39,7 @@ import {QuoteChip, SentQuote} from '../chat/QuoteViews';
 import {EdgeBlur} from '../native/EdgeBlur';
 import {ChatIcon} from '../chat/ChatIcon';
 import {chatBlur, chatColors, getChatAppearance, homeColors, chatMetrics, chatTitle, chatType, themedStyles} from '../chat/chatTheme';
-import {chatText} from '../chat/chatText';
+import {chatText, type ChatTextKey} from '../chat/chatText';
 import {FloatingControlGlass, TakuThemeProvider} from '../design-system';
 import {taskOrder} from '../chat/homeModel';
 import type {ArchiveRefusal} from '../hooks/taskEditor';
@@ -311,6 +311,7 @@ function ChatTurnNshSurface({threadId, turnId, status, active}: {threadId: strin
 const blockKey = (block: ChatMessageBlock) => block.id;
 
 const HEADER_CONTROL_SIZE = 40;
+const ARCHIVE_REFUSED: Record<ArchiveRefusal, ChatTextKey> = {atWork: 'archiveAtWork', unconfirmed: 'archiveUnconfirmed', failed: 'taskActionFailed'};
 
 const MessageBody = memo(function MessageBody({block, language, maxBubbleWidth, renderMarkdown, renderCard, demand}: {block: ChatMessageBlock; language: Language; maxBubbleWidth: number; renderMarkdown?: AgentChatScreenProps['renderMarkdown']; renderCard?: AgentChatScreenProps['renderCard']; demand: CardDemand}) {
   return <View style={styles.messageParts}>
@@ -955,7 +956,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const {archiveRefusal} = props;
   useEffect(() => {
     if (archiveRefusal && Platform.OS === 'android')
-      ToastAndroid.show(chatText(language)(archiveRefusal.reason === 'atWork' ? 'archiveAtWork' : 'taskActionFailed'), ToastAndroid.SHORT);
+      ToastAndroid.show(chatText(language)(ARCHIVE_REFUSED[archiveRefusal.reason]), ToastAndroid.SHORT);
   }, [archiveRefusal, language]);
   const stopReading = () => { if (speaking) void stopReplySpeech(speaking.threadId, speaking.replyId).catch(() => {}); };
   const voice = live.open ? live.state : null;

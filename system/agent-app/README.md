@@ -108,16 +108,17 @@ time of its latest activity (clock today, weekday this week, then the date) or i
 user's latest message, and an orange dot while a reply is unread. The search field along the
 bottom filters Tasks by title, first and latest message. A long press on a Task (TalkBack: its
 long-press action) lifts the row into a card and opens its menu: Pin to top (Unpin once pinned),
-Archive, which is off while the Task is at work, and Delete, which asks first. Whether it is at work
-is asked of the Task as the menu opens. Taku Bot has no menu; a long press on it does nothing. Pinned Tasks come first, with a pin
+Archive, which is on only once the Task is confirmed to be idle, and Delete, which asks first. Whether it is at work
+is asked of the Task as the menu opens; a turn, a queued message or an open request counts as work, and no answer is not
+an idle one (`taskWork` in `model/taskStatus.ts`). Taku Bot has no menu; a long press on it does nothing. Pinned Tasks come first, with a pin
 before the time, and their status is followed however old they are. A pin goes to `thread/pinToTop/set`,
 Archive and Delete to `sessions/removals` (`native/sessionRemovals.ts`), the same entries agents use;
 removing the open Task returns to TAKU. A change shows at once and is taken back if the broker refuses
 it (`hooks/taskEditor.ts`). The broker cleans up after an archive as soon as it has it, so the app holds one
 back for 6 seconds, while a pill over the search field offers Undo, which puts the Task back in the list and
 leaves the open conversation the one it is: another archive, closing the sidebar or
-leaving the app sends it at once, a Task that has started working again by then stays, and an app killed
-before that has archived nothing. Archiving and restoring one Task reach the broker in the order they were asked
+leaving the app sends it at once, a Task that is not confirmed to be idle by then stays, and an app killed
+before that has archived nothing. It is sent with `requireIdle`, so the broker refuses it over work that began after the Task was asked. Archiving and restoring one Task reach the broker in the order they were asked
 for, each once the one before is done; a delete only waits until the broker has answered the one before, whose place
 it takes. Pin changes of one Task are saved one after the other as well. A removal or restore counts as done only when the
 broker's own record of that request says that its target was reached; until then its change stays shown and the broker is asked

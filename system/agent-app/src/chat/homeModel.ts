@@ -1,5 +1,5 @@
 /** Taku Home (2-5) list rules, kept free of React for tests. */
-import type {TaskStatus} from '../model/taskStatus';
+import type {TaskWork} from '../model/taskStatus';
 
 /**
  * One conversation in the Taku Home list; updatedAt may be seconds or milliseconds. The sidebar's
@@ -58,9 +58,9 @@ export function taskOrder<T extends Pick<TakuHomeThread, 'activityAt' | 'pinnedT
   return [...tasks.filter(task => task.pinnedToTop).sort((a, b) => (b.activityAt ?? 0) - (a.activityAt ?? 0)), ...tasks.filter(task => !task.pinnedToTop)];
 }
 
-/** Whether Taku is working in a Task: its followed status, or the list's own word for a Task older than the followed ones. */
-export function taskAtWork(thread: TakuHomeThread, status: TaskStatus | undefined): boolean {
-  return status ? status === 'inProgress' : !!thread.working;
+/** Whether Taku is working in a Task: what is known of its work, or else the list's own, older word. */
+export function taskAtWork(thread: TakuHomeThread, work: TaskWork): boolean {
+  return work === 'unknown' ? !!thread.working : work === 'busy';
 }
 
 /** Search matches a chat's title, first or latest message, case-insensitively. */

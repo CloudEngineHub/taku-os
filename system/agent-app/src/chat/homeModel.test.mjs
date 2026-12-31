@@ -47,13 +47,12 @@ test('a Task row shows the latest request, else the first, and search reads both
   assert.deepEqual(matchingChats([...threads, row], 'flight').map(t => t.id), ['c']);
 });
 
-test('a Task is at work by its followed status, or by the list when it is too old to be followed', () => {
+test('a Task is at work by what is known of its work, or by the list when nothing is', () => {
   const row = {id: 'c', title: '', preview: '', updatedAt: 1};
-  assert.equal(taskAtWork(row, 'inProgress'), true);
-  assert.equal(taskAtWork({...row, working: true}, 'needsYou'), false);
-  assert.equal(taskAtWork({...row, working: true}, 'done'), false);
-  assert.equal(taskAtWork({...row, working: true}, undefined), true);
-  assert.equal(taskAtWork(row, undefined), false);
+  assert.equal(taskAtWork(row, 'busy'), true);
+  assert.equal(taskAtWork({...row, working: true}, 'idle'), false);
+  assert.equal(taskAtWork({...row, working: true}, 'unknown'), true);
+  assert.equal(taskAtWork(row, 'unknown'), false);
 });
 
 test('pinned Tasks come first by their latest activity; the rest keep the order of the list', () => {
