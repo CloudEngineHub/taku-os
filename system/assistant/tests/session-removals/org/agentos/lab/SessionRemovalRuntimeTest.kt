@@ -375,6 +375,8 @@ object SessionRemovalRuntimeTest {
             JSONObject().put("action", "submit").put("threadId", id).put("target", "archive").put("requireIdle", JSONObject.NULL),
             JSONObject().put("action", "submit").put("threadId", id).put("target", "delete").put("requireIdle", true),
             JSONObject().put("action", "submit").put("threadId", id).put("target", "restore").put("requireIdle", false),
+            JSONObject().put("action", "submitIdle").put("threadId", id),
+            JSONObject().put("action", "submitIdle").put("threadId", id).put("target", "delete"),
             JSONObject().put("action", "get").put("threadId", id).put("requireIdle", true),
             JSONObject().put("action", "list").put("requireIdle", false)))
             check(refusal { SessionRemovalRuntime.control(input) } == "INVALID_ARGUMENT") { "$input" }
@@ -385,6 +387,9 @@ object SessionRemovalRuntimeTest {
         NativeBridge.admissions.failedBeforeSend(running)
         NativeBridge.state[id] = JSONObject().put("activeTurnId", "turn")
         refused(id, "THREAD_BUSY", "a running turn")
+        check(refusal { SessionRemovalRuntime.control(JSONObject().put("action", "submitIdle").put("threadId", id).put("target", "archive")) } == "THREAD_BUSY") {
+            "the condition the Assistant asks for by name"
+        }
         check(NativeBridge.state[id]!!.getString("activeTurnId") == "turn") { "the running turn is left alone" }
         NativeBridge.state.remove(id)
         NativeBridge.requests["question"] = JSONObject().put("key", "question").put("method", "phone/askUser")

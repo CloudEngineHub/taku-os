@@ -101,9 +101,11 @@ final class SessionRemovalRuntime {
     static JSONObject submit(String root, String target) throws Exception { return shared().submit(root, target); }
     static JSONObject control(JSONObject input) throws Exception {
         String action = input.optString("action", "list");
-        boolean archive = action.equals("submit") && input.optString("target").equals("archive");
-        if (input.has("requireIdle") && !(archive && input.get("requireIdle") instanceof Boolean)) throw new IOException("INVALID_ARGUMENT");
-        if (input.optBoolean("requireIdle")) return archiveIdle(input.getString("threadId"));
+        // The Assistant asks with an action of its own: a broker from before it refuses that, and would ignore `requireIdle`.
+        boolean named = action.equals("submitIdle");
+        boolean archive = (named || action.equals("submit")) && input.optString("target").equals("archive");
+        if (named && !archive || input.has("requireIdle") && !(archive && input.get("requireIdle") instanceof Boolean)) throw new IOException("INVALID_ARGUMENT");
+        if (named || input.optBoolean("requireIdle")) return archiveIdle(input.getString("threadId"));
         if (action.equals("list")) return shared().list();
         if (action.equals("get")) return shared().query(input.getString("threadId"), input.optString("requestId"));
         if (action.equals("submit")) return submit(input.getString("threadId"), input.getString("target"));

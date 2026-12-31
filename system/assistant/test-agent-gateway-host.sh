@@ -154,6 +154,7 @@ jev_sources=(
  system/assistant/src/org/agentos/assistant/AgentConversation.java
  system/assistant/src/org/agentos/assistant/NativeToolPresentation.java
  system/assistant/src/org/agentos/assistant/TaskRequests.kt
+ system/assistant/src/org/agentos/assistant/SessionRemovalRequests.kt
  system/assistant/broker/org/agentos/lab/{AiPolicy,AgyAcpPolicy,MagpieProviderSecrets,MagpieSettings,SystemAiSettings}.java
  system/assistant/tests/magpie-host/org/agentos/lab/{SystemAi,TaskBroker}.java
  "$jev_tests"/android/net/LocalSocketPeer.kt
@@ -167,9 +168,10 @@ JAVACMD="$JDK/bin/java" "$KOTLINC" -jvm-target 17 -no-stdlib -no-reflect -Xfrien
 "$JDK/bin/javac" --release 17 -cp "$jev_path" -d "$jev_classes" $(printf '%s\n' "${jev_sources[@]}" | grep '\.java$')
 # The stand-ins replace Android classes the sources were compiled against, so they are compiled after them.
 "$JDK/bin/javac" --release 17 -cp "$jev_path" -d "$jev_classes" $(find "$jev_tests/android" -name '*.java') \
- "$jev_tests"/org/agentos/lab/HostMagpie.java "$jev_tests"/org/agentos/assistant/{HostBroker,JevSettingsTest,JevScreenSendTest}.java
+ "$jev_tests"/org/agentos/lab/HostMagpie.java "$jev_tests"/org/agentos/assistant/{HostBroker,JevSettingsTest,JevScreenSendTest,SessionRemovalRequestsTest}.java
 "$JDK/bin/java" -cp "$jev_path" org.agentos.assistant.JevSettingsTest
 "$JDK/bin/java" -cp "$jev_path" org.agentos.assistant.JevScreenSendTest
+"$JDK/bin/java" -cp "$jev_path" org.agentos.assistant.SessionRemovalRequestsTest
 
 # Menu delivery needs a files directory in addition to the shared broker transport.
 delivery_classes="$task_out/delivery-classes"

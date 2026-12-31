@@ -86,6 +86,11 @@ of another runtime runs, since the broker exchanges nothing with Codex until it 
 turn announced meanwhile. Other runtimes have no such queue, and Codex lists none of an archived conversation; it is not
 asked about either.
 
+The Assistant can be updated without the broker. One from before this condition ignores `requireIdle` and archives, so the
+Assistant checks the field and asks for the archive as the broker action `submitIdle`; a broker that does not know it
+archives nothing, and the caller gets `SESSION_IDLE_UNCONFIRMED`. Such a broker does not know `publishTask` either: on its
+“Unsupported native operation”, and on no other failure, the Assistant writes `ready` itself, as it did before.
+
 ## Persistence and execution boundaries
 
 Records are stored at `/data/local/agentos/session-removals/<threadId>.json`.

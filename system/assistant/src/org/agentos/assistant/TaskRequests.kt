@@ -155,7 +155,13 @@ internal object TaskRequests {
         } catch (failure: Exception) {
             // The answer can be lost after the task was let in.
             if (File(directory, "ready").isFile) return
-            if (failure !is NativeClient.Failure) throw failure
+            if (failure !is NativeClient.Failure) {
+                // Only a broker from before `publishTask` answers so, and only without having done anything. It takes the
+                // file itself; no archive of its own needs the conversation idle.
+                if (failure.message != "Unsupported native operation") throw failure
+                write(File(directory, "ready"), "1")
+                return
+            }
             write(File(directory, "state.json"), JSONObject().put("id", id).put("state", "failed").put("prompt", prompt)
                 .put("message", "This conversation is unavailable.").toString())
             throw Refused(failure.code)
