@@ -65,19 +65,26 @@ may finish after a local timeout; later attempts act on the actual state.
 An archive stops the conversation's work. A caller that read "idle" a moment ago and must not interrupt anything
 submits it with `requireIdle:true`. The broker then decides under the locks every start passes (`NativeBridge.lock()`, then
 `WorkspaceAdmissions`): no active turn, pending question, reservation, realtime session, phone worker, starting or running
-turn of another runtime, and no published task of this conversation that is not done. Work found refuses the archive
-(`THREAD_BUSY`, `THREAD_QUEUED`), and so does a Codex conversation whose runtime is away or whose stopped turn is not
-known to have ended (`SESSION_IDLE_UNCONFIRMED`). Otherwise the conversation is reserved until the record is on disk and its
-fence is up, and no global lock is held for that. Meanwhile `turn/start`, `turn/steer`, `thread/queue/add`,
-`thread/queue/start`, realtime and another runtime's turn are refused by the reservation. It ends with a failed write too.
+turn of another runtime, and no published task that is not done, in this conversation or in a sub-agent the phone has on
+record under it. Work found refuses the archive (`THREAD_BUSY`, `THREAD_QUEUED`), and so does a Codex conversation whose
+runtime is away or whose stopped turn is not known to have ended (`SESSION_IDLE_UNCONFIRMED`). Otherwise the conversation
+is reserved until the record is on disk and its fence is up, and no global lock is held for that. Meanwhile
+`turn/start`, `turn/steer`, `thread/queue/add`, `thread/queue/start`, realtime and another runtime's turn are refused by the
+reservation. It ends with a refusal or a failed write too.
 
 Tasks are files that the Assistant's process prepares, so a scan alone could miss one published a moment later. The
 `ready` file of a task with a conversation is therefore written by the broker (`publishTask`, and
 `SessionRemovalRuntime.publish` for its own jobs) under the same monitor: the archive finds the task, or the task is
 refused with `THREAD_UNAVAILABLE`. A task is also refused while any other removal or restore of its conversation is pending.
 
-A submission in Codex's own queue that outlived its turn is not seen: only Codex can list it, and waiting for its answer
-would hold up the check while another runtime works.
+Codex keeps a queue of its own and starts what waits there without being asked, also after the turn it was added in has
+ended. `thread/queue/changed` names only the conversation, so once a Codex conversation is reserved, and with no lock held,
+the broker asks Codex: `thread/queue/list` has to be empty (`THREAD_QUEUED`), and the status in `thread/read` not `active`
+(`THREAD_BUSY`), because a submission leaves the queue once its turn has started, which can be before `turn/started`
+arrives. No complete answer to both within 5 seconds is `SESSION_IDLE_UNCONFIRMED`; that is also the outcome while a turn
+of another runtime runs, since the broker exchanges nothing with Codex until it ends. The first check then runs again, for a
+turn announced meanwhile. Other runtimes have no such queue, and Codex lists none of an archived conversation; it is not
+asked about either.
 
 ## Persistence and execution boundaries
 

@@ -47,6 +47,8 @@ object SessionRemovalRuntimeTest {
             aRestoredConversationIsInTheSavedListAtOnce()
             onlyAnIdleConversationIsArchivedWhenAsked()
             anIdleArchiveNeedsItsRuntimeToSaySo()
+            codexsOwnQueueIsWork()
+            aSubAgentsWorkIsWork()
             workAndAnIdleArchiveExcludeEachOther()
             aStartingTurnOfAnotherRuntimeIsWork()
         } finally { root.deleteRecursively() }
@@ -74,7 +76,14 @@ object SessionRemovalRuntimeTest {
         val asked = AtomicInteger()
         /** The next requests for a conversation's sub-agents fail. */
         @Volatile var familyUnreadable = false
-        /** While held, Codex answers nothing, so that a removal it has a part in stays unfinished. */
+        /** Submissions waiting in Codex's own queue, by conversation. */
+        val queued: MutableMap<String, Int> = Collections.synchronizedMap(HashMap())
+        /** Conversations with a turn that Codex has started and not announced yet. */
+        val started: MutableSet<String> = Collections.synchronizedSet(HashSet())
+        /** What Codex says of any queue instead, and what happens while it is asked. */
+        @Volatile var queueAnswer: JSONObject? = null
+        @Volatile var whileAsked: () -> Unit = {}
+        /** While held, Codex answers nothing about an accepted removal, which stays unfinished. */
         val answers = Semaphore(1)
         val active: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
         val archived: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
@@ -82,11 +91,12 @@ object SessionRemovalRuntimeTest {
             while (true) {
                 val call = NativeBridge.inbox.take()
                 asked.incrementAndGet()
-                answers.acquire(); answers.release()
+                if (call.method !in listOf("thread/queue/list", "thread/read")) { answers.acquire(); answers.release() }
                 try { call.result.complete(answer(call.method, call.params)) } catch (error: Exception) { call.result.completeExceptionally(error) }
             }
         }
         private fun row(id: String) = JSONObject().put("id", id).put("name", "Codex").put("preview", "").put("createdAt", 1).put("updatedAt", 1)
+            .put("status", JSONObject().put("type", if (id in started) "active" else "idle"))
         fun answer(method: String, params: JSONObject): JSONObject {
             if (away) throw IOException("Codex is away")
             if (familyUnreadable && params.has("ancestorThreadId")) throw IOException("SESSION_FAMILY_INCOMPLETE")
@@ -97,6 +107,12 @@ object SessionRemovalRuntimeTest {
                 "thread/unarchive" -> { archived -= id; active += id }
                 "thread/delete" -> { active -= id; archived -= id }
                 "thread/read", "thread/loaded/list" -> {}
+                "thread/queue/list" -> {
+                    if (id in archived) throw IOException("session $id is archived")
+                    whileAsked()
+                    val rows = List(minOf(queued[id] ?: 0, params.getInt("limit"))) { JSONObject().put("id", "submission-$it") }
+                    return queueAnswer ?: JSONObject().put("data", JSONArray(rows)).put("nextCursor", JSONObject.NULL)
+                }
                 "thread/list" -> {
                     val rows = if (params.has("ancestorThreadId")) emptySet() else if (params.optBoolean("archived")) archived else active
                     return JSONObject().put("data", JSONArray(rows.map(::row))).put("nextCursor", JSONObject.NULL)
@@ -328,10 +344,9 @@ object SessionRemovalRuntimeTest {
 
     private fun archiveIdle(id: String): JSONObject = SessionRemovalRuntime.control(JSONObject().put("action", "submit")
         .put("threadId", id).put("target", "archive").put("requireIdle", true))
-    private fun refusal(work: () -> Unit): String {
-        val failure = runCatching(work).exceptionOrNull() ?: throw AssertionError("expected a refusal")
-        return failure.message ?: failure.toString()
-    }
+    /** As the broker tells its caller. */
+    private fun refusal(work: () -> Unit): String =
+        NativeBridge.publicError(runCatching(work).exceptionOrNull() ?: throw AssertionError("expected a refusal"))
     /** An archive that needs [id] idle is refused with [code] and leaves no trace. */
     private fun refused(id: String, code: String, why: String) {
         val found = refusal { archiveIdle(id) }
@@ -433,6 +448,69 @@ object SessionRemovalRuntimeTest {
         }
         NativeBridge.state.remove(id)
         carryOut(id, "delete")
+    }
+
+    /** A turn is over and what waits in Codex's queue has not started: Codex will start it without being asked. */
+    private fun codexsOwnQueueIsWork() = withCodex {
+        val id = conversation(RuntimeRegistry.CODEX_ID, "Queued in Codex")
+        NativeBridge.state[id] = JSONObject().put("completedTurn", JSONObject().put("id", "first").put("status", "completed"))
+        FakeCodex.queued[id] = 2
+        refused(id, "THREAD_QUEUED", "a submission in Codex's queue")
+        check(id in FakeCodex.active && FakeCodex.queued[id] == 2) { "it still waits, in a conversation that is still there" }
+        FakeCodex.queued.remove(id)
+
+        FakeCodex.away = true
+        try { refused(id, "SESSION_IDLE_UNCONFIRMED", "Codex does not answer") } finally { FakeCodex.away = false }
+        for (answer in listOf(JSONObject(), JSONObject().put("data", JSONArray()).put("nextCursor", "1"))) {
+            FakeCodex.queueAnswer = answer
+            refused(id, "SESSION_IDLE_UNCONFIRMED", "a queue that is not listed in full: $answer")
+        }
+        FakeCodex.queueAnswer = null
+
+        FakeCodex.started += id
+        refused(id, "THREAD_BUSY", "a turn from the queue that is not announced yet")
+        FakeCodex.started -= id
+        val outcomes = mutableListOf<String>()
+        FakeCodex.whileAsked = {
+            // On the thread that answers: a lock held while waiting for it would never be given back.
+            NativeBridge.state(id)
+            outcomes += refusal { NativeBridge.enqueue(NativeBridge.Call("thread/queue/add", JSONObject().put("threadId", id))) }
+            NativeBridge.state[id]!!.put("activeTurnId", "second")
+        }
+        refused(id, "THREAD_BUSY", "a turn from the queue announced while Codex was asked")
+        check(outcomes == listOf("WORKSPACE_EXECUTION_RESERVED")) { "meanwhile nothing joins the queue: $outcomes" }
+        FakeCodex.whileAsked = {}
+        NativeBridge.state[id]!!.remove("activeTurnId")
+
+        accepted(id, "nothing runs and Codex's queue is empty")
+        check(id in FakeCodex.archived)
+        accepted(id, "archived already, when Codex lists no queue")
+        NativeBridge.state.remove(id)
+        carryOut(id, "delete")
+
+        val other = conversation("claude", "Not in Codex")
+        val before = FakeCodex.asked.get()
+        accepted(other, "a conversation of another runtime")
+        check(FakeCodex.asked.get() == before) { "Codex is not asked about it" }
+    }
+
+    private fun aSubAgentsWorkIsWork() {
+        val id = conversation("claude", "Parent at rest"); val child = conversation("claude", "Its sub-agent")
+        families()[child] = listOf(child, id)
+        NativeBridge.state[child] = JSONObject().put("activeTurnId", "turn")
+        refused(id, "THREAD_BUSY", "a running sub-agent")
+        check(NativeBridge.state[child]!!.getString("activeTurnId") == "turn") { "which goes on" }
+        NativeBridge.state.remove(child)
+        NativeBridge.admissions.reserve(child, "delivery")
+        refused(id, "THREAD_BUSY", "a sub-agent with a reserved execution")
+        NativeBridge.admissions.releaseReservation(child, "delivery")
+        val job = task(child)
+        refused(id, "THREAD_QUEUED", "a message queued for a sub-agent")
+        File(job, "done").writeText("completed")
+        // Codex interrupts sub-agents itself, which leaves no proof; only the conversation's own turn needs one.
+        NativeBridge.state[child] = JSONObject().put("completedTurn", JSONObject().put("id", "stopped").put("status", "interrupted"))
+        accepted(id, "the whole family is idle")
+        NativeBridge.state.remove(child)
     }
 
     private fun workAndAnIdleArchiveExcludeEachOther() = withCodex {

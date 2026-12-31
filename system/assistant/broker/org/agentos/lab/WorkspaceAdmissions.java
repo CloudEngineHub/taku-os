@@ -48,7 +48,8 @@ final class WorkspaceAdmissions {
         if(!running.add(thread))throw new IOException("THREAD_BUSY");
     }
     synchronized void end(String thread){running.remove(thread);}
-    synchronized boolean occupied(String thread){return reservations.containsKey(thread)||running.contains(thread);}
+    /** By anything but the reservation [requestId], which is empty for a caller that holds none. */
+    synchronized boolean occupied(String thread,String requestId){return !requestId.equals(reservations.getOrDefault(thread,requestId))||running.contains(thread);}
     /** Keeps new work out of an idle conversation while its archive is being recorded. */
     synchronized void beginArchive(String thread,String requestId)throws Exception {reserve(thread,requestId);archiving.add(thread);}
     synchronized void endArchive(String thread,String requestId){archiving.remove(thread);releaseReservation(thread,requestId);}

@@ -7,6 +7,9 @@ import org.json.*;
 
 /** GUI, content calls and native callers share this removal store and its result semantics. */
 final class SessionRemovalRuntime {
+    private static final String TAG = "TakuSessionRemovals";
+    /** For both answers of Codex together: meanwhile the conversation takes no message. */
+    private static final long CODEX_ANSWER_NANOS = 5_000_000_000L;
     private static volatile SessionRemovals store;
 
     static synchronized void initialize() throws Exception {
@@ -76,7 +79,7 @@ final class SessionRemovalRuntime {
                         // A removed conversation's filled Vault values can no longer reach the model.
                         for (String session : sessions) VaultSecretScrubber.clearTurn(session, "");
                     }
-                }, message -> android.util.Log.w("TakuSessionRemovals", message));
+                }, message -> android.util.Log.w(TAG, message));
         screens.removalFence(value::pending);
         store = value;
     }
@@ -100,10 +103,10 @@ final class SessionRemovalRuntime {
         String action = input.optString("action", "list");
         boolean archive = action.equals("submit") && input.optString("target").equals("archive");
         if (input.has("requireIdle") && !(archive && input.get("requireIdle") instanceof Boolean)) throw new IOException("INVALID_ARGUMENT");
-        boolean idle = input.optBoolean("requireIdle");
+        if (input.optBoolean("requireIdle")) return archiveIdle(input.getString("threadId"));
         if (action.equals("list")) return shared().list();
         if (action.equals("get")) return shared().query(input.getString("threadId"), input.optString("requestId"));
-        if (action.equals("submit")) return idle ? archiveIdle(input.getString("threadId")) : submit(input.getString("threadId"), input.getString("target"));
+        if (action.equals("submit")) return submit(input.getString("threadId"), input.getString("target"));
         throw new IOException("UNKNOWN_SESSION_REMOVAL_ACTION");
     }
     /** Archives a conversation nothing runs, waits or is queued in. A refusal changes nothing and stops nothing. */
@@ -115,32 +118,75 @@ final class SessionRemovalRuntime {
         String reservation = UUID.randomUUID().toString();
         try (CleanupWork.Held held = NativeBridge.lock()) {
             synchronized (NativeBridge.admissions) {
-                requireIdle(root);
+                requireIdle(root, "");
                 NativeBridge.admissions.beginArchive(root, reservation);
             }
         }
         // The reservation, not a lock other conversations need, keeps work out until the record fences it.
-        try { return removals.submit(root, "archive"); }
-        finally { NativeBridge.admissions.endArchive(root, reservation); }
+        try {
+            // Codex runs nothing in an archived conversation, and lists the queue of none.
+            if (RuntimeManager.isCodexThread(root) && !AgentViews.archived(root)) {
+                requireNothingInCodex(root);
+                // No reservation holds back a turn Codex started from its queue; it may have been announced meanwhile.
+                try (CleanupWork.Held held = NativeBridge.lock()) {
+                    synchronized (NativeBridge.admissions) { requireIdle(root, reservation); }
+                }
+            }
+            return removals.submit(root, "archive");
+        } finally { NativeBridge.admissions.endArchive(root, reservation); }
     }
-    /** Called with the bridge lock and the admissions monitor, which every start and every publication passes. */
-    private static void requireIdle(String root) throws Exception {
-        JSONObject runtime = NativeBridge.workspaceRuntime(root), task = CodexAppServer.currentRequest;
-        if (!runtime.optString("activeTurnId").isEmpty() || runtime.optInt("workers") != 0 || runtime.optInt("pendingExecutions") != 0
-                || runtime.optBoolean("waitingForUser") || runtime.optBoolean("realtimeActive") || NativeBridge.admissions.occupied(root)
-                || task != null && (root.equals(task.optString("conversationId")) || root.equals(CodexAppServer.activeThread)))
-            throw new IOException("THREAD_BUSY");
-        for (JSONObject request : NativeBridge.requests.values()) {
-            JSONObject params = request.optJSONObject("params");
-            if (params != null && root.equals(params.optString("threadId"))) throw new IOException("THREAD_BUSY");
-        }
-        requireNoTask(root);
+    /**
+     * Codex starts what waits in its own queue by itself, and its thread/queue/changed says only whose queue changed, so
+     * it is asked. The caller has reserved the conversation, which keeps submissions out of that queue, and holds no
+     * lock: the answer comes through the event pump, which needs them.
+     */
+    private static void requireNothingInCodex(String root) throws Exception {
+        long deadline = System.nanoTime() + CODEX_ANSWER_NANOS;
+        String work;
+        try (CleanupWork scope = new CleanupWork(() -> Math.max(0, (deadline - System.nanoTime()) / 1_000_000))) {
+            JSONObject queue = NativeBridge.askCleanupCodex("thread/queue/list", new JSONObject().put("threadId", root).put("limit", 1));
+            if (queue.getJSONArray("data").length() != 0) work = "THREAD_QUEUED";
+            else if (!queue.isNull("nextCursor")) throw new IOException("The queue is not listed in full");
+            // A submission leaves the queue once its turn has started; the status says so before turn/started gets here.
+            else work = readThread(root).getJSONObject("status").getString("type").equals("active") ? "THREAD_BUSY" : "";
+        } catch (Exception unanswered) { throw unconfirmed("Codex did not say whether " + root + " is idle", unanswered); }
+        if (!work.isEmpty()) throw new IOException(work);
+    }
+    /**
+     * The reason goes to the log only: callers are told the innermost cause of an error, and this answer has to stay the
+     * same. A malformed record is not quoted, since a task holds what the user wrote.
+     */
+    private static IOException unconfirmed(String what, Exception reason) {
+        android.util.Log.w(TAG, what + ": " + (reason instanceof JSONException ? "malformed" : NativeBridge.publicError(reason)));
+        return new IOException("SESSION_IDLE_UNCONFIRMED");
+    }
+    /**
+     * Called with the bridge lock and the admissions monitor, which every start and every publication passes.
+     * [reservation] is the caller's own, if it has one.
+     */
+    private static void requireIdle(String root, String reservation) throws Exception {
+        // Archiving stops the sub-agents too, and one may still work for a parent whose own turn is over.
+        Set<String> family = DedicatedScreensOnDevice.shared().removalFamily(root);
+        for (String session : family) requireNoWork(session, reservation);
+        requireNoTask(family);
+        JSONObject runtime = NativeBridge.workspaceRuntime(root);
         boolean codex = RuntimeManager.isCodexThread(root);
         // The proof that a stopped turn's processes ended is Codex's. Another runtime's turn ends with its prompt, which `occupied` covers.
         if (!codex && !runtime.has("cancellationCleanup")) runtime.remove("completedTurn");
         if (codex && !runtime.optBoolean("runtimeReady") || !WorkspaceControl.isQuiescent(runtime)) throw new IOException("SESSION_IDLE_UNCONFIRMED");
     }
-    private static void requireNoTask(String root) throws Exception {
+    private static void requireNoWork(String session, String reservation) throws Exception {
+        JSONObject runtime = NativeBridge.workspaceRuntime(session), task = CodexAppServer.currentRequest;
+        if (!runtime.optString("activeTurnId").isEmpty() || runtime.optInt("workers") != 0 || runtime.optInt("pendingExecutions") != 0
+                || runtime.optBoolean("waitingForUser") || runtime.optBoolean("realtimeActive") || NativeBridge.admissions.occupied(session, reservation)
+                || task != null && (session.equals(task.optString("conversationId")) || session.equals(CodexAppServer.activeThread)))
+            throw new IOException("THREAD_BUSY");
+        for (JSONObject request : NativeBridge.requests.values()) {
+            JSONObject params = request.optJSONObject("params");
+            if (params != null && session.equals(params.optString("threadId"))) throw new IOException("THREAD_BUSY");
+        }
+    }
+    private static void requireNoTask(Set<String> family) throws Exception {
         File[] directories = new File(TaskBroker.ROOT, "tasks").listFiles();
         if (directories == null) throw new IOException("SESSION_IDLE_UNCONFIRMED");
         for (File directory : directories) {
@@ -148,11 +194,11 @@ final class SessionRemovalRuntime {
             boolean queued;
             try {
                 JSONObject request = new JSONObject(TaskBroker.read(new File(directory, "request.json")));
-                if (request.optString("kind").equals("agent_control") || !root.equals(request.optString("conversationId"))) continue;
+                if (request.optString("kind").equals("agent_control") || !family.contains(request.optString("conversationId"))) continue;
                 queued = new JSONObject(TaskBroker.read(new File(directory, "state.json"))).optString("state").equals("queued");
             } catch (Exception unreadable) {
                 if (new File(directory, "done").exists()) continue;
-                throw new IOException("SESSION_IDLE_UNCONFIRMED", unreadable);
+                throw unconfirmed("Task " + directory.getName() + " cannot be read", unreadable);
             }
             throw new IOException(queued ? "THREAD_QUEUED" : "THREAD_BUSY");
         }
