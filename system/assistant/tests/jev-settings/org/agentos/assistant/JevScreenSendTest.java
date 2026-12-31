@@ -190,6 +190,25 @@ public final class JevScreenSendTest {
         same(latest, latest());
     }
 
+    /** The broker decides whether a conversation still takes a task; its answer may be lost, its decision is not. */
+    private static void refusedByTheBroker() throws Exception {
+        String[] id = {""};
+        phone();
+        broker.publishRefusal = "THREAD_UNAVAILABLE";
+        try {
+            TaskRequests.submit("Prepare a ride", "Test", null, HostBroker.THREAD, new JSONObject(), task -> id[0] = task);
+            throw new AssertionError("expected a refusal");
+        } catch (TaskRequests.Refused refused) { same("THREAD_UNAVAILABLE", refused.getCode()); }
+        File directory = new File(TaskRuntime.TASKS, id[0]);
+        check(!new File(directory, "ready").exists(), "a refused task never runs");
+        same("failed", new JSONObject(Files.readString(new File(directory, "state.json").toPath())).getString("state"));
+
+        phone();
+        broker.during("publishTask/", () -> { throw new java.io.IOException("the answer is lost"); });
+        String published = TaskRequests.submit("Prepare a ride", "Test", null, HostBroker.THREAD, new JSONObject(), null);
+        check(new File(new File(TaskRuntime.TASKS, published), "ready").isFile(), "a task the broker let in is sent, whatever became of the answer");
+    }
+
     private static void run(HostBroker.Hook change) {
         try { change.run(); } catch (Exception failure) { throw new AssertionError(failure); }
     }
@@ -199,6 +218,7 @@ public final class JevScreenSendTest {
         suggestions();
         backgroundTasks();
         refusedAfterRecording();
+        refusedByTheBroker();
         System.out.println("PASS JevScreenSendTest: no screenshot after Jev is off or rebound, the user's own requests, refused tasks leave nothing");
         System.exit(0); // The client's idle threads outlive the test.
     }

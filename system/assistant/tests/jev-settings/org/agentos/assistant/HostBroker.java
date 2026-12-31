@@ -49,13 +49,25 @@ final class HostBroker implements LocalSocket.Broker {
                     ? magpie.importLegacy(request.getString("key"), () -> { if (operation.equals(duringOperation)) during.run(); })
                     : operation.equals("decision/connect")
                     ? new JSONObject().put("provider", magpie.connect(request.getString("key"))).put("model", catalog.getJSONObject(0).getString("id"))
+                    : operation.equals("publishTask/") ? publish(request)
                     : result(operation);
             if (operation.equals(duringOperation)) during.run();
             return new JSONObject().put("ok", true).put("result", result).toString();
         } catch (Exception failure) {
-            return new JSONObject(java.util.Map.of("ok", false, "message", failure.getMessage())).toString();
+            JSONObject answer = new JSONObject(java.util.Map.of("ok", false, "message", failure.getMessage()));
+            return (failure instanceof Refusal ? answer.put("code", failure.getMessage()) : answer).toString();
         }
     }
+
+    /** What happens to a task the App prepared for a conversation: null lets it in. */
+    volatile String publishRefusal;
+    private JSONObject publish(JSONObject request) throws Exception {
+        if (publishRefusal != null) throw new Refusal(publishRefusal);
+        TaskRequests.write(new java.io.File(new java.io.File(TaskRuntime.TASKS, request.getString("taskId")), "ready"), "1");
+        return new JSONObject().put("taskId", request.getString("taskId")).put("published", true);
+    }
+    /** A refusal the broker gives a code. */
+    static final class Refusal extends IOException { Refusal(String code) { super(code); } }
 
     private synchronized JSONObject result(String operation) throws Exception {
         switch (operation) {

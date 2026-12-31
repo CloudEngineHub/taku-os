@@ -60,6 +60,25 @@ When an in-progress archive upgrades to delete, the original record's target and
 An old attempt's verification or late response cannot overwrite the revision, revoke deletion, or close the record early. Operations already sent to Codex
 may finish after a local timeout; later attempts act on the actual state.
 
+## Archiving only an idle conversation
+
+An archive stops the conversation's work. A caller that read "idle" a moment ago and must not interrupt anything
+submits it with `requireIdle:true`. The broker then decides under the locks every start passes (`NativeBridge.lock()`, then
+`WorkspaceAdmissions`): no active turn, pending question, reservation, realtime session, phone worker, starting or running
+turn of another runtime, and no published task of this conversation that is not done. Work found refuses the archive
+(`THREAD_BUSY`, `THREAD_QUEUED`), and so does a Codex conversation whose runtime is away or whose stopped turn is not
+known to have ended (`SESSION_IDLE_UNCONFIRMED`). Otherwise the conversation is reserved until the record is on disk and its
+fence is up, and no global lock is held for that. Meanwhile `turn/start`, `turn/steer`, `thread/queue/add`,
+`thread/queue/start`, realtime and another runtime's turn are refused by the reservation. It ends with a failed write too.
+
+Tasks are files that the Assistant's process prepares, so a scan alone could miss one published a moment later. The
+`ready` file of a task with a conversation is therefore written by the broker (`publishTask`, and
+`SessionRemovalRuntime.publish` for its own jobs) under the same monitor: the archive finds the task, or the task is
+refused with `THREAD_UNAVAILABLE`. A task is also refused while any other removal or restore of its conversation is pending.
+
+A submission in Codex's own queue that outlived its turn is not seen: only Codex can list it, and waiting for its answer
+would hold up the check while another runtime works.
+
 ## Persistence and execution boundaries
 
 Records are stored at `/data/local/agentos/session-removals/<threadId>.json`.
@@ -116,6 +135,7 @@ with parameters/examples in preinstalled `taku-open-access/SKILL.md`.
 | `threadId` | Native conversation UUID required by submit/get |
 | `target` | Required by submit: archive, delete, or restore |
 | `requestId` | Optional for get; read only the matching receipt |
+| `requireIdle` | Optional boolean, submit with `archive` only: refuse instead of interrupting work |
 
 Trusted callers only (root, system, shell, platform-signed), here and through `manageAssistant`, together with
 `threads/list`, `thread/markRead`, and `thread/pinToTop/set`: conversations belong to the phone's owner, and no grant of an app extends to them.

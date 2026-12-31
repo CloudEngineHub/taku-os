@@ -555,6 +555,7 @@ final class NativeBridge {
     if(!assistantPeer(uid,peerDomain(s)))throw new SecurityException("APPS_PERMISSION_DENIED");
     answer=AppsBridge.runtimePermission(input.getJSONObject("arguments"));break;
    case "sessionRemovals":answer=SessionRemovalRuntime.control(input);break;
+   case "publishTask":if(uid!=0&&uid!=1000)throw new SecurityException("PERMISSION_DENIED");answer=SessionRemovalRuntime.publish(input);break;
    case "dedicatedScreensDebug":answer=dedicatedScreensDebug(uid,input);break;
    case "protocol":answer=protocol();break;
    case "pluginCatalogAdd":answer=PluginCreator.catalogAdd(java.nio.file.Paths.get(input.getString("path")));break;
@@ -667,6 +668,7 @@ final class NativeBridge {
     Throwable cause=failure;
     while(cause.getCause()!=null)cause=cause.getCause();
     if(cause instanceof SteerNotSubmitted)error.put("code","STEER_NOT_SUBMITTED");
+    if(cause instanceof SessionRemovalRuntime.Unavailable)error.put("code",cause.getMessage());
     if(cause instanceof Connectors.Failure connector)error.put("code",connector.code);
     if(cause instanceof TakuServices.Failure serviceFailure){
      error.put("code",serviceFailure.code);
