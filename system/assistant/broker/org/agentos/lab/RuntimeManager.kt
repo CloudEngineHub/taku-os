@@ -423,25 +423,34 @@ internal object RuntimeManager {
     }
 
     internal fun runReserved(directory: File, request: JSONObject, requestedThread: String, runtimeId: String) {
-        if (requestedThread.isNotEmpty()) requireAvailableAcpThread(requestedThread)
-        val runtime = try {
-            acquireAcp(runtimeId)
-        } catch (error: IOException) {
-            val failure = RuntimeStartFailure.fromCode(error.message) ?: throw error
-            finish(directory, request, "failed", failure.message)
-            return
+        if (requestedThread.isEmpty()) {
+            val runtime = startedRuntime(directory, request, runtimeId) ?: return
+            val created = createAcpThread().getJSONObject("thread").getString("id")
+            running(created) { runIn(directory, request, created, runtimeId, runtime) }
+        } else running(requestedThread) {
+            requireAvailableAcpThread(requestedThread)
+            val runtime = startedRuntime(directory, request, runtimeId) ?: return@running
+            readAcpThread(requestedThread)
+            runIn(directory, request, requestedThread, runtimeId, runtime)
         }
-        val threadId: String
-        var remoteSessionId: String
-        if (requestedThread.isNotEmpty()) {
-            threadId = requestedThread
-            readAcpThread(threadId)
-            remoteSessionId = registry.threadRemoteSessionId(threadId)
-        } else {
-            val created = createAcpThread()
-            threadId = created.getJSONObject("thread").getString("id")
-            remoteSessionId = registry.threadRemoteSessionId(threadId)
-        }
+    }
+
+    /** Counts as work in [thread] from before its runtime starts, so that an archive which needs it idle sees it. */
+    private fun running(thread: String, work: () -> Unit) {
+        NativeBridge.admissions.begin(thread)
+        try { work() } finally { NativeBridge.admissions.end(thread) }
+    }
+
+    private fun startedRuntime(directory: File, request: JSONObject, runtimeId: String): AcpAgentRuntime? = try {
+        acquireAcp(runtimeId)
+    } catch (error: IOException) {
+        val failure = RuntimeStartFailure.fromCode(error.message) ?: throw error
+        finish(directory, request, "failed", failure.message)
+        null
+    }
+
+    private fun runIn(directory: File, request: JSONObject, threadId: String, runtimeId: String, runtime: AcpAgentRuntime) {
+        var remoteSessionId = registry.threadRemoteSessionId(threadId)
         val turnId = UUID.randomUUID().toString()
         val mode = AcpPrompt.permissionMode(request)
         val prompt = try {

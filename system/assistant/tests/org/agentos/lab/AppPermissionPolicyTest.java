@@ -26,7 +26,6 @@ public final class AppPermissionPolicyTest {
                 "taku_account/refresh", "taku_account/logout", "taku_account/futureMutation",
                 "capture/read", "capture/request", "capture/accept", "capture/dismiss",
                 "capture/openConversation", "capture/futureOperation",
-                "sessions/removals",
                 "accounts/futureMutation"}) {
             check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.denial(method, scope -> {
                 try { return store.check(app, scope).getBoolean("allowed"); }
@@ -74,7 +73,8 @@ public final class AppPermissionPolicyTest {
                 "card-view/read", "card-view/apply", "matter/read", "matter/dispatch", "reply/read", "reply/memory",
                 "panels/future", "card-view/future", "matter/future", "workspaces/frame",
                 "interrupt", "cancelQueued", "readTaskDetail", "nativeFigurineDelivery", "nativeFigurineReady",
-                "figurine/read", "figurine/view", "figurine/island"}) {
+                "figurine/read", "figurine/view", "figurine/island",
+                "genui/projects/get", "genui/builds/submit", "genui/views/dispatch", "genui/future", "sessions/removals"}) {
             String denied = method.equals("workspaces/frame") ? "WORKSPACE_PERMISSION_DENIED" : "PERMISSION_DENIED";
             check(denied.equals(AgentOpenAccessPolicy.denial(method, scope -> true)),
                     "all scope grants must not expose the owner's cards, screens or tasks: " + method);
@@ -210,12 +210,15 @@ public final class AppPermissionPolicyTest {
             check(AgentOpenAccessPolicy.denial(method, true, scope -> false) == null,
                     "trusted caller may reach event validation: " + method);
         }
-        check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.managementDenial("mcpServer/tool/call", false)),
+        check("PERMISSION_DENIED".equals(AgentOpenAccessPolicy.managementDenial("mcpServer/tool/call", false, scope -> true)),
                 "an app's root scope cannot use the owner's MCP credentials");
-        check(AgentOpenAccessPolicy.managementDenial("mcpServer/tool/call", true) == null,
+        check(AgentOpenAccessPolicy.managementDenial("mcpServer/tool/call", true, "taku.root"::equals) == null,
                 "trusted callers can reach MCP tool authorization");
-        check(AgentOpenAccessPolicy.managementDenial("plugin/list", false) == null,
-                "ordinary management operations still use their existing scope");
+        for (boolean trusted : new boolean[]{false, true}) {
+            check(AgentOpenAccessPolicy.managementDenial("plugin/list", trusted, "taku.root"::equals) == null
+                            && "PERMISSION_DENIED".equals(AgentOpenAccessPolicy.managementDenial("plugin/list", trusted, "taku.control"::equals)),
+                    "ordinary management operations still use their existing scope");
+        }
         store.setScope("com.user.habit", "taku.root", false, "ui", catalog);
 
         // 3. Certificate rotation invalidates manual grant (anti-package-hijack).
@@ -352,6 +355,31 @@ public final class AppPermissionPolicyTest {
                 "an unreviewed app in Auto mode is not reviewed by a peek");
         check(!peeks.peek(app("com.user.habit", "Habit", "evil", "evil:1:1", false), "memory.read").getBoolean("allowed"),
                 "a re-signed package fails the peek too");
+
+        // Per-scope default preserves every other override and follows later mode changes.
+        store.setMode("manual", null, "ui", catalog);
+        store.setScope("com.user.habit", "memory.read", true, "ui", catalog);
+        store.setScope("com.user.habit", "memory.write", true, "ui", catalog);
+        store.setScopeState("com.user.habit", "memory.read", null, "ui", catalog);
+        JSONObject resetScope = store.snapshot(catalog, "com.user.habit").getJSONArray("apps").getJSONObject(0);
+        check(resetScope.getJSONObject("scopeOverrides").getString("memory.read").equals("default"), "Only requested override resets");
+        check(!resetScope.getJSONObject("effectiveScopes").getBoolean("memory.read")
+                && resetScope.getJSONObject("effectiveScopes").getBoolean("memory.write"), "Default preserves unrelated grant");
+        store.setMode("yolo", null, "ui", catalog);
+        check(store.peek(catalog.getJSONObject(0), "memory.read").getBoolean("allowed"), "Reset scope follows mode default");
+        store.setScope("com.user.habit", "memory.read", false, "ui", catalog);
+        check(!store.peek(catalog.getJSONObject(0), "memory.read").getBoolean("allowed"), "Explicit deny replaces default");
+        store.setMode("auto", null, "ui", catalog);
+        store.setScopeState("com.user.habit", "memory.read", null, "ui", catalog);
+        String beforePeek = Files.readString(policyFile.toPath());
+        check(!store.peek(catalog.getJSONObject(0), "memory.read").getBoolean("allowed"), "App-level manual overrides keep Auto fail-closed");
+        store.snapshot(catalog, "com.user.habit");
+        check(Files.readString(policyFile.toPath()).equals(beforePeek), "Peeks and snapshots never write or audit");
+        store.setMode("manual", null, "ui", catalog);
+        try { store.setScopeState("com.user.habit", "memory.read", null, "cli", catalog); throw new AssertionError("CLI default bypassed manual lock"); }
+        catch (java.io.IOException expected) { check(expected.getMessage().equals("MANUAL_MODE_LOCKED"), "Default respects manual lock"); }
+        try { store.setScopeState("com.user.habit", "taku.root", null, "ui", catalog); throw new AssertionError("Root default is protected"); }
+        catch (java.io.IOException expected) { check(expected.getMessage().equals("PERMISSION_DENIED"), "Root cannot use default reset"); }
 
         // 7. Fail-closed on corrupt file.
         Files.writeString(policyFile.toPath(), "{corrupt json");

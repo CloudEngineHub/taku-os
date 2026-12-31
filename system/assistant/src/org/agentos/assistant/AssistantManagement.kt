@@ -28,7 +28,7 @@ internal object AssistantManagement {
         "thread/queue/start" to setOf("threadId", "queuedSubmissionId"),
         "thread/queue/reorder" to setOf("threadId", "queuedSubmissionIds"),
         "thread/queue/delete" to setOf("threadId", "queuedSubmissionId"),
-        "sessions/removals" to setOf("action", "threadId", "target", "requestId"),
+        "sessions/removals" to setOf("action", "threadId", "target", "requestId", "requireIdle"),
         "taskFiles/list" to setOf("path", "taskId", "threadId"),
         "taskFiles/read" to setOf("path", "taskId", "threadId"),
         "taskFiles/write" to setOf("path", "text"),

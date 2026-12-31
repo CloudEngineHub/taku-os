@@ -25,10 +25,11 @@ final class AgentViews {
     static void mergeTurnPage(String id,JSONArray turns,boolean descending,boolean hasOlder,boolean full) {
         throw new AssertionError("History paging is outside this routing test");
     }
+    static JSONObject restoreAcp(String id) { return snapshot(id); }
     static void index() {}
     static JSONObject snapshot(String id) {return threads.get(id);}
     static void interruptReply(String thread,String turn) {}
-    static void prepareReply(String thread,JSONObject contract,boolean enabled) {}
+    static void prepareReply(String thread,boolean enabled) {}
     static JSONObject mainReplyRead(JSONObject input) {throw new AssertionError("Reply reads are outside this routing test");}
     static void threadAvailability(String thread,String state) {}
     static boolean archived(String thread) { return false; }
