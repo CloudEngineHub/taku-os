@@ -46,18 +46,33 @@ async function mount(t, {component, testID, props}) {
   /**
    * A touch as React Native's Pressability reports it. The finger is down from `down` to `up`; JavaScript hears of
    * the touch `late` ms after it began and of its end at once, and its long press timer runs in between.
-   * A finger that `leaves` the card stops the timer, and its release is no press.
+   * `moves` are the finger's positions relative to where it went down. Straying more than 10 pt stops the timer, and
+   * so does going `outside` the card, which also presses out; coming back presses in again with that same move event.
+   * A release outside is no press.
    */
-  const touch = ({down, up, late = 0, leaves = false}) => {
+  const touch = ({down, up, late = 0, moves = []}) => {
     did.length = 0;
     const card = runtime.pressables.get(testID);
-    const began = {nativeEvent: {timestamp: down}}, ended = {nativeEvent: {timestamp: up}};
+    const event = (timestamp, {x = 0, y = 0} = {}) => {
+      const finger = {timestamp, pageX: 100 + x, pageY: 300 + y};
+      return {nativeEvent: {...finger, touches: [finger]}};
+    };
+    const began = event(down), ended = event(up, moves.at(-1));
+    let inside = true, timing = true;
     card.onPressIn?.(began);
-    if (!leaves) {
-      if (up - (down + late) >= (card.delayLongPress ?? 500)) card.onLongPress(began);
-      else card.onPress?.(ended);
+    for (const {at, x = 0, y = 0, outside = false} of moves) {
+      const moved = event(at, {x, y});
+      card.onPressMove?.(moved);
+      if (outside || Math.hypot(x, y) > 10) timing = false;
+      if (inside && outside) card.onPressOut?.(moved);
+      if (!inside && !outside) card.onPressIn?.(moved);
+      inside = !outside;
     }
-    card.onPressOut?.(ended);
+    if (inside) {
+      if (timing && up - (down + late) >= (card.delayLongPress ?? 500)) card.onLongPress(began);
+      else card.onPress?.(ended);
+      card.onPressOut?.(ended);
+    }
     return [...did];
   };
   const click = () => {
@@ -81,7 +96,7 @@ test('a finished Task opens on a tap and its menu on a long press, however late 
 
 test('a finger that leaves a finished Task does nothing, and the next tap is measured on its own', async t => {
   const touch = await mount(t, cards.done);
-  assert.deepEqual(touch({down: 1000, up: 1900, leaves: true}), []);
+  assert.deepEqual(touch({down: 1000, up: 1900, moves: [{at: 1100, y: 200, outside: true}]}), []);
   assert.deepEqual(touch({down: 2000, up: 2100}), ['view']);
 });
 
@@ -96,5 +111,25 @@ test("a waiting Task's card opens its menu on a late long press too, and does no
   assert.deepEqual(touch({down: 1000, up: 1100}), []);
   assert.deepEqual(touch({down: 2000, up: 2700}), ['menu']);
   assert.deepEqual(touch({down: 3000, up: 3700, late: 650}), ['menu']);
-  assert.deepEqual(touch({down: 4000, up: 4900, leaves: true}), []);
+  assert.deepEqual(touch({down: 4000, up: 4900, moves: [{at: 4100, y: 200, outside: true}]}), []);
 });
+
+for (const [name, card, tap] of [['a finished Task', cards.done, ['view']], ["a waiting Task's card", cards.waiting, []]]) {
+  test(`a finger that strays on ${name} and comes back gives up the long press and stays a tap`, async t => {
+    const touch = await mount(t, card);
+    assert.deepEqual(touch({down: 1000, up: 1650, moves: [{at: 1100, x: 20}, {at: 1200}]}), tap);
+    assert.deepEqual(touch({down: 2000, up: 2650, moves: [{at: 2100, x: 8, y: 8}, {at: 2200}]}), tap);
+    // Off the card and back on it is still the same touch.
+    assert.deepEqual(touch({down: 3000, up: 3900, moves: [{at: 3100, y: 200, outside: true}, {at: 3200}]}), tap);
+    // The next touch is judged on its own, also after one that ended off the card.
+    assert.deepEqual(touch({down: 4000, up: 4700, late: 650}), ['menu']);
+    assert.deepEqual(touch({down: 5000, up: 5900, moves: [{at: 5100, y: 200, outside: true}]}), []);
+    assert.deepEqual(touch({down: 6000, up: 6700, late: 650}), ['menu']);
+  });
+
+  test(`a finger that trembles within 10 pt on ${name} still holds it`, async t => {
+    const touch = await mount(t, card);
+    assert.deepEqual(touch({down: 1000, up: 1700, moves: [{at: 1100, x: 6, y: 8}]}), ['menu']);
+    assert.deepEqual(touch({down: 2000, up: 2700, late: 650, moves: [{at: 2100, x: 6, y: 8}, {at: 2200, x: -10}]}), ['menu']);
+  });
+}
