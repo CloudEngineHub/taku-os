@@ -134,10 +134,6 @@ final class HarnessCatalog {
     }
     static JSONArray modules() { return new JSONArray(); }
     static String compose(JSONArray modules) throws Exception { return HarnessStore.canonical(modules); }
-    static JSONObject replyContract() {
-        return new JSONObject().put("protocol", "fixture").put("catalogVersion", "1")
-                .put("contractHash", "fixture").put("prompt", "Reply to the user.");
-    }
 }
 final class HarnessEnvironment {
     static JSONObject collect(JSONObject request) {
@@ -148,6 +144,8 @@ final class HarnessEnvironment {
 final class MemoryBridge {
     static JSONObject context;
     static JSONObject query;
+    static final BlockingQueue<List<String>> commands = new LinkedBlockingQueue<>();
+    static String command(String... args) { commands.add(List.of(args)); return ""; }
     static JSONObject provider(String method, JSONObject params) throws Exception {
         if (!method.equals("context")) throw new AssertionError(method);
         query = params;
@@ -173,8 +171,8 @@ final class AgentViews {
     static final File ROOT = new File("unused-view-fixture");
     static final Map<String, JSONObject> threads = new HashMap<>();
     static JSONArray rows(JSONArray threads) { return threads; }
-    static void prepareReply(String thread, JSONObject contract, boolean enabled) {}
-    static void prepareReply(String thread, JSONObject contract, boolean enabled, JSONArray provided) {}
+    static void prepareReply(String thread, boolean enabled) {}
+    static void prepareReply(String thread, boolean enabled, JSONArray provided) {}
     static void interruptReply(String thread, String turn) {}
     static void event(JSONObject event) {}
     static void runtimeClosed() {}
