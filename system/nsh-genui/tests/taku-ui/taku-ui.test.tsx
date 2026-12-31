@@ -1185,9 +1185,11 @@ describe("what a model hands over that a card cannot use", () => {
   });
 
   test("how far something is counts to 100, or to the most it is given", () => {
-    for (const [value, share] of [[0, 0], [0.5, 0.5], [1, 1], [40, 40], [100, 100], ["40", 40]] as const) expect(percent(value)).toBe(share);
+    for (const [value, share] of [[0, 0], [0.5, 0.5], [1, 1], [29, 29], [40, 40], [57.5, 57.5], [100, 100], ["40", 40]] as const) expect(percent(value)).toBe(share);
     expect(percent(1, 3).toFixed(2)).toBe("33.33");
     for (const [value, max, share] of [[0, 3, 0], [3, 3, 100], [0.25, 1, 25], ["1", "4", 25], [5, 3, 100], [-1, 3, 0]] as const) expect(percent(value, max)).toBe(share);
+    expect(Math.abs(percent(1e307, 1e308) - 10)).toBeLessThan(1e-9);
+    expect(percent(1e308, 1e-5)).toBe(100);
   });
 
   test("how far something is stays from 0 to 100 where its numbers are none", () => {
@@ -1195,10 +1197,12 @@ describe("what a model hands over that a card cannot use", () => {
     for (const max of [undefined, null, "", "all", {}, 0, -3, NaN, Infinity]) expect(percent(40, max)).toBe(40);
   });
 
+  // How much of each bar is drawn and what screen readers are told is in no step here: check-tsx.py reads both from the trace, at each line this logs.
   test("a bar is shown whatever it is given, and goes along with its list", async () => {
     const app = await given("bars");
     for (let ticks = 0; ticks <= 4; ticks++) {
-      for (const name of ["Ticked", "Words", "Nothing", "No tasks"]) expect(app.accessibility(`label:${name}`)?.role).toBe("progressbar");
+      for (const name of ["Ticked", "One of 100", "Words", "Nothing", "No tasks"]) expect(app.accessibility(`label:${name}`)?.role).toBe("progressbar");
+      console.log(`bars at ${ticks}`);
       await app.press("label:Tick one");
     }
   });

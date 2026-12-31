@@ -390,6 +390,7 @@ function Bars() {
     <TakuSurface>
       <TakuProgress value={ticked()} max={3} accessibilityLabel="Ticked" />
       <TakuButton label="Tick one" onPress={() => ticked.update((count) => count + 1)} />
+      <TakuProgress value={1} accessibilityLabel="One of 100" />
       <TakuProgress {...loose({ value: "none", max: "all" })} accessibilityLabel="Words" />
       <TakuProgress {...loose({ value: null, max: null })} accessibilityLabel="Nothing" />
       <TakuProgress value={NaN} max={0} accessibilityLabel="No tasks" />
