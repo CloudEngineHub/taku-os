@@ -54,10 +54,10 @@ test('a receipt that is not available is looked for in the current record, and p
   assert.equal(await checkRemoval(request), 'superseded', 'the same target, but somebody else asked');
 });
 
-test('a request whose own ID never arrived is followed by the current record', async () => {
+test('a request without an ID cannot claim a different receipt for the same target', async () => {
   const nameless = {...request, requestId: undefined};
   runtime.answer = () => receipt();
-  assert.equal(await removalDone(nameless, {...unavailable, accepted: true, completed: true, targetReached: true}), 'reached');
+  assert.equal(await removalDone(nameless, {...unavailable, accepted: true, completed: true, targetReached: true}), 'superseded');
   assert.deepEqual(runtime.asked, [{action: 'get', threadId: 'a'}]);
   runtime.answer = () => receipt({target: 'archive'});
   assert.equal(await checkRemoval(nameless), 'superseded');

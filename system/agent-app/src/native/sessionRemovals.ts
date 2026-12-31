@@ -33,7 +33,8 @@ export function submitRemoval(threadId: string, target: RemovalTarget, {requireI
 /** A deletion takes an unfinished request over under the same request ID, so the target has to match as well. */
 function outcomeOf({threadId, target, requestId}: RemovalRequest, now: RemovalReceipt): RemovalOutcome {
   if (!now.requestId || now.threadId !== threadId) return 'pending';
-  if (now.target !== target || requestId && now.requestId !== requestId) return 'superseded';
+  // A record for the same target may predate this submission. Without its ID, reread both lists and withhold delivery.
+  if (now.target !== target || now.requestId !== requestId) return 'superseded';
   if (!now.accepted || !now.completed) return 'pending';
   return now.targetReached ? 'reached' : now.outcome === 'no_record' ? 'noRecord' : 'pending';
 }
