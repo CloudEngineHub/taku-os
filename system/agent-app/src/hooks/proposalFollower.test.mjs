@@ -41,7 +41,8 @@ function setup(seed = {}, overrides = {}) {
     timer.run();
     await settle();
   };
-  return {state, bus, follower, board, count, pending, tick, view: source => board().views.find(item => item.binding.source === source)};
+  const card = id => board().views.find(item => item.id === id);
+  return {state, bus, follower, board, count, pending, tick, card, view: source => board().views.find(item => item.binding.source === source)};
 }
 
 test('a bus nobody subscribed to is asked for its status only, once a minute', async () => {
@@ -75,11 +76,11 @@ test('open proposals arrive with the events that made them due, from one log rea
 });
 
 test('Confirm queues the job on the bus and follows it until its reply is in the conversation', async () => {
-  const {follower, bus, board, count, pending, tick, view} = setup();
+  const {follower, bus, board, count, pending, tick, view, card} = setup();
   follower.follow();
   await settle();
   const taskId = view('calendar').id;
-  const confirmed = follower.confirm(taskId, 'once');
+  const confirmed = follower.confirm(card(taskId), 'once');
   // The card shows the choice being sent before the bus answers.
   assert.equal(view('calendar').phase, 'confirming');
   assert.equal(await confirmed, true);
@@ -98,22 +99,22 @@ test('Confirm queues the job on the bus and follows it until its reply is in the
 });
 
 test('a second tap while a choice is on its way sends nothing more', async () => {
-  const {follower, count, view} = setup();
+  const {follower, count, view, card} = setup();
   follower.follow();
   await settle();
   const taskId = view('calendar').id;
-  const [first, second, third] = [follower.confirm(taskId, 'once'), follower.confirm(taskId, 'once'), follower.decline(taskId)];
+  const [first, second, third] = [follower.confirm(card(taskId), 'once'), follower.confirm(card(taskId), 'once'), follower.decline(card(taskId))];
   assert.deepEqual(await Promise.all([first, second, third]), [true, false, false]);
   assert.deepEqual([count('confirm'), count('decline')], [1, 0]);
-  assert.equal(await follower.confirm('404', 'once'), false);
+  assert.equal(await follower.confirm({...view('thread'), id: '404'}, 'once'), false);
 });
 
 test('Dismiss declines the proposal on the bus and the card leaves', async () => {
-  const {follower, bus, board, view} = setup();
+  const {follower, bus, board, view, card} = setup();
   follower.follow();
   await settle();
   const taskId = view('notification').id;
-  assert.equal(await follower.decline(taskId), true);
+  assert.equal(await follower.decline(card(taskId)), true);
   await settle();
   assert.deepEqual(board().views.map(item => item.binding.source), ['calendar', 'thread']);
   assert.equal((await bus.repository.waiting()).value.proposals.length, 2);
@@ -123,28 +124,28 @@ test('Dismiss declines the proposal on the bus and the card leaves', async () =>
 
 test('a choice the gateway refused keeps the card open and says which one', async () => {
   let fail = true;
-  const {follower, bus, view} = setup({}, {
+  const {follower, bus, view, card} = setup({}, {
     confirm: (...args) => fail ? Promise.resolve(eventFailure('UNAVAILABLE')) : bus.repository.confirm(...args),
     decline: () => Promise.reject(new Error('IPC lost')),
   });
   follower.follow();
   await settle();
   const taskId = view('calendar').id;
-  assert.equal(await follower.confirm(taskId, 'once'), false);
+  assert.equal(await follower.confirm(card(taskId), 'once'), false);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').refused], ['open', 'confirm']);
-  assert.equal(await follower.decline(taskId), false);
+  assert.equal(await follower.decline(card(taskId)), false);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').refused], ['open', 'decline']);
   // The next attempt clears the note and goes through.
   fail = false;
-  assert.equal(await follower.confirm(taskId, 'once'), true);
+  assert.equal(await follower.confirm(card(taskId), 'once'), true);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').refused], ['queued', '']);
 });
 
 test('a proposal answered somewhere else is no longer this card’s to answer', async () => {
-  const {follower, bus, board, view, tick} = setup();
+  const {follower, bus, board, view, tick, card} = setup();
   follower.follow();
   await settle();
   const calendar = view('calendar').id, digest = view('notification').id;
@@ -154,7 +155,7 @@ test('a proposal answered somewhere else is no longer this card’s to answer', 
   assert.deepEqual(board().views.map(item => item.binding.source), ['notification', 'thread']);
   // And one is declined between two reads: Confirm finds it closed and the card leaves without a note.
   await bus.repository.decline(digest);
-  assert.equal(await follower.confirm(digest, 'once'), false);
+  assert.equal(await follower.confirm(card(digest), 'once'), false);
   await settle();
   assert.deepEqual(board().views.map(item => [item.binding.source, item.refused]), [['thread', '']]);
 });
@@ -200,7 +201,7 @@ test('folds are restored after a restart, and those of closed proposals are forg
 });
 
 test('a proposal about to close cannot be put off, and a confirmed one drops its fold', async () => {
-  const {follower, state, view} = setup();
+  const {follower, state, view, card} = setup();
   follower.follow();
   await settle();
   const taskId = view('calendar').id;
@@ -210,7 +211,7 @@ test('a proposal about to close cannot be put off, and a confirmed one drops its
   state.now = FIXTURE_NOW;
   assert.equal(follower.snooze(taskId), true);
   await settle();
-  assert.equal(await follower.confirm(taskId, 'once'), true);
+  assert.equal(await follower.confirm(card(taskId), 'once'), true);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').snoozedUntil], ['queued', 0]);
   assert.deepEqual(state.saved[state.saved.length - 1], {});
@@ -218,11 +219,11 @@ test('a proposal about to close cannot be put off, and a confirmed one drops its
 
 test('a run that failed keeps its card and the task’s own message until it is dismissed', async () => {
   const states = ['queued', 'failed'];
-  const {follower, count, pending, tick, view} = setup({}, {task: async () => ({state: states.shift() ?? 'failed', message: 'The model connection was lost.'})});
+  const {follower, count, pending, tick, view, card} = setup({}, {task: async () => ({state: states.shift() ?? 'failed', message: 'The model connection was lost.'})});
   follower.follow();
   await settle();
   const taskId = view('calendar').id;
-  await follower.confirm(taskId, 'once');
+  await follower.confirm(card(taskId), 'once');
   await settle();
   assert.equal(view('calendar').phase, 'queued');
   await tick();
@@ -242,7 +243,7 @@ test('a job whose record cannot be read is not claimed to be running', async () 
   const {follower, tick, view} = setup({}, {task: () => Promise.reject(new Error('TASK_UNAVAILABLE'))});
   follower.follow();
   await settle();
-  await follower.confirm(view('calendar').id, 'once');
+  await follower.confirm(view('calendar'), 'once');
   await settle();
   assert.equal(view('calendar').phase, 'queued');
   await tick();
@@ -362,7 +363,7 @@ test('a schedule an agent just made asks at once, before any run is due, and all
   const card = view('cron');
   assert.deepEqual([card.id, card.kind, card.phase, card.threadId, card.events], [`${id}@1`, 'grant', 'open', FIXTURE_TASK_THREAD, []]);
   assert.deepEqual(card.binding.requestedScope, schedule.requestedScope);
-  assert.equal(await follower.confirm(card.id, 'always'), true);
+  assert.equal(await follower.confirm(card, 'always'), true);
   await settle();
   assert.equal(view('cron'), undefined);
   assert.equal((await bindingOf(bus, id)).authorization, 'preauthorized');
@@ -375,7 +376,7 @@ test('“Not now” leaves the schedule asking before each run, and is not asked
   const id = bus.schedule(schedule);
   follower.follow();
   await settle();
-  assert.equal(await follower.decline(view('cron').id), true);
+  assert.equal(await follower.decline(view('cron')), true);
   await settle();
   assert.equal(view('cron'), undefined);
   const binding = await bindingOf(bus, id);
@@ -383,17 +384,17 @@ test('“Not now” leaves the schedule asking before each run, and is not asked
 });
 
 test('a yes covers the run or the schedule the card showed, and no other', async () => {
-  const {follower, bus, board} = setup({preset: 'empty'});
+  const {follower, bus, board, card} = setup({preset: 'empty'});
   const lunch = bus.schedule(schedule), dinner = bus.schedule({...schedule, label: 'Dinner'});
   const lunchRun = bus.propose(lunch, []), dinnerRun = bus.propose(dinner, []);
   follower.follow();
   await settle();
   // Once: the run is queued and its schedule still asks next time.
-  assert.equal(await follower.confirm(lunchRun, 'once'), true);
+  assert.equal(await follower.confirm(card(lunchRun), 'once'), true);
   await settle();
   assert.equal((await bindingOf(bus, lunch)).authorization, 'proposal');
   // Always: this schedule runs by itself from now on; the other one keeps its own answer.
-  assert.equal(await follower.confirm(dinnerRun, 'always'), true);
+  assert.equal(await follower.confirm(card(dinnerRun), 'always'), true);
   await settle();
   assert.deepEqual([(await bindingOf(bus, lunch)).authorization, (await bindingOf(bus, dinner)).authorization], ['proposal', 'preauthorized']);
   assert.deepEqual(board().views.map(item => item.id).sort(), [lunchRun, dinnerRun].sort());
@@ -404,7 +405,7 @@ test('a schedule that changed after its card was drawn is not allowed by that ca
   const id = bus.schedule(schedule);
   follower.follow();
   await settle();
-  const shown = view('cron').id;
+  const shown = view('cron');
   await bus.repository.save({id, expectedRevision: 1, instructions: 'Something else.'});
   assert.equal(await follower.confirm(shown, 'always'), false);
   await settle();
@@ -432,7 +433,7 @@ test('a refresh reads at once while the conversation stays at work', async () =>
 });
 
 test('a due run is the one question of its schedule, and “Not now” answers both', async () => {
-  const {follower, bus, board} = setup({preset: 'empty'});
+  const {follower, bus, board, card} = setup({preset: 'empty'});
   const id = bus.schedule(schedule);
   follower.follow();
   await settle();
@@ -441,20 +442,20 @@ test('a due run is the one question of its schedule, and “Not now” answers b
   follower.refresh();
   await settle();
   assert.deepEqual(board().views.map(item => [item.id, item.kind]), [[run, 'wake']]);
-  assert.equal(await follower.decline(run), true);
+  assert.equal(await follower.decline(card(run)), true);
   await settle();
   assert.deepEqual(board().views, []);
   assert.equal((await bindingOf(bus, id)).authorization, 'proposal');
 });
 
 test('a run that needs the user keeps its card, with the reason, until it is answered', async () => {
-  const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {task: async () => ({state: 'needs_user', message: signIn.message, messageCode: signIn.code, messageDetail: signIn.detail})});
+  const {follower, bus, count, tick, view, card} = setup({preset: 'empty'}, {task: async () => ({state: 'needs_user', message: signIn.message, messageCode: signIn.code, messageDetail: signIn.detail})});
   const id = bus.schedule(schedule);
   await bus.repository.authorize({id, revision: 1, decision: 0}, 'proposal');
   const run = bus.propose(id, []);
   follower.follow();
   await settle();
-  await follower.confirm(run, 'once');
+  await follower.confirm(card(run), 'once');
   await settle();
   await tick();
   assert.deepEqual([view('cron').id, view('cron').phase, view('cron').reason], [run, 'blocked', signIn]);
@@ -467,7 +468,7 @@ test('a run that needs the user keeps its card, with the reason, until it is ans
   await settle();
   assert.deepEqual([other.view('cron').id, other.view('cron').phase, other.view('cron').reason], [stopped, 'blocked', signIn]);
   // It can be allowed again from the card, which answers it.
-  assert.equal(await other.follower.confirm(stopped, 'always'), true);
+  assert.equal(await other.follower.confirm(other.card(stopped), 'always'), true);
   await settle();
   assert.equal(other.view('cron'), undefined);
   assert.equal((await bindingOf(other.bus, plan)).authorization, 'preauthorized');
@@ -486,11 +487,11 @@ const needsUser = {state: 'needs_user', message: signIn.message, messageCode: si
 
 test('a run that ended is forgotten once its schedule asks again, and does not come back with the answer', async () => {
   for (const [end, put] of [['failed', false], ['needs_user', false], ['failed', true], ['needs_user', true]]) {
-    const {follower, bus, board, tick} = setup({preset: 'empty'}, {task: async () => end === 'failed' ? {state: 'failed', message: 'Lost.'} : needsUser});
+    const {follower, bus, board, tick, card} = setup({preset: 'empty'}, {task: async () => end === 'failed' ? {state: 'failed', message: 'Lost.'} : needsUser});
     const id = bus.schedule(schedule), first = bus.propose(id, []);
     follower.follow();
     await settle();
-    await follower.confirm(first, 'once');
+    await follower.confirm(card(first), 'once');
     await settle();
     await tick();
     assert.deepEqual(board().views.map(item => item.id), [first], `${end}: the run says why it ended`);
@@ -499,7 +500,7 @@ test('a run that ended is forgotten once its schedule asks again, and does not c
     if (put) bus.hold(next);
     await tick();
     assert.deepEqual(board().views.map(item => item.id), put ? [] : [next], `${end}, put off ${put}: one card for one schedule`);
-    if (!put) assert.equal(await follower.decline(next), true);
+    if (!put) assert.equal(await follower.decline(card(next)), true);
     await settle();
     await tick();
     assert.deepEqual(board().views, [], `${end}, put off ${put}: the old card stays gone`);
@@ -508,18 +509,18 @@ test('a run that ended is forgotten once its schedule asks again, and does not c
 
 test('while a run works, the next question of its schedule is the one card; the run is still followed', async () => {
   const states = ['running', 'running', 'failed'];
-  const {follower, bus, board, tick} = setup({preset: 'empty'}, {task: async () => ({state: states.shift() ?? 'failed', message: 'Lost.'})});
+  const {follower, bus, board, tick, card} = setup({preset: 'empty'}, {task: async () => ({state: states.shift() ?? 'failed', message: 'Lost.'})});
   const id = bus.schedule(schedule), first = bus.propose(id, []);
   follower.follow();
   await settle();
-  await follower.confirm(first, 'once');
+  await follower.confirm(card(first), 'once');
   await settle();
   assert.deepEqual(board().views.map(item => [item.id, item.phase]), [[first, 'running']]);
   const next = bus.propose(id, []);
   await tick();
   assert.deepEqual(board().views.map(item => item.id), [next]);
   await tick();
-  assert.equal(await follower.decline(next), true);
+  assert.equal(await follower.decline(card(next)), true);
   await settle();
   assert.deepEqual(board().views, [], 'a run that failed behind a newer question is not news after it');
 });
@@ -527,15 +528,15 @@ test('while a run works, the next question of its schedule is the one card; the 
 test('a choice on its way holds for the schedule, whichever of its cards is on screen', async () => {
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {authorize: async () => { await held; return eventFailure('UNAVAILABLE'); }});
+  const {follower, bus, count, tick, view, card} = setup({preset: 'empty'}, {authorize: async () => { await held; return eventFailure('UNAVAILABLE'); }});
   const id = bus.schedule(schedule);
   follower.follow();
   await settle();
-  const answer = follower.confirm(view('cron').id, 'always');
+  const answer = follower.confirm(view('cron'), 'always');
   const run = bus.propose(id, []);
   await tick();
   assert.deepEqual([view('cron').id, view('cron').phase], [run, 'confirming']);
-  assert.equal(await follower.confirm(run, 'once'), false, 'not a second answer to the same question');
+  assert.equal(await follower.confirm(card(run), 'once'), false, 'not a second answer to the same question');
   release();
   assert.equal(await answer, false);
   await settle();
@@ -548,11 +549,47 @@ test('a card answered elsewhere cannot answer again', async () => {
     const id = bus.schedule(schedule);
     follower.follow();
     await settle();
-    const card = view('cron').id;
+    const card = view('cron');
     await bus.repository.decline(bus.propose(id, []));
     assert.equal(await (kind === 'confirm' ? follower.confirm(card, 'always') : follower.decline(card)), false);
     await settle();
     const binding = await bindingOf(bus, id);
     assert.deepEqual([binding.authorization, binding.revision, binding.decision, view('cron')], ['proposal', 1, 1, undefined]);
+  }
+});
+
+test('an answer belongs to the card it was given on, also while a refresh is already ahead of the screen', async () => {
+  for (const change of ['blocked', 'revision', 'decision', 'grant']) {
+    let ahead = null, release;
+    const held = new Promise(resolve => { release = resolve; });
+    const {follower, bus, state, tick, count, view} = setup({preset: 'empty'}, {
+      waiting: () => ahead ? Promise.resolve({ok: true, value: ahead}) : bus.repository.waiting(),
+      log: async () => { await held; return {ok: true, value: []}; },
+    });
+    const id = bus.schedule(schedule), run = change === 'grant' ? '' : bus.propose(id, []);
+    follower.follow();
+    await settle();
+    const shown = view('cron'), {value} = await bus.repository.waiting();
+    const [proposal] = value.proposals, newer = {...shown.binding, ...(change === 'revision' ? {revision: 2} : change === 'decision' ? {decision: 1} : {})};
+    const wake = {...(proposal ?? {taskId: '1796376609999', bindingId: id, threadId: shown.threadId, createdAt: FIXTURE_NOW}), binding: newer, eventIds: ['evt_unread']};
+    ahead = {proposals: change === 'blocked' ? [] : [wake], held: [], grants: [], blocked: change === 'blocked' ? [{...wake, reason: signIn}] : []};
+    // The read has its answer and still waits for the events: the screen shows the card from before.
+    await tick();
+    assert.equal(view('cron'), shown, change);
+    assert.equal(shown.id, run || `${id}@1`);
+    for (const reach of ['once', 'always']) assert.equal(await follower.confirm(shown, reach), false, `${change}: ${reach}`);
+    assert.equal(await follower.decline(shown), false, change);
+    const sent = () => state.calls.filter(call => ['authorize', 'confirm', 'decline'].includes(call));
+    assert.deepEqual(sent(), [], `${change}: nothing is sent for a question that is gone`);
+    release();
+    await settle();
+    assert.equal(view('cron').phase, change === 'blocked' ? 'blocked' : 'open');
+    assert.equal(await follower.confirm(shown, 'once'), false, `${change}: nor once the new card is there`);
+    assert.deepEqual(sent(), []);
+    // The card that is on screen now takes its own answer.
+    if (change === 'blocked') {
+      assert.equal(await follower.confirm(view('cron'), 'always'), true);
+      assert.deepEqual([count('authorize'), count('confirm')], [1, 0]);
+    }
   }
 });

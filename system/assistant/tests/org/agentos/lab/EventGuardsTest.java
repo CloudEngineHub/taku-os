@@ -30,6 +30,7 @@ public final class EventGuardsTest {
         try {
             reachIsTheOneReading();
             everyWriteIsJudgedByItsReach(new File(root, "reach"));
+            aRunKeepsNothingItsScheduleLost(new File(root, "run"));
             anOmittedModeStays(new File(root, "mode"));
             wakesOnlyMoveForward();
             recoveryRunsNothingTwice(new File(root, "recovery"));
@@ -150,6 +151,39 @@ public final class EventGuardsTest {
             rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(new JSONObject(edit.toString()).put("expectedRevision", binding.getLong("revision")), TAPPED), "mode only");
             JSONObject after = tap(events, edit.put("expectedRevision", binding.getLong("revision"))).getJSONObject("binding");
             check(after.getString("authorization").equals("preauthorized") && after.getString("permissionMode").equals(modes[1]), "The schedule stays allowed in its new mode");
+        }
+    }
+
+    /** One run was allowed to look things up unasked, on a schedule that asks for everything. Then the user decides about the schedule. */
+    private static void aRunKeepsNothingItsScheduleLost(File root) throws Exception {
+        JSONObject lookup = new JSONObject().put("action", "refresh");
+        for (boolean running : new boolean[]{false, true}) for (String way : new String[]{"authorize", "set", "mode", "always", "quiet"}) {
+            String name = way + (running ? " while it runs" : " while it waits");
+            File home = new File(root, way + running);
+            ProactiveEvents events = ProactiveEventsTest.open(home);
+            JSONObject made = schedule(events, new JSONObject().put("capabilities", new JSONArray().put("web_lookup")));
+            tap(events, authorize(made, "proposal").put("permissionMode", "ask"));
+            File job = nextRun(events, home);
+            tap(events, confirm(binding(events), job, false).put("permissionMode", "readOnly"));
+            if (running) check(events.bus.admit(job.getName(), A) != null && events.bus.turnReach(job.getName(), A).permits("weather", lookup), "The run looks up without asking");
+            JSONObject seen = binding(events), edit = new JSONObject().put("action", "set").put("id", seen.getString("id")).put("expectedRevision", seen.getLong("revision"));
+            check(seen.getString("permissionMode").equals("ask") && seen.getString("authorization").equals("proposal"), "Its schedule still asks");
+            switch (way) {
+                case "authorize" -> tap(events, authorize(seen, "preauthorized").put("permissionMode", "ask"));
+                case "set" -> tap(events, authorize(seen, "preauthorized").put("permissionMode", "ask").put("action", "set"));
+                case "mode" -> events.request(edit.put("permissionMode", "ask"), TAPPED);
+                case "always" -> {
+                    ProactiveEventsTest.clock.addAndGet(60_000);
+                    check(ProactiveEventsTest.tick(events) == 1, "The next run asks");
+                    tap(events, confirm(seen, new File(events.control(new JSONObject().put("action", "proposals")).getJSONArray("proposals").getJSONObject(0).getString("taskId")), true));
+                }
+                default -> events.request(edit.put("doNotDisturb", new JSONObject().put("start", "22:00").put("end", "07:00").put("timeZone", "UTC")), TAPPED);
+            }
+            boolean kept = way.equals("quiet");
+            check(state(events, job).equals(kept ? running ? "running" : "confirmed" : running ? "stopping" : "revoked"), name + ": " + state(events, job));
+            check(new File(job, "cancel").isFile() != kept, "and its job with it: " + name);
+            if (!running) check((events.bus.admit(job.getName(), A) != null) == kept, "It starts only if it still may: " + name);
+            check(events.bus.turnReach(job.getName(), A).permits("weather", lookup) == kept, "No lookup goes unasked any more: " + name);
         }
     }
 

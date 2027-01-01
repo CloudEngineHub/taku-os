@@ -21,6 +21,8 @@ public final class EventDispatchTest {
     public static void main(String[] args) throws Exception {
         ordinaryWeather();
         scheduledWeather();
+        everyNameIsTheSameTool();
+        takenBackWhileItWaits();
         takenBackWhileAsked();
         takenBackWhileTheRuntimeAsks();
         anEndedTurnIsNeverFull();
@@ -210,6 +212,101 @@ public final class EventDispatchTest {
             check(!ok(run(call(task.thread, "weather", weather("refresh")))) && MemoryBridge.fetched == before && NativeBridge.phonePermission(task.thread).equals("readOnly"),
                     "Full access of the conversation is not the task's");
         }
+    }
+
+    /** A runtime may put its own prefix before a tool's name: the grant covers the tool, and nothing beside it. */
+    private static void everyNameIsTheSameTool() throws Exception {
+        JSONObject both = new JSONObject().put("capabilities", new JSONArray().put("background_apps").put("web_lookup")).put("packages", new JSONArray().put(SHOP));
+        try (Scheduled task = new Scheduled("readOnly", both)) {
+            for (String prefix : new String[]{"taku_phone.", "taku_phone/", "taku_phone__"}) {
+                for (String tool : new String[]{"open_app", "request_apps", "release_apps", "weather"}) {
+                    check(NativeBridge.callPermission(call(task.thread, prefix + tool, arguments(tool, SHOP))).equals("full"), "In the grant: " + prefix + tool);
+                    JSONObject beyond = tool.equals("weather") ? weather("set_location") : arguments(tool, "com.example.other");
+                    check(NativeBridge.callPermission(call(task.thread, prefix + tool, beyond)).equals("readOnly"), "Beyond it: " + prefix + tool);
+                }
+                for (String action : new String[]{"refresh", "search_cities"}) {
+                    int before = MemoryBridge.fetched;
+                    check(ok(run(call(task.thread, prefix + "weather", weather(action)))) && MemoryBridge.fetched == before + 1, "The lookup is made: " + prefix + action);
+                }
+                int before = MemoryBridge.fetched;
+                check(!ok(run(call(task.thread, prefix + "weather", weather("set_location")))) && MemoryBridge.fetched == before, "and no other: " + prefix);
+            }
+        }
+    }
+
+    private static JSONObject arguments(String tool, String pkg) throws Exception {
+        return tool.equals("weather") ? weather("refresh") : tool.equals("open_app") ? new JSONObject().put("packageName", pkg)
+                : new JSONObject().put("packages", new JSONArray().put(pkg)).put("taskTitle", "Order status");
+    }
+
+    /** The schedule is taken back while its call already waits for a screen or an App: the dispatch hands that wait the live permission. */
+    private static void takenBackWhileItWaits() throws Exception {
+        String other = "00000000-0000-4000-8000-000000000002";
+        for (String tool : new String[]{"open_app", "release_apps", "request_apps"}) try (Scheduled task = new Scheduled("readOnly", apps())) {
+            DedicatedScreens screens = screens();
+            boolean queued = tool.equals("request_apps");
+            screens.request(queued ? other : task.thread, java.util.Map.of(SHOP, "Shop"), "Order status");
+            var busy = new java.util.concurrent.CountDownLatch(1);
+            var go = new java.util.concurrent.CountDownLatch(1);
+            var step = CompletableFuture.runAsync(() -> {
+                try { screens.withScreen(queued ? other : task.thread, DedicatedScreens.Use.LOOK, null, screen -> { busy.countDown(); go.await(); return new JSONObject(); }); }
+                catch (Exception failed) { throw new AssertionError(failed); }
+            });
+            check(busy.await(10, TimeUnit.SECONDS), "A step is in flight");
+            var waiting = begin(call(task.thread, tool, arguments(tool, SHOP)));
+            awaitBlocked();
+            check(!waiting.isDone(), "It waits: " + tool);
+            task.takeBack();
+            go.countDown();
+            step.get(10, TimeUnit.SECONDS);
+            if (queued) screens.release(other, List.of(SHOP));
+            JSONObject reply = waiting.get(10, TimeUnit.SECONDS);
+            check(!ok(reply) && reply.toString().contains("PERMISSION_DENIED"), "It ends with the permission: " + tool + " " + reply);
+            check(screens.status(task.thread).toString().contains(SHOP) != queued, "and changes nothing: " + tool + " " + screens.status(task.thread));
+        } finally { screens(null); }
+    }
+
+    /** The worker of the one call under way has reached its wait. */
+    private static void awaitBlocked() throws Exception {
+        for (int i = 0; i < 2000; i++) {
+            for (var entry : Thread.getAllStackTraces().entrySet())
+                if (entry.getKey().getName().equals("phone-native-tool") && entry.getKey().getState() == Thread.State.WAITING
+                        && java.util.Arrays.stream(entry.getValue()).anyMatch(frame -> frame.getClassName().equals(DedicatedScreens.class.getName()))) return;
+            Thread.sleep(5);
+        }
+        throw new AssertionError("The call never waited");
+    }
+
+    /** The production ledger over a phone that starts any screen and runs no App. */
+    private static DedicatedScreens screens() throws Exception {
+        PhoneExecutionScreens.Host host = new PhoneExecutionScreens.Host() {
+            private final java.util.Map<String, JSONObject> running = new java.util.concurrent.ConcurrentHashMap<>();
+            @Override public JSONObject start(String key) throws Exception {
+                running.put(key, new JSONObject().put("screenKey", key).put("generation", java.util.UUID.randomUUID().toString()).put("displayId", running.size() + 2));
+                return status(key);
+            }
+            @Override public JSONObject status(String key) throws Exception { return new JSONObject(running.get(key).toString()); }
+            @Override public void stop(String key, String generation) { running.remove(key); }
+        };
+        PhoneTasks tasks = new PhoneTasks() {
+            @Override public List<Task> list() { return List.of(); }
+            @Override public List<AppActivity> appActivities() { return List.of(); }
+            @Override public void remove(int id) { throw new AssertionError("No task to close"); }
+        };
+        DedicatedScreens.Clock clock = new DedicatedScreens.Clock() {
+            @Override public long now() { return System.nanoTime() / 1_000_000; }
+            @Override public void after(long ms, Runnable run) { }
+        };
+        DedicatedScreens screens = new DedicatedScreens(host, tasks, clock, (method, params) -> method.equals("thread/read")
+                ? new JSONObject().put("thread", new JSONObject().put("id", params.getString("threadId")).put("source", "appServer")) : new JSONObject(), () -> "en", System.err::println);
+        screens(screens);
+        return screens;
+    }
+
+    private static void screens(DedicatedScreens value) throws Exception {
+        java.lang.reflect.Field field = DedicatedScreensOnDevice.class.getDeclaredField("shared");
+        field.setAccessible(true);
+        field.set(null, value);
     }
 
     /** The user allows one action and takes the schedule back before it runs. */

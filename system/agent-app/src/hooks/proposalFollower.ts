@@ -58,13 +58,13 @@ export interface ProposalFollower {
   /** Something that may have left the user a question just ended: reads now, whatever the pace. */
   refresh(): void;
   /**
-   * The user's yes, for what the card showed: runs a proposal, `once` or with its schedule from now on
+   * The user's yes to the card as it was drawn: runs a proposal, `once` or with its schedule from now on
    * (`always`); allows the schedule of a card that has no run to start. Resolves true once the bus took
-   * it. The bus is read again either way.
+   * it, and the bus is read again either way. A card whose question no longer stands sends nothing.
    */
-  confirm(id: string, reach: GrantReach): Promise<boolean>;
+  confirm(shown: ProposalView, reach: GrantReach): Promise<boolean>;
   /** Closes the card without running anything: resolves true once the bus took the no. */
-  decline(id: string): Promise<boolean>;
+  decline(shown: ProposalView): Promise<boolean>;
   /** "Later": folds the card for an hour (less near its expiry). False when it closes too soon to come back to. */
   snooze(taskId: string): boolean;
   /** Unfolds a card "Later" folded. */
@@ -259,10 +259,16 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
     void cycle(generation);
   };
 
-  /** Sends one answer for the card [id]: the revision and the question it showed go with it, so the bus refuses one to a schedule that has changed or was answered since. */
-  const answer = async (id: string, kind: 'confirm' | 'decline', reach: GrantReach): Promise<boolean> => {
-    const proposal = open.get(id), binding = proposal?.binding ?? grants.get(id) ?? blocked.get(id)?.binding;
-    if (!binding || sending.has(binding.id)) return false;
+  /**
+   * Sends one answer to the card the user saw. What is known can be ahead of the screen while a read is
+   * under way, and the same run may by then ask something else, so the card itself says which question is
+   * answered: its own kind, revision and decision, or nothing is sent. They go with the answer too, so the
+   * bus refuses one to a schedule that has changed or was answered since.
+   */
+  const answer = async ({id, kind: asks, reason, binding}: ProposalView, kind: 'confirm' | 'decline', reach: GrantReach): Promise<boolean> => {
+    const proposal = asks === 'wake' && !reason ? open.get(id) : undefined;
+    const current = asks === 'grant' ? grants.get(id) : (reason ? blocked.get(id) : proposal)?.binding;
+    if (!current || current.id !== binding.id || current.revision !== binding.revision || current.decision !== binding.decision || sending.has(binding.id)) return false;
     sending.set(binding.id, kind === 'confirm' ? 'confirming' : 'declining');
     refused.delete(binding.id);
     emit();
@@ -304,8 +310,8 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
       kick();
     },
     refresh: kick,
-    confirm: (id, reach) => answer(id, 'confirm', reach),
-    decline: id => answer(id, 'decline', 'once'),
+    confirm: (shown, reach) => answer(shown, 'confirm', reach),
+    decline: shown => answer(shown, 'decline', 'once'),
     snooze(taskId) {
       const proposal = open.get(taskId);
       if (!proposal || sending.has(proposal.bindingId)) return false;

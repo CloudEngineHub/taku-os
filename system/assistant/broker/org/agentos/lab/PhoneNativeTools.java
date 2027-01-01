@@ -837,17 +837,18 @@ final class PhoneNativeTools {
      args.getString("url"),args.getString("question"),args.optString("mode","auto"),VideoUnderstandClient.loadConfig()).toString());
   }
   String thread = p.optString("threadId");
+  java.util.function.BooleanSupplier stillAllowed = NativeBridge.stillAllowed(p, approved);
   if (name.equals("request_apps")) {
    java.util.Map<String, String> apps = new java.util.LinkedHashMap<>();
    for (String pkg : packages(args)) apps.put(pkg, PhoneAppCatalog.requireLaunchable(pkg).optString("label", pkg));
-   return text(DedicatedScreensOnDevice.shared().request(thread, apps, args.optString("taskTitle"), p.optString("turnId")).toString());
+   return text(DedicatedScreensOnDevice.shared().request(thread, apps, args.optString("taskTitle"), p.optString("turnId"), stillAllowed).toString());
   }
   if (name.equals("hand_over_screen"))
    return text(DedicatedScreensOnDevice.shared().keepForUser(thread, p.optString("turnId")).toString());
   if (name.equals("screen_status"))
    return text(DedicatedScreensOnDevice.shared().status(thread).toString());
   if (name.equals("release_apps"))
-   return text(DedicatedScreensOnDevice.shared().release(thread, packages(args)).toString());
+   return text(DedicatedScreensOnDevice.shared().release(thread, packages(args), stillAllowed).toString());
   if (name.equals("read_web_address")) {
    if (!PhoneBrowserAddress.CHROME.equals(args.opt("packageName"))) throw new IOException("BROWSER_ADDRESS_UNSUPPORTED");
    boolean hasElisionOption=args.has("allowSchemeElided");
@@ -889,7 +890,7 @@ final class PhoneNativeTools {
       return actionResult(observation,result,mode);
      }
      return executeScreen(p, arguments, toolName, screen,observation,mode);
-    });
+    }, stillAllowed);
  }
  private static JSONObject readWebAddress(PhoneExecutionScreens.Screen screen,String origin,boolean allowSchemeElided)throws Exception {
   PhoneTextInput.AUTOMATION_LOCK.lockInterruptibly();

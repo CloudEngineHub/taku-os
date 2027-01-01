@@ -73,7 +73,7 @@ export function ProactiveChatShot({language, interface: ui}: {language: SampleLa
         const own = view.threadId === FIXTURE_MAIN_THREAD;
         return <ProposalCard key={view.id} language={ui} view={view} now={FIXTURE_NOW}
           conversation={own ? '' : threads.find(thread => thread.id === view.threadId)?.title ?? ''}
-          onConfirm={reach => follower.confirm(view.id, reach)} onDismiss={() => follower.decline(view.id)} onLater={() => follower.snooze(view.id)}
+          onConfirm={reach => follower.confirm(view, reach)} onDismiss={() => follower.decline(view)} onLater={() => follower.snooze(view.id)}
           onShow={() => follower.show(view.id)} onClear={() => follower.dismiss(view.id)} onView={own ? undefined : () => {}} onManage={() => {}}/>;
       })}
     </View>

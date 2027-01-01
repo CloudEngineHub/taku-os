@@ -400,7 +400,9 @@ final class ProactiveEventBus {
             if (enabled && (caller.isUser() ? same && !stated && base.optBoolean("grantPending") : cronBinding && (!same || base.optBoolean("grantPending"))))
                 binding.put("grantPending", true);
             List<JSONObject> asked = same && yes ? asked(next, before) : List.of();
-            boolean narrowed = before != null && !allowance(binding).covers(allowance(before));
+            // An edit that says nothing about what is allowed, such as quiet hours, leaves a run what it was given.
+            boolean says = stated || caller.isUser() && spec.has("permissionMode");
+            boolean narrowed = before != null && (!allowance(binding).covers(allowance(before)) || says && runExceeds(next, before, allowance(binding)));
             boolean ends = before != null && (!same || inForce(next, before) && (narrowed || !granted && (stated || before.getString("authorization").equals("preauthorized"))));
             next.getJSONObject("bindings").put(id, binding);
             if (!enabled) {
@@ -446,13 +448,24 @@ final class ProactiveEventBus {
 
     /** Whether the user's word holds for this binding now: for every run, or for a single one that has not ended. */
     private static boolean inForce(JSONObject next, JSONObject binding) throws Exception {
-        if (binding.getString("authorization").equals("preauthorized")) return true;
+        return binding.getString("authorization").equals("preauthorized") || !allowedRuns(next, binding).isEmpty();
+    }
+
+    /** The runs of this version of the binding that the user's word lets work. */
+    private static List<JSONObject> allowedRuns(JSONObject next, JSONObject binding) throws Exception {
+        List<JSONObject> result = new ArrayList<>();
         JSONArray wakes = next.getJSONArray("wakes");
         for (int i = 0; i < wakes.length(); i++) {
             JSONObject wake = wakes.getJSONObject(i);
-            if (wake.getString("bindingId").equals(binding.getString("id")) && wake.has("permissionMode") && WakeState.ALLOWED.contains(wake.getString("state"))
-                    && authRevision(wake.getJSONObject("binding")) == authRevision(binding)) return true;
+            if (wake.getString("bindingId").equals(binding.getString("id")) && WakeState.ALLOWED.contains(wake.getString("state"))
+                    && authRevision(wake.getJSONObject("binding")) == authRevision(binding)) result.add(wake);
         }
+        return result;
+    }
+
+    /** Whether a run holds anything {@code now} leaves out: a single run can have been allowed in another mode than its binding has. */
+    private static boolean runExceeds(JSONObject next, JSONObject binding, EventReach now) throws Exception {
+        for (JSONObject wake : allowedRuns(next, binding)) if (!now.covers(EventReach.of(wake))) return true;
         return false;
     }
 
@@ -771,7 +784,8 @@ final class ProactiveEventBus {
      */
     private void answer(JSONObject next, JSONObject binding, String permission, long now) throws Exception {
         List<JSONObject> asked = asked(next, binding);
-        boolean ends = inForce(next, binding) && !EventReach.granted(permission, binding.opt("requestedScope")).covers(allowance(binding));
+        EventReach allowed = EventReach.granted(permission, binding.opt("requestedScope"));
+        boolean ends = inForce(next, binding) && !allowed.covers(allowance(binding)) || runExceeds(next, binding, allowed);
         grant(binding, permission, now);
         if (ends) binding.put("authRevision", binding.getLong("revision"));
         for (JSONObject wake : asked) decide(next, wake, binding, "confirmed", permission, now);

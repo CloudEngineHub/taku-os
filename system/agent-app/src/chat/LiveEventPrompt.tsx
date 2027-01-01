@@ -10,8 +10,9 @@ import {containsChinese} from '../theme';
 export interface LiveEventActions {
   /** The user moved on to the card [id]. */
   onShow: (id: string) => void;
-  onConfirm: (id: string, reach: GrantReach) => void;
-  onDecline: (id: string) => void;
+  /** The user's answer to the card as it was drawn. */
+  onConfirm: (shown: ProposalView, reach: GrantReach) => void;
+  onDecline: (shown: ProposalView) => void;
   /** The user has seen why a run stopped. */
   onClear: (id: string) => void;
 }
@@ -56,9 +57,9 @@ export function LiveEventPrompt({views, shownId, now, language, onShow, onConfir
       </ScrollView>
       <View style={styles.actions}>
         {blocked ? button('live-event-clear', t('gotIt'), false, () => onClear(view.id))
-          : button('live-event-decline', t(view.binding.cron ? 'notNow' : 'dismiss'), false, () => onDecline(view.id))}
+          : button('live-event-decline', t(view.binding.cron ? 'notNow' : 'dismiss'), false, () => onDecline(view))}
         {proposalChoices(view).reverse().map(({reach, label}, at, all) =>
-          button(reach === 'always' ? 'live-event-allow' : 'live-event-once', t(label), at === all.length - 1, () => onConfirm(view.id, reach)))}
+          button(reach === 'always' ? 'live-event-allow' : 'live-event-once', t(label), at === all.length - 1, () => onConfirm(view, reach)))}
       </View>
     </View>
   );

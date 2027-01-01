@@ -388,7 +388,7 @@ final class NativeBridge {
   if(!eventCall(call))return mode;
   EventReach reach=EventTurn.reach(call);
   if(reach.askable())return "readOnly".equals(mode)?mode:"ask";
-  try{return reach.permits(call.optString("tool"),call.optJSONObject("arguments"))?"full":"readOnly";}
+  try{return reach.permits(EventOutcome.toolName(call),call.optJSONObject("arguments"))?"full":"readOnly";}
   catch(Exception invalid){return "readOnly";}
  }}
  static String callPermission(JSONObject call){return callPermission(call,"full");}
@@ -402,6 +402,8 @@ final class NativeBridge {
  private static boolean eventActionWithdrawn(JSONObject call,boolean approved){
   return eventCall(call)&&!"read".equals(call.optString(EVENT_CALL))&&!actionAllowed(callPermission(call),approved);
  }
+ /** Asked again by an action that waits or takes several steps, before each step that changes something. Takes the broker lock. */
+ static BooleanSupplier stillAllowed(JSONObject call,boolean approved){return ()->!eventActionWithdrawn(call,approved);}
  private static boolean actionAllowed(String mode,boolean approved){return "full".equals(mode)||"ask".equals(mode)&&approved;}
  /**
   * Threads whose task request named no permission mode (a shortcut or another background task): the turn

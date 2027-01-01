@@ -1137,7 +1137,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   // The Live call card floats just under the title row (the Duo call card's place).
   const floatingCardTop = headerBottom + 8;
   const livePrompt = <LiveEventPrompt views={livePrompts} shownId={livePromptId} onShow={setLivePromptId} now={proposalClock} language={language}
-    onConfirm={(id, reach) => { void proactive.confirm(id, reach); }} onDecline={id => { void proactive.decline(id); }} onClear={proactive.dismiss}/>;
+    onConfirm={(shown, reach) => { void proactive.confirm(shown, reach); }} onDecline={shown => { void proactive.decline(shown); }} onClear={proactive.dismiss}/>;
   const composerGlass = useMemo(() => stackFrame && composerFrame ? {x: stackFrame.x + composerFrame.x, y: stackFrame.y + composerFrame.y,
     width: composerFrame.width, height: composerFrame.height, radius: !composerStacked && multilineComposer ? 24 : 32, sigma: chatBlur.glassSigma} : null,
   [stackFrame, composerFrame, composerStacked, multilineComposer]);
@@ -1324,7 +1324,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
         const thread = own ? undefined : props.threads?.find(item => item.id === view.threadId);
         return <ProposalCard key={view.id} language={language} view={view} now={Math.max(proposalClock, view.createdAt)}
           conversation={own ? '' : view.threadId === resolvedPrimaryId ? chatTitle : thread?.title || ct('task')}
-          onConfirm={reach => proactive.confirm(view.id, reach)} onDismiss={() => proactive.decline(view.id)}
+          onConfirm={reach => proactive.confirm(view, reach)} onDismiss={() => proactive.decline(view)}
           onLater={() => { const folded = proactive.snooze(view.id); if (folded) setProposalClock(Date.now()); return folded; }}
           onShow={() => proactive.show(view.id)} onClear={() => proactive.dismiss(view.id)}
           onView={own || !thread ? undefined : () => selectTaskThread(view.threadId)}
