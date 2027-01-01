@@ -47,19 +47,13 @@ final class ProactiveEventJobs {
         throw new IOException("Could not create a task in the existing queue");
     }
 
-    static String permission(JSONObject wake) throws Exception {
-        return eventPermission(wake.optString("permissionMode", wake.getJSONObject("binding").optString("permissionMode", "readOnly")));
-    }
-
-    private static String eventPermission(String mode) { return ProactiveEventBus.PERMISSION_MODES.contains(mode) ? mode : "readOnly"; }
-
     /**
      * The permission mode a task request runs with, for every runtime. An event task has only the bus's
      * own modes; `full` or anything unknown is a read-only turn. Any other request must name a known mode.
      */
     static String turnPermission(JSONObject request) throws IOException {
         String mode = request.optString("permissionMode", "full");
-        if (EventTurn.isEvent(request)) return eventPermission(mode);
+        if (EventTurn.isEvent(request)) return EventReach.mode(request);
         if (!java.util.Set.of("readOnly", "ask", "full").contains(mode)) throw new IOException("INVALID_PERMISSION_MODE");
         return mode;
     }
@@ -78,7 +72,7 @@ final class ProactiveEventJobs {
 
     static JSONObject request(JSONObject wake, long now) throws Exception {
         JSONObject binding = wake.getJSONObject("binding");
-        String permission = permission(wake);
+        String permission = EventReach.mode(wake);
         JSONObject request = new JSONObject().put("id", wake.getString("taskId")).put("prompt", ProactiveEventContext.wakePrompt(wake, permission))
                 .put("foreground", FOREGROUND).put("screenshot", "").put("createdAt", now)
                 .put("conversationId", wake.getString("threadId")).put("permissionMode", permission)
@@ -130,19 +124,11 @@ final class ProactiveEventJobs {
         File directory = directory(wake.getString("taskId"));
         File request = new File(directory, "request.json");
         JSONObject saved = request.isFile() ? new JSONObject(read(request)) : request(wake, now);
-        String permission = permission(wake);
+        String permission = EventReach.mode(wake);
         saved.put("permissionMode", permission).put("prompt", ProactiveEventContext.wakePrompt(wake, permission)).put("confirmedAt", now);
         write(request, saved.toString());
         state(directory, saved, "queued", QUEUED);
         publish(wake);
-    }
-
-    void declined(JSONObject wake, long now) throws Exception {
-        File directory = directory(wake.getString("taskId"));
-        File request = new File(directory, "request.json");
-        JSONObject saved = request.isFile() ? new JSONObject(read(request)) : request(wake, now);
-        state(directory, saved, "cancelled", DECLINED);
-        write(new File(directory, "done"), "declined");
     }
 
     /** The user snoozed a proposal: the job keeps waiting without `ready`, and says until when. */
@@ -165,19 +151,22 @@ final class ProactiveEventJobs {
     }
 
     /**
-     * The grant this job was made under is gone. A published job ends through its own cancel marker, which
-     * the queue and a running turn both obey; an unpublished proposal is closed here.
+     * The bus ended this wake before or while it ran. A published job ends through its own cancel marker,
+     * which the queue and a running turn both obey; one that was never handed over gets its end here, also
+     * when the answer came before its files. A purged conversation has no directory left.
      */
-    void revoked(JSONObject wake) throws Exception {
+    void close(JSONObject wake, long now) throws Exception {
         File directory = new File(tasks, wake.getString("taskId"));
-        File request = new File(directory, "request.json");
-        if (!request.isFile() || new File(directory, "done").exists()) return;
+        if (!directory.isDirectory() || new File(directory, "done").exists()) return;
         if (new File(directory, "ready").exists()) {
             write(new File(directory, "cancel"), "1");
             return;
         }
-        state(directory, new JSONObject(read(request)), "cancelled", REVOKED);
-        write(new File(directory, "done"), "cancelled");
+        File request = new File(directory, "request.json");
+        if (!request.isFile()) write(request, request(wake, now).toString());
+        boolean declined = wake.getString("state").equals("declined");
+        state(directory, new JSONObject(read(request)), "cancelled", declined ? DECLINED : REVOKED);
+        write(new File(directory, "done"), declined ? "declined" : "cancelled");
     }
 
     /** The code and detail a finished job recorded for its terminal message. */

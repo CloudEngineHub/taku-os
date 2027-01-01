@@ -222,7 +222,8 @@ public final class ProactiveEventsTest {
         check(open.length() == 1 && open.getJSONObject(0).getString("taskId").equals(id), "Proposal is listed for the user");
         check(events.tool(A, new JSONObject().put("action", "list")).getJSONArray("proposals").length() == 1, "The agent sees its open proposal");
         check(events.tool(B, new JSONObject().put("action", "list")).getJSONArray("proposals").length() == 0, "Other conversations do not");
-        JSONObject confirmed = events.control(new JSONObject().put("action", "confirm").put("taskId", id).put("permissionMode", "ask"));
+        JSONObject confirmed = events.control(new JSONObject().put("action", "confirm").put("taskId", id).put("permissionMode", "ask")
+                .put("expectedRevision", open.getJSONObject(0).getJSONObject("binding").getLong("revision")));
         check(confirmed.getString("permissionMode").equals("ask") && new File(directory, "ready").isFile(), "Confirmation publishes the job");
         check(read(new File(directory, "request.json")).getString("permissionMode").equals("ask"), "The chosen permission reaches the job");
         rejects("EVENT_PROPOSAL_NOT_OPEN", () -> events.control(new JSONObject().put("action", "decline").put("taskId", id)));
@@ -383,11 +384,11 @@ public final class ProactiveEventsTest {
         for (int round = 0; round < 2; round++) {
             File job = nextRun(events, root);
             check(new File(job, "ready").isFile() && waiting(events, "proposals").length() == 0, "Run " + round + " starts without asking");
-            check(events.bus.turnScope(job.getName(), A) == null, "No grant before the queue admits the job");
-            JSONObject wake = events.bus.admit(job.getName());
-            check(wake != null && ProactiveEventJobs.permission(wake).equals("readOnly"), "Admitted, and still a read-only turn");
-            check(EventExecutionScope.permits(events.bus.turnScope(job.getName(), A), "open_app", openShop()), "The granted app may be opened");
-            check(events.bus.turnScope(job.getName(), B) == null, "No other conversation shares the grant");
+            check(events.bus.turnReach(job.getName(), A).equals(EventReach.NONE), "No grant before the queue admits the job");
+            JSONObject wake = events.bus.admit(job.getName(), A);
+            check(wake != null && EventReach.mode(wake).equals("readOnly"), "Admitted, and still a read-only turn");
+            check(events.bus.turnReach(job.getName(), A).permits("open_app", openShop()), "The granted app may be opened");
+            check(events.bus.turnReach(job.getName(), B).equals(EventReach.NONE), "No other conversation shares the grant");
             finish(job, "completed");
         }
         // Declining at creation keeps the schedule and its questions at run time.
@@ -403,14 +404,14 @@ public final class ProactiveEventsTest {
         JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
         File first = nextRun(events, root);
         events.control(new JSONObject().put("action", "confirm").put("taskId", first.getName()).put("expectedRevision", made.getLong("revision")));
-        check(events.bus.admit(first.getName()) != null && EventExecutionScope.permits(events.bus.turnScope(first.getName(), A), "open_app", openShop()),
+        check(events.bus.admit(first.getName(), A) != null && events.bus.turnReach(first.getName(), A).permits("open_app", openShop()),
                 "This run has the requested scope");
         finish(first, "completed");
         File second = nextRun(events, root);
         check(!new File(second, "ready").exists() && waiting(events, "proposals").length() == 1, "The next run asks again");
         events.control(new JSONObject().put("action", "confirm").put("taskId", second.getName()).put("expectedRevision", made.getLong("revision")).put("always", true));
         check(new File(second, "ready").isFile() && tick(events) == 0, "Allowing the schedule runs the job that asked, once");
-        check(events.bus.admit(second.getName()) != null && events.bus.turnScope(second.getName(), A) != null, "The job stands on the grant made with it");
+        check(events.bus.admit(second.getName(), A) != null && events.bus.turnReach(second.getName(), A).autoWake(), "The job stands on the grant made with it");
         finish(second, "completed");
         check(new File(nextRun(events, root), "ready").isFile(), "Later runs do not ask");
     }
@@ -435,7 +436,7 @@ public final class ProactiveEventsTest {
             check(changed.getString("authorization").equals("proposal") && !changed.has("executionScope") && changed.getLong("revision") > granted.getLong("revision"),
                     "An agent's change of " + edit[0] + " withdraws the grant");
             check(waiting(events, "grants").length() == (edit[0].equals("enabled") ? 0 : 1), "and asks again unless it was switched off: " + edit[0]);
-            check(events.bus.admit(queued.getName()) == null && new File(queued, "cancel").isFile(), "The job queued under the old grant never runs: " + edit[0]);
+            check(events.bus.admit(queued.getName(), A) == null && new File(queued, "cancel").isFile(), "The job queued under the old grant never runs: " + edit[0]);
             rejects("EVENT_BINDING_STALE_REVISION", () -> events.control(authorize(granted, "preauthorized")));
         }
         // Quiet hours only delay a wake: neither the grant nor the queued job is touched.
@@ -445,7 +446,7 @@ public final class ProactiveEventsTest {
         File queued = nextRun(events, new File(root, "quiet"));
         JSONObject quiet = events.control(new JSONObject().put("action", "set").put("id", made.getString("id"))
                 .put("doNotDisturb", new JSONObject().put("start", "01:00").put("end", "02:00").put("timeZone", "UTC"))).getJSONObject("binding");
-        check(quiet.getString("authorization").equals("preauthorized") && events.bus.admit(queued.getName()) != null, "Quiet hours keep the grant");
+        check(quiet.getString("authorization").equals("preauthorized") && events.bus.admit(queued.getName(), A) != null, "Quiet hours keep the grant");
     }
 
     static void revokedJobsNeverRun(File root) throws Exception {
@@ -460,22 +461,22 @@ public final class ProactiveEventsTest {
         JSONObject current = waiting(events, "grants").getJSONObject(0);
         events.control(authorize(current, "preauthorized"));
         File running = nextRun(events, root);
-        check(events.bus.admit(running.getName()) != null, "Running");
+        check(events.bus.admit(running.getName(), A) != null, "Running");
         // A restart re-reads the same committed grant.
         ProactiveEvents restarted = open(root);
-        check(restarted.bus.turnScope(running.getName(), A) != null, "The grant survives a restart");
+        check(restarted.bus.turnReach(running.getName(), A).autoWake(), "The grant survives a restart");
         JSONObject live = restarted.control(new JSONObject().put("action", "list")).getJSONArray("bindings").getJSONObject(0);
         JSONObject off = restarted.control(authorize(live, "proposal")).getJSONObject("binding");
         check(off.getString("authorization").equals("proposal") && !off.has("executionScope"), "Taking it back clears the scope");
-        check(restarted.bus.turnScope(running.getName(), A) == null && new File(running, "cancel").isFile(), "The running job loses the grant and is stopped");
-        check(open(root).bus.admit(running.getName()) == null, "and cannot be admitted again after a crash");
+        check(restarted.bus.turnReach(running.getName(), A).equals(EventReach.NONE) && new File(running, "cancel").isFile(), "The running job loses the grant and is stopped");
+        check(open(root).bus.admit(running.getName(), A) == null, "and cannot be admitted again after a crash");
         finish(running, "cancelled");
         // An agent that retires its own schedule from inside the run finishes that run, without the grant.
         JSONObject again = restarted.control(authorize(off, "preauthorized")).getJSONObject("binding");
         File last = nextRun(restarted, root);
-        check(restarted.bus.admit(last.getName()) != null, "Running again");
+        check(restarted.bus.admit(last.getName(), A) != null, "Running again");
         restarted.tool(A, new JSONObject().put("action", "unsubscribe").put("id", again.getString("id")));
-        check(restarted.bus.turnScope(last.getName(), A) == null && !new File(last, "cancel").exists(), "Its own turn goes on read-only");
+        check(restarted.bus.turnReach(last.getName(), A).equals(EventReach.NONE) && !new File(last, "cancel").exists(), "Its own turn goes on read-only");
     }
 
     static void onlyTheUserCanGrant(File root) throws Exception {
@@ -487,8 +488,10 @@ public final class ProactiveEventsTest {
         JSONObject grant = authorize(made, "preauthorized").put("op", "proactiveEvents");
         rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(grant, none));
         rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(new JSONObject(grant.toString()).put("uiVoucher", "guessed"), user));
-        rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(new JSONObject().put("action", "set").put("id", made.getString("id")).put("authorization", "preauthorized"), none));
-        rejects("EVENT_REVISION_REQUIRED", () -> events.request(new JSONObject().put("action", "confirm").put("taskId", "1").put("uiVoucher", "minted"), user));
+        rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(new JSONObject().put("action", "set").put("id", made.getString("id")).put("authorization", "preauthorized")
+                .put("expectedRevision", made.getLong("revision")), none));
+        JSONObject blind = new JSONObject().put("action", "authorize").put("id", made.getString("id")).put("authorization", "preauthorized").put("uiVoucher", "minted");
+        rejects("EVENT_REVISION_REQUIRED", () -> events.request(blind, user));
         check(events.request(new JSONObject().put("action", "set").put("threadId", A).put("source", "mail").put("matchKey", "x"), none)
                 .getJSONObject("binding").getString("authorization").equals("proposal"), "Without the user a new binding asks first");
         check(waiting(events, "grants").length() == 1, "Nothing was granted");
@@ -539,16 +542,16 @@ public final class ProactiveEventsTest {
         JSONObject binding = events.control(authorize(events.tool(A, schedule()).getJSONObject("binding"), "preauthorized")).getJSONObject("binding");
         File queued = nextRun(events, root);
         binding = events.control(authorize(events.control(authorize(binding, "proposal")).getJSONObject("binding"), "preauthorized")).getJSONObject("binding");
-        check(events.bus.admit(queued.getName()) == null && wakeOf(events, queued).getString("state").equals("revoked"), "Granting again does not bring back a withdrawn job");
+        check(events.bus.admit(queued.getName(), A) == null && wakeOf(events, queued).getString("state").equals("revoked"), "Granting again does not bring back a withdrawn job");
         finish(queued, "cancelled");
         // The agent changes its own schedule from inside a run: the run goes on without the grant, also once the changed schedule is allowed.
         File running = nextRun(events, root);
-        check(events.bus.admit(running.getName()) != null && events.bus.turnScope(running.getName(), A) != null, "Running under the grant");
+        check(events.bus.admit(running.getName(), A) != null && events.bus.turnReach(running.getName(), A).autoWake(), "Running under the grant");
         JSONObject changed = events.tool(A, new JSONObject().put("action", "subscribe").put("id", binding.getString("id")).put("instructions", "Something else.")).getJSONObject("binding");
-        check(events.bus.turnScope(running.getName(), A) == null, "The change ends its scope");
+        check(events.bus.turnReach(running.getName(), A).equals(EventReach.NONE), "The change ends its scope");
         JSONObject allowed = events.control(authorize(changed, "preauthorized")).getJSONObject("binding");
         set(events, allowed, "doNotDisturb", new JSONObject().put("start", "01:00").put("end", "01:30").put("timeZone", "UTC"));
-        check(events.bus.turnScope(running.getName(), A) == null, "and neither the new grant nor a later edit returns it");
+        check(events.bus.turnReach(running.getName(), A).equals(EventReach.NONE), "and neither the new grant nor a later edit returns it");
     }
 
     /** #3: every way to allow less ends what was allowed before, queued or running. */
@@ -559,7 +562,7 @@ public final class ProactiveEventsTest {
             JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
             JSONObject binding = events.control(authorize(made, "preauthorized").put("permissionMode", "ask")).getJSONObject("binding");
             File job = nextRun(events, home);
-            if (running) check(events.bus.admit(job.getName()) != null, "Running");
+            if (running) check(events.bus.admit(job.getName(), A) != null, "Running");
             JSONObject after = switch (way) {
                 case "set-proposal" -> set(events, binding, "authorization", "proposal");
                 case "set-readOnly" -> events.control(new JSONObject().put("action", "set").put("id", binding.getString("id")).put("expectedRevision", binding.getLong("revision"))
@@ -567,25 +570,30 @@ public final class ProactiveEventsTest {
                 case "authorize-readOnly" -> events.control(authorize(binding, "preauthorized").put("permissionMode", "readOnly")).getJSONObject("binding");
                 default -> events.control(authorize(binding, "proposal")).getJSONObject("binding");
             };
-            check(after.getString("permissionMode").equals("readOnly") && after.getString("authorization").equals(way.endsWith("readOnly") ? "preauthorized" : "proposal"), way + " leaves what it says");
-            check(new File(job, "cancel").isFile() && events.bus.admit(job.getName()) == null && events.bus.turnScope(job.getName(), A) == null && wakeOf(events, job).has("revokedAt"),
+            check(after.getString("permissionMode").equals(way.endsWith("readOnly") ? "readOnly" : "ask") && after.getString("authorization").equals(way.endsWith("readOnly") ? "preauthorized" : "proposal"), way + " leaves what it says");
+            check(new File(job, "cancel").isFile() && events.bus.admit(job.getName(), A) == null && events.bus.turnReach(job.getName(), A).equals(EventReach.NONE) && wakeOf(events, job).has("revokedAt"),
                     way + " ends the job, running: " + running);
         }
         // An edit that states the grant again is no downgrade: the run in progress ends by itself, without its old scope.
         ProactiveEvents edited = open(new File(root, "edited"));
         JSONObject standing = edited.control(authorize(edited.tool(A, schedule()).getJSONObject("binding"), "preauthorized")).getJSONObject("binding");
         File current = nextRun(edited, new File(root, "edited"));
-        check(edited.bus.admit(current.getName()) != null, "Running");
+        check(edited.bus.admit(current.getName(), A) != null, "Running");
         edited.control(new JSONObject().put("action", "set").put("id", standing.getString("id")).put("expectedRevision", standing.getLong("revision"))
                 .put("authorization", "preauthorized").put("instructions", "Something else."));
-        check(edited.bus.turnScope(current.getName(), A) == null && !new File(current, "cancel").exists() && !wakeOf(edited, current).has("revokedAt"), "It goes on read-only");
-        // Allowing more ends nothing.
-        ProactiveEvents events = open(new File(root, "wider"));
-        JSONObject binding = events.control(authorize(events.tool(A, schedule()).getJSONObject("binding"), "preauthorized")).getJSONObject("binding");
-        File job = nextRun(events, new File(root, "wider"));
-        events.control(authorize(binding, "preauthorized").put("permissionMode", "ask"));
-        JSONObject wake = events.bus.admit(job.getName());
-        check(wake != null && ProactiveEventJobs.permission(wake).equals("readOnly"), "A wider grant keeps the job as it was made");
+        check(edited.bus.turnReach(current.getName(), A).equals(EventReach.NONE) && !new File(current, "cancel").exists() && !wakeOf(edited, current).has("revokedAt"), "It goes on read-only");
+        // Allowing more ends nothing. Asking for each step instead of a scope allows less without a question, so that one does.
+        for (boolean scoped : new boolean[]{false, true}) {
+            File home = new File(root, "wider" + scoped);
+            ProactiveEvents events = open(home);
+            JSONObject spec = schedule();
+            if (!scoped) spec.remove("requestedScope");
+            JSONObject binding = events.control(authorize(events.tool(A, spec).getJSONObject("binding"), "preauthorized")).getJSONObject("binding");
+            File job = nextRun(events, home);
+            events.control(authorize(binding, "preauthorized").put("permissionMode", "ask"));
+            JSONObject wake = events.bus.admit(job.getName(), A);
+            check(scoped ? wake == null && new File(job, "cancel").isFile() : wake != null && EventReach.mode(wake).equals("readOnly"), "A job keeps what it was made with, or ends: " + scoped);
+        }
     }
 
     /** #3: a no to a question changes nothing in force; a no to a confirmed run stops it. */
@@ -600,9 +608,9 @@ public final class ProactiveEventsTest {
             check(events.control(authorize(declined, "proposal")).getJSONObject("binding").getLong("revision") == made.getLong("revision")
                     && waiting(events, "proposals").length() == 1, "nor does it close a run that still asks");
             events.control(new JSONObject().put("action", "confirm").put("taskId", job.getName()).put("expectedRevision", made.getLong("revision")));
-            if (running) check(events.bus.admit(job.getName()) != null, "Running");
+            if (running) check(events.bus.admit(job.getName(), A) != null, "Running");
             JSONObject after = events.control(authorize(declined, "proposal")).getJSONObject("binding");
-            check(after.getLong("revision") > made.getLong("revision") && new File(job, "cancel").isFile() && events.bus.admit(job.getName()) == null,
+            check(after.getLong("revision") > made.getLong("revision") && new File(job, "cancel").isFile() && events.bus.admit(job.getName(), A) == null,
                     "Taking back a single confirmed run stops it, running: " + running);
         }
     }
@@ -643,7 +651,7 @@ public final class ProactiveEventsTest {
             if (broken[0]) throw new IOException("process gone");
             original.publish(directory, thread);
             // The queue takes the job the moment it is there.
-            if (events.bus.admit(directory.getName()) != null) admitted.add(directory.getName());
+            if (events.bus.admit(directory.getName(), A) != null) admitted.add(directory.getName());
         };
         try {
             events.control(authorize(made, "preauthorized"));
@@ -657,7 +665,7 @@ public final class ProactiveEventsTest {
             clock.addAndGet(1000);
             ProactiveEvents restarted = open(root);
             ProactiveEventJobs.publisher = original;
-            check(tick(restarted) == 0 && new File(second, "ready").isFile() && restarted.bus.admit(second.getName()) != null, "the same job is handed over after a restart, once");
+            check(tick(restarted) == 0 && new File(second, "ready").isFile() && restarted.bus.admit(second.getName(), A) != null, "the same job is handed over after a restart, once");
             finish(second, "completed");
             // One withdrawn before it was handed over never is.
             broken[0] = true;
@@ -728,7 +736,7 @@ public final class ProactiveEventsTest {
             check(shown.getJSONObject("binding").getLong("revision") == quiet.getLong("revision"), "The card shows its binding as it is");
             if (answer.equals("always")) {
                 events.control(new JSONObject().put("action", "confirm").put("taskId", job.getName()).put("expectedRevision", quiet.getLong("revision")).put("always", true));
-                check(new File(job, "ready").isFile() && standing(events).getString("authorization").equals("preauthorized") && events.bus.admit(job.getName()) != null,
+                check(new File(job, "ready").isFile() && standing(events).getString("authorization").equals("preauthorized") && events.bus.admit(job.getName(), A) != null,
                         "One yes allows the schedule and runs what was due");
             } else {
                 events.control(new JSONObject().put("action", "decline").put("taskId", job.getName()));
@@ -835,7 +843,7 @@ public final class ProactiveEventsTest {
         JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
         events.control(authorize(made, "preauthorized"));
         File job = nextRun(events, root);
-        events.bus.admit(job.getName());
+        events.bus.admit(job.getName(), A);
         ProactiveEventJobs.write(new File(job, "state.json"), new JSONObject().put("state", "needs_user").put("message", "x").put("messageCode", "EVENT_NEEDS_SIGN_IN").put("messageDetail", "Shop").toString());
         finish(job, "needs_user");
         clock.addAndGet(1000);
@@ -849,7 +857,7 @@ public final class ProactiveEventsTest {
         events.control(authorize(standing(events), "proposal"));
         File asked = nextRun(events, root);
         events.control(new JSONObject().put("action", "confirm").put("taskId", asked.getName()).put("expectedRevision", standing(events).getLong("revision")).put("always", true));
-        events.bus.admit(asked.getName());
+        events.bus.admit(asked.getName(), A);
         finish(asked, "needs_user");
         clock.addAndGet(1000);
         tick(events);

@@ -1224,10 +1224,7 @@ public final class CodexAppServer implements AutoCloseable {
         try {
             if (cancelledBeforeTurn(directory, request)) return;
             if (!server.signedIn()) {
-                TaskBroker.state(
-                        directory, request, "needs_user", "This device has no connected account. Connect an account to start a conversation; your message draft remains on the phone.");
-                writePanelCompletion(directory, request, "needs_user");
-                TaskBroker.finish(directory, "needs_user");
+                finishTask(directory, request, "needs_user", "This device has no connected account. Connect an account to start a conversation; your message draft remains on the phone.");
                 return;
             }
             AgentSkills.refresh(server, false);
@@ -1379,10 +1376,7 @@ public final class CodexAppServer implements AutoCloseable {
                 }
             }
             if (HarnessContext.auditIncomplete) message += TaskBroker.HARNESS_INCOMPLETE;
-            EventOutcome.Verdict end = EventTurn.conclude(request, status, message);
-            TaskBroker.state(directory, request, end.state(), end.message());
-            writePanelCompletion(directory, request, end.state());
-            TaskBroker.finish(directory, end.state());
+            finishTask(directory, request, status, message);
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
             HarnessContext.turnEnded(activeThread, activeTurn);
@@ -1392,6 +1386,18 @@ public final class CodexAppServer implements AutoCloseable {
             activeThread = "";
             activeTurn = "";
         }
+    }
+
+    /**
+     * The one way a task of the queue ends, on every path of every runtime: the conclusion is stored first
+     * ({@link EventTurn#conclude}), then the task record, and `done` last, so a crash in between is completed
+     * with the same conclusion.
+     */
+    static void finishTask(File directory, JSONObject request, String state, String message) throws Exception {
+        EventOutcome.Verdict end = EventTurn.conclude(request, state, message);
+        TaskBroker.state(directory, request, end.state(), end.message());
+        writePanelCompletion(directory, request, end.state());
+        TaskBroker.finish(directory, end.state());
     }
 
     /**
@@ -1431,9 +1437,7 @@ public final class CodexAppServer implements AutoCloseable {
     static boolean cancelledBeforeTurn(File directory, JSONObject request)
             throws Exception {
         if (!new File(directory, "cancel").exists()) return false;
-        TaskBroker.state(directory, request, "cancelled", "Cancelled before execution.");
-        writePanelCompletion(directory, request, "cancelled");
-        TaskBroker.finish(directory, "cancelled");
+        finishTask(directory, request, "cancelled", "Cancelled before execution.");
         return true;
     }
 }

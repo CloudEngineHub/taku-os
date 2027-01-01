@@ -20,9 +20,7 @@ final class TaskExecution {
         boolean chat = r.has("conversationId");
         boolean event = chat && EventTurn.isEvent(r);
         if (new File(dir, "cancel").exists() || event && !ProactiveEvents.admitShared(r)) {
-            TaskBroker.state(dir, r, "cancelled", "Cancelled before execution.");
-            CodexAppServer.writePanelCompletion(dir, r, "cancelled");
-            TaskBroker.finish(dir, "cancelled");
+            CodexAppServer.finishTask(dir, r, "cancelled", "Cancelled before execution.");
             TaskBroker.notifyUser(r.getString("id"));
             return;
         }

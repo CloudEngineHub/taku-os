@@ -56,6 +56,13 @@ final class EventExecutionScope {
 
     static boolean isEmpty(JSONObject scope) { return scope == null || scope.optJSONArray("capabilities").length() == 0; }
 
+    /** Whether everything {@code other} names is named by {@code scope} too. */
+    static boolean covers(JSONObject scope, JSONObject other) throws Exception {
+        if (isEmpty(other)) return true;
+        return !isEmpty(scope) && strings(scope.getJSONArray("capabilities")).containsAll(strings(other.getJSONArray("capabilities")))
+                && strings(scope.getJSONArray("packages")).containsAll(strings(other.getJSONArray("packages")));
+    }
+
     /** Whether {@code scope} covers exactly this call. */
     static boolean permits(JSONObject scope, String tool, JSONObject arguments) throws Exception {
         if (isEmpty(scope) || arguments == null) return false;

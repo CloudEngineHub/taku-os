@@ -53,6 +53,8 @@ fi
   system/assistant/broker/org/agentos/lab/ProactiveEventJobs.java \
   system/assistant/broker/org/agentos/lab/EventExecutionScope.java \
   system/assistant/broker/org/agentos/lab/EventOutcome.java \
+  system/assistant/broker/org/agentos/lab/EventReach.java \
+  system/assistant/broker/org/agentos/lab/WakeState.java \
   system/assistant/broker/org/agentos/lab/EventTurn.java \
   system/assistant/broker/org/agentos/lab/SensitiveActionConfirmation.java \
   system/assistant/broker/org/agentos/lab/SmsConfirmation.java \

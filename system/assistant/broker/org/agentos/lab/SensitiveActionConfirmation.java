@@ -13,11 +13,15 @@ public final class SensitiveActionConfirmation {
     private static final Set<String> FLASH_MODES = Set.of("auto", "on", "off");
     private static final Set<String> SAVE_DESTINATIONS = Set.of("camera", "taku");
 
-    /** Whether an event bus request lets turns run on the user's word: confirming a wake, or preauthorizing a binding. */
+    /**
+     * Whether an event bus request can let turns do more than before, so the user's tap comes with a
+     * voucher: confirming a wake, preauthorizing a binding or naming its permission mode. Whether it does
+     * depends on the binding, and the bus decides that.
+     */
     public static boolean eventGrant(String action, JSONObject args) {
         return switch (action) {
             case "confirm" -> true;
-            case "authorize", "set" -> "preauthorized".equals(args.optString("authorization"));
+            case "authorize", "set" -> "preauthorized".equals(args.optString("authorization")) || args.has("permissionMode");
             default -> false;
         };
     }

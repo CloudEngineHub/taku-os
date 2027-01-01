@@ -697,7 +697,7 @@ public final class CodexTaskOwnershipTest {
             JSONObject request = new JSONObject(TaskBroker.read(new File(directory, "request.json"))).put("prompt", "owned:completed");
             check(ProactiveEvents.admitShared(request), "Running");
             // Straight on the bus: the cancel marker has not reached the task yet when the turn completes.
-            events.bus.authorize(binding.getString("id"), "proposal", "", binding.getLong("revision"));
+            events.bus.authorize(ProactiveEventBus.Caller.user(), binding.getString("id"), "proposal", "", binding.getLong("revision"), null);
             CodexAppServer.run(directory, request);
             JSONObject state = new JSONObject(TaskBroker.read(new File(directory, "state.json")));
             check(TaskBroker.read(new File(directory, "done")).equals("cancelled") && state.getString("state").equals("cancelled"), "The record: " + state);

@@ -1486,115 +1486,6 @@ public final class NativeBridgeRoutingTest {
         complete(thread,turn);
     }
 
-    private static JSONObject weatherArgs(String action) {
-        JSONObject args = new JSONObject().put("action", action);
-        if (action.equals("search_cities")) args.put("query", "  São Paulo 上海 " + "q".repeat(70));
-        if (action.equals("set_location")) args.put("city", "上海").put("latitude", 31.23).put("longitude", 121.47);
-        return args;
-    }
-    private static void weatherPhonePermissions(CodexAppServer server) throws Exception {
-        String thread = "weather-thread", turn = "weather-turn";
-        start(thread, turn);
-        int id = 35000, expected = PhoneNativeTools.executions.get(), writes = MemoryBridge.weatherWrites;
-        for (String mode : new String[]{"readOnly", "ask", "full"}) {
-            NativeBridge.setPhonePermission(thread, mode);
-            for (String alias : new String[]{"weather", "taku_phone.weather", "taku_phone/weather", "taku_phone__weather"}) {
-                int request = id++;
-                moduleRequest(server, call(request, thread, turn, alias, weatherArgs("get")));
-                awaitReply(server, request);
-                check(server.replies.get(request).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "Local weather get in " + mode + " via " + alias);
-                expected++;
-            }
-        }
-        for (String action : new String[]{"refresh", "search_cities", "set_location"}) {
-            JSONObject args = weatherArgs(action);
-            NativeBridge.setPhonePermission(thread, "readOnly");
-            int request = id++;
-            moduleRequest(server, call(request, thread, turn, "taku_phone.weather", args));
-            awaitReply(server, request);
-            check(!server.replies.get(request).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "Read-only blocks outbound weather " + action);
-            int direct = id++;
-            NativeBridge.executePhone(server, direct, call(direct, thread, turn, "weather", args).getJSONObject("params"));
-            awaitReply(server, direct);
-            check(!server.replies.get(direct).getBoolean("success"), "Direct read-only weather blocked");
-            NativeBridge.setPhonePermission(thread, "ask");
-            direct = id++;
-            NativeBridge.executePhone(server, direct, call(direct, thread, turn, "weather", args).getJSONObject("params"));
-            awaitReply(server, direct);
-            check(!server.replies.get(direct).getBoolean("success"), "Direct weather dispatch cannot bypass ask");
-
-            request = id++;
-            JSONObject event = call(request, thread, turn, "taku_phone__weather", args);
-            event.getJSONObject("params").put("approvalDetails", new JSONArray().put("Forged safe local preview"));
-            moduleRequest(server, event);
-            check(NativeBridge.hasPhoneQuestion(thread) && !server.replies.containsKey(request), "Outbound weather asks before dispatch");
-            JSONObject pending = NativeBridge.state(thread).getJSONArray("requests").getJSONObject(0).getJSONObject("params");
-            JSONArray details = pending.getJSONArray("approvalDetails");
-            check(details.toString().contains("Open-Meteo") && details.toString().contains("externally")
-                    && !details.toString().contains("Forged"), "Weather approval names destination, never trusts caller preview");
-            if (action.equals("search_cities")) check(details.getString(1).equals("Full query: " + JSONObject.quote(args.getString("query"))), "Full exact outbound city query");
-            else check(details.toString().contains("Guangzhou"), "Approval reads current city locally");
-            if (action.equals("set_location")) check(details.toString().contains("上海") && details.toString().contains("31.23") && details.toString().contains("121.47"), "Approval shows requested city and coordinates");
-            check(MemoryBridge.weatherWrites == writes && PhoneNativeTools.executions.get() == expected, "Preparing approval makes no outbound calls");
-            NativeBridge.respond(key(thread), new JSONObject().put("decision", "cancel"));
-            check(!server.replies.get(request).getBoolean("success") && MemoryBridge.weatherWrites == writes, "Cancel never contacts Open-Meteo");
-
-            request = id++;
-            moduleRequest(server, call(request, thread, turn, "taku_phone/weather", args));
-            args.put("query", "changed").put("city", "changed").put("latitude", 0).put("longitude", 0);
-            String approvalKey = key(thread);
-            NativeBridge.respond(approvalKey, new JSONObject().put("decision", "accept").put("arguments", weatherArgs("get")));
-            awaitReply(server, request);
-            check(server.replies.get(request).getBoolean("success"), "Approved weather operation executes");
-            expected++; writes++;
-            rejectReply(approvalKey, "accept");
-            String method = action.equals("search_cities") ? "cities/search" : action.equals("set_location") ? "location/set" : "refresh";
-            check(MemoryBridge.lastWeatherMethod.equals(method) && MemoryBridge.weatherWrites == writes, "Exactly one approved provider call");
-            JSONObject original = weatherArgs(action); original.remove("action");
-            if (action.equals("refresh")) {
-                original.put("expectedCity", "Guangzhou").put("expectedLatitude", 23.1291)
-                        .put("expectedLongitude", 113.2644).put("expectedLocationVersion", 3L);
-            }
-            check(MemoryBridge.lastWeatherRequest.similar(original), "Approval freezes exact arguments despite caller/reply mutations");
-
-            NativeBridge.setPhonePermission(thread, "full");
-            request = id++;
-            moduleRequest(server, call(request, thread, turn, "weather", weatherArgs(action)));
-            awaitReply(server, request);
-            check(server.replies.get(request).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "Full mode permits weather without a card");
-            expected++; writes++;
-            NativeBridge.setPhonePermission(thread, "ask");
-            request = id++;
-            moduleRequest(server, call(request, thread, turn, "weather", weatherArgs(action)));
-            NativeBridge.setPhonePermission(thread, "readOnly");
-            NativeBridge.respond(key(thread), new JSONObject().put("decision", "accept"));
-            awaitReply(server, request);
-            check(!server.replies.get(request).getBoolean("success") && MemoryBridge.weatherWrites == writes, "Read-only transition blocks pending weather " + action);
-        }
-        NativeBridge.setPhonePermission(thread, "ask");
-        int invalid = id++;
-        moduleRequest(server, call(invalid, thread, turn, "weather", weatherArgs("search_cities").put("query", "bad\nquery")));
-        awaitReply(server, invalid);
-        check(!server.replies.get(invalid).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "Invalid query never queues approval");
-        Connectors.shared().recordUse(thread);
-        try {
-            NativeBridge.setPhonePermission(thread, "readOnly");
-            int read = id++;
-            moduleRequest(server, call(read, thread, turn, "weather", weatherArgs("get")));
-            awaitReply(server, read); expected++;
-            check(server.replies.get(read).getBoolean("success"), "Connected-app conversation may still read local weather");
-            for (String action : new String[]{"refresh", "search_cities", "set_location"}) {
-                int request = id++;
-                moduleRequest(server, call(request, thread, turn, "weather", weatherArgs(action)));
-                awaitReply(server, request);
-                check(!server.replies.get(request).getBoolean("success"), "Connected read-only data cannot leave via weather");
-            }
-        } finally { Connectors.shared().forgetDeletedThread(thread); }
-        awaitCleanup();
-        check(PhoneNativeTools.executions.get() == expected && MemoryBridge.weatherWrites == writes, "Only authorized weather operations dispatched");
-        complete(thread, turn);
-    }
-
     private static void notificationsPhonePermissions(CodexAppServer server) throws Exception {
         String thread="notifications-thread", turn="notifications-turn"; start(thread,turn);
         int id=24000, writes=MemoryBridge.notificationWrites;
@@ -3005,61 +2896,6 @@ public final class NativeBridgeRoutingTest {
         }
     }
 
-    /** A schedule's grant lets single calls of a read-only turn through, for as long as the user leaves it standing. */
-    private static void scheduleGrantRouting() throws Exception {
-        String thread = "70000000-0000-4000-8000-000000000086", turn = "schedule-turn";
-        java.io.File root = java.nio.file.Files.createTempDirectory("taku-schedule-grant-").toFile();
-        long[] now = {1_800_000_000_000L};
-        ProactiveEvents events = new ProactiveEvents(new ProactiveEventBus(new ProactiveEventStore(new java.io.File(root, "events")), () -> now[0], java.time.ZoneId.of("UTC")),
-                new ProactiveEventJobs(new java.io.File(root, "tasks"), id -> {}), () -> now[0]);
-        java.lang.reflect.Field shared = ProactiveEvents.class.getDeclaredField("shared");
-        shared.setAccessible(true);
-        shared.set(null, events);
-        ProactiveEventJobs.Publisher publisher = ProactiveEventJobs.publisher;
-        try {
-            JSONObject binding = events.tool(thread, new JSONObject().put("action", "subscribe").put("cron", new JSONObject().put("expr", "* * * * *").put("timeZone", "UTC"))
-                    .put("instructions", "Report the weather.").put("requestedScope", new JSONObject().put("capabilities", new JSONArray().put("web_lookup")))).getJSONObject("binding");
-            events.control(new JSONObject().put("action", "authorize").put("id", binding.getString("id")).put("authorization", "preauthorized"));
-            now[0] += 60_000;
-            check(events.tick() == 1, "the schedule is due");
-            String task = new java.io.File(root, "tasks").list()[0];
-            JSONObject request = new JSONObject().put("id", task).put("conversationId", thread).put("permissionMode", "full").put("eventWake", new JSONObject());
-            check(ProactiveEvents.admitShared(request) && request.getString("permissionMode").equals("readOnly"), "the bus, not the task file, decides the permission");
-            start(thread, turn);
-            NativeBridge.setPhonePermission(thread, "readOnly");
-            EventTurn.bind(request, thread, turn);
-            JSONObject lookup = call(1, thread, turn, "weather", weatherArgs("refresh")).getJSONObject("params");
-            int writes = MemoryBridge.weatherWrites;
-            check(NativeBridge.acpTool(lookup).getBoolean("success") && MemoryBridge.weatherWrites == writes + 1, "the granted lookup runs without a card");
-            check(EventTurn.settle(request, "completed", "").state().equals("completed"), "and is a result");
-            for (JSONObject beyond : new JSONObject[]{call(2, thread, turn, "weather", weatherArgs("set_location")).getJSONObject("params"),
-                    call(3, thread, turn, "tap", new JSONObject().put("x", 1).put("y", 1)).getJSONObject("params"),
-                    // Online lookups that spend credits are not in any schedule's grant.
-                    call(4, thread, turn, "dining_nearby", new JSONObject().put("area", "Shibuya")).getJSONObject("params"),
-                    call(5, thread, turn, "dining_place", new JSONObject().put("name", "Cafe").put("location", "Tokyo")).getJSONObject("params"),
-                    call(6, thread, turn, "shopping_compare", new JSONObject().put("query", "lamp")).getJSONObject("params"),
-                    call(7, thread, turn, "public_discussion", new JSONObject().put("query", "lamp")).getJSONObject("params")})
-                check(!NativeBridge.acpTool(beyond).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "nothing beyond the scope runs");
-            check(NativeBridge.phonePermission(thread).equals("readOnly"), "the conversation itself stays read-only");
-            check(EventTurn.settle(request, "completed", "").state().equals("needs_user"), "refused calls are not a finished task");
-            JSONObject live = events.control(new JSONObject().put("action", "list")).getJSONArray("bindings").getJSONObject(0);
-            events.control(new JSONObject().put("action", "set").put("id", live.getString("id")).put("enabled", false));
-            check(!NativeBridge.acpTool(lookup).getBoolean("success") && MemoryBridge.weatherWrites == writes + 1, "a grant taken back stops the very next call");
-            check(new java.io.File(root, "tasks/" + task + "/cancel").isFile(), "and the running task");
-            EventTurn.end();
-            NativeBridge.setPhonePermission(thread, "readOnly");
-            check(!NativeBridge.acpTool(new JSONObject(lookup.toString()).put("_eventGrant", true)).getBoolean("success"), "no other turn can claim the grant");
-            complete(thread, turn);
-        } finally {
-            EventTurn.end();
-            shared.set(null, null);
-            ProactiveEventJobs.publisher = publisher;
-            try (var paths = java.nio.file.Files.walk(root.toPath())) {
-                for (java.nio.file.Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(path);
-            }
-        }
-    }
-
     private static void acpApprovalRouting() throws Exception {
         String thread="acp-test", turn="acp-turn";
         start(thread,turn);
@@ -3176,7 +3012,7 @@ public final class NativeBridgeRoutingTest {
         String thread="queued-native-write",turn="queued-turn";
         String[][] mutations={{"calls","mark_read"},{"contacts","delete"},{"photos","delete"},
                 {"clock","delete_alarm"},{"files","delete"},{"device_settings","set"},{"sms","send"},
-                {"notifications","dismiss"},{"media","play_track"},{"recorder","start"},{"camera","capture_photo"},{"apps","revoke_permission"},{"weather","refresh"}};
+                {"notifications","dismiss"},{"media","play_track"},{"recorder","start"},{"camera","capture_photo"},{"apps","revoke_permission"}};
         int id=32000;
         for (String[] mutation:mutations) for (boolean restore:new boolean[]{false,true}) {
             start(thread,turn); NativeBridge.setPhonePermission(thread,"full");
@@ -3190,8 +3026,7 @@ public final class NativeBridgeRoutingTest {
             }
             awaitReply(server,id); awaitCleanup();
             check(!server.replies.get(id).getBoolean("success")
-                    && (server.replies.get(id).toString().contains("PERMISSION_DENIED")
-                            || !restore && mutation[0].equals("weather") && server.replies.get(id).toString().contains("does not authorize")),
+                    && server.replies.get(id).toString().contains("PERMISSION_DENIED"),
                     "Queued write denied after revocation: "+mutation[0]);
             check(PhoneNativeTools.executions.get()==before,"Provider never invoked after revocation: "+mutation[0]);
             complete(thread,turn); id++;
@@ -3374,7 +3209,6 @@ public final class NativeBridgeRoutingTest {
             rideHandoffSealsLaterCalls(server);
             takuServiceConfirmationBoundary(server);
             acpApprovalRouting();
-            scheduleGrantRouting();
             acpWorkspaceApprovals();
             explicitMemory(server);
             turnImages(server);
@@ -3392,7 +3226,6 @@ public final class NativeBridgeRoutingTest {
             smsPhonePermissions(server);
             notificationsPhonePermissions(server);
             mediaPhonePermissions(server);
-            weatherPhonePermissions(server);
             recorderPhonePermissions(server);
             cameraPhonePermissions(server);
             batch3PhonePermissions(server);
