@@ -1,10 +1,37 @@
-/**
- * The wash that lets text be read on a photograph, for `TakuCoverText`. Nothing here draws or knows a component,
- * so it can be tested by itself.
- */
-
+/** Photograph treatment for TakuCoverText. */
 /** How far white text has to stand from what is behind it: WCAG AA for normal text, which the design asks of the large title too. */
 export const COVER_CONTRAST = 4.5;
+/** The tint is optional. Without it the blurred photograph supplies all the color. */
+export function coverTint(shade: unknown): number[] {
+  const rgb = shadeOf(shade);
+  return rgb ? [...rgb.map((channel) => channel / 255), 1] : [0, 0, 0, 0];
+}
+
+// Sample the blurred photograph before drawing text. Leave the sharp area alone. In the
+// caption, roll off just the highlights, keeping their hue and a little rounding headroom
+// below the white-text luminance ceiling (1.05 / 4.5 - 0.05). No photo readback.
+export const COVER_EFFECT = `
+struct Uniforms { tint: vec4f, start: f32, caption: f32, }
+fn shade(uv: vec2f) -> vec4f {
+  let photo = sample_content(uv);
+  if (uv.y < uniforms.start) { return photo; }
+  let ramp = smoothstep(uniforms.start, max(uniforms.start + 0.001, uniforms.caption), uv.y);
+  let depth = max(0.0, uv.y - uniforms.caption) / max(0.001, 1.0 - uniforms.caption);
+  let white = smoothstep(0.87, 0.99, min(photo.r, min(photo.g, photo.b)));
+  let amount = mix(0.40, 0.59, depth) * uniforms.tint.a * (1.0 - white);
+  let color = mix(photo.rgb, uniforms.tint.rgb, amount);
+  let offset = vec3f(0.055);
+  let linear = pow((color + offset) / 1.055, vec3f(2.4));
+  let light = dot(linear, vec3f(0.2126, 0.7152, 0.0722));
+  let excess = max(0.0, light - 0.14);
+  let ceiling = min(light, 0.14) + 0.04 * excess / (0.04 + excess);
+  let gain = pow(ceiling / max(light, 0.0001), 1.0 / 2.4);
+  let readable = max(vec3f(0.0), (color + offset) * gain - offset);
+  return vec4f(mix(photo.rgb, readable, ramp), photo.a);
+}
+`;
+
+// Only for renderers without shader support, where the photo cannot be sampled.
 /** How much more of the wash there is at the lower edge than where the text begins: the design's 40% and 62%. */
 export const COVER_RISE = 0.22;
 /** Darker than this a color has no hue left to keep. */

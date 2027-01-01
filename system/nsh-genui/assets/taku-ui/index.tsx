@@ -7,13 +7,13 @@
  * draws, but for a number that turns, which is laid out anew with every frame so that what is beside it goes along.
  * Nothing that moves blocks a touch, and all of it holds still for a user who asks for less motion.
  */
-import { Canvas, cleanup, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { Canvas, cleanup, colorScheme, context, createAnimatedValue, createMotion, effect, host, Image, locale, Path2D, pixelRatio, reduceMotion, ShaderEffect, shadersAvailable, signal, Text, token, untracked, View } from "nsh";
 import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D, Easing, ImageAsset, JSX, MotionOptions, Signal, Tokens } from "nsh";
 import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } from "nsh/base";
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import { amount, percent, sized } from "./amounts";
 import brands from "./brands.json";
-import { coverWash } from "./cover";
+import { COVER_EFFECT, coverTint, coverWash } from "./cover";
 import { dotKey, dotKeySign } from "./dots";
 import type { Dot, DotSign } from "./dots";
 import glyphs from "./icons.json";
@@ -3238,11 +3238,7 @@ export interface TakuCoverTextProps {
   image: ImageAsset;
   /** What the picture shows, for a screen reader. */
   accessibilityLabel?: string;
-  /**
-   * The picture's representative color as "#" and six digits, red, green and blue. The wash below the text keeps
-   * its hue; without one it is a neutral dark. Either way it is deep enough for white text where the picture is
-   * at its brightest, which this color does not say.
-   */
+  /** Optional six-digit hex tint. By default the blurred photo supplies the color. */
   shade?: string;
   /** A small line above the title: where it is from, when. */
   meta?: string;
@@ -3265,12 +3261,15 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
   const inside = InsideCard();
   const height = signal(0);
   const copy = signal(0);
+  const adaptive = shadersAvailable();
   const wash = () => coverWash(props.shade);
   // In percent of the height: where the picture begins to change, where it is halfway, and where the text begins.
   const stops = () => {
-    const text = height() > 0 && copy() > 0 ? Math.min(1, copy() / height()) : COVER_COPY;
-    // The change takes as much room as the text, and at most half of what is above it, which stays clear.
-    const ramp = Math.min(text, (1 - text) / 2);
+    // The caption box includes top padding. Keep the photo sharp up to the short
+    // transition just above the first line, even on a half-width tile.
+    const measured = height() > 0 && copy() > 0;
+    const text = measured ? Math.min(1, Math.max(0, copy() - token("space-standard")) / height()) : COVER_COPY;
+    const ramp = Math.min(1 - text, measured ? token("space-large") / height() : text / 2);
     const at = (share: number) => Math.round(share * 1000) / 10;
     return { from: at(1 - text - ramp), half: at(1 - text - ramp / 2), text: at(1 - text) };
   };
@@ -3280,16 +3279,23 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
       class={`overflow-hidden ${inside ? "rounded-(--radius-medium-elements)" : "rounded-(--radius-cards-and-menus)"} bg-muted ${props.class ?? "aspect-4/3"}`}
       onLayout={({ bounds }) => height.set(bounds.size.height)}
     >
-      <Image src={props.image} fadeDuration={0} class={layer} accessible role="image" accessibilityLabel={given(props.accessibilityLabel)} />
-      {/* The picture again, out of focus by 4 and then by 12, each let in by a mask: the text stands on the last. */}
-      <Image src={props.image} fadeDuration={0} blurRadius={token("blur-sm")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().from}%, black ${stops().half}%)` }} />
-      <Image src={props.image} fadeDuration={0} blurRadius={token("blur-md")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().half}%, black ${stops().text}%)` }} />
-      {/* Once, over all of it: a wash on each blurred picture would show where they meet. */}
-      <View
-        testID="cover-wash"
-        class="absolute inset-(--space-none)"
-        style={{ backgroundImage: `linear-gradient(${faded(wash().color, 0)} ${stops().from}%, ${faded(wash().color, wash().text)} ${stops().text}%, ${faded(wash().color, wash().end)} 100%)` }}
-      />
+      <ShaderEffect
+        class="absolute inset-(--space-none) size-full"
+        source={adaptive ? COVER_EFFECT : undefined}
+        uniforms={{ tint: coverTint(props.shade), start: stops().from / 100, caption: stops().text / 100 }}
+      >
+        <Image src={props.image} fadeDuration={0} class={layer} accessible role="image" accessibilityLabel={given(props.accessibilityLabel)} />
+        {/* The picture again, out of focus by 4 and then by 12, each let in by a mask: the text stands on the last. */}
+        <Image src={props.image} fadeDuration={0} blurRadius={token("blur-sm")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().from}%, black ${stops().half}%)` }} />
+        <Image src={props.image} fadeDuration={0} blurRadius={token("blur-md")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().half}%, black ${stops().text}%)` }} />
+      </ShaderEffect>
+      <If when={!adaptive}>
+        <View
+          testID="cover-wash"
+          class="absolute inset-(--space-none)"
+          style={{ backgroundImage: `linear-gradient(${faded(wash().color, 0)} ${stops().from}%, ${faded(wash().color, wash().text)} ${stops().text}%, ${faded(wash().color, wash().end)} 100%)` }}
+        />
+      </If>
       <View class="absolute inset-x-(--space-none) bottom-(--space-none) gap-(--space-tight) p-(--space-standard)" onLayout={({ bounds }) => copy.set(bounds.size.height)}>
         <If when={given(props.meta)}>{(meta) => <Text class="truncate text-sm font-medium text-labels-on-ink">{meta()}</Text>}</If>
         <Text role="header" class="line-clamp-2 text-2xl font-medium text-labels-on-ink">{wording(props.title)}</Text>

@@ -1,7 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import { percent } from "./.taku-deps/taku-ui/amounts";
-import { blend, COVER_CONTRAST, COVER_RISE, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
+import { blend, COVER_CONTRAST, COVER_RISE, coverTint, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
 import { dotKey, dotKeySign, dotLines, dotRows, dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
 import glyphs from "./.taku-deps/taku-ui/icons.json";
 import lines from "./.taku-deps/taku-ui/lines.json";
@@ -1369,7 +1369,13 @@ describe("words on a photograph", () => {
   /** How far white text stands from [behind] under the wash for [shade], where the text begins. */
   const read = (shade: unknown, behind: Rgb, share = coverWash(shade).text) => onWhite(blend(shadeOf(coverWash(shade).color)!, behind, share));
 
-  test("white text is read where it begins, on any picture", () => {
+  test("the shader keeps the supplied tint and leaves an untinted photo in its own colors", () => {
+    expect(coverTint("#99A16F")).toEqual([153 / 255, 161 / 255, 111 / 255, 1]);
+    expect(coverTint("#000000")).toEqual([0, 0, 0, 1]);
+    for (const shade of [undefined, "blue", 7]) expect(coverTint(shade)).toEqual([0, 0, 0, 0]);
+  });
+
+  test("without shaders the fallback keeps white text readable on any picture", () => {
     for (const shade of [...SHADES, undefined, "blue", 7]) {
       const wash = coverWash(shade);
       // Behind the text is the picture's own color, or a patch as bright as white that its color says nothing of.

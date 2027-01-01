@@ -677,11 +677,7 @@ export interface TakuCoverTextProps {
     image: ImageAsset;
     /** What the picture shows, for a screen reader. */
     accessibilityLabel?: string;
-    /**
-     * The picture's representative color as "#" and six digits, red, green and blue. The wash below the text keeps
-     * its hue; without one it is a neutral dark. Either way it is deep enough for white text where the picture is
-     * at its brightest, which this color does not say.
-     */
+    /** Optional six-digit hex tint. By default the blurred photo supplies the color. */
     shade?: string;
     /** A small line above the title: where it is from, when. */
     meta?: string;
