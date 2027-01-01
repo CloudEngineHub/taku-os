@@ -513,9 +513,10 @@ internal object RuntimeManager {
     }
 
     private fun finish(directory: File, request: JSONObject, state: String, message: String) {
-        TaskBroker.state(directory, request, state, message)
-        CodexAppServer.writePanelCompletion(directory, request, state)
-        TaskBroker.finish(directory, state)
+        val end = EventTurn.conclude(request, state, message)
+        TaskBroker.state(directory, request, end.state(), end.message())
+        CodexAppServer.writePanelCompletion(directory, request, end.state())
+        TaskBroker.finish(directory, end.state())
     }
 
     /** Stops the turn [thread] is running, if any. Fails while that one has yet to reach its runtime; it can be stopped a moment later. */

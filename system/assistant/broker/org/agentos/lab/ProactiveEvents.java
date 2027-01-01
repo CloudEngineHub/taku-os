@@ -112,10 +112,9 @@ final class ProactiveEvents {
         // Finished jobs first, so a conversation they unblock can wake in this same tick.
         for (String task : bus.runningTasks()) {
             String outcome = jobs.outcome(task);
-            if (outcome != null) { bus.taskFinished(task, outcome, jobs.reason(task)); continue; }
-            JSONObject wake = bus.wake(task);
-            // A confirmation whose job write was interrupted is completed here.
-            if (wake.getString("state").equals("confirmed") && !new File(new File(jobs.tasks, task), "ready").exists()) jobs.confirmed(wake, now);
+            if (outcome != null) bus.taskFinished(task, outcome, jobs.reason(task));
+            // The bus queued or confirmed it, and writing or handing over its job was interrupted: complete it here.
+            else if (jobs.unpublished(task)) handOver(bus.wake(task), now);
         }
         closeRevoked();
         // Snoozed proposals whose time came ask the user again; settled device transitions become events.
@@ -150,10 +149,30 @@ final class ProactiveEvents {
         return true;
     }
 
+    private void handOver(JSONObject wake, long now) {
+        try {
+            if (wake.getString("state").equals("confirmed")) jobs.confirmed(wake, now);
+            else jobs.publish(wake);
+        } catch (Exception failure) {
+            // It stays queued on the bus and is handed over on a later tick, unless its grant goes first.
+            System.err.println("Event job not handed over yet: " + failure.getMessage());
+        }
+    }
+
+    /** How an event job ends, decided with its withdrawal under one lock: nothing withdrawn is ever recorded as anything but cancelled. */
+    static EventOutcome.Verdict concludeShared(JSONObject request, EventOutcome.Verdict reached) throws Exception {
+        ProactiveEvents value = shared;
+        if (value == null || !EventTurn.isEvent(request)) return reached;
+        if (value.bus.conclude(request.getString("id"), reached.state()).equals(reached.state())) return reached;
+        // A failure of the runtime itself, such as a stop it could not confirm, stays said; what the tools reached is not how this ended.
+        boolean runtime = reached.state().equals("failed") && EventOutcome.Obstacle.fromMessage(reached.message()) == null;
+        return new EventOutcome.Verdict("cancelled", runtime ? reached.message() : ProactiveEventJobs.STOPPED);
+    }
+
     private int materialize(JSONObject wake, long now) {
         try {
             jobs.materialize(wake, now);
-            bus.materialized(wake.getString("taskId"));
+            if (bus.materialized(wake.getString("taskId"))) handOver(bus.wake(wake.getString("taskId")), now);
             return 1;
         } catch (Exception failure) {
             // The wake stays `materializing` and is retried on the next tick with the same task ID.
@@ -219,8 +238,8 @@ final class ProactiveEvents {
                         + "window's end. Bindings you create are proposals: each wake asks the user before a turn runs, unless the user preauthorizes the binding. "
                         + "A new or changed cron binding shows the user an approval card at once; only the user can answer it, and any change you make withdraws an "
                         + "earlier approval. Its wakes are read-only. If the task needs more, name the least it needs in requestedScope: capabilities background_apps "
-                        + "(open only the listed packages on a background screen and look at them) and web_lookup (weather, dining, shopping and discussion "
-                        + "lookups). Nothing else can be approved for a schedule: no taps, typing, orders, payments, messages or commands. "
+                        + "(open only the listed packages on a background screen and look at them) and web_lookup (free weather refresh and city search). "
+                        + "Nothing else can be approved for a schedule: no lookup that uses credits, no taps, typing, orders, payments, messages or commands. "
                         + "report_blocked: in a wake turn that cannot finish without the user, such as an app showing its sign-in page, say so with reason "
                         + "and a short note instead of answering as if it were done. "
                         + "instructions are your own note for future wakes. unsubscribe: delete your binding by id. read_buffer (optional limit, clear) and "
@@ -329,7 +348,6 @@ final class ProactiveEvents {
         JSONObject args = new JSONObject(input.toString());
         args.remove("op");
         String voucher = String.valueOf(args.remove("uiVoucher")), action = String.valueOf(args.remove("action"));
-        if (action.equals("set") && !args.has("id") && !args.has("authorization")) args.put("authorization", "proposal");
         if (SensitiveActionConfirmation.eventGrant(action, args)) {
             if (!action.equals("set") && args.optLong("expectedRevision") < 1) throw new IllegalArgumentException("EVENT_REVISION_REQUIRED");
             if (!vouchers.consume(SensitiveActionConfirmation.eventGrantKey(args), "", "", SensitiveActionConfirmation.eventGrantDecision(action, args), voucher))

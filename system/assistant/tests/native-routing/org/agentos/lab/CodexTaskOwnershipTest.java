@@ -676,6 +676,46 @@ public final class CodexTaskOwnershipTest {
         }
     }
 
+    /** A grant withdrawn while the turn was finishing: the turn completed, yet every record says cancelled. */
+    private static void withdrawnEventTaskIsCancelled() throws Exception {
+        TaskBroker.ROOT = Files.createTempDirectory("codex-withdrawn-task-").toFile().getCanonicalFile();
+        File tasks = new File(TaskBroker.ROOT, "tasks");
+        long[] now = {1_800_000_000_000L};
+        ProactiveEvents events = new ProactiveEvents(new ProactiveEventBus(new ProactiveEventStore(new File(TaskBroker.ROOT, "events")), () -> now[0], java.time.ZoneId.of("UTC")),
+                new ProactiveEventJobs(tasks, id -> {}), () -> now[0]);
+        java.lang.reflect.Field shared = ProactiveEvents.class.getDeclaredField("shared");
+        shared.setAccessible(true);
+        ProactiveEventJobs.Publisher publisher = ProactiveEventJobs.publisher;
+        ProactiveEventJobs.publisher = (directory, thread) -> ProactiveEventJobs.write(new File(directory, "ready"), "1");
+        shared.set(null, events);
+        try {
+            JSONObject binding = events.control(new JSONObject().put("action", "set").put("threadId", THREAD).put("authorization", "preauthorized").put("instructions", "owned:completed")
+                    .put("cron", new JSONObject().put("expr", "* * * * *").put("timeZone", "UTC"))).getJSONObject("binding");
+            now[0] += 60_000;
+            check(events.tick() == 1, "The schedule is due");
+            File directory = new File(tasks, tasks.list()[0]);
+            JSONObject request = new JSONObject(TaskBroker.read(new File(directory, "request.json"))).put("prompt", "owned:completed");
+            check(ProactiveEvents.admitShared(request), "Running");
+            // Straight on the bus: the cancel marker has not reached the task yet when the turn completes.
+            events.bus.authorize(binding.getString("id"), "proposal", "", binding.getLong("revision"));
+            CodexAppServer.run(directory, request);
+            JSONObject state = new JSONObject(TaskBroker.read(new File(directory, "state.json")));
+            check(TaskBroker.read(new File(directory, "done")).equals("cancelled") && state.getString("state").equals("cancelled"), "The record: " + state);
+            now[0] += 1000;
+            events.tick();
+            check(events.bus.wake(directory.getName()).getString("outcome").equals("cancelled"), "and the bus");
+        } finally {
+            shared.set(null, null);
+            ProactiveEventJobs.publisher = publisher;
+            if (CodexAppServer.shared != null) CodexAppServer.shared.close();
+            CodexAppServer.shared = null;
+            NativeBridge.inbox.clear(); NativeBridge.requests.clear(); NativeBridge.state.clear(); NativeBridge.phonePermissions.clear();
+            try (var paths = Files.walk(TaskBroker.ROOT.toPath())) {
+                for (java.nio.file.Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
     /** An event task never leaves its own permission modes, and a refused call is not a finished task. */
     private static void eventTaskEndsAsItsToolsDid() throws Exception {
         for (String[] run : new String[][]{{"owned:completed", "full", "completed"}, {"owned:completed", "unknown", "completed"}, {"owned:blocked", "full", "needs_user"}}) {
@@ -717,6 +757,7 @@ public final class CodexTaskOwnershipTest {
         fixedExecutionBudget(true, true);
         backgroundTaskPermissionAndAttachments();
         eventTaskEndsAsItsToolsDid();
+        withdrawnEventTaskIsCancelled();
         System.out.println("CodexTaskOwnershipTest: "+checks+" ownership assertions passed");
     }
 }

@@ -37,7 +37,7 @@ public final class ProactiveEventSourcesTest {
     static long now() { return ProactiveEventsTest.clock.get(); }
 
     static JSONObject bind(ProactiveEvents events, String thread, String source, String key) throws Exception {
-        return events.control(new JSONObject().put("action", "set").put("threadId", thread).put("source", source).put("matchKey", key)).getJSONObject("binding");
+        return events.control(new JSONObject().put("action", "set").put("threadId", thread).put("source", source).put("matchKey", key).put("authorization", "preauthorized")).getJSONObject("binding");
     }
 
     static JSONObject produce(ProactiveEvents events, String producer, String source, JSONObject fields) throws Exception {

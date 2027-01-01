@@ -42,7 +42,7 @@ public final class ProactiveNativeSourcesTest {
     }
 
     static JSONObject bind(ProactiveEvents events, String thread, String source, String key) throws Exception {
-        return set(events, new JSONObject().put("threadId", thread).put("source", source).put("matchKey", key));
+        return set(events, new JSONObject().put("threadId", thread).put("source", source).put("matchKey", key).put("authorization", "preauthorized"));
     }
 
     static JSONObject produce(ProactiveEvents events, String source, JSONObject fields) throws Exception {

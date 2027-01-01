@@ -16,11 +16,10 @@ import org.json.JSONObject;
 final class EventExecutionScope {
     /** Open the listed apps on a background screen and look at them. */
     static final String BACKGROUND_APPS = "background_apps";
-    /** Send a query to one of Taku's own lookup services. */
+    /** Look up something online that costs nothing. A lookup that uses credits is never in a scope: no schedule spends unattended. */
     static final String WEB_LOOKUP = "web_lookup";
     static final Set<String> CAPABILITIES = Set.of(BACKGROUND_APPS, WEB_LOOKUP);
     static final int MAX_PACKAGES = 4;
-    private static final Set<String> LOOKUP_TOOLS = Set.of("dining_place", "dining_nearby", "shopping_compare", "public_discussion");
     private static final Set<String> WEATHER_QUERIES = Set.of("refresh", "search_cities");
 
     private EventExecutionScope() {}
@@ -61,8 +60,7 @@ final class EventExecutionScope {
     static boolean permits(JSONObject scope, String tool, JSONObject arguments) throws Exception {
         if (isEmpty(scope) || arguments == null) return false;
         Set<String> capabilities = strings(scope.getJSONArray("capabilities"));
-        if (capabilities.contains(WEB_LOOKUP)
-                && (LOOKUP_TOOLS.contains(tool) || tool.equals("weather") && WEATHER_QUERIES.contains(arguments.optString("action")))) return true;
+        if (tool.equals("weather")) return capabilities.contains(WEB_LOOKUP) && WEATHER_QUERIES.contains(arguments.optString("action"));
         if (!capabilities.contains(BACKGROUND_APPS)) return false;
         Set<String> packages = strings(scope.getJSONArray("packages"));
         return switch (tool) {

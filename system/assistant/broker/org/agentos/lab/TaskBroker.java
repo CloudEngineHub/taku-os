@@ -227,8 +227,9 @@ public final class TaskBroker {
                 JSONObject status = new JSONObject(read(new File(directory, "state.json")));
                 if ("running".equals(status.optString("state"))) {
                     JSONObject request = new JSONObject(read(new File(directory, "request.json")));
-                    state(directory, request, "failed", "The background service restarted without confirming this turn completed. Check any actions already taken before resubmitting.");
-                    finish(directory, "failed");
+                    EventOutcome.Verdict end = EventTurn.conclude(request, "failed", "The background service restarted without confirming this turn completed. Check any actions already taken before resubmitting.");
+                    state(directory, request, end.state(), end.message());
+                    finish(directory, end.state());
                     notifyUser(request.getString("id"));
                 }
             } catch (Exception invalidRecord) {
@@ -338,11 +339,12 @@ public final class TaskBroker {
                             if (detail.startsWith("Assistant connection") || detail.startsWith("command exit="))
                                 diagnostic.put("operationError", detail.substring(0, Math.min(detail.length(), 400)));
                             write(new File(dir, "diagnostic.json"), diagnostic.toString());
-                            state(dir, r, "failed", detail.startsWith("Assistant network connection failed") || detail.startsWith("The current model does not support images") || detail.startsWith("Cannot confirm the current model's image capability")
+                            EventOutcome.Verdict end = EventTurn.conclude(r, "failed", detail.startsWith("Assistant network connection failed") || detail.startsWith("The current model does not support images") || detail.startsWith("Cannot confirm the current model's image capability")
                                     ? detail : "Background execution failed. Check the results before retrying.");
-                            CodexAppServer.writePanelCompletion(dir, r, "failed");
+                            state(dir, r, end.state(), end.message());
+                            CodexAppServer.writePanelCompletion(dir, r, end.state());
                             notifyUser(r.getString("id"));
-                            finish(dir, "failed");
+                            finish(dir, end.state());
                         } catch (Exception invalidRecord) {
                             quarantine(dir);
                         }

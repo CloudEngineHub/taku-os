@@ -41,8 +41,10 @@ public final class ProactiveEventBusTest {
     static ProactiveEventBus.Caller agent(String thread) { return ProactiveEventBus.Caller.agent(thread); }
     static ProactiveEventBus.Producer system() { return ProactiveEventBus.Producer.system(); }
 
+    /** A binding the user lets wake by itself, unless [extra] says otherwise. */
     static JSONObject userBinding(ProactiveEventBus bus, String thread, String source, String key, JSONObject extra) throws Exception {
-        JSONObject spec = new JSONObject(extra == null ? "{}" : extra.toString()).put("threadId", thread).put("source", source).put("matchKey", key);
+        JSONObject spec = new JSONObject().put("authorization", "preauthorized").put("threadId", thread).put("source", source).put("matchKey", key);
+        if (extra != null) for (String name : extra.keySet()) spec.put(name, extra.get(name));
         return bus.setBinding(user(), spec);
     }
 
@@ -314,7 +316,7 @@ public final class ProactiveEventBusTest {
     static void cron() throws Exception {
         clock.set(Instant.parse("2026-12-01T20:00:00Z").toEpochMilli());
         ProactiveEventBus bus = bus(new Memory());
-        JSONObject morning = bus.setBinding(user(), new JSONObject().put("threadId", A).put("cron", new JSONObject().put("expr", "0 7 * * *").put("timeZone", "Asia/Shanghai")).put("label", "Morning brief"));
+        JSONObject morning = bus.setBinding(user(), new JSONObject().put("threadId", A).put("authorization", "preauthorized").put("cron", new JSONObject().put("expr", "0 7 * * *").put("timeZone", "Asia/Shanghai")).put("label", "Morning brief"));
         check(morning.getString("source").equals("cron") && morning.getString("matchKey").equals(morning.getString("id")), "A cron binding listens to itself");
         long due = morning.getJSONObject("cron").getLong("nextFireAt");
         check(due == Instant.parse("2026-12-01T23:00:00Z").toEpochMilli(), "07:00 Shanghai is 23:00 UTC the day before");

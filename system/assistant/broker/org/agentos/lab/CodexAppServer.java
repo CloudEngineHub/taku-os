@@ -1379,9 +1379,10 @@ public final class CodexAppServer implements AutoCloseable {
                 }
             }
             if (HarnessContext.auditIncomplete) message += TaskBroker.HARNESS_INCOMPLETE;
-            TaskBroker.state(directory, request, status, message);
-            writePanelCompletion(directory, request, status);
-            TaskBroker.finish(directory, status);
+            EventOutcome.Verdict end = EventTurn.conclude(request, status, message);
+            TaskBroker.state(directory, request, end.state(), end.message());
+            writePanelCompletion(directory, request, end.state());
+            TaskBroker.finish(directory, end.state());
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
             HarnessContext.turnEnded(activeThread, activeTurn);

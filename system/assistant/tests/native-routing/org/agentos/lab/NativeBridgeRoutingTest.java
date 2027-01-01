@@ -3033,7 +3033,12 @@ public final class NativeBridgeRoutingTest {
             check(NativeBridge.acpTool(lookup).getBoolean("success") && MemoryBridge.weatherWrites == writes + 1, "the granted lookup runs without a card");
             check(EventTurn.settle(request, "completed", "").state().equals("completed"), "and is a result");
             for (JSONObject beyond : new JSONObject[]{call(2, thread, turn, "weather", weatherArgs("set_location")).getJSONObject("params"),
-                    call(3, thread, turn, "tap", new JSONObject().put("x", 1).put("y", 1)).getJSONObject("params")})
+                    call(3, thread, turn, "tap", new JSONObject().put("x", 1).put("y", 1)).getJSONObject("params"),
+                    // Online lookups that spend credits are not in any schedule's grant.
+                    call(4, thread, turn, "dining_nearby", new JSONObject().put("area", "Shibuya")).getJSONObject("params"),
+                    call(5, thread, turn, "dining_place", new JSONObject().put("name", "Cafe").put("location", "Tokyo")).getJSONObject("params"),
+                    call(6, thread, turn, "shopping_compare", new JSONObject().put("query", "lamp")).getJSONObject("params"),
+                    call(7, thread, turn, "public_discussion", new JSONObject().put("query", "lamp")).getJSONObject("params")})
                 check(!NativeBridge.acpTool(beyond).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "nothing beyond the scope runs");
             check(NativeBridge.phonePermission(thread).equals("readOnly"), "the conversation itself stays read-only");
             check(EventTurn.settle(request, "completed", "").state().equals("needs_user"), "refused calls are not a finished task");

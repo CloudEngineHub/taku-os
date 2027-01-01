@@ -58,16 +58,16 @@ final class EventTurn {
         if (turn != null && turn.calls.containsKey(String.valueOf(id))) turn.refused.add(String.valueOf(id));
     }
 
-    static void answered(Object id, JSONObject result) {
+    static void answered(Object id, JSONObject result) throws Exception {
         EventTurn turn = current;
         JSONObject call = turn == null ? null : turn.calls.remove(String.valueOf(id));
         if (call != null) turn.outcome.answered(call, result, turn.refused.remove(String.valueOf(id)));
     }
 
-    /** A tool the runtime ran itself. [obstacle] is null when it returned a result. */
-    static void item(String threadId, String turnId, String name, EventOutcome.Obstacle obstacle) {
+    /** A tool the runtime ran itself. [obstacle] is null when it returned a result ({@link EventOutcome#judge}). */
+    static void item(String threadId, String turnId, String name, Object arguments, EventOutcome.Obstacle obstacle) throws Exception {
         EventTurn turn = of(threadId, turnId);
-        if (turn != null) turn.outcome.item(name, obstacle);
+        if (turn != null) turn.outcome.item(name, arguments, obstacle);
     }
 
     /** The running turn says what only the user can resolve. Any other conversation or turn has nothing to report. */
@@ -77,12 +77,23 @@ final class EventTurn {
         turn.outcome.report(obstacle, detail);
     }
 
-    /** The terminal state to record for a turn its runtime reports as {@code state}. */
+    /**
+     * What a turn its runtime reports as {@code state} reached, by its receipts. Every terminal record then
+     * goes through {@link #conclude}.
+     */
     static EventOutcome.Verdict settle(JSONObject request, String state, String message) {
         EventTurn turn = current;
         // The automatic reminders conversation is hidden and judges its own turns (FeedTurns).
         if (!state.equals("completed") || turn == null || !turn.taskId.equals(request.optString("id")) || request.optBoolean("feedAgent"))
             return new EventOutcome.Verdict(state, message);
         return turn.outcome.verdict(message);
+    }
+
+    /**
+     * The last step before any terminal record of a task is written, in every runtime and on every path:
+     * a run whose grant was withdrawn meanwhile ends cancelled in its record, on the bus and to the user.
+     */
+    static EventOutcome.Verdict conclude(JSONObject request, String state, String message) throws Exception {
+        return ProactiveEvents.concludeShared(request, new EventOutcome.Verdict(state, message));
     }
 }

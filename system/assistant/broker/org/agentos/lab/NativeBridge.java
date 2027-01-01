@@ -868,14 +868,15 @@ final class NativeBridge {
  } }
  static JSONObject audio(String thread,long after)throws Exception { try (CleanupWork.Held held11 = lock()) {JSONArray data=new JSONArray();for(JSONObject a:audio.getOrDefault(thread,Collections.emptyList()))if(a.getLong("sequence")>after)data.put(a);return new JSONObject().put("frames",data);} }
  /** A call the runtime ran itself is a receipt of the event turn too; the broker's own tools are recorded where they answer. */
- private static void eventItem(String thread,JSONObject params){
+ private static void eventItem(String thread,JSONObject params)throws Exception{
   JSONObject item=params.optJSONObject("item");
   if(item==null)return;
   String turn=params.optString("turnId"),status=item.optString("status");
-  if(item.optString("type").equals("commandExecution")&&status.equals("declined"))
-   EventTurn.item(thread,turn,"command",EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION);
+  if(item.optString("type").equals("commandExecution")&&(status.equals("completed")||status.equals("declined")))
+   EventTurn.item(thread,turn,"command",item.opt("command"),status.equals("declined")?EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION:null);
   else if(item.optString("type").equals("mcpToolCall")&&(status.equals("completed")||status.equals("failed")))
-   EventTurn.item(thread,turn,item.optString("server")+"\n"+item.optString("tool"),status.equals("failed")?EventOutcome.Obstacle.EVENT_TOOL_FAILED:null);
+   EventTurn.item(thread,turn,item.optString("server")+"/"+item.optString("tool"),item.opt("arguments"),
+     EventOutcome.judge(item.optString("tool"),status.equals("completed"),item.isNull("error")?item.opt("result"):new JSONObject().put("ok",false).put("error",item.get("error"))));
  }
  static void event(JSONObject event)throws Exception { try (CleanupWork.Held held12 = lock()) {
   MemoryGen.event(event);
