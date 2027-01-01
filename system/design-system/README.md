@@ -9,7 +9,7 @@ every Taku app and system surface, in light and dark. The values come from the F
 |---|---|
 | `tokens/taku.tokens.json` | **The token source.** W3C Design Tokens (2025.10). Two layers: `palette` (base colors) and semantic roles (`color.labels.primary`); a role's `$value` is light, `$extensions["ai.taku.modes"].dark` dark. Each token names its Figma variable in `$extensions["ai.taku.figma"]`. |
 | `fonts.json`, `res/font/`, `licenses/` | The bundled faces (Hanken Grotesk 400/500/600, Space Grotesk, Noto Sans SC, JetBrains Mono), one copy for every platform, with their licenses. |
-| `icons/svg/`, `icons/icons.json` | Figma's icon exports and the 59 monochrome glyphs made from them (`scripts/import-icons.py`). |
+| `icons/svg/`, `icons/icons.json` | Figma's icon exports and the 73 monochrome glyphs made from them (`scripts/import-icons.py`). |
 | `generated/` | Code for each platform, generated from the above. Never edit it. |
 | `../nsh-genui/assets/taku-ui/tokens.json`, `icons.json` | The theme and the glyphs of the cards an agent writes on the phone (`taku-ui`), generated with the rest. Never edit them. |
 | `android/src/org/agentos/design/` | Android components (Kotlin, callable from Java). |
@@ -58,6 +58,15 @@ TakuDialog(context).apply {
     setContent("Delete chat?", "This cannot be undone.", "Cancel", "Delete", { delete() }, destructive = true)
 }.show()
 ```
+
+Views: `TakuButton`, `TakuIconButton`, `TakuFloatingControl` (glass, solid or the dark primary "+"),
+`TakuToggle`, `TakuCheckBox`, `TakuRadioButton`, `TakuSegmentedControl`, `TakuFilterBar` and
+`TakuFilterChip`, `TakuTextField` (one line or `multiline`), `TakuSearchField`, `TakuListGroup`,
+`TakuListRow`, `TakuDivider`, `TakuStatusIndicator`, `TakuContentCard`, `TakuAvatar`, `TakuEmptyState`,
+`TakuMenuItem`, `TakuHeader` (one or two trailing controls) and `TakuGlassView`. Windows: `TakuPopupMenu`,
+`TakuToast` (with an optional `TakuToastAction`), `TakuDialog` (`setContent` for a message,
+`setCustomContent` for fields or a card), `TakuBottomSheet` and `TakuDrawer`. What moves between two
+states eases from where it is, so a second tap turns it around, and lands at once when animations are off.
 
 Java uses the same API (`TakuTheme.colors(view).labelsPrimary`, `new TakuButton(context)`);
 `tests/android/JavaCaller.java` compiles every component from Java. Components restyle on attach
@@ -173,3 +182,10 @@ These are recorded so every platform makes the same choice; the specs list each 
   surface) are composed into one color over the glass.
 - **Floating control, Solid** stays light in both appearances, as Figma pins it.
 - **Destructive button**: the dialogs' red confirmation is a fifth `Button` hierarchy.
+- **Floating control, Primary** (Android) takes the primary action's colors, so it is dark in light and
+  light in the dark.
+- **Segments and filter chips** are 36 high and a drawer 320 wide (raw in the Memory boards of Taku Mobile
+  OS, `2828:7651`); they are constants of those components, not tokens. In the dark a segment's thumb has
+  the card's lit edge, since its fill nearly matches the track.
+- **Radio button**: Figma has no component. It is the checkbox's size, and its ring thickens into the brand color.
+- **Toast with an action** holds two lines, stays 5 seconds and longer where accessibility settings ask for it.
