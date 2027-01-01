@@ -12,15 +12,17 @@ const document = installHeadlessDocument();
  * its label; every state Taku Bot was drawn in; the latest style of each animated view with a test ID. Animations end
  * at once, unless [held] collects their ends. [back] has the listeners for the system's Back, the latest last.
  */
-const runtime = {React, renders: new Map(), pressables: new Map(), bot: [], animated: new Map(), held: null, back: [], routes: [], native: null};
+const runtime = {React, renders: new Map(), pressables: new Map(), bot: [], animated: new Map(), held: null, back: [], routes: [], native: null, cuts: new Map()};
 globalThis[Symbol.for('taku.agent-chat-screen.test')] = runtime;
 const mock = source => `data:text/javascript,${encodeURIComponent(`const runtime = globalThis[Symbol.for('taku.agent-chat-screen.test')], {React} = runtime;
 const box = ({children, testID}) => React.createElement('div', {'data-testid': testID}, typeof children === 'function' ? children({pressed: false}) : children);
+/** Every text that is cut after some lines, and after how many; absent when it shows in full. */
+const text = props => { runtime.cuts.set([props.children].flat().join(''), props.numberOfLines); return box(props); };
 const none = () => null, subscription = () => ({remove() {}});
 ${source}`)}`;
 await replaceModules(import.meta.url, [
   ['react-native', mock(`
-    export const View = box, Text = box, ScrollView = box, KeyboardAvoidingView = box, Modal = box;
+    export const View = box, Text = text, ScrollView = box, KeyboardAvoidingView = box, Modal = box;
     export const Image = none, ActivityIndicator = none;
     export const TextInput = ({testID, editable}) => React.createElement('textarea', {'data-testid': testID, readOnly: editable === false});
     export const Pressable = props => {
@@ -472,14 +474,49 @@ test('an open call keeps what waits for the user, fullscreen and floating, one a
   await settle();
   assert.deepEqual((await shown('live-event-')).sort(), ['live-event-allow', 'live-event-decline', 'live-event-next']);
   assert.deepEqual(await shown('proposal-allow-'), [`proposal-allow-${first}@1`, `proposal-allow-${second}@1`], 'the chat under the floating card keeps its cards');
+  assert.match(title(), /Dinner$/, 'the floating call shows the card the user was on');
   await press('live-event-allow');
   await settle();
-  assert.equal(sent.length, 1);
-  const answered = sent[0][1].id;
+  assert.deepEqual(sent, [['authorize', {id: second, authorization: 'preauthorized', expectedRevision: 1}]], 'and allows that one');
   assert.deepEqual(await shown('live-event-next'), [], 'the last one needs no count');
-  assert.match(title(), answered === first ? /Dinner$/ : /Lunch$/);
+  assert.match(title(), /Lunch$/);
   await press('live-event-decline');
   await settle();
-  assert.deepEqual(sent[1], ['authorize', {id: answered === first ? second : first, authorization: 'proposal', expectedRevision: 1}]);
+  assert.deepEqual(sent[1], ['authorize', {id: first, authorization: 'proposal', expectedRevision: 1}]);
   assert.deepEqual(await shown('live-event-'), []);
+});
+
+test('a schedule whose run is due asks once, and its yes allows the schedule and that run together', async t => {
+  const {press, bus, sent, ids: [schedule, run], settle, shown} = await mountOverBus(t, bus => { const id = bus.schedule(lunch); return [id, bus.propose(id, [])]; });
+  assert.deepEqual(await shown('proposal-allow-'), [`proposal-allow-${run}`], 'one card, the one that is due');
+  await press(`proposal-allow-${run}`);
+  await settle();
+  assert.deepEqual(sent, [['confirm', {taskId: run, expectedRevision: 1, always: true}]]);
+  assert.equal((await bus.repository.bindings()).value.find(binding => binding.id === schedule).authorization, 'preauthorized');
+  assert.deepEqual(await shown('proposal-allow-'), []);
+});
+
+test('a schedule made during a call asks as soon as the tool that made it ends, not at the next poll', async t => {
+  const {render, props, bus, settle, shown} = await mountOverBus(t, () => [], true);
+  const events = status => ({...props.session, running: true, blocks: [{id: 'reply', turnId: 'turn', role: 'assistant', text: '', parts: [], attachments: [], status: 'running', active: true,
+    activity: [{id: 'turn/call', type: 'dynamicToolCall', titleKey: 'manageEvents', name: '', text: '', status}]}]});
+  await render({...props, session: events('running')});
+  await settle();
+  const id = bus.schedule(lunch);
+  await settle();
+  assert.deepEqual(await shown('live-event-allow'), [], 'nothing polled in between');
+  runtime.pressables.clear();
+  await render({...props, session: events('completed')});
+  await settle();
+  assert.match(runtime.pressables.get('live-event-allow')?.accessibilityLabel, /Lunch$/);
+  assert.ok(runtime.pressables.has(`proposal-allow-${id}@1`));
+});
+
+test('the card shows all of what a schedule may do, however many apps it names', async t => {
+  const packages = ['com.example.food.delivery', 'com.example.groceries', 'com.example.restaurant.booking', 'com.example.maps'];
+  runtime.cuts.clear();
+  await mountOverBus(t, bus => [bus.schedule({...lunch, requestedScope: {capabilities: ['background_apps', 'web_lookup'], packages}})]);
+  const terms = [...runtime.cuts.keys()].find(line => line.includes(packages[0]));
+  for (const part of ['11:30', 'Asia/Shanghai', ...packages, 'weather']) assert.ok(terms.includes(part), part);
+  assert.equal(runtime.cuts.get(terms), undefined, 'never cut to a number of lines');
 });

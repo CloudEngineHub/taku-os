@@ -387,7 +387,7 @@ test('what waits for the user carries new schedules and stopped runs; a bus with
 
 test('a schedule’s terms name its times, its time zone and what its runs may do', () => {
   const zh = proactiveTextFor('zh'), binding = parseBinding({...scheduled(), requestedScope: scope});
-  assert.deepEqual(zh.terms(binding), ['工作日 · 08:00', 'Asia/Shanghai', '在后台打开并查看 com.example.food · 联网查询']);
+  assert.deepEqual(zh.terms(binding), ['工作日 · 08:00', 'Asia/Shanghai', '在后台打开并查看 com.example.food · 联网查询天气']);
   assert.deepEqual(zh.terms(parseBinding(scheduled())), ['工作日 · 08:00', 'Asia/Shanghai', '只读']);
   assert.deepEqual(zh.terms(bindings()[0]), []);
   assert.equal(zh.content({binding, events: [], missing: 0}, NOW).lines[0], 'Plan my day from the calendar.');

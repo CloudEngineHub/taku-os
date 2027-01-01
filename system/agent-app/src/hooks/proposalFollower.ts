@@ -28,7 +28,7 @@ export const IDLE_POLL_MS = 60000;
 /** The log read that finds a proposal's events: the most the bus returns at once. */
 export const LOG_LIMIT = 200;
 
-export interface TaskRead {state: string; message: string; messageCode?: string}
+export interface TaskRead {state: string; message: string; messageCode?: string; messageDetail?: string}
 
 export interface ProposalFollowerHost extends Pick<ProactiveEventsRepository, 'authorize' | 'confirm' | 'decline' | 'acknowledge'> {
   status(): Promise<EventResult<EventStatus>>;
@@ -55,6 +55,8 @@ export interface ProposalFollower {
   stop(): void;
   /** Whether a conversation that can make schedules is at work: its question is then looked for closely, and once more when it ends. */
   attend(active: boolean): void;
+  /** Something that may have left the user a question just ended: reads now, whatever the pace. */
+  refresh(): void;
   /**
    * The user's yes, for what the card showed: runs a proposal, `once` or with its schedule from now on
    * (`always`); allows the schedule of a card that has no run to start. Resolves true once the bus took
@@ -188,7 +190,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
       job.misses = 0;
       if (read.state === 'failed' || read.state === 'needs_user') {
         job.phase = read.state === 'failed' ? 'failed' : 'blocked';
-        job.reason = {code: read.messageCode ?? '', detail: '', message: read.message};
+        job.reason = {code: read.messageCode ?? '', detail: read.messageDetail ?? '', message: read.message};
       }
       else if (read.state === 'running') job.phase = 'running';
       // Its reply or its cancellation is in the conversation now.
@@ -280,6 +282,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
       attending = active;
       kick();
     },
+    refresh: kick,
     confirm: (id, reach) => answer(id, 'confirm', reach),
     decline: id => answer(id, 'decline', 'once'),
     snooze(taskId) {

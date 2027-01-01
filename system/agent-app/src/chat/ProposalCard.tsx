@@ -98,7 +98,8 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
     <Animated.View style={[styles.text, {opacity: settle}]}>
       <Text accessibilityRole="header" numberOfLines={2} style={[chatType.bodyXlMedium(containsChinese(content.title)), styles.title]}>{content.title}</Text>
       {content.lines.map((line, index) => <Text key={index} numberOfLines={content.lines.length > 1 ? 1 : 4} style={[chatType.bodyLg(containsChinese(line)), styles.body]}>{line}</Text>)}
-      {!!facts && <Text numberOfLines={2} style={[chatType.bodyMd(containsChinese(facts)), styles.facts]}>{facts}</Text>}
+      {/* What the user is asked to allow is always there in full. */}
+      {!!facts && <Text style={[chatType.bodyMd(containsChinese(facts)), styles.facts]}>{facts}</Text>}
     </Animated.View>
     {!!note && <Text style={[chatType.bodyMd(containsChinese(note)), styles.note]}>{note}</Text>}
     {(view.refused !== '' || tooLate) && <Text accessibilityLiveRegion="polite" style={[chatType.bodyMd(zh), styles.refused]}>

@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {chatType} from './chatTheme';
 import {SELECTED_INK} from './LiveCallButton';
@@ -8,6 +8,8 @@ import {needsAnswer, type GrantReach, type ProposalView} from '../model/proactiv
 import {containsChinese} from '../theme';
 
 export interface LiveEventActions {
+  /** The user moved on to the card [id]. */
+  onShow: (id: string) => void;
   onConfirm: (id: string, reach: GrantReach) => void;
   onDecline: (id: string) => void;
   /** The user has seen why a run stopped. */
@@ -16,13 +18,13 @@ export interface LiveEventActions {
 
 /**
  * What the event bus asks while a call is open, the same questions the chat's cards carry. One shows
- * at a time; the count moves to the next, so several never cover the call.
+ * at a time; the count moves to the next, so several never cover the call. Which one that is belongs to
+ * the call, not to this view: the fullscreen and the floating call show the same one.
  */
-export function LiveEventPrompt({views, now, language, onConfirm, onDecline, onClear}: LiveEventActions & {
-  views: readonly ProposalView[]; now: number; language: 'en' | 'zh';
+export function LiveEventPrompt({views, shownId, now, language, onShow, onConfirm, onDecline, onClear}: LiveEventActions & {
+  views: readonly ProposalView[]; shownId: string; now: number; language: 'en' | 'zh';
 }) {
   const t = proactiveTextFor(language), chinese = language === 'zh';
-  const [shownId, setShownId] = useState('');
   const waiting = views.filter(view => needsAnswer(view) && view.snoozedUntil <= now);
   // An answered card leaves the list: the first one left takes its place.
   const index = Math.max(0, waiting.findIndex(view => view.id === shownId)), view = waiting[index];
@@ -44,7 +46,7 @@ export function LiveEventPrompt({views, now, language, onConfirm, onDecline, onC
           {blocked ? `${content.title} · ${t('blockedTitle')}` : content.title}
         </Text>
         {waiting.length > 1 && <Pressable testID="live-event-next" accessibilityRole="button" accessibilityLabel={t('pendingItems', {n: index + 1, total: waiting.length})}
-          onPress={() => setShownId(waiting[(index + 1) % waiting.length].id)} hitSlop={12} style={({pressed}) => [styles.count, pressed && styles.pressed]}>
+          onPress={() => onShow(waiting[(index + 1) % waiting.length].id)} hitSlop={12} style={({pressed}) => [styles.count, pressed && styles.pressed]}>
           <Text style={[chatType.bodyMd(chinese), styles.ink]}>{t('pendingItems', {n: index + 1, total: waiting.length})}</Text>
         </Pressable>}
       </View>

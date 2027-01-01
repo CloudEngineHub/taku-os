@@ -562,7 +562,7 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
           onChange={next => void run({kind: 'cadence', id: binding.id, cadence: next})} /> : null}
         {/* A silent subscription never wakes: there is nothing to ask before, and nothing a wake may do. */}
         {!silent && !live ? <Segmented testID={`wake-${binding.id}`} label={t('wakeLabel')} disabled={busy} pending={wake?.kind === 'wake' ? wake.authorization : null}
-          value={binding.authorization === 'preauthorized' ? 'preauthorized' : 'proposal'}
+          value={binding.authorization === 'preauthorized' ? 'preauthorized' : 'proposal'} hint={t.terms(binding).join(' · ') || undefined}
           options={[{value: 'proposal', label: t('wakeAsk')}, {value: 'preauthorized', label: t('wakeAuto')}]}
           onChange={authorization => void run({kind: 'wake', id: binding.id, authorization})} /> : null}
         {!silent && !live ? <Segmented testID={`permission-${binding.id}`} label={t('permissionLabel')} disabled={busy}

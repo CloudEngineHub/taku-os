@@ -17,7 +17,7 @@ import {LiveCallDetailSheet, LiveCallRecordRow} from '../chat/LiveCallRecord';
 import * as Haptics from 'expo-haptics';
 import {containsChinese, layout} from '../theme';
 import {languageFor, textFor, type Language, type TextKey} from '../i18n';
-import {projectWorkspaces, sentImageId, type Json, type LiveCallRecord, type MessagePart, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
+import {finishedEventCalls, projectWorkspaces, sentImageId, type Json, type LiveCallRecord, type MessagePart, type SessionView, type ThreadSummary, type WorkspaceView} from '../model/session';
 import {Icon, IconButton} from './Icon';
 import {createChatPresentation, type ChatMessageBlock} from '../model/chatPresentation';
 import {serviceConfirm} from '../model/serviceConfirm';
@@ -634,7 +634,11 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const live = useLiveTalk(props.draftSessionId, props.loading, props.onSelectThread, props.onBeforeTaskCall,
     props.conversationKey, props.onLiveThread);
   // What the event bus holds for the user: read while a conversation is on screen, like the Task statuses.
-  const proactive = useProactiveProposals(visible && !props.loading, live.open || !!props.session?.running);
+  // A call keeps the conversation at work for its whole length, so what ended within it is told apart here.
+  const eventCalls = useMemo(() => finishedEventCalls(props.session?.blocks ?? []), [props.session?.blocks]);
+  const callTasks = live.state?.tasks ?? (live.state?.task ? [live.state.task] : []);
+  const proactive = useProactiveProposals(visible && !props.loading, live.open || !!props.session?.running,
+    [sessionId, eventCalls, ...callTasks.map(task => `${task.taskId}:${task.state}`)].join(' '));
   const pendingSubmission = props.pendingSubmission?.threadId === props.draftSessionId ? props.pendingSubmission : null;
   const viewKey = `${props.conversationKey ?? sessionId}/chat`;
   // Entering Panel editing follows the latest turn, so Taku's question and its suggestions show above
@@ -757,6 +761,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   const livePrompts = useMemo(() => live.open ? proposalsFor(proactive.board.views, {threadId: '', main: true}).filter(needsAnswer) : [],
     [live.open, proactive.board.views]);
   const [livePromptHeight, setLivePromptHeight] = useState(0);
+  const [livePromptId, setLivePromptId] = useState('');
   // Their times ("Starts in 12 min", a fold's end) follow the clock while any is shown.
   const [proposalClock, setProposalClock] = useState(() => Date.now());
   const showsProposals = proposals.length > 0 || livePrompts.length > 0;
@@ -1131,7 +1136,7 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   // the "+" menu, which takes the backdrop while it is open.
   // The Live call card floats just under the title row (the Duo call card's place).
   const floatingCardTop = headerBottom + 8;
-  const livePrompt = <LiveEventPrompt views={livePrompts} now={proposalClock} language={language}
+  const livePrompt = <LiveEventPrompt views={livePrompts} shownId={livePromptId} onShow={setLivePromptId} now={proposalClock} language={language}
     onConfirm={(id, reach) => { void proactive.confirm(id, reach); }} onDecline={id => { void proactive.decline(id); }} onClear={proactive.dismiss}/>;
   const composerGlass = useMemo(() => stackFrame && composerFrame ? {x: stackFrame.x + composerFrame.x, y: stackFrame.y + composerFrame.y,
     width: composerFrame.width, height: composerFrame.height, radius: !composerStacked && multilineComposer ? 24 : 32, sigma: chatBlur.glassSigma} : null,

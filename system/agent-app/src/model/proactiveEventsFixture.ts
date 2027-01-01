@@ -107,6 +107,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     if (Object.keys(spec).some(key => !allowed.includes(key))) fail('UNSUPPORTED_PARAMETER');
     const before = typeof spec.id === 'string' && spec.id ? bindings.get(spec.id) ?? fail('EVENT_BINDING_NOT_FOUND') : null;
     if (before && 'expectedRevision' in spec && spec.expectedRevision !== before.revision) fail('EVENT_BINDING_STALE_REVISION');
+    if (before && 'authorization' in spec && !('expectedRevision' in spec)) fail('EVENT_REVISION_REQUIRED');
     if (before?.once) fail('EVENT_WAIT_IMMUTABLE');
     const threadId = before ? before.threadId : spec.threadId;
     if (!isThreadId(threadId)) fail('EVENT_THREAD_INVALID');
@@ -203,7 +204,9 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || Number(String(a.id).slice(4)) - Number(String(b.id).slice(4)))
     .map(binding => ({...binding, pending: counts(binding.id, 'pending'), buffered: counts(binding.id, 'buffered')}));
   const open = () => wakes.filter(wake => wake.state === 'proposed');
-  const grants = () => [...bindings.values()].filter(binding => binding.grantPending);
+  /** A schedule with a run that is due asks through that run's proposal. */
+  const grants = () => [...bindings.values()].filter(binding => binding.grantPending
+    && !open().some(wake => wake.bindingId === binding.id && (wake.binding as Row).revision === binding.revision));
   /** A binding changed or allowed since its run stopped has answered what the run asked. */
   const blocked = () => wakes.filter(item => item.outcome === 'needs_user' && !item.acknowledgedAt
     && bindings.get(String(item.bindingId))?.revision === (item.binding as Row).revision);
@@ -270,6 +273,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
         const item = wake(input.taskId);
         if (item.state !== 'proposed') fail('EVENT_PROPOSAL_NOT_OPEN');
         Object.assign(item, {state: 'declined', settledAt: now()});
+        delete bindings.get(String(item.bindingId))?.grantPending;
         return {taskId: item.taskId, state: 'declined'};
       }
       case 'acknowledge': {

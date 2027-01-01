@@ -412,8 +412,43 @@ test('a schedule that changed after its card was drawn is not allowed by that ca
   assert.equal(view('cron'), undefined);
 });
 
+test('a refresh reads at once while the conversation stays at work', async () => {
+  const {follower, bus, count, pending, view} = setup({preset: 'empty'});
+  follower.attend(true);
+  follower.follow();
+  await settle();
+  bus.schedule(schedule);
+  follower.attend(true);
+  await settle();
+  assert.equal(view('cron'), undefined, 'still at work is no news');
+  follower.refresh();
+  await settle();
+  assert.equal(view('cron').kind, 'grant');
+  assert.deepEqual([count('status'), pending().length, pending()[0].ms], [2, 1, OPEN_POLL_MS]);
+  follower.stop();
+  follower.refresh();
+  await settle();
+  assert.equal(count('status'), 2, 'nothing is read off screen');
+});
+
+test('a due run is the one question of its schedule, and “Not now” answers both', async () => {
+  const {follower, bus, board} = setup({preset: 'empty'});
+  const id = bus.schedule(schedule);
+  follower.follow();
+  await settle();
+  assert.deepEqual(board().views.map(item => item.kind), ['grant']);
+  const run = bus.propose(id, []);
+  follower.refresh();
+  await settle();
+  assert.deepEqual(board().views.map(item => [item.id, item.kind]), [[run, 'wake']]);
+  assert.equal(await follower.decline(run), true);
+  await settle();
+  assert.deepEqual(board().views, []);
+  assert.equal((await bindingOf(bus, id)).authorization, 'proposal');
+});
+
 test('a run that needs the user keeps its card, with the reason, until it is answered', async () => {
-  const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {task: async () => ({state: 'needs_user', message: signIn.message, messageCode: signIn.code})});
+  const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {task: async () => ({state: 'needs_user', message: signIn.message, messageCode: signIn.code, messageDetail: signIn.detail})});
   const id = bus.schedule(schedule);
   await bus.repository.authorize(id, 'proposal', undefined, 1);
   const run = bus.propose(id, []);
@@ -422,7 +457,7 @@ test('a run that needs the user keeps its card, with the reason, until it is ans
   await follower.confirm(run, 'once');
   await settle();
   await tick();
-  assert.deepEqual([view('cron').id, view('cron').phase, view('cron').reason.code], [run, 'blocked', signIn.code]);
+  assert.deepEqual([view('cron').id, view('cron').phase, view('cron').reason], [run, 'blocked', signIn]);
   // A run nobody watched from here is reported the same way, from the bus.
   const other = setup({preset: 'empty'});
   const plan = other.bus.schedule(schedule);

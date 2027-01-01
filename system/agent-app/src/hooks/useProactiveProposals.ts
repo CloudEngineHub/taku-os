@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {callAgent, gatewayLoad} from '../native/agent';
 import {createEventsRepository} from '../native/proactive';
@@ -16,13 +16,14 @@ async function loadSnoozes(): Promise<Record<string, number>> {
 
 /**
  * What the event bus holds for the user, for the chat's cards. While [working], the conversation may
- * make a schedule that asks for a grant, so the bus is read more closely.
+ * make a schedule that asks for a grant, so the bus is read more closely; each time [ended] changes, a
+ * call that may have made or changed one has ended, and the bus is read at once.
  *
  * They are read only while [following], which is while a conversation is on screen and has loaded.
  * Nobody waits on these reads, so each goes when the open conversation leaves the gateway room; a
  * Confirm or a Dismiss is the user's own action and goes at once.
  */
-export function useProactiveProposals(following: boolean, working: boolean): {board: ProposalBoard} & Pick<ProposalFollower, 'confirm' | 'decline' | 'snooze' | 'show' | 'dismiss'> {
+export function useProactiveProposals(following: boolean, working: boolean, ended: string): {board: ProposalBoard} & Pick<ProposalFollower, 'confirm' | 'decline' | 'snooze' | 'show' | 'dismiss'> {
   const [board, setBoard] = useState<ProposalBoard>(emptyProposalBoard);
   const [follower] = useState(() => {
     const repository = createEventsRepository();
@@ -47,5 +48,11 @@ export function useProactiveProposals(following: boolean, working: boolean): {bo
     return () => follower.stop();
   }, [follower, following]);
   useEffect(() => { follower.attend(working); }, [follower, working]);
+  const seen = useRef(ended);
+  useEffect(() => {
+    if (seen.current === ended) return;
+    seen.current = ended;
+    follower.refresh();
+  }, [follower, ended]);
   return {board, confirm: follower.confirm, decline: follower.decline, snooze: follower.snooze, show: follower.show, dismiss: follower.dismiss};
 }
