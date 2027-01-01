@@ -1378,6 +1378,17 @@ describe("words on a photograph", () => {
     expect(brightCoverDim(coverWash("#826442"))).toBeGreaterThan(0);
   });
 
+  test("covers share a photo tint unless given a valid custom shade", () => {
+    const auto = coverWash(undefined, "#826442");
+    expect(auto).toEqual({ color: "#826442", ...COVER_WASH });
+    expect(coverWash("bad", "#826442")).toEqual(auto);
+    expect(coverWash("#1B2A41", "#826442")).toEqual(coverWash("#1B2A41"));
+    expect(coverWash(undefined, "#ffffff")).toEqual({ color: "#666666", ...COVER_WASH });
+    expect(coverWash(undefined, "#fff6dc").color).toBe("#6e6a5e");
+    expect(brightCoverDim(coverWash(undefined, "#ffffff"))).toBeGreaterThan(0);
+    expect(coverWash(undefined, "invalid")).toEqual(coverWash(undefined));
+  });
+
   test("the original wash provides contrast on the representative shade", () => {
     for (const shade of [...SHADES, undefined, "blue", 7]) {
       const picture = shadeOf(shade) ?? ([191, 191, 191] as Rgb);

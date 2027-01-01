@@ -73,8 +73,18 @@ function rgb(hue: number, saturation: number, lightness: number): Rgb {
  * the picture. It is made darker before there is more of it, and of both only as much as white text needs where it
  * begins, on the picture's own color. The photo itself may differ from this estimate.
  */
-export function coverWash(shade: unknown): CoverWash {
-  const picture = shadeOf(shade) ?? UNKNOWN;
+export function coverWash(shade: unknown, sampled?: unknown): CoverWash {
+  const custom = shadeOf(shade);
+  const photo = shadeOf(sampled);
+  if (!custom && photo) {
+    // Keep the original gradient strength. Only the caption shader decides
+    // whether the photo needs extra dimming, independently of this tint.
+    // Scale all channels together: a near-white cream must stay nearly neutral.
+    const lightness = (Math.max(...photo) + Math.min(...photo)) / 2;
+    const scale = lightness > 102 ? 102 / lightness : 1;
+    return { color: hex(photo.map((channel) => channel * scale) as Rgb), ...COVER_WASH };
+  }
+  const picture = custom ?? UNKNOWN;
   const [hue, saturation, lightness] = hsl(picture);
   // In hundredths, so that what is found is what is said: the wash is made of whole steps of both.
   const [lightest, deepest] = [Math.round(Math.min(lightness, 0.5) * 100), Math.round(DEEPEST.text * 100)];

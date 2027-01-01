@@ -677,7 +677,7 @@ export interface TakuCoverTextProps {
     image: ImageAsset;
     /** What the picture shows, for a screen reader. */
     accessibilityLabel?: string;
-    /** Optional six-digit representative photo color. Omit for a neutral wash. */
+    /** Optional six-digit tint override. By default the device samples the bottom of the original photo. */
     shade?: string;
     /** A small line above the title: where it is from, when. */
     meta?: string;

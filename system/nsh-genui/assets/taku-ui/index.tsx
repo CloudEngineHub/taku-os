@@ -13,6 +13,7 @@ import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } 
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import { amount, percent, sized } from "./amounts";
 import brands from "./brands.json";
+import coverColors from "./cover-colors.json";
 import { brightCoverDim, COVER_EFFECT, coverWash } from "./cover";
 import { dotKey, dotKeySign } from "./dots";
 import type { Dot, DotSign } from "./dots";
@@ -3238,7 +3239,7 @@ export interface TakuCoverTextProps {
   image: ImageAsset;
   /** What the picture shows, for a screen reader. */
   accessibilityLabel?: string;
-  /** Optional six-digit representative photo color. Omit for a neutral wash. */
+  /** Optional six-digit tint override. By default the device samples the bottom of the original photo. */
   shade?: string;
   /** A small line above the title: where it is from, when. */
   meta?: string;
@@ -3262,14 +3263,24 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
   const height = signal(0);
   const copy = signal(0);
   const adaptive = shadersAvailable();
-  const wash = () => coverWash(props.shade);
-  // In percent of the height: where the picture begins to change, where it is halfway, and where the text begins.
+  const wash = () => coverWash(props.shade, (coverColors as Record<string, string>)[props.image?.url]);
+  // Leave the color gradient anchored to the caption box. Blur only the last
+  // half of its approach, ending at the first line inside the top padding.
   const stops = () => {
-    const text = height() > 0 && copy() > 0 ? Math.min(1, copy() / height()) : COVER_COPY;
-    // The change takes as much room as the text, and at most half of what is above it, which stays clear.
+    const measured = height() > 0 && copy() > 0;
+    const text = measured ? Math.min(1, copy() / height()) : COVER_COPY;
     const ramp = Math.min(text, (1 - text) / 2);
+    const padding = measured ? Math.min(text, token("space-standard") / height()) : 0;
+    const caption = 1 - text;
+    const blurEnd = caption + padding;
     const at = (share: number) => Math.round(share * 1000) / 10;
-    return { from: at(1 - text - ramp), half: at(1 - text - ramp / 2), text: at(1 - text) };
+    return {
+      from: at(caption - ramp),
+      text: at(caption),
+      blurStart: at(blurEnd - ramp / 2),
+      blurMiddle: at(blurEnd - ramp / 4),
+      blurEnd: at(blurEnd),
+    };
   };
   const layer = "absolute inset-(--space-none) size-full object-cover";
   const cover = (
@@ -3284,8 +3295,8 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
       >
         <Image src={props.image} fadeDuration={0} class={layer} accessible role="image" accessibilityLabel={given(props.accessibilityLabel)} />
         {/* The picture again, out of focus by 4 and then by 12, each let in by a mask: the text stands on the last. */}
-        <Image src={props.image} fadeDuration={0} blurRadius={token("blur-sm")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().from}%, black ${stops().half}%)` }} />
-        <Image src={props.image} fadeDuration={0} blurRadius={token("blur-md")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().half}%, black ${stops().text}%)` }} />
+        <Image src={props.image} fadeDuration={0} blurRadius={token("blur-sm")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().blurStart}%, black ${stops().blurMiddle}%)` }} />
+        <Image src={props.image} fadeDuration={0} blurRadius={token("blur-md")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().blurMiddle}%, black ${stops().blurEnd}%)` }} />
       </ShaderEffect>
       {/* Once, over all of it: a wash on each blurred picture would show where they meet. */}
       <View
