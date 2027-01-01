@@ -14,7 +14,7 @@ import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import { amount, percent, sized } from "./amounts";
 import brands from "./brands.json";
 import { coverWash } from "./cover";
-import { dotRows, dotSign } from "./dots";
+import { dotKey, dotKeySign } from "./dots";
 import type { Dot, DotSign } from "./dots";
 import glyphs from "./icons.json";
 import lines from "./lines.json";
@@ -2351,17 +2351,14 @@ export interface TakuDotGlyphProps {
 export function TakuDotGlyph(props: TakuDotGlyphProps): JSX.Element {
   const { fill } = inks();
   const size = () => sized(props.size, token("size-button-default"));
-  // Rows of its own as one text, which begins as no name does.
-  const shown = () => (Array.isArray(props.rows) ? `\n${props.rows.join("\n")}` : props.name);
-  const signOf = (sign: string | undefined) => (sign?.startsWith("\n") ? dotRows(sign.slice(1).split("\n")) : dotSign(sign as TakuDotGlyphName | undefined));
-  const change = createChange<string | undefined>(shown, undefined, GLYPH_ENTER_MS + GLYPH_STEP_MS * 18);
+  const change = createChange<string | undefined>(() => dotKey(props.name, props.rows), undefined, GLYPH_ENTER_MS + GLYPH_STEP_MS * 18);
   return (
     <Canvas
       // In a line of text it stands in the middle of it.
       style={{ width: size(), height: size(), verticalAlign: "middle" }}
       draw={(cx, { width }) => {
         const { from, to, clock } = change();
-        const [before, after] = [signOf(from), signOf(to)];
+        const [before, after] = [dotKeySign(from), dotKeySign(to)];
         const pitch = width / 10;
         const full = (pitch * GLYPH_DOT_SHARE) / 2;
         const place = (sign: DotSign, { x, y, height }: Dot, radius: number | AnimatedNode) => {
@@ -3243,7 +3240,8 @@ export interface TakuCoverTextProps {
   accessibilityLabel?: string;
   /**
    * The picture's representative color as "#" and six digits, red, green and blue. The wash below the text keeps
-   * its hue and is only as deep as white text needs on it. Without one the wash is a neutral dark.
+   * its hue; without one it is a neutral dark. Either way it is deep enough for white text where the picture is
+   * at its brightest, which this color does not say.
    */
   shade?: string;
   /** A small line above the title: where it is from, when. */
@@ -3299,7 +3297,8 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
       </View>
     </View>
   );
-  return props.onPress ? <TakuPressable size="card" onPress={props.onPress}>{cover}</TakuPressable> : cover;
+  // Only what can be called is pressed: a card may hand over anything.
+  return handler(props.onPress) ? <TakuPressable size="card" onPress={() => handler(props.onPress)?.()}>{cover}</TakuPressable> : cover;
 }
 
 /** How wide the label of a record is, as a share of it. */

@@ -381,8 +381,17 @@ function LooseSizes() {
 /** Callbacks a model writes that are no function. */
 function LooseCallbacks() {
   const loose = (attributes: object) => attributes;
+  const name = signal<unknown>(42);
   return (
     <TakuSurface>
+      <View testID="loose cover"><TakuCoverText image={picture} title="Loose cover" {...loose({ onPress: "open" })} /></View>
+      <View testID="pressed cover"><TakuCoverText image={picture} title="Pressed cover" onPress={() => undefined} /></View>
+      <TakuDotGlyph name={name() as TakuDotGlyphName} />
+      <TakuDotGlyph {...loose({ name: false })} />
+      <TakuDotGlyph {...loose({ name: "constructor" })} />
+      <TakuDotGlyph {...loose({ rows: ["🔴".repeat(9), "#🔴#", 7] })} />
+      <TakuButton label="Name it" onPress={() => name.set("sun")} />
+      <Text>named {String(name())}</Text>
       <TakuListRow title="Row" {...loose({ onPress: "open" })} />
       <TakuCheckRow label="Tick" checked={false} {...loose({ onChange: "tick" })} />
       <TakuWeekStrip days={[{ label: "Mon", date: 30 }]} {...loose({ onChange: {} })} />

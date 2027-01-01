@@ -1,8 +1,8 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import { percent } from "./.taku-deps/taku-ui/amounts";
-import { blend, COVER_CONTRAST, COVER_WASH, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
-import { dotRows, dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
+import { blend, COVER_CONTRAST, COVER_RISE, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
+import { dotKey, dotKeySign, dotLines, dotRows, dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
 import glyphs from "./.taku-deps/taku-ui/icons.json";
 import lines from "./.taku-deps/taku-ui/lines.json";
 import manifest from "./.taku-deps/taku-ui/package.json";
@@ -1152,6 +1152,8 @@ describe("what a model hands over that a card cannot use", () => {
   type Node = ReturnType<Awaited<ReturnType<typeof given>>["layoutTree"]>[number];
   const within = (node: Node): Node[] => [node, ...node.children.flatMap(within)];
   const named = (app: Awaited<ReturnType<typeof given>>, id: string) => app.layoutTree().flatMap(within).find((node) => node.testID === id)!;
+  /** Whether what is called [id] is a button to a screen reader. */
+  const pressed = (app: Awaited<ReturnType<typeof given>>, id: string) => Boolean(app.accessibility(`id:${id}`)?.children.some(({ role }) => role === "button"));
 
   test("a size that is no length is the usual one", async () => {
     const app = await given("loose sizes");
@@ -1182,6 +1184,11 @@ describe("what a model hands over that a card cannot use", () => {
     const { width, height } = app.layout("id:photo-0")!;
     await app.press("label:Bo", { position: { x: width * 0.93, y: height / 2 } });
     expect(app.viewStyle("id:photo-1")?.backgroundColor).toBe(color("card"));
+    // A cover whose action is a word is a picture and no button; one with an action is.
+    expect([pressed(app, "loose cover"), pressed(app, "pressed cover")]).toEqual([false, true]);
+    // A sign whose name is a number is none, and is the sun once it is called that.
+    await app.press("label:Name it");
+    expect(app.texts()).toContain("named sun");
     expect(app.texts()).toContain("all of it stands");
   });
 
@@ -1329,21 +1336,57 @@ describe("signs made of dots", () => {
     for (const nothing of [undefined, null, "sun", 7, [], [7, null, {}]]) expect(places(nothing).length).toBe(0);
     expect([dotRows(diamond).level, dotRows(diamond).tone]).toEqual([100, "primary"]);
   });
+
+  test("a name that is no text, and rows of anything, are a sign without dots or with the ones written", () => {
+    // What conditional JSX leaves as a name, and what every object answers to.
+    for (const name of [42, false, true, null, {}, [], () => "sun", "constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(dotKey(name, undefined)).toBe(typeof name === "string" ? name : undefined);
+      expect(`${String(name)} ${dotKeySign(dotKey(name, undefined)).dots.size} ${dotSign(name).dots.size}`).toBe(`${String(name)} 0 0`);
+    }
+    // From one of those to a name that is known, and back: each is the sign it would be by itself.
+    expect([...dotKeySign(dotKey("sun", undefined)).dots.keys()].sort()).toEqual(at("sun"));
+    expect([...dotKeySign(dotKey(false, SUN)).dots.keys()].sort()).toEqual(at("sun"));
+    expect(dotKey(42, undefined)).toBe(dotKey(false, "sun"));
+    // A character of two units is one place: nine of them are one row of nine, and ones beyond the tenth are left out.
+    const places = (rows: unknown) => [...dotKeySign(dotKey(undefined, rows)).dots.values()].map(({ x, y }) => `${x} ${y}`).sort();
+    expect(places(["🔴".repeat(9)])).toEqual([]);
+    expect(places(["#🔴#"])).toEqual(["4 5", "6 5"]);
+    expect(places(["🔴".repeat(9) + "#"])).toEqual(["9.5 4.5"]);
+    expect(places(["🔴".repeat(10) + "#", "#".repeat(1e6)]).length).toBe(10);
+    // Rows are told apart by what is drawn of them, and a line break within one is no new row.
+    expect(dotKey(undefined, ["#x#"])).toBe(dotKey(undefined, ["#.#"]));
+    expect(dotLines(["#\n#", 7, "##########!"])).toEqual(["#.#", "", "##########"]);
+    expect(dotLines(Array.from({ length: 1e5 }, () => "#")).length).toBe(10);
+    expect(places(["#\n#"])).toEqual(["4 5", "6 5"]);
+  });
 });
 
 describe("words on a photograph", () => {
   const SHADES = ["#000000", "#1B2A41", "#4A7FB5", "#7A5C3E", "#C0392B", "#2ECC71", "#F1C40F", "#E8E4DA", "#FFFFFF", "#808080", "#FF5A1F", "#00FFFF"];
   const turns = (a: number, b: number) => Math.min(Math.abs(a - b), 1 - Math.abs(a - b));
 
+  const WHITE: Rgb = [255, 255, 255];
+  /** How far white text stands from [behind] under the wash for [shade], where the text begins. */
+  const read = (shade: unknown, behind: Rgb, share = coverWash(shade).text) => onWhite(blend(shadeOf(coverWash(shade).color)!, behind, share));
+
   test("white text is read where it begins, on any picture", () => {
     for (const shade of [...SHADES, undefined, "blue", 7]) {
-      const picture = shadeOf(shade) ?? ([191, 191, 191] as Rgb);
       const wash = coverWash(shade);
-      expect(`${shade} ${onWhite(blend(shadeOf(wash.color)!, picture, wash.text)) >= COVER_CONTRAST}`).toBe(`${shade} true`);
-      // Below it there is only more of the wash.
+      // Behind the text is the picture's own color, or a patch as bright as white that its color says nothing of.
+      for (const behind of [shadeOf(shade) ?? WHITE, WHITE]) {
+        expect(`${shade} ${read(shade, behind) >= COVER_CONTRAST}`).toBe(`${shade} true`);
+        // Below it there is only more of the wash.
+        expect(read(shade, behind, wash.end)).toBeGreaterThan(COVER_CONTRAST);
+      }
       expect(wash.end).toBeGreaterThan(wash.text);
-      expect(onWhite(blend(shadeOf(wash.color)!, picture, wash.end))).toBeGreaterThan(COVER_CONTRAST);
     }
+  });
+
+  test("a white picture without a shade is read, and a dark one that is bright below the text", () => {
+    expect(read(undefined, WHITE)).toBeGreaterThanOrEqual(COVER_CONTRAST);
+    for (const dark of ["#000000", "#1B2A41", "#3B3A6B"]) expect(`${dark} ${read(dark, WHITE) >= COVER_CONTRAST}`).toBe(`${dark} true`);
+    // No color does at the design's 40% on white, black neither: so there is always more of it.
+    expect(onWhite(blend([0, 0, 0], WHITE, 0.4))).toBeLessThan(3);
   });
 
   test("the wash keeps the picture's hue and is never lighter than the picture", () => {
@@ -1355,18 +1398,16 @@ describe("words on a photograph", () => {
     }
   });
 
-  test("it is only as deep as the picture needs", () => {
-    // A dark picture has the design's 40% at the text and 62% at the lower edge, in its own color.
-    expect(coverWash("#1B2A41")).toEqual({ color: "#1b2a41", ...COVER_WASH });
-    expect(coverWash("#000000")).toEqual({ color: "#000000", ...COVER_WASH });
-    // A picture of medium depth gets a darker wash before it gets more of it.
-    const medium = coverWash("#4A7FB5");
-    expect([medium.text, medium.end]).toEqual([COVER_WASH.text, COVER_WASH.end]);
-    expect(hsl(shadeOf(medium.color)!)[2]).toBeLessThan(hsl(shadeOf("#4A7FB5")!)[2]);
-    // A white one needs more of it, and still shows through.
-    const white = coverWash("#FFFFFF");
-    expect(white.text).toBeGreaterThan(COVER_WASH.text);
-    expect(white.end).toBeLessThan(1);
+  test("there is as little of it as white needs, and the picture shows through", () => {
+    for (const shade of [...SHADES, undefined]) {
+      const wash = coverWash(shade);
+      // One step less of it would not do.
+      expect(`${shade} ${read(shade, WHITE, wash.text - 0.02) < COVER_CONTRAST}`).toBe(`${shade} true`);
+      expect(`${shade} ${wash.text <= 0.6}`).toBe(`${shade} true`);
+      expect(Math.round((wash.end - wash.text) * 100)).toBe(Math.round(COVER_RISE * 100));
+      expect(hsl(shadeOf(wash.color)!)[2]).toBeLessThan(0.2);
+    }
+    expect(coverWash("#000000")).toEqual({ color: "#000000", text: 0.54, end: 0.76 });
     // Nothing known of the picture: a neutral dark.
     const [, saturation, lightness] = hsl(shadeOf(coverWash(undefined).color)!);
     expect([saturation, lightness < 0.2]).toEqual([0, true]);

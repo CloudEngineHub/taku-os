@@ -5,14 +5,17 @@
 
 /** How far white text has to stand from what is behind it: WCAG AA for normal text, which the design asks of the large title too. */
 export const COVER_CONTRAST = 4.5;
-/** How much of the wash there is where the text begins and at the lower edge, unless the picture needs more. */
-export const COVER_WASH = { text: 0.4, end: 0.62 };
-/** Deeper than this a wash is a flat footer, and the picture below the text is gone. */
-const DEEPEST = { text: 0.86, end: 0.94 };
+/** How much more of the wash there is at the lower edge than where the text begins: the design's 40% and 62%. */
+export const COVER_RISE = 0.22;
 /** Darker than this a color has no hue left to keep. */
 const DARKEST = 0.06;
-/** A picture nothing is known of is taken for a light one. */
-const UNKNOWN: Rgb = [191, 191, 191];
+/**
+ * What may lie behind the text. A picture's representative color says nothing of its brightest part, and a bright
+ * patch stays bright when it is out of focus, so the wash is made for white: it then does for any picture.
+ */
+const BRIGHTEST: Rgb = [255, 255, 255];
+/** A picture nothing is known of gets a wash without a hue. */
+const NEUTRAL: Rgb = [128, 128, 128];
 
 export type Rgb = [number, number, number];
 
@@ -70,21 +73,19 @@ function rgb(hue: number, saturation: number, lightness: number): Rgb {
 
 /**
  * The wash for a picture whose representative color is [shade]. It keeps the picture's hue and is no lighter than
- * the picture. It is made darker before there is more of it, and of both only as much as white text needs where it
- * begins, on the picture's own color: the text stands on the blurred picture, which is close to that.
+ * the picture. There is as little of it as white text needs where it begins, were the picture white there, and of
+ * the colors that do at that share it is the lightest: so the text is read on any picture and the most is left of it.
  */
 export function coverWash(shade: unknown): CoverWash {
-  const picture = shadeOf(shade) ?? UNKNOWN;
-  const [hue, saturation, lightness] = hsl(picture);
+  const [hue, saturation, lightness] = hsl(shadeOf(shade) ?? NEUTRAL);
   // In hundredths, so that what is found is what is said: the wash is made of whole steps of both.
-  const [lightest, deepest] = [Math.round(Math.min(lightness, 0.5) * 100), Math.round(DEEPEST.text * 100)];
+  const tint = (light: number) => rgb(hue, saturation, light / 100).map(Math.round) as Rgb;
+  const reads = (light: number, share: number) => onWhite(blend(tint(light), BRIGHTEST, share / 100)) >= COVER_CONTRAST;
+  const lightest = Math.round(Math.min(lightness, 0.5) * 100);
   const darkest = Math.min(lightest, Math.round(DARKEST * 100));
-  for (let text = Math.round(COVER_WASH.text * 100); ; text += 2) {
-    for (let light = lightest; light >= darkest; light--) {
-      const wash = rgb(hue, saturation, light / 100).map(Math.round) as Rgb;
-      if (onWhite(blend(wash, picture, text / 100)) >= COVER_CONTRAST || (light === darkest && text >= deepest)) {
-        return { color: hex(wash), text: text / 100, end: Math.min(Math.round(DEEPEST.end * 100), text + Math.round((COVER_WASH.end - COVER_WASH.text) * 100)) / 100 };
-      }
-    }
-  }
+  let [text, light] = [0, lightest];
+  // All of the darkest color is far more than the text needs, so both of these end.
+  while (!reads(darkest, text)) text += 2;
+  while (!reads(light, text)) light--;
+  return { color: hex(tint(light)), text: text / 100, end: (text + Math.round(COVER_RISE * 100)) / 100 };
 }
