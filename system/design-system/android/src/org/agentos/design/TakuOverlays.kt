@@ -542,6 +542,16 @@ class TakuHeader @JvmOverloads constructor(context: Context, attrs: android.util
     fun setSecondaryAction(icon: TakuIcon?, description: CharSequence?, onClick: View.OnClickListener?) =
         bind(trailingSecondary, GONE, icon, description, onClick)
 
+    /** Marks the leading or trailing control with a brand dot, as for unread reminders. It is only seen: say it in the control's description too. */
+    fun setActionBadge(trailingSide: Boolean, shown: Boolean) {
+        (if (trailingSide) trailing else leading).badged = shown
+    }
+
+    /** [setActionBadge] for the second trailing control. */
+    fun setSecondaryActionBadge(shown: Boolean) {
+        trailingSecondary.badged = shown
+    }
+
     private fun bind(control: TakuFloatingControl, hidden: Int, icon: TakuIcon?, description: CharSequence?, onClick: View.OnClickListener?) {
         control.visibility = if (icon == null) hidden else VISIBLE
         if (icon != null) control.icon = icon

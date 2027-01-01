@@ -1,12 +1,16 @@
 package org.agentos.design
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
@@ -17,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 
 /** A place in a [TakuDrawer]; [dividerBefore] starts a new group. */
 class TakuDrawerItem @JvmOverloads constructor(
@@ -29,12 +34,13 @@ class TakuDrawerItem @JvmOverloads constructor(
 /**
  * The app's navigation, sliding in from the start edge over the scrim: a title with a close button,
  * [TakuMenuItem]s with the current place filled, and a note at the bottom. Back, the scrim, the close
- * button or a choice slides it out the way it came, from wherever it is; the app takes touches again at once.
+ * button, a choice or a drag toward that edge slides it out the way it came, from wherever it is; the app
+ * takes touches again at once.
  */
 class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val colors = TakuTheme.colors(context)
     private val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
-    private val root = FrameLayout(context)
+    private val root = DragLayout(context)
     private val scrim = View(context)
     private val panel = LinearLayout(context)
     private val title = TextView(context)
@@ -44,9 +50,11 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
     @JvmField val closeButton = TakuIconButton(context)
     private val openness = EasedValue(root, EasedValue.TRAVEL_MS) { open ->
         scrim.alpha = open
-        val travel = if (root.layoutDirection == View.LAYOUT_DIRECTION_RTL) root.width - panel.left else -panel.right
         panel.translationX = travel * (1f - open)
     }
+    /** How far the panel moves to be gone: left in a left-to-right layout (negative), right in a right-to-left one. */
+    private val travel: Float
+        get() = (if (root.layoutDirection == View.LAYOUT_DIRECTION_RTL) root.width - panel.left else -panel.right).toFloat()
     private var closing = false
 
     init {
@@ -68,6 +76,7 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
         title.isSingleLine = true
         title.isAccessibilityHeading = true
         closeButton.size = TakuButtonSize.COMPACT
+        closeButton.fitsIcon = true
         closeButton.icon = TakuIcon.CLOSE
         closeButton.contentDescription = "Close"
         closeButton.setOnClickListener { cancel() }
@@ -197,7 +206,84 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
         }
     }
 
+    /**
+     * Moves the panel with a finger that goes toward the edge it came from, wherever in the window it starts.
+     * The finger takes the panel over as it is, opening or settling included, and may turn back. Let go past
+     * halfway, or flung, it leaves; otherwise it settles open. Scrolling the places keeps its touch.
+     */
+    private inner class DragLayout(context: Context) : FrameLayout(context) {
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop
+        private val speed = VelocityTracker.obtain()
+        private var dragging = false
+        private var finger = 0
+        private var heldX = 0f
+        private var heldY = 0f
+        private var heldOpenness = 0f
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            track(event)
+            return dragging
+        }
+
+        @SuppressLint("ClickableViewAccessibility") // Every click belongs to a child; this only drags.
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            track(event)
+            return true
+        }
+
+        private fun track(event: MotionEvent) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                dragging = false
+                speed.clear()
+                hold(event, 0)
+            }
+            // Back, or the app, closes it under the finger: the finger no longer leads.
+            if (closing) {
+                dragging = false
+                return
+            }
+            speed.addMovement(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> move(event)
+                MotionEvent.ACTION_POINTER_UP ->
+                    if (event.getPointerId(event.actionIndex) == finger) hold(event, if (event.actionIndex == 0) 1 else 0)
+                MotionEvent.ACTION_UP -> if (dragging) letGo()
+                MotionEvent.ACTION_CANCEL -> if (dragging) openness.moveTo(1f)
+            }
+        }
+
+        private fun hold(event: MotionEvent, pointer: Int) {
+            finger = event.getPointerId(pointer)
+            heldX = event.getX(pointer)
+            heldY = event.getY(pointer)
+            heldOpenness = openness.value
+        }
+
+        private fun move(event: MotionEvent) {
+            val pointer = event.findPointerIndex(finger)
+            if (pointer < 0) return
+            val moved = event.getX(pointer) - heldX
+            if (dragging) return openness.follow((heldOpenness - moved / travel).coerceIn(0f, 1f))
+            if (moved * travel <= 0f || abs(moved) <= slop || abs(moved) <= abs(event.getY(pointer) - heldY)) return
+            dragging = true
+            openness.follow(openness.value)
+            hold(event, pointer)
+        }
+
+        private fun letGo() {
+            speed.computeCurrentVelocity(1)
+            val velocity = speed.getXVelocity(finger)
+            val opening = -velocity / travel
+            openness.follow(openness.value, opening)
+            val flung = abs(velocity) * 1000f >= TakuTheme.dp(context, FLING_DP_PER_SECOND)
+            val leaves = if (flung) opening < 0f else openness.value < 0.5f
+            if (leaves) cancel() else openness.moveTo(1f)
+        }
+    }
+
     private companion object {
+        /** Let go slower than this, where the panel is decides. AndroidX's drawers use the same speed. */
+        const val FLING_DP_PER_SECOND = 400f
         /** Raw in Figma (Memory / 06 Menu), like the library's other panel widths. */
         const val WIDTH_DP = 320f
         /** While it slides away, touches and Back already belong to the app behind it. */

@@ -136,6 +136,8 @@ final class JavaCaller {
         TakuHeader header = new TakuHeader(context);
         header.setSecondaryAction(TakuIcon.SEARCH, "Search", v -> { });
         header.trailingSecondary.setEnabled(true);
+        header.setActionBadge(true, true);
+        header.setSecondaryActionBadge(false);
         TakuFloatingControl add = new TakuFloatingControl(context);
         add.setStyle(TakuFloatingStyle.PRIMARY);
         add.setSize(TakuFloatingSize.LARGE);
