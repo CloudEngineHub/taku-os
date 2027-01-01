@@ -88,6 +88,9 @@ const en = {
 
   confirm: 'Confirm', dismiss: 'Dismiss', later: 'Later', showNow: 'Show now', manage: 'Manage proactivity',
   laterAt: 'Later · {time}', closesAt: 'Closes {time}.',
+  grantAsk: 'Allow this schedule?', allowAlways: 'Allow this schedule', allowOnce: 'Just this once', notNow: 'Not now', gotIt: 'Got it',
+  blockedTitle: 'Didn’t finish', pendingItems: '{n} of {total}',
+  scopeRead: 'Read only', scopeApps: 'Opens and looks at {apps} in the background', scopeLookup: 'Looks things up online',
   cardReadOnly: 'Taku will take a look. Read only.', cardAsk: 'Taku will take a look and ask before any change.',
   cardQueued: 'Taku is on it.', cardFailed: 'Couldn’t run', cardRefused: 'That didn’t go through. Try again.',
   inConversation: 'In {name}',
@@ -184,6 +187,9 @@ const zh: Record<ProactiveTextKey, string> = {
 
   confirm: '确认执行', dismiss: '忽略', later: '稍后提醒', showNow: '立即查看', manage: '管理主动性',
   laterAt: '稍后 · {time}', closesAt: '{time} 关闭。',
+  grantAsk: '允许此定时任务？', allowAlways: '允许此定时任务', allowOnce: '仅执行本次', notNow: '暂不', gotIt: '知道了',
+  blockedTitle: '未能完成', pendingItems: '{n}/{total}',
+  scopeRead: '只读', scopeApps: '在后台打开并查看 {apps}', scopeLookup: '联网查询',
   cardReadOnly: 'Taku 会去看一眼，只读不改动。', cardAsk: 'Taku 会去处理，任何改动都会先问你。',
   cardQueued: 'Taku 正在处理。', cardFailed: '未能执行', cardRefused: '未能送达，请重试。',
   inConversation: '来自 {name}',
@@ -222,6 +228,8 @@ export type ProactiveText = ((key: ProactiveTextKey, values?: Record<string, str
   /** What a binding listens to within its source. */
   match: (binding: Pick<EventBinding, 'source' | 'matchKey'>) => string;
   schedule: (expr: string) => string;
+  /** What allowing a schedule means: when it runs, in which time zone, and what its runs may do. */
+  terms: (binding: Pick<EventBinding, 'cron' | 'requestedScope'>) => string[];
   content: (view: Pick<ProposalView, 'binding' | 'events' | 'missing'>, now: number) => ProposalContent;
   wake: (frame: WakeFrame) => string;
 };
@@ -264,6 +272,10 @@ export function proactiveTextFor(language: Language): ProactiveText {
     return `${days} · ${clock}`;
   };
 
+  t.terms = ({cron, requestedScope: {capabilities, packages}}) => cron ? [t.schedule(cron.expr), cron.timeZone,
+    capabilities.length ? [capabilities.includes('background_apps') ? t('scopeApps', {apps: join(packages)}) : '', capabilities.includes('web_lookup') ? t('scopeLookup') : '']
+      .filter(Boolean).join(' · ') : t('scopeRead')].filter(Boolean) : [];
+
   /** One event as one line, for a proposal that carries several. */
   const headline = (event: EventRecord): string => {
     const digest = eventDigest(event);
@@ -287,6 +299,8 @@ export function proactiveTextFor(language: Language): ProactiveText {
     const {binding, events, missing} = view;
     const total = events.length + missing;
     const fallback = binding.label || t.source(binding.source);
+    // A schedule says what it does itself, before its first run and when that run's event has left the log.
+    if (binding.cron && !events.length) return {title: binding.label || t('scheduleDefault'), lines: binding.instructions ? [clip(binding.instructions, 240)] : [], facts: []};
     // Nothing of the events can be read any more: say what woke, and how much.
     if (!events.length) return {title: fallback, lines: [], facts: total > 0 ? [t.plural('eventsOne', 'events', total)] : []};
     if (total > 1) {

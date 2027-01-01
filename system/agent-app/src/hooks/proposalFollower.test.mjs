@@ -14,9 +14,11 @@ function setup(seed = {}, overrides = {}) {
   const through = (name, run) => (...args) => { state.calls.push(name); return run(...args); };
   const host = {
     status: through('status', () => bus.repository.status()),
-    proposals: through('proposals', () => bus.repository.proposals()),
+    waiting: through('waiting', () => bus.repository.waiting()),
+    authorize: through('authorize', (...args) => bus.repository.authorize(...args)),
+    acknowledge: through('acknowledge', taskId => bus.repository.acknowledge(taskId)),
     log: through('log', limit => { state.logLimit = limit; return bus.repository.log(limit, true); }),
-    confirm: through('confirm', taskId => bus.repository.confirm(taskId)),
+    confirm: through('confirm', (...args) => bus.repository.confirm(...args)),
     decline: through('decline', taskId => bus.repository.decline(taskId)),
     task: through('task', taskId => bus.task(taskId)),
     loadSnoozes: async () => state.stored,
@@ -50,7 +52,7 @@ test('a bus nobody subscribed to is asked for its status only, once a minute', a
   assert.deepEqual(board(), {views: [], ready: true});
   assert.equal(pending()[0].ms, IDLE_POLL_MS);
   await tick();
-  assert.deepEqual([count('status'), count('proposals'), count('log')], [2, 0, 0]);
+  assert.deepEqual([count('status'), count('waiting'), count('log')], [2, 0, 0]);
   // Nothing changed, so nothing is published again.
   assert.equal(state.boards.length, 1);
 });
@@ -59,7 +61,7 @@ test('open proposals arrive with the events that made them due, from one log rea
   const {follower, state, board, count, pending, tick, view} = setup();
   follower.follow();
   await settle();
-  assert.deepEqual(state.calls, ['status', 'proposals', 'log']);
+  assert.deepEqual(state.calls, ['status', 'waiting', 'log']);
   assert.equal(state.logLimit, LOG_LIMIT);
   assert.deepEqual(board().views.map(item => [item.binding.source, item.threadId, item.phase, item.events.length, item.missing]), [
     ['notification', FIXTURE_MAIN_THREAD, 'open', 2, 0], ['calendar', FIXTURE_MAIN_THREAD, 'open', 1, 0], ['thread', FIXTURE_TASK_THREAD, 'open', 1, 0]]);
@@ -68,7 +70,7 @@ test('open proposals arrive with the events that made them due, from one log rea
   assert.equal(pending()[0].ms, OPEN_POLL_MS);
   // While proposals are open they are read directly; their events are not fetched again.
   await tick();
-  assert.deepEqual([count('status'), count('proposals'), count('log')], [1, 2, 1]);
+  assert.deepEqual([count('status'), count('waiting'), count('log')], [1, 2, 1]);
   assert.equal(state.boards.length, 1);
 });
 
@@ -76,14 +78,14 @@ test('Confirm queues the job on the bus and follows it until its reply is in the
   const {follower, bus, board, count, pending, tick, view} = setup();
   follower.follow();
   await settle();
-  const taskId = view('calendar').taskId;
-  const confirmed = follower.confirm(taskId);
+  const taskId = view('calendar').id;
+  const confirmed = follower.confirm(taskId, 'once');
   // The card shows the choice being sent before the bus answers.
   assert.equal(view('calendar').phase, 'confirming');
   assert.equal(await confirmed, true);
   await settle();
   assert.equal(view('calendar').phase, 'queued');
-  assert.equal((await bus.repository.proposals()).value.some(item => item.taskId === taskId), false);
+  assert.equal((await bus.repository.waiting()).value.proposals.some(item => item.taskId === taskId), false);
   assert.equal(pending()[0].ms, ACTIVE_POLL_MS);
   await tick();
   assert.equal(view('calendar').phase, 'running');
@@ -99,36 +101,36 @@ test('a second tap while a choice is on its way sends nothing more', async () =>
   const {follower, count, view} = setup();
   follower.follow();
   await settle();
-  const taskId = view('calendar').taskId;
-  const [first, second, third] = [follower.confirm(taskId), follower.confirm(taskId), follower.decline(taskId)];
+  const taskId = view('calendar').id;
+  const [first, second, third] = [follower.confirm(taskId, 'once'), follower.confirm(taskId, 'once'), follower.decline(taskId)];
   assert.deepEqual(await Promise.all([first, second, third]), [true, false, false]);
   assert.deepEqual([count('confirm'), count('decline')], [1, 0]);
-  assert.equal(await follower.confirm('404'), false);
+  assert.equal(await follower.confirm('404', 'once'), false);
 });
 
 test('Dismiss declines the proposal on the bus and the card leaves', async () => {
   const {follower, bus, board, view} = setup();
   follower.follow();
   await settle();
-  const taskId = view('notification').taskId;
+  const taskId = view('notification').id;
   assert.equal(await follower.decline(taskId), true);
   await settle();
   assert.deepEqual(board().views.map(item => item.binding.source), ['calendar', 'thread']);
-  assert.equal((await bus.repository.proposals()).value.length, 2);
+  assert.equal((await bus.repository.waiting()).value.proposals.length, 2);
   // The bus refuses a second answer: nothing ran, and nothing can run later.
-  assert.equal((await bus.repository.confirm(taskId)).code, 'CLOSED');
+  assert.equal((await bus.repository.confirm(taskId, 1, false)).code, 'CLOSED');
 });
 
 test('a choice the gateway refused keeps the card open and says which one', async () => {
   let fail = true;
   const {follower, bus, view} = setup({}, {
-    confirm: taskId => fail ? Promise.resolve(eventFailure('UNAVAILABLE')) : bus.repository.confirm(taskId),
+    confirm: (...args) => fail ? Promise.resolve(eventFailure('UNAVAILABLE')) : bus.repository.confirm(...args),
     decline: () => Promise.reject(new Error('IPC lost')),
   });
   follower.follow();
   await settle();
-  const taskId = view('calendar').taskId;
-  assert.equal(await follower.confirm(taskId), false);
+  const taskId = view('calendar').id;
+  assert.equal(await follower.confirm(taskId, 'once'), false);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').refused], ['open', 'confirm']);
   assert.equal(await follower.decline(taskId), false);
@@ -136,7 +138,7 @@ test('a choice the gateway refused keeps the card open and says which one', asyn
   assert.deepEqual([view('calendar').phase, view('calendar').refused], ['open', 'decline']);
   // The next attempt clears the note and goes through.
   fail = false;
-  assert.equal(await follower.confirm(taskId), true);
+  assert.equal(await follower.confirm(taskId, 'once'), true);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').refused], ['queued', '']);
 });
@@ -145,14 +147,14 @@ test('a proposal answered somewhere else is no longer this card’s to answer', 
   const {follower, bus, board, view, tick} = setup();
   follower.follow();
   await settle();
-  const calendar = view('calendar').taskId, digest = view('notification').taskId;
+  const calendar = view('calendar').id, digest = view('notification').id;
   // An Agent confirms one through open access; the next read drops its card.
-  await bus.repository.confirm(calendar);
+  await bus.repository.confirm(calendar, 1, false);
   await tick();
   assert.deepEqual(board().views.map(item => item.binding.source), ['notification', 'thread']);
   // And one is declined between two reads: Confirm finds it closed and the card leaves without a note.
   await bus.repository.decline(digest);
-  assert.equal(await follower.confirm(digest), false);
+  assert.equal(await follower.confirm(digest, 'once'), false);
   await settle();
   assert.deepEqual(board().views.map(item => [item.binding.source, item.refused]), [['thread', '']]);
 });
@@ -161,12 +163,12 @@ test('“Later” folds the card on this device only: the bus still holds the pr
   const {follower, bus, state, pending, tick, view} = setup();
   follower.follow();
   await settle();
-  const taskId = view('calendar').taskId;
+  const taskId = view('calendar').id;
   assert.equal(follower.snooze(taskId), true);
   await settle();
   assert.equal(view('calendar').snoozedUntil, FIXTURE_NOW + SNOOZE_MS);
   assert.deepEqual(state.saved[state.saved.length - 1], {[taskId]: FIXTURE_NOW + SNOOZE_MS});
-  assert.equal((await bus.repository.proposals()).value.some(item => item.taskId === taskId), true);
+  assert.equal((await bus.repository.waiting()).value.proposals.some(item => item.taskId === taskId), true);
   assert.deepEqual(state.calls.filter(call => call === 'confirm' || call === 'decline'), []);
   // "Show now" unfolds it at once.
   follower.show(taskId);
@@ -188,7 +190,7 @@ test('folds are restored after a restart, and those of closed proposals are forg
   const first = setup();
   first.follower.follow();
   await settle();
-  const taskId = first.view('calendar').taskId;
+  const taskId = first.view('calendar').id;
   const {follower, state, view} = setup({snoozes: {[taskId]: FIXTURE_NOW + 30 * 60000, 1796000000000: FIXTURE_NOW + 30 * 60000, 1796000000001: FIXTURE_NOW - 1}});
   follower.follow();
   await settle();
@@ -201,14 +203,14 @@ test('a proposal about to close cannot be put off, and a confirmed one drops its
   const {follower, state, view} = setup();
   follower.follow();
   await settle();
-  const taskId = view('calendar').taskId;
+  const taskId = view('calendar').id;
   state.now = view('calendar').expiresAt - 8 * 60000;
   assert.equal(follower.snooze(taskId), false);
   assert.equal(view('calendar').snoozedUntil, 0);
   state.now = FIXTURE_NOW;
   assert.equal(follower.snooze(taskId), true);
   await settle();
-  assert.equal(await follower.confirm(taskId), true);
+  assert.equal(await follower.confirm(taskId, 'once'), true);
   await settle();
   assert.deepEqual([view('calendar').phase, view('calendar').snoozedUntil], ['queued', 0]);
   assert.deepEqual(state.saved[state.saved.length - 1], {});
@@ -219,12 +221,12 @@ test('a run that failed keeps its card and the task’s own message until it is 
   const {follower, count, pending, tick, view} = setup({}, {task: async () => ({state: states.shift() ?? 'failed', message: 'The model connection was lost.'})});
   follower.follow();
   await settle();
-  const taskId = view('calendar').taskId;
-  await follower.confirm(taskId);
+  const taskId = view('calendar').id;
+  await follower.confirm(taskId, 'once');
   await settle();
   assert.equal(view('calendar').phase, 'queued');
   await tick();
-  assert.deepEqual([view('calendar').phase, view('calendar').message], ['failed', 'The model connection was lost.']);
+  assert.deepEqual([view('calendar').phase, view('calendar').reason.message], ['failed', 'The model connection was lost.']);
   // A failed run is not read again, and no longer keeps the fast pace.
   assert.equal(pending()[0].ms, OPEN_POLL_MS);
   await tick();
@@ -232,7 +234,7 @@ test('a run that failed keeps its card and the task’s own message until it is 
   follower.dismiss(taskId);
   assert.equal(view('calendar'), undefined);
   // Dismissing only removes a failed card; an open proposal is answered, never just hidden.
-  follower.dismiss(view('notification').taskId);
+  follower.dismiss(view('notification').id);
   assert.equal(view('notification').phase, 'open');
 });
 
@@ -240,7 +242,7 @@ test('a job whose record cannot be read is not claimed to be running', async () 
   const {follower, tick, view} = setup({}, {task: () => Promise.reject(new Error('TASK_UNAVAILABLE'))});
   follower.follow();
   await settle();
-  await follower.confirm(view('calendar').taskId);
+  await follower.confirm(view('calendar').id, 'once');
   await settle();
   assert.equal(view('calendar').phase, 'queued');
   await tick();
@@ -254,7 +256,7 @@ test('events that already left the log are counted, not invented, and not asked 
   assert.deepEqual([view('notification').events.length, view('notification').missing], [0, 2]);
   await tick();
   await tick();
-  assert.equal(count('proposals'), 3);
+  assert.equal(count('waiting'), 3);
   // A new proposal with events not looked up yet is read once more.
   const [binding] = (await bus.repository.bindings()).value.filter(item => item.source === 'subagent');
   bus.propose(binding.id, ['evt_new']);
@@ -268,7 +270,7 @@ test('events that already left the log are counted, not invented, and not asked 
 
 test('one missed read keeps what was known; a second in a row means it no longer is', async () => {
   let fail = false;
-  const {follower, bus, board, tick} = setup({}, {proposals: () => fail ? Promise.resolve(eventFailure('UNAVAILABLE')) : bus.repository.proposals()});
+  const {follower, bus, board, tick} = setup({}, {waiting: () => fail ? Promise.resolve(eventFailure('UNAVAILABLE')) : bus.repository.waiting()});
   follower.follow();
   await settle();
   assert.equal(board().views.length, 3);
@@ -302,7 +304,7 @@ test('an Assistant without the events action is asked once, then left alone unti
   assert.equal(board(), undefined);
   await tick();
   await tick();
-  assert.deepEqual([count('proposals'), count('log')], [0, 0]);
+  assert.deepEqual([count('waiting'), count('log')], [0, 0]);
   supported = true;
   follower.stop();
   follower.follow();
@@ -329,13 +331,118 @@ test('stopping halts the reads, and an answer that arrives afterwards publishes 
 
 test('sources that are on but quiet are checked with one status read at a slower pace', async () => {
   const {follower, bus, board, count, pending, tick} = setup();
-  for (const proposal of (await bus.repository.proposals()).value) await bus.repository.decline(proposal.taskId);
+  for (const proposal of (await bus.repository.waiting()).value.proposals) await bus.repository.decline(proposal.taskId);
   follower.follow();
   await settle();
-  assert.deepEqual([board().views.length, count('proposals'), pending()[0].ms], [0, 0, QUIET_POLL_MS]);
+  assert.deepEqual([board().views.length, count('waiting'), pending()[0].ms], [0, 0, QUIET_POLL_MS]);
   // A proposal that becomes due is picked up by the next read.
   const [binding] = (await bus.repository.bindings()).value.filter(item => item.source === 'calendar');
   bus.propose(binding.id, ['evt_9']);
   await tick();
-  assert.deepEqual([board().views.length, count('proposals'), pending()[0].ms], [1, 1, OPEN_POLL_MS]);
+  assert.deepEqual([board().views.length, count('waiting'), pending()[0].ms], [1, 1, OPEN_POLL_MS]);
+});
+
+const schedule = {threadId: FIXTURE_TASK_THREAD, cron: {expr: '30 11 * * 1-5', timeZone: 'Asia/Shanghai'}, label: 'Lunch', instructions: 'Find lunch nearby.',
+  requestedScope: {capabilities: ['background_apps', 'web_lookup'], packages: ['com.example.food']}};
+const signIn = {code: 'EVENT_NEEDS_SIGN_IN', detail: 'Example Food', message: 'This scheduled task needs you to sign in first. Example Food'};
+const bindingOf = async (bus, id) => (await bus.repository.bindings()).value.find(item => item.id === id);
+
+test('a schedule an agent just made asks at once, before any run is due, and allowing it starts nothing', async () => {
+  const {follower, bus, state, count, pending, view} = setup({preset: 'empty'});
+  follower.follow();
+  await settle();
+  assert.equal(pending()[0].ms, IDLE_POLL_MS);
+  // While the conversation works it is looked for closely; the moment its turn ends, at once.
+  follower.attend(true);
+  await settle();
+  assert.equal(pending()[0].ms, OPEN_POLL_MS);
+  const id = bus.schedule(schedule);
+  follower.attend(false);
+  await settle();
+  const card = view('cron');
+  assert.deepEqual([card.id, card.kind, card.phase, card.threadId, card.events], [`${id}@1`, 'grant', 'open', FIXTURE_TASK_THREAD, []]);
+  assert.deepEqual(card.binding.requestedScope, schedule.requestedScope);
+  assert.equal(await follower.confirm(card.id, 'always'), true);
+  await settle();
+  assert.equal(view('cron'), undefined);
+  assert.equal((await bindingOf(bus, id)).authorization, 'preauthorized');
+  assert.equal(count('confirm'), 0);
+  assert.ok(state.calls.includes('authorize'));
+});
+
+test('“Not now” leaves the schedule asking before each run, and is not asked again', async () => {
+  const {follower, bus, view} = setup({preset: 'empty'});
+  const id = bus.schedule(schedule);
+  follower.follow();
+  await settle();
+  assert.equal(await follower.decline(view('cron').id), true);
+  await settle();
+  assert.equal(view('cron'), undefined);
+  const binding = await bindingOf(bus, id);
+  assert.deepEqual([binding.authorization, binding.enabled, binding.revision], ['proposal', true, 1]);
+});
+
+test('a yes covers the run or the schedule the card showed, and no other', async () => {
+  const {follower, bus, board} = setup({preset: 'empty'});
+  const lunch = bus.schedule(schedule), dinner = bus.schedule({...schedule, label: 'Dinner'});
+  const lunchRun = bus.propose(lunch, []), dinnerRun = bus.propose(dinner, []);
+  follower.follow();
+  await settle();
+  // Once: the run is queued and its schedule still asks next time.
+  assert.equal(await follower.confirm(lunchRun, 'once'), true);
+  await settle();
+  assert.equal((await bindingOf(bus, lunch)).authorization, 'proposal');
+  // Always: this schedule runs by itself from now on; the other one keeps its own answer.
+  assert.equal(await follower.confirm(dinnerRun, 'always'), true);
+  await settle();
+  assert.deepEqual([(await bindingOf(bus, lunch)).authorization, (await bindingOf(bus, dinner)).authorization], ['proposal', 'preauthorized']);
+  assert.deepEqual(board().views.map(item => item.id).sort(), [lunchRun, dinnerRun].sort());
+});
+
+test('a schedule that changed after its card was drawn is not allowed by that card', async () => {
+  const {follower, bus, view} = setup({preset: 'empty'});
+  const id = bus.schedule(schedule);
+  follower.follow();
+  await settle();
+  const shown = view('cron').id;
+  await bus.repository.save({id, expectedRevision: 1, instructions: 'Something else.'});
+  assert.equal(await follower.confirm(shown, 'always'), false);
+  await settle();
+  assert.equal((await bindingOf(bus, id)).authorization, 'proposal');
+  assert.equal(view('cron'), undefined);
+});
+
+test('a run that needs the user keeps its card, with the reason, until it is answered', async () => {
+  const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {task: async () => ({state: 'needs_user', message: signIn.message, messageCode: signIn.code})});
+  const id = bus.schedule(schedule);
+  await bus.repository.authorize(id, 'proposal', undefined, 1);
+  const run = bus.propose(id, []);
+  follower.follow();
+  await settle();
+  await follower.confirm(run, 'once');
+  await settle();
+  await tick();
+  assert.deepEqual([view('cron').id, view('cron').phase, view('cron').reason.code], [run, 'blocked', signIn.code]);
+  // A run nobody watched from here is reported the same way, from the bus.
+  const other = setup({preset: 'empty'});
+  const plan = other.bus.schedule(schedule);
+  await other.bus.repository.authorize(plan, 'proposal', undefined, 1);
+  const stopped = other.bus.block(plan, signIn);
+  other.follower.follow();
+  await settle();
+  assert.deepEqual([other.view('cron').id, other.view('cron').phase, other.view('cron').reason], [stopped, 'blocked', signIn]);
+  // It can be allowed again from the card, which answers it.
+  assert.equal(await other.follower.confirm(stopped, 'always'), true);
+  await settle();
+  assert.equal(other.view('cron'), undefined);
+  assert.equal((await bindingOf(other.bus, plan)).authorization, 'preauthorized');
+  // Or only acknowledged, on the bus too, so no other page shows it again.
+  const again = other.bus.block(plan, signIn);
+  await other.tick();
+  other.follower.dismiss(again);
+  await settle();
+  assert.equal(other.view('cron'), undefined);
+  assert.equal((await other.bus.repository.waiting()).value.blocked.length, 0);
+  assert.equal(other.count('acknowledge'), 1);
+  assert.equal(count('acknowledge'), 0);
 });

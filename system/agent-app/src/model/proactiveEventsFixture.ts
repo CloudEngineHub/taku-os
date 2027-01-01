@@ -67,6 +67,10 @@ export interface FixtureEventBus {
   task(taskId: string): Promise<{taskId: string; state: string; prompt: string; message: string}>;
   /** Makes a proposal due, as the bus's timer would. */
   propose(bindingId: string, eventIds: string[]): string;
+  /** An agent's own `subscribe` of a schedule: it asks the user for a grant at once. */
+  schedule(spec: {threadId: string; cron: {expr: string; timeZone?: string}; label: string; instructions: string; requestedScope?: unknown}): string;
+  /** Ends a confirmed or preauthorized run of [bindingId] because it needs the user. */
+  block(bindingId: string, reason: {code: string; detail: string; message: string}): string;
   repository: ProactiveEventsRepository;
 }
 
@@ -99,7 +103,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
   /** `ProactiveEventBus.setBinding`, for the fields the page writes. */
   function set(spec: Row): Row {
     const allowed = ['id', 'threadId', 'source', 'matchKey', 'cadence', 'debounceMs', 'batchWindowMs', 'quietWindowMs', 'doNotDisturb', 'cron', 'label',
-      'instructions', 'enabled', 'authorization', 'permissionMode', 'expectedRevision'];
+      'instructions', 'enabled', 'authorization', 'permissionMode', 'expectedRevision', 'requestedScope'];
     if (Object.keys(spec).some(key => !allowed.includes(key))) fail('UNSUPPORTED_PARAMETER');
     const before = typeof spec.id === 'string' && spec.id ? bindings.get(spec.id) ?? fail('EVENT_BINDING_NOT_FOUND') : null;
     if (before && 'expectedRevision' in spec && spec.expectedRevision !== before.revision) fail('EVENT_BINDING_STALE_REVISION');
@@ -117,7 +121,8 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     const id = before ? String(before.id) : `bnd_${seq++}`;
     const matchKey = cronBinding ? id : String(spec.matchKey ?? before?.matchKey ?? '');
     if (matchKey !== '*' && !/^[A-Za-z0-9_.:@/+=-]{1,120}$/.test(matchKey)) fail('EVENT_MATCH_KEY_INVALID');
-    const authorization = String(spec.authorization ?? before?.authorization ?? 'preauthorized');
+    // Any change withdraws a grant unless the edit states it again; without a grant a new binding asks first.
+    const authorization = String(spec.authorization ?? 'proposal');
     const permissionMode = String(spec.permissionMode ?? before?.permissionMode ?? 'readOnly');
     if (!['preauthorized', 'proposal'].includes(authorization)) fail('EVENT_AUTHORIZATION_INVALID');
     if (!['readOnly', 'ask'].includes(permissionMode)) fail('EVENT_PERMISSION_MODE_INVALID');
@@ -130,6 +135,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
       enabled: typeof spec.enabled === 'boolean' ? spec.enabled : before?.enabled ?? true, once: false,
       createdBy: before ? before.createdBy : 'user', createdAt: before ? before.createdAt : now(), updatedAt: now(), revision: before ? Number(before.revision) + 1 : 1,
     };
+    binding.requestedScope = spec.requestedScope ?? before?.requestedScope ?? {capabilities: [], packages: []};
     const window = 'doNotDisturb' in spec ? spec.doNotDisturb : before?.doNotDisturb;
     if (window !== null && window !== undefined) {
       const value = window as Row;
@@ -167,9 +173,9 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     const notification = set({threadId: FIXTURE_MAIN_THREAD, source: 'notification', matchKey: '*', cadence: 'batch', batchWindowMs: 300_000, quietWindowMs: 60_000,
       authorization: 'proposal', doNotDisturb: quiet});
     const calendar = set({threadId: FIXTURE_MAIN_THREAD, source: 'calendar', matchKey: '*', authorization: 'proposal', doNotDisturb: quiet});
-    set({threadId: FIXTURE_MAIN_THREAD, source: 'subagent', matchKey: '*', doNotDisturb: quiet});
+    set({threadId: FIXTURE_MAIN_THREAD, source: 'subagent', matchKey: '*', authorization: 'preauthorized', doNotDisturb: quiet});
     const nudges = set({threadId: FIXTURE_MAIN_THREAD, source: 'memory_nudge', matchKey: '*', cadence: 'silent_buffer', authorization: 'proposal', doNotDisturb: quiet});
-    const plan = set({threadId: FIXTURE_MAIN_THREAD, cron: {expr: '0 8 * * 1-5'}, label: s.plan, instructions: s.planNote, doNotDisturb: quiet});
+    const plan = set({threadId: FIXTURE_MAIN_THREAD, cron: {expr: '0 8 * * 1-5'}, label: s.plan, instructions: s.planNote, authorization: 'preauthorized', doNotDisturb: quiet});
     (plan.cron as Row).lastFiredAt = now() - 9.5 * 3_600_000;
     // The sources above are as the page creates them (no stored label). This one an agent asked
     // for from inside a Task, with its own label: an agent's bindings always ask first.
@@ -197,6 +203,10 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || Number(String(a.id).slice(4)) - Number(String(b.id).slice(4)))
     .map(binding => ({...binding, pending: counts(binding.id, 'pending'), buffered: counts(binding.id, 'buffered')}));
   const open = () => wakes.filter(wake => wake.state === 'proposed');
+  const grants = () => [...bindings.values()].filter(binding => binding.grantPending);
+  /** A binding changed or allowed since its run stopped has answered what the run asked. */
+  const blocked = () => wakes.filter(item => item.outcome === 'needs_user' && !item.acknowledgedAt
+    && bindings.get(String(item.bindingId))?.revision === (item.binding as Row).revision);
   const wake = (taskId: unknown): Row => wakes.find(item => item.taskId === taskId) ?? fail('EVENT_WAKE_NOT_FOUND');
 
   async function call(operation: EventOperation, args: Record<string, unknown>): Promise<unknown> {
@@ -207,7 +217,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     switch (operation) {
       case 'status':
         return {schema: 'taku.events.status/1', bindings: bindings.size, events: events.length, pendingDeliveries: deliveries.filter(d => d.state === 'pending').length,
-          bufferedDeliveries: deliveries.filter(d => d.state === 'buffered').length, openProposals: open().length,
+          bufferedDeliveries: deliveries.filter(d => d.state === 'buffered').length, openProposals: open().length, pendingGrants: grants().length, blockedRuns: blocked().length,
           limits: {bindingsPerConversation: 32, bindings: 256, payloadBytes: 8192, eventsPerWake: 50, bufferedPerConversation: 200, sourceEventsPerMinute: 120,
             conversationEmitsPerHour: 30, agentWaitWakesPerDay: 24, waitMs: [60_000, 86_400_000], debounceMs: 10_000, immediateCeilingMs: 30_000,
             batchWindowMs: [10_000, 21_600_000], quietWindowMs: [5_000, 3_600_000], retentionMs: 604_800_000, proposalTtlMs: 86_400_000, cronCatchUpMs: 1_800_000},
@@ -231,17 +241,28 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
         const binding = bindings.get(String(input.id)) ?? fail('EVENT_BINDING_NOT_FOUND');
         if (Number(input.expectedRevision) > 0 && input.expectedRevision !== binding.revision) fail('EVENT_BINDING_STALE_REVISION');
         if (!['preauthorized', 'proposal'].includes(String(input.authorization))) fail('EVENT_AUTHORIZATION_INVALID');
-        const permissionMode = input.permissionMode ? String(input.permissionMode) : String(binding.permissionMode);
+        if (input.authorization === 'preauthorized' && !(Number(input.expectedRevision) > 0)) fail('EVENT_REVISION_REQUIRED');
+        const permissionMode = input.permissionMode ? String(input.permissionMode) : 'readOnly';
         if (!['readOnly', 'ask'].includes(permissionMode)) fail('EVENT_PERMISSION_MODE_INVALID');
-        Object.assign(binding, {authorization: input.authorization, permissionMode, revision: Number(binding.revision) + 1, updatedAt: now()});
+        delete binding.grantPending;
+        // Saying no to a schedule that never had a grant only answers its question.
+        if (input.authorization !== binding.authorization || input.authorization === 'preauthorized' || permissionMode !== binding.permissionMode)
+          Object.assign(binding, {authorization: input.authorization, permissionMode, revision: Number(binding.revision) + 1, updatedAt: now()});
         return {binding: {...binding}};
       }
-      case 'proposals': return {proposals: open().map(item => ({...item}))};
+      case 'proposals': return {proposals: open().map(item => ({...item})), grants: grants().map(item => ({...item})), blocked: blocked().map(item => ({...item}))};
       case 'confirm': {
         const item = wake(input.taskId);
         if (item.state !== 'proposed') fail('EVENT_PROPOSAL_NOT_OPEN');
-        const permissionMode = input.permissionMode ? String(input.permissionMode) : String((item.binding as Row).permissionMode);
-        if (!['readOnly', 'ask'].includes(permissionMode)) fail('EVENT_PERMISSION_MODE_INVALID');
+        const binding = bindings.get(String(item.bindingId));
+        if (!(Number(input.expectedRevision) > 0)) fail('EVENT_REVISION_REQUIRED');
+        if (!binding || binding.revision !== input.expectedRevision || binding.revision !== (item.binding as Row).revision) return fail('EVENT_BINDING_STALE_REVISION');
+        const permissionMode = String(binding.permissionMode);
+        delete binding.grantPending;
+        if (input.always === true) {
+          Object.assign(binding, {authorization: 'preauthorized', revision: Number(binding.revision) + 1, updatedAt: now()});
+          item.binding = {...binding};
+        }
         Object.assign(item, {state: 'confirmed', permissionMode, settledAt: now()});
         return {taskId: item.taskId, state: 'queued', permissionMode};
       }
@@ -250,6 +271,12 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
         if (item.state !== 'proposed') fail('EVENT_PROPOSAL_NOT_OPEN');
         Object.assign(item, {state: 'declined', settledAt: now()});
         return {taskId: item.taskId, state: 'declined'};
+      }
+      case 'acknowledge': {
+        const item = wake(input.taskId);
+        if (item.state !== 'finished') fail('EVENT_WAKE_NOT_FINISHED');
+        item.acknowledgedAt = now();
+        return {taskId: item.taskId, state: 'acknowledged'};
       }
       case 'log': {
         const limit = Math.max(1, Math.min(Number(input.limit ?? 50), 200));
@@ -273,6 +300,14 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
       return {taskId, state, prompt: '', message: state === 'queued' ? 'Event wake queued; awaiting execution.' : ''};
     },
     propose: (bindingId, eventIds) => propose(bindingId, eventIds),
+    schedule(spec) {
+      return String(Object.assign(set(spec), {createdBy: 'agent', grantPending: true}).id);
+    },
+    block(bindingId, reason) {
+      const taskId = propose(bindingId, []);
+      Object.assign(wake(taskId), {state: 'finished', outcome: 'needs_user', reason, settledAt: now()});
+      return taskId;
+    },
     repository: createNativeEventsRepository(call),
   };
 }
