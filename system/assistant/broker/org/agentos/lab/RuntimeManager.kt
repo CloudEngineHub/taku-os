@@ -452,7 +452,7 @@ internal object RuntimeManager {
     private fun runIn(directory: File, request: JSONObject, threadId: String, runtimeId: String, runtime: AcpAgentRuntime) {
         var remoteSessionId = registry.threadRemoteSessionId(threadId)
         val turnId = UUID.randomUUID().toString()
-        val mode = AcpPrompt.permissionMode(request)
+        val mode = ProactiveEventJobs.turnPermission(request)
         val prompt = try {
             AcpPrompt.compose(TaskBroker.ROOT, directory, threadId, request, runtime.capabilities.imageAttachments)
         } catch (e: IOException) {
@@ -488,6 +488,7 @@ internal object RuntimeManager {
             val active = ActiveAcpTurn(directory, runtimeId, threadId, remoteSessionId, turnId)
             active.bind(request, runtime.runtimeVersion)
             activeAcpTurn = active
+            EventTurn.bind(request, threadId, turnId)
             // A removal submitted since then stops the turn it finds ([stopAcpTurn]); one from before finds none.
             requireAvailableAcpThread(threadId)
             NativeBridge.imagesSubmitted(threadId, turnId, prompt.pictures)
@@ -500,9 +501,11 @@ internal object RuntimeManager {
                 return
             }
             TaskBroker.write(File(directory, "result.txt"), reply.text)
-            finish(directory, request, reply.outcome.task, reply.outcome.message)
+            val verdict = EventTurn.settle(request, reply.outcome.task, reply.outcome.message)
+            finish(directory, request, verdict.state(), verdict.message())
         } finally {
             activeAcpTurn = null
+            EventTurn.end()
             releaseAttachment(runtime, mcpBridge, attachment.binding)
             PhoneNativeTools.actionTurnEnded(threadId, turnId)
             PhoneGestures.endTurn(threadId, turnId)

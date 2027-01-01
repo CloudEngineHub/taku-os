@@ -47,7 +47,7 @@ public final class ProactiveEventBusTest {
     }
 
     static void finishAll(ProactiveEventBus bus, List<JSONObject> wakes) throws Exception {
-        for (JSONObject wake : wakes) { bus.materialized(wake.getString("taskId")); if (wake.getString("kind").equals("wake")) bus.taskFinished(wake.getString("taskId"), "completed"); }
+        for (JSONObject wake : wakes) { bus.materialized(wake.getString("taskId")); if (wake.getString("kind").equals("wake")) bus.taskFinished(wake.getString("taskId"), "completed", null); }
     }
 
     static void invitationSetup() throws Exception {
@@ -265,7 +265,7 @@ public final class ProactiveEventBusTest {
         check(first.size() == 1 && first.get(0).getJSONArray("eventIds").length() == ProactiveEventBus.MAX_EVENTS_PER_WAKE, "One job per conversation, 50 events at most");
         bus.materialized(first.get(0).getString("taskId"));
         check(flush(bus).isEmpty(), "No second job while the first is queued");
-        bus.taskFinished(first.get(0).getString("taskId"), "completed");
+        bus.taskFinished(first.get(0).getString("taskId"), "completed", null);
         List<JSONObject> second = flush(bus);
         check(second.size() == 1 && second.get(0).getJSONArray("eventIds").length() == 10, "Remaining events follow without truncation");
         finishAll(bus, second);
@@ -451,10 +451,10 @@ public final class ProactiveEventBusTest {
         check(proposals.proposals(agent(A)).length() == 1 && proposals.proposals(agent(B)).length() == 0, "Proposals are visible to their conversation");
         proposals.publish(system(), "mail", "b", "", new JSONObject());
         check(flush(proposals).isEmpty(), "One open proposal per binding");
-        JSONObject confirmed = proposals.confirm(proposal.getString("taskId"), "ask");
+        JSONObject confirmed = proposals.confirm(proposal.getString("taskId"), "ask", 0, false);
         check(confirmed.getString("state").equals("confirmed") && confirmed.getString("permissionMode").equals("ask"), "Confirm records the user's permission");
-        rejects("EVENT_PROPOSAL_NOT_OPEN", () -> proposals.confirm(proposal.getString("taskId"), ""));
-        proposals.taskFinished(proposal.getString("taskId"), "completed");
+        rejects("EVENT_PROPOSAL_NOT_OPEN", () -> proposals.confirm(proposal.getString("taskId"), "", 0, false));
+        proposals.taskFinished(proposal.getString("taskId"), "completed", null);
         JSONObject second = flush(proposals).get(0);
         proposals.materialized(second.getString("taskId"));
         check(proposals.decline(second.getString("taskId")).getString("state").equals("declined"), "Decline closes the proposal");

@@ -688,9 +688,9 @@ object MultiRuntimeHostTest {
             attachment.put("mime","application/pdf")
             check(runCatching { prompt(true) }.exceptionOrNull()?.message == AcpPrompt.FILE_ERROR)
             for (mode in listOf("full","ask","readOnly")) {
-                check(AcpPrompt.permissionMode(request.put("permissionMode",mode).put("permission","auto")) == mode)
+                check(ProactiveEventJobs.turnPermission(request.put("permissionMode",mode).put("permission","auto")) == mode)
             }
-            check(runCatching { AcpPrompt.permissionMode(request.put("permissionMode","bad")) }.isFailure)
+            check(runCatching { ProactiveEventJobs.turnPermission(request.put("permissionMode","bad")) }.isFailure)
         } finally { base.deleteRecursively() }
     }
 

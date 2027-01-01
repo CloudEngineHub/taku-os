@@ -95,6 +95,8 @@ internal class AcpAgentRuntime(
         @Volatile var progressed: Boolean = false,
         val toolTitles: MutableMap<String, String> = ConcurrentHashMap(),
         val finishedTools: MutableSet<String> = ConcurrentHashMap.newKeySet(),
+        /** Calls the broker did not allow: already recorded for the event turn when they were refused. */
+        val refusedTools: MutableSet<String> = ConcurrentHashMap.newKeySet(),
         var pendingParagraph: Boolean = false,
         val messageItemId: String = "msg-${UUID.randomUUID()}",
         val reasoningItemId: String = "rsn-${UUID.randomUUID()}",
@@ -735,6 +737,10 @@ internal class AcpAgentRuntime(
             else ctx.toolTitles[toolCallId] ?: update.optString("kind", "tool")
         ctx.toolTitles[toolCallId] = displayTitle
         ctx.pendingParagraph = true
+        // The broker's own tools are recorded where they answer, with their real receipt.
+        if (toolCallId in ctx.finishedTools && "taku_phone" !in displayTitle && toolCallId !in ctx.refusedTools)
+            EventTurn.item(ctx.threadId, ctx.turnId, displayTitle,
+                if (status == "failed") EventOutcome.Obstacle.EVENT_TOOL_FAILED else null)
         emitTool(ctx, toolCallId, displayTitle, when (status) {
             "completed", "failed" -> status
             else -> "inProgress"
@@ -767,6 +773,10 @@ internal class AcpAgentRuntime(
                 else -> null
             }
             (answer ?: CompletableFuture.completedFuture(false)).whenCompleteAsync { allowed, _ ->
+                if (allowed != true && ctx != null && !ctx.stopping && ctx.refusedTools.add(toolCallId))
+                    EventTurn.item(ctx.threadId, ctx.turnId, ctx.toolTitles[toolCallId] ?: toolCallId,
+                        // OpenCode's own actions are never available here, so no grant of the user could change this answer.
+                        if (openCodeStdio) EventOutcome.Obstacle.EVENT_TOOL_FAILED else EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION)
                 val outcome = if (allowed == true && ctx != null && activeTurns[sessionId] === ctx &&
                     !ctx.stopping && !ctx.promptReply.isDone && toolCallId !in ctx.finishedTools)
                     JSONObject().put("outcome", "selected").put("optionId", once)

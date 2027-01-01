@@ -676,7 +676,7 @@ final class PhoneNativeTools {
    return text(MediaBridge.control(args).toString());
   }
   if(name.equals("weather")){
-   if(!WeatherBridge.observation(args)&&!"full".equals(NativeBridge.phonePermission(p.optString("threadId"))))
+   if(!WeatherBridge.observation(args)&&!"full".equals(NativeBridge.callPermission(p)))
     throw new IOException("WEATHER_CONFIRMATION_REQUIRED");
    return text(WeatherBridge.control(args).toString());
   }

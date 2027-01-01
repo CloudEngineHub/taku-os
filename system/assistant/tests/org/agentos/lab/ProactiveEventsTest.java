@@ -1,6 +1,7 @@
 package org.agentos.lab;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
@@ -45,7 +46,7 @@ public final class ProactiveEventsTest {
 
     static void rejects(String code, ProactiveEventBusTest.Action action) throws Exception {
         try { action.run(); }
-        catch (IllegalArgumentException | IllegalStateException | SecurityException expected) {
+        catch (IllegalArgumentException | IllegalStateException | SecurityException | IOException expected) {
             check(expected.getMessage() != null && expected.getMessage().startsWith(code), "Expected " + code + " got " + expected.getMessage());
             return;
         }
@@ -63,6 +64,14 @@ public final class ProactiveEventsTest {
             restartAndCrashRecovery(new File(root, "restart"));
             toolSurface(new File(root, "tool"));
             damagedStoreIsPreserved(new File(root, "damaged"));
+            scheduleAsksOnceAndThenRuns(new File(root, "grant"));
+            onceGrantsThisRunOnly(new File(root, "once"));
+            changedScheduleLosesItsGrant(new File(root, "changed"));
+            revokedJobsNeverRun(new File(root, "revoked"));
+            onlyTheUserCanGrant(new File(root, "consent"));
+            scopesAreAWhitelist();
+            outcomesFollowReceipts();
+            blockedRunsStayVisible(new File(root, "blocked"));
         } finally {
             delete(root);
         }
@@ -315,6 +324,250 @@ public final class ProactiveEventsTest {
         boolean preserved = false;
         for (String name : names) preserved |= name.startsWith("bus.invalid-");
         check(preserved, "The damaged file is preserved for inspection");
+    }
+
+    // ---------------------------------------------------------------- schedule grants
+
+    private static final String SHOP = "com.example.shop";
+
+    private static JSONObject schedule() throws Exception {
+        return new JSONObject().put("action", "subscribe").put("cron", new JSONObject().put("expr", "* * * * *").put("timeZone", "UTC"))
+                .put("label", "Order status").put("instructions", "Check the order status.").put("requestedScope", appScope());
+    }
+
+    private static JSONObject appScope() throws Exception {
+        return new JSONObject().put("capabilities", new JSONArray().put("background_apps")).put("packages", new JSONArray().put(SHOP));
+    }
+
+    private static JSONObject openShop() throws Exception { return new JSONObject().put("packageName", SHOP); }
+
+    private static JSONArray waiting(ProactiveEvents events, String kind) throws Exception {
+        return events.control(new JSONObject().put("action", "proposals")).getJSONArray(kind);
+    }
+
+    private static JSONObject authorize(JSONObject binding, String authorization) throws Exception {
+        return new JSONObject().put("action", "authorize").put("id", binding.getString("id")).put("authorization", authorization)
+                .put("expectedRevision", binding.getLong("revision"));
+    }
+
+    /** The next minute of the schedule: the directory of the job it made. */
+    private static File nextRun(ProactiveEvents events, File root) throws Exception {
+        clock.addAndGet(60_000);
+        check(tick(events) == 1, "The schedule is due once a minute");
+        return task(root, onlyTask(root));
+    }
+
+    private static void finish(File job, String outcome) throws Exception { ProactiveEventJobs.write(new File(job, "done"), outcome); }
+
+    static void scheduleAsksOnceAndThenRuns(File root) throws Exception {
+        ProactiveEvents events = open(root);
+        JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+        check(made.getString("authorization").equals("proposal") && made.getString("permissionMode").equals("readOnly") && !made.has("executionScope"),
+                "An agent's schedule starts without any grant");
+        JSONArray grants = waiting(events, "grants");
+        check(grants.length() == 1 && grants.getJSONObject(0).getString("id").equals(made.getString("id")) && waiting(events, "proposals").length() == 0,
+                "The user is asked at creation, without an invented wake");
+        check(events.control(new JSONObject().put("action", "status")).getInt("pendingGrants") == 1, "The status read announces it");
+        JSONObject granted = events.control(authorize(made, "preauthorized")).getJSONObject("binding");
+        check(granted.getString("authorization").equals("preauthorized") && granted.getString("permissionMode").equals("readOnly")
+                && granted.getJSONObject("executionScope").toString().equals(made.getJSONObject("requestedScope").toString()), "The grant is exactly the requested scope");
+        check(waiting(events, "grants").length() == 0, "Answered once");
+        for (int round = 0; round < 2; round++) {
+            File job = nextRun(events, root);
+            check(new File(job, "ready").isFile() && waiting(events, "proposals").length() == 0, "Run " + round + " starts without asking");
+            check(events.bus.turnScope(job.getName(), A) == null, "No grant before the queue admits the job");
+            JSONObject wake = events.bus.admit(job.getName());
+            check(wake != null && ProactiveEventJobs.permission(wake).equals("readOnly"), "Admitted, and still a read-only turn");
+            check(EventExecutionScope.permits(events.bus.turnScope(job.getName(), A), "open_app", openShop()), "The granted app may be opened");
+            check(events.bus.turnScope(job.getName(), B) == null, "No other conversation shares the grant");
+            finish(job, "completed");
+        }
+        // Declining at creation keeps the schedule and its questions at run time.
+        ProactiveEvents asking = open(new File(root, "asking"));
+        JSONObject later = asking.tool(A, schedule()).getJSONObject("binding");
+        JSONObject declined = asking.control(authorize(later, "proposal")).getJSONObject("binding");
+        check(declined.getLong("revision") == later.getLong("revision") && waiting(asking, "grants").length() == 0, "Not now answers the card and changes nothing else");
+        check(!new File(nextRun(asking, new File(root, "asking")), "ready").exists(), "It asks when it is due");
+    }
+
+    static void onceGrantsThisRunOnly(File root) throws Exception {
+        ProactiveEvents events = open(root);
+        JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+        File first = nextRun(events, root);
+        events.control(new JSONObject().put("action", "confirm").put("taskId", first.getName()).put("expectedRevision", made.getLong("revision")));
+        check(events.bus.admit(first.getName()) != null && EventExecutionScope.permits(events.bus.turnScope(first.getName(), A), "open_app", openShop()),
+                "This run has the requested scope");
+        finish(first, "completed");
+        File second = nextRun(events, root);
+        check(!new File(second, "ready").exists() && waiting(events, "proposals").length() == 1, "The next run asks again");
+        events.control(new JSONObject().put("action", "confirm").put("taskId", second.getName()).put("expectedRevision", made.getLong("revision")).put("always", true));
+        check(new File(second, "ready").isFile() && tick(events) == 0, "Allowing the schedule runs the job that asked, once");
+        check(events.bus.admit(second.getName()) != null && events.bus.turnScope(second.getName(), A) != null, "The job stands on the grant made with it");
+        finish(second, "completed");
+        check(new File(nextRun(events, root), "ready").isFile(), "Later runs do not ask");
+    }
+
+    static void changedScheduleLosesItsGrant(File root) throws Exception {
+        String[][] edits = {{"instructions", "Order lunch."}, {"label", "Order lunch"}, {"cron", ""}, {"zone", ""}, {"requestedScope", ""}, {"enabled", ""}};
+        for (String[] edit : edits) {
+            File home = new File(root, edit[0]);
+            ProactiveEvents events = open(home);
+            JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+            JSONObject granted = events.control(authorize(made, "preauthorized")).getJSONObject("binding");
+            File queued = nextRun(events, home);
+            JSONObject change = new JSONObject().put("action", "subscribe").put("id", made.getString("id"));
+            switch (edit[0]) {
+                case "cron" -> change.put("cron", new JSONObject().put("expr", "*/2 * * * *").put("timeZone", "UTC"));
+                case "zone" -> change.put("cron", new JSONObject().put("expr", "* * * * *").put("timeZone", "Asia/Tokyo"));
+                case "requestedScope" -> change.put("requestedScope", new JSONObject().put("capabilities", new JSONArray().put("web_lookup")));
+                case "enabled" -> change.put("enabled", false);
+                default -> change.put(edit[0], edit[1]);
+            }
+            JSONObject changed = events.tool(A, change).getJSONObject("binding");
+            check(changed.getString("authorization").equals("proposal") && !changed.has("executionScope") && changed.getLong("revision") > granted.getLong("revision"),
+                    "An agent's change of " + edit[0] + " withdraws the grant");
+            check(waiting(events, "grants").length() == (edit[0].equals("enabled") ? 0 : 1), "and asks again unless it was switched off: " + edit[0]);
+            check(events.bus.admit(queued.getName()) == null && new File(queued, "cancel").isFile(), "The job queued under the old grant never runs: " + edit[0]);
+            rejects("EVENT_BINDING_STALE_REVISION", () -> events.control(authorize(granted, "preauthorized")));
+        }
+        // Quiet hours only delay a wake: neither the grant nor the queued job is touched.
+        ProactiveEvents events = open(new File(root, "quiet"));
+        JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+        events.control(authorize(made, "preauthorized"));
+        File queued = nextRun(events, new File(root, "quiet"));
+        JSONObject quiet = events.control(new JSONObject().put("action", "set").put("id", made.getString("id"))
+                .put("doNotDisturb", new JSONObject().put("start", "01:00").put("end", "02:00").put("timeZone", "UTC"))).getJSONObject("binding");
+        check(quiet.getString("authorization").equals("preauthorized") && events.bus.admit(queued.getName()) != null, "Quiet hours keep the grant");
+    }
+
+    static void revokedJobsNeverRun(File root) throws Exception {
+        ProactiveEvents events = open(root);
+        JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+        File asked = nextRun(events, root);
+        events.tool(A, new JSONObject().put("action", "subscribe").put("id", made.getString("id")).put("instructions", "Something else."));
+        rejects("EVENT_PROPOSAL_NOT_OPEN", () -> events.control(new JSONObject().put("action", "confirm").put("taskId", asked.getName())
+                .put("expectedRevision", made.getLong("revision")).put("always", true)));
+        check(read(new File(asked, "state.json")).getString("message").equals(ProactiveEventJobs.REVOKED) && new File(asked, "done").isFile()
+                && !new File(asked, "ready").exists(), "The old question is closed without running");
+        JSONObject current = waiting(events, "grants").getJSONObject(0);
+        events.control(authorize(current, "preauthorized"));
+        File running = nextRun(events, root);
+        check(events.bus.admit(running.getName()) != null, "Running");
+        // A restart re-reads the same committed grant.
+        ProactiveEvents restarted = open(root);
+        check(restarted.bus.turnScope(running.getName(), A) != null, "The grant survives a restart");
+        JSONObject live = restarted.control(new JSONObject().put("action", "list")).getJSONArray("bindings").getJSONObject(0);
+        JSONObject off = restarted.control(authorize(live, "proposal")).getJSONObject("binding");
+        check(off.getString("authorization").equals("proposal") && !off.has("executionScope"), "Taking it back clears the scope");
+        check(restarted.bus.turnScope(running.getName(), A) == null && new File(running, "cancel").isFile(), "The running job loses the grant and is stopped");
+        check(open(root).bus.admit(running.getName()) == null, "and cannot be admitted again after a crash");
+        finish(running, "cancelled");
+        // An agent that retires its own schedule from inside the run finishes that run, without the grant.
+        JSONObject again = restarted.control(authorize(off, "preauthorized")).getJSONObject("binding");
+        File last = nextRun(restarted, root);
+        check(restarted.bus.admit(last.getName()) != null, "Running again");
+        restarted.tool(A, new JSONObject().put("action", "unsubscribe").put("id", again.getString("id")));
+        check(restarted.bus.turnScope(last.getName(), A) == null && !new File(last, "cancel").exists(), "Its own turn goes on read-only");
+    }
+
+    static void onlyTheUserCanGrant(File root) throws Exception {
+        ProactiveEvents events = open(root);
+        JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+        ProactiveEvents.VoucherCheck none = (key, thread, turn, decision, voucher) -> false;
+        List<String> decisions = new ArrayList<>();
+        ProactiveEvents.VoucherCheck user = (key, thread, turn, decision, voucher) -> { decisions.add(decision); return voucher.equals("minted"); };
+        JSONObject grant = authorize(made, "preauthorized").put("op", "proactiveEvents");
+        rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(grant, none));
+        rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(new JSONObject(grant.toString()).put("uiVoucher", "guessed"), user));
+        rejects("UI_CONFIRMATION_REQUIRED", () -> events.request(new JSONObject().put("action", "set").put("id", made.getString("id")).put("authorization", "preauthorized"), none));
+        rejects("EVENT_REVISION_REQUIRED", () -> events.request(new JSONObject().put("action", "confirm").put("taskId", "1").put("uiVoucher", "minted"), user));
+        check(events.request(new JSONObject().put("action", "set").put("threadId", A).put("source", "mail").put("matchKey", "x"), none)
+                .getJSONObject("binding").getString("authorization").equals("proposal"), "Without the user a new binding asks first");
+        check(waiting(events, "grants").length() == 1, "Nothing was granted");
+        JSONObject changedArgs = new JSONObject(grant.toString()).put("permissionMode", "ask");
+        changedArgs.remove("op"); changedArgs.remove("action");
+        JSONObject sameArgs = new JSONObject(grant.toString());
+        sameArgs.remove("op"); sameArgs.remove("action");
+        check(events.request(new JSONObject(grant.toString()).put("uiVoucher", "minted"), user).getJSONObject("binding").getString("authorization").equals("preauthorized"),
+                "The user's own tap grants it");
+        String decision = decisions.get(decisions.size() - 1);
+        check(decision.equals(SensitiveActionConfirmation.eventGrantDecision("authorize", sameArgs))
+                && !decision.equals(SensitiveActionConfirmation.eventGrantDecision("authorize", changedArgs)), "A voucher covers only the arguments it was made for");
+        events.request(new JSONObject().put("action", "authorize").put("id", made.getString("id")).put("authorization", "proposal"), none);
+        check(true, "Taking a grant back needs no voucher");
+    }
+
+    static void scopesAreAWhitelist() throws Exception {
+        JSONObject scope = EventExecutionScope.parse(appScope().put("capabilities", new JSONArray().put("background_apps").put("web_lookup")));
+        check(EventExecutionScope.permits(scope, "open_app", openShop()) && EventExecutionScope.permits(scope, "weather", new JSONObject().put("action", "refresh")), "Granted calls");
+        check(!EventExecutionScope.permits(scope, "open_app", new JSONObject().put("packageName", "com.example.bank"))
+                && !EventExecutionScope.permits(scope, "request_apps", new JSONObject().put("packages", new JSONArray().put(SHOP).put("com.example.bank"))), "No other app");
+        for (String tool : new String[]{"tap", "type_text", "swipe", "press_key", "open_url", "sms", "food_delivery", "run_shortcut", "device_settings", "library_write"})
+            check(!EventExecutionScope.permits(scope, tool, openShop().put("action", "refresh")), "No scope covers " + tool);
+        check(!EventExecutionScope.permits(EventExecutionScope.parse(null), "open_app", openShop()), "An empty scope covers nothing");
+        for (Object bad : new Object[]{"full", new JSONObject().put("capabilities", new JSONArray().put("full")), new JSONObject().put("capabilities", new JSONArray().put("background_apps")),
+                new JSONObject().put("packages", new JSONArray().put(SHOP)), new JSONObject().put("permissionMode", "full")})
+            rejects("EVENT_EXECUTION_SCOPE_INVALID", () -> EventExecutionScope.parse(bad));
+        JSONObject wake = new JSONObject().put("eventWake", new JSONObject());
+        for (String mode : new String[]{"full", "dangerFullAccess", ""})
+            check(ProactiveEventJobs.turnPermission(new JSONObject(wake.toString()).put("permissionMode", mode)).equals("readOnly"), "An event job is never more than its modes: " + mode);
+        check(ProactiveEventJobs.turnPermission(wake).equals("readOnly") && ProactiveEventJobs.turnPermission(new JSONObject()).equals("full"), "Only an event job defaults to read-only");
+        rejects("INVALID_PERMISSION_MODE", () -> ProactiveEventJobs.turnPermission(new JSONObject().put("permissionMode", "bad")));
+    }
+
+    private static JSONObject call(String tool) throws Exception { return new JSONObject().put("tool", tool).put("arguments", new JSONObject()); }
+
+    private static JSONObject receipt(boolean success, String text) throws Exception {
+        return new JSONObject().put("success", success).put("contentItems", new JSONArray().put(new JSONObject().put("type", "inputText").put("text", text)));
+    }
+
+    static void outcomesFollowReceipts() throws Exception {
+        EventOutcome none = new EventOutcome();
+        check(none.verdict("ended").equals(new EventOutcome.Verdict("completed", "ended")), "A turn without tools completes");
+        EventOutcome refused = new EventOutcome();
+        refused.answered(call("request_apps"), receipt(false, "This conversation is read-only"), true);
+        refused.answered(call("memory_search"), receipt(true, "{}"), false);
+        check(refused.verdict("").state().equals("needs_user") && TaskCode.of(refused).equals("EVENT_NEEDS_PERMISSION"), "An unrelated result does not hide a refusal");
+        refused.answered(call("request_apps"), receipt(true, "{}"), false);
+        check(refused.verdict("").state().equals("completed"), "The same operation succeeding later resolves it");
+        for (String[] sample : new String[][]{{"{\"ok\":false,\"code\":\"SIGN_IN_REQUIRED\"}", "EVENT_NEEDS_SIGN_IN", "needs_user"}, {"PHOTOS_CONFIRMATION_REQUIRED", "EVENT_NEEDS_CONFIRMATION", "needs_user"},
+                {"MEMORY_READ_ONLY", "EVENT_NEEDS_PERMISSION", "needs_user"}, {"TIMEOUT: no answer", "EVENT_TOOL_FAILED", "failed"}}) {
+            EventOutcome one = new EventOutcome();
+            one.answered(call("connector"), receipt(false, sample[0]), false);
+            check(one.verdict("").state().equals(sample[2]) && TaskCode.of(one).equals(sample[1]), sample[0] + " is " + sample[1]);
+        }
+        EventOutcome recovered = new EventOutcome();
+        recovered.answered(call("dining_place"), receipt(false, "TIMEOUT"), false);
+        recovered.answered(call("events"), receipt(true, "{}"), false);
+        check(recovered.verdict("").state().equals("failed"), "Managing the task is not a result");
+        recovered.answered(call("weather"), receipt(true, "{\"ok\":true}"), false);
+        check(recovered.verdict("").state().equals("completed"), "A failure is recovered by another way to a result");
+        EventOutcome reported = new EventOutcome();
+        reported.answered(call("open_app"), receipt(true, "{}"), false);
+        reported.report(EventOutcome.Obstacle.EVENT_NEEDS_SIGN_IN, "Shop shows its sign-in page");
+        EventOutcome.Verdict verdict = reported.verdict("");
+        check(verdict.state().equals("needs_user") && verdict.message().endsWith("Shop shows its sign-in page"), "A sign-in page the turn saw is reported with its note");
+    }
+
+    private static final class TaskCode {
+        static String of(EventOutcome outcome) { return EventOutcome.Obstacle.fromMessage(outcome.verdict("").message()).name(); }
+    }
+
+    static void blockedRunsStayVisible(File root) throws Exception {
+        ProactiveEvents events = open(root);
+        JSONObject made = events.tool(A, schedule()).getJSONObject("binding");
+        events.control(authorize(made, "preauthorized"));
+        File job = nextRun(events, root);
+        events.bus.admit(job.getName());
+        ProactiveEventJobs.write(new File(job, "state.json"), new JSONObject().put("state", "needs_user").put("message", "x").put("messageCode", "EVENT_NEEDS_SIGN_IN").put("messageDetail", "Shop").toString());
+        finish(job, "needs_user");
+        clock.addAndGet(1000);
+        tick(events);
+        JSONObject blocked = waiting(events, "blocked").getJSONObject(0);
+        check(blocked.getString("taskId").equals(job.getName()) && blocked.getJSONObject("reason").getString("code").equals("EVENT_NEEDS_SIGN_IN"), "The run and its reason wait for the user");
+        check(events.control(new JSONObject().put("action", "status")).getInt("blockedRuns") == 1, "and the status read announces it");
+        events.control(new JSONObject().put("action", "acknowledge").put("taskId", job.getName()));
+        check(waiting(events, "blocked").length() == 0, "until they have seen it");
     }
 
     static void delete(File file) {

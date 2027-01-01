@@ -129,6 +129,8 @@ public final class TaskBroker {
         if (code != null) {
             value.put("messageCode", code);
             if (!notes.isEmpty()) value.put("messageNotes", new JSONArray(notes));
+            EventOutcome.Obstacle obstacle = EventOutcome.Obstacle.fromMessage(base);
+            if (obstacle != null && !obstacle.detail(base).isEmpty()) value.put("messageDetail", obstacle.detail(base));
         }
         write(new File(dir, "state.json"), value.toString());
     }
@@ -162,6 +164,8 @@ public final class TaskBroker {
         if (message == null) return null;
         TurnFailure failure = message.startsWith("[TURN_") ? TurnFailure.fromMessage(message) : null;
         if (failure != null) return failure.name();
+        EventOutcome.Obstacle obstacle = EventOutcome.Obstacle.fromMessage(message);
+        if (obstacle != null) return obstacle.name();
         RuntimeStartFailure start = RuntimeStartFailure.fromMessage(message);
         return start != null ? start.name() : MESSAGE_CODES.get(message);
     }

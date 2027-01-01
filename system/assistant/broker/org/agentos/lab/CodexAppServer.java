@@ -93,17 +93,19 @@ public final class CodexAppServer implements AutoCloseable {
     private static final class TaskStart {
         final int requestId;
         final File directory;
+        final JSONObject task;
         final String taskId, threadId;
         final List<GeneratedFiles.Submitted> pictures;
         final List<ComposerInput.Attachment> attachments;
         final ArrayDeque<JSONObject> deferred = new ArrayDeque<>();
-        TaskStart(int requestId, File directory, String taskId, String threadId, List<GeneratedFiles.Submitted> pictures,
+        TaskStart(int requestId, File directory, JSONObject task, String threadId, List<GeneratedFiles.Submitted> pictures,
                 List<ComposerInput.Attachment> attachments) {
             this.pictures = pictures;
             this.attachments = attachments;
             this.requestId = requestId;
             this.directory = directory;
-            this.taskId = taskId;
+            this.task = task;
+            this.taskId = task.optString("id");
             this.threadId = threadId;
         }
         String bind(JSONObject result) throws Exception {
@@ -117,6 +119,7 @@ public final class CodexAppServer implements AutoCloseable {
             TaskBroker.write(file, value.put("taskId", taskId).put("threadId", threadId).put("turnId", turn).toString());
             NativeBridge.imagesSubmitted(threadId, turn, pictures);
             NativeBridge.attachmentsSubmitted(threadId, attachments);
+            EventTurn.bind(task, threadId, turn);
             return turn;
         }
     }
@@ -661,6 +664,7 @@ public final class CodexAppServer implements AutoCloseable {
     }
 
     void nativeReply(Object id, JSONObject result) throws Exception {
+        EventTurn.answered(id, result);
         send(new JSONObject().put("id", id).put("result", result));
     }
 
@@ -674,7 +678,7 @@ public final class CodexAppServer implements AutoCloseable {
         // Captured before the request: Codex reads the pictures once it has it.
         List<GeneratedFiles.Submitted> pictures = NativeBridge.pictures(params.optJSONArray("input"));
         int id = request("turn/start", params);
-        taskStart = new TaskStart(id, directory, task.getString("id"), params.getString("threadId"), pictures, attachments);
+        taskStart = new TaskStart(id, directory, task, params.getString("threadId"), pictures, attachments);
         try {
             return awaitResponse("turn/start", params, id);
         } finally {
@@ -1282,7 +1286,7 @@ public final class CodexAppServer implements AutoCloseable {
             // A request without permissionMode (a shortcut or another background task) still runs with full access,
             // but no one chose it: lan_printer re-checks the broker's live phonePermission state, which then holds none.
             boolean chosen=request.opt("permissionMode") instanceof String;
-            String permission=chosen?request.getString("permissionMode"):"full";
+            String permission=ProactiveEventJobs.turnPermission(request);
             if(!chosen)params.put(PERMISSION_DEFAULTED,true);
             params.put("approvalPolicy",permission.equals("ask")?"on-request":"never");
             params.put("sandboxPolicy",new JSONObject().put("type",permission.equals("readOnly")?"readOnly":permission.equals("ask")?"workspaceWrite":"dangerFullAccess"));
@@ -1347,8 +1351,9 @@ public final class CodexAppServer implements AutoCloseable {
                 }
             } else if ("completed".equals(completion)) {
                 if (chat) {
-                    status = "completed";
-                    message = "This turn has ended. See the reply for the actual results.";
+                    EventOutcome.Verdict verdict = EventTurn.settle(request, "completed", "This turn has ended. See the reply for the actual results.");
+                    status = verdict.state();
+                    message = verdict.message();
                 } else {
                     JSONObject answer = new JSONObject(finalText);
                     status = answer.getString("status");
@@ -1380,6 +1385,7 @@ public final class CodexAppServer implements AutoCloseable {
         } finally {
             PhoneGestures.endTurn(activeThread,activeTurn);
             HarnessContext.turnEnded(activeThread, activeTurn);
+            EventTurn.end();
             currentRequest = null;
             server.routeCheckDue = System.nanoTime();
             activeThread = "";

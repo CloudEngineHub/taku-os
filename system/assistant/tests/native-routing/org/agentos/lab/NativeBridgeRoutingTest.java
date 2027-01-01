@@ -3005,6 +3005,56 @@ public final class NativeBridgeRoutingTest {
         }
     }
 
+    /** A schedule's grant lets single calls of a read-only turn through, for as long as the user leaves it standing. */
+    private static void scheduleGrantRouting() throws Exception {
+        String thread = "70000000-0000-4000-8000-000000000086", turn = "schedule-turn";
+        java.io.File root = java.nio.file.Files.createTempDirectory("taku-schedule-grant-").toFile();
+        long[] now = {1_800_000_000_000L};
+        ProactiveEvents events = new ProactiveEvents(new ProactiveEventBus(new ProactiveEventStore(new java.io.File(root, "events")), () -> now[0], java.time.ZoneId.of("UTC")),
+                new ProactiveEventJobs(new java.io.File(root, "tasks"), id -> {}), () -> now[0]);
+        java.lang.reflect.Field shared = ProactiveEvents.class.getDeclaredField("shared");
+        shared.setAccessible(true);
+        shared.set(null, events);
+        ProactiveEventJobs.Publisher publisher = ProactiveEventJobs.publisher;
+        try {
+            JSONObject binding = events.tool(thread, new JSONObject().put("action", "subscribe").put("cron", new JSONObject().put("expr", "* * * * *").put("timeZone", "UTC"))
+                    .put("instructions", "Report the weather.").put("requestedScope", new JSONObject().put("capabilities", new JSONArray().put("web_lookup")))).getJSONObject("binding");
+            events.control(new JSONObject().put("action", "authorize").put("id", binding.getString("id")).put("authorization", "preauthorized"));
+            now[0] += 60_000;
+            check(events.tick() == 1, "the schedule is due");
+            String task = new java.io.File(root, "tasks").list()[0];
+            JSONObject request = new JSONObject().put("id", task).put("conversationId", thread).put("permissionMode", "full").put("eventWake", new JSONObject());
+            check(ProactiveEvents.admitShared(request) && request.getString("permissionMode").equals("readOnly"), "the bus, not the task file, decides the permission");
+            start(thread, turn);
+            NativeBridge.setPhonePermission(thread, "readOnly");
+            EventTurn.bind(request, thread, turn);
+            JSONObject lookup = call(1, thread, turn, "weather", weatherArgs("refresh")).getJSONObject("params");
+            int writes = MemoryBridge.weatherWrites;
+            check(NativeBridge.acpTool(lookup).getBoolean("success") && MemoryBridge.weatherWrites == writes + 1, "the granted lookup runs without a card");
+            check(EventTurn.settle(request, "completed", "").state().equals("completed"), "and is a result");
+            for (JSONObject beyond : new JSONObject[]{call(2, thread, turn, "weather", weatherArgs("set_location")).getJSONObject("params"),
+                    call(3, thread, turn, "tap", new JSONObject().put("x", 1).put("y", 1)).getJSONObject("params")})
+                check(!NativeBridge.acpTool(beyond).getBoolean("success") && !NativeBridge.hasPhoneQuestion(thread), "nothing beyond the scope runs");
+            check(NativeBridge.phonePermission(thread).equals("readOnly"), "the conversation itself stays read-only");
+            check(EventTurn.settle(request, "completed", "").state().equals("needs_user"), "refused calls are not a finished task");
+            JSONObject live = events.control(new JSONObject().put("action", "list")).getJSONArray("bindings").getJSONObject(0);
+            events.control(new JSONObject().put("action", "set").put("id", live.getString("id")).put("enabled", false));
+            check(!NativeBridge.acpTool(lookup).getBoolean("success") && MemoryBridge.weatherWrites == writes + 1, "a grant taken back stops the very next call");
+            check(new java.io.File(root, "tasks/" + task + "/cancel").isFile(), "and the running task");
+            EventTurn.end();
+            NativeBridge.setPhonePermission(thread, "readOnly");
+            check(!NativeBridge.acpTool(new JSONObject(lookup.toString()).put("_eventGrant", true)).getBoolean("success"), "no other turn can claim the grant");
+            complete(thread, turn);
+        } finally {
+            EventTurn.end();
+            shared.set(null, null);
+            ProactiveEventJobs.publisher = publisher;
+            try (var paths = java.nio.file.Files.walk(root.toPath())) {
+                for (java.nio.file.Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(path);
+            }
+        }
+    }
+
     private static void acpApprovalRouting() throws Exception {
         String thread="acp-test", turn="acp-turn";
         start(thread,turn);
@@ -3319,6 +3369,7 @@ public final class NativeBridgeRoutingTest {
             rideHandoffSealsLaterCalls(server);
             takuServiceConfirmationBoundary(server);
             acpApprovalRouting();
+            scheduleGrantRouting();
             acpWorkspaceApprovals();
             explicitMemory(server);
             turnImages(server);

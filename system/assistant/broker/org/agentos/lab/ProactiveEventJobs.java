@@ -21,6 +21,7 @@ final class ProactiveEventJobs {
     static final String QUEUED = "Event wake queued; awaiting execution.";
     static final String PROPOSED = "An event wants to start a turn in this conversation. Confirm or decline it before anything runs.";
     static final String DECLINED = "Event proposal declined. Nothing was run.";
+    static final String REVOKED = "This scheduled task was changed or switched off. Nothing was run.";
     static final String SNOOZED = "Event proposal snoozed until %s. It will ask again then; nothing runs before you confirm.";
     final File tasks;
     interface Notifier { void dispatch(String taskId) throws Exception; }
@@ -46,8 +47,20 @@ final class ProactiveEventJobs {
     }
 
     static String permission(JSONObject wake) throws Exception {
-        String mode = wake.optString("permissionMode", wake.getJSONObject("binding").optString("permissionMode", "readOnly"));
-        return ProactiveEventBus.PERMISSION_MODES.contains(mode) ? mode : "readOnly";
+        return eventPermission(wake.optString("permissionMode", wake.getJSONObject("binding").optString("permissionMode", "readOnly")));
+    }
+
+    private static String eventPermission(String mode) { return ProactiveEventBus.PERMISSION_MODES.contains(mode) ? mode : "readOnly"; }
+
+    /**
+     * The permission mode a task request runs with, for every runtime. An event task has only the bus's
+     * own modes; `full` or anything unknown is a read-only turn. Any other request must name a known mode.
+     */
+    static String turnPermission(JSONObject request) throws IOException {
+        String mode = request.optString("permissionMode", "full");
+        if (EventTurn.isEvent(request)) return eventPermission(mode);
+        if (!java.util.Set.of("readOnly", "ask", "full").contains(mode)) throw new IOException("INVALID_PERMISSION_MODE");
+        return mode;
     }
 
     /** Adjusts a wake's task record before it is written ({@link FeedAgent} for its own conversation). */
@@ -138,6 +151,29 @@ final class ProactiveEventJobs {
         if (new File(directory, "ready").exists() || new File(directory, "done").exists()) return false;
         state(directory, saved, "needs_user", proposalMessage(wake));
         return true;
+    }
+
+    /**
+     * The grant this job was made under is gone. A published job ends through its own cancel marker, which
+     * the queue and a running turn both obey; an unpublished proposal is closed here.
+     */
+    void revoked(JSONObject wake) throws Exception {
+        File directory = new File(tasks, wake.getString("taskId"));
+        File request = new File(directory, "request.json");
+        if (!request.isFile() || new File(directory, "done").exists()) return;
+        if (new File(directory, "ready").exists()) {
+            write(new File(directory, "cancel"), "1");
+            return;
+        }
+        state(directory, new JSONObject(read(request)), "cancelled", REVOKED);
+        write(new File(directory, "done"), "cancelled");
+    }
+
+    /** The code and detail a finished job recorded for its terminal message. */
+    JSONObject reason(String taskId) throws Exception {
+        File record = new File(directory(taskId), "state.json");
+        JSONObject state = record.isFile() ? new JSONObject(read(record)) : new JSONObject();
+        return new JSONObject().put("code", state.optString("messageCode")).put("detail", state.optString("messageDetail")).put("message", state.optString("message"));
     }
 
     /** The job's terminal marker, or null while it has not finished. */

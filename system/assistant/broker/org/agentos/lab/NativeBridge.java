@@ -570,7 +570,7 @@ final class NativeBridge {
    case "memory":
     if(!memoryCaller(uid,()->peerDomain(s),input))throw new SecurityException("PERMISSION_DENIED");
     answer=MemoryBridge.control(input);break;
-   case "proactiveEvents":if(uid!=0&&uid!=1000&&uid!=2000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().control(input);break;
+   case "proactiveEvents":if(uid!=0&&uid!=1000&&uid!=2000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().request(input,uiVoucherVerifier::consume);break;
    // First-party event producers: only the Assistant's signature-checked event-source provider (UID 1000) or root names a producer.
    case "proactiveEventSource":if(uid!=0&&uid!=1000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().produce(input);break;
    case "proactiveAlbumPhotoEnabled":if(uid!=0&&uid!=1000)throw new SecurityException("PERMISSION_DENIED");answer=ProactiveEvents.shared().albumPhotoEnabled();break;
@@ -867,6 +867,16 @@ final class NativeBridge {
   if(!result.optBoolean("complete"))current.put("error","The conversation was interrupted, but the underlying process has not confirmed stopping. Check the results of any actions.");
  } }
  static JSONObject audio(String thread,long after)throws Exception { try (CleanupWork.Held held11 = lock()) {JSONArray data=new JSONArray();for(JSONObject a:audio.getOrDefault(thread,Collections.emptyList()))if(a.getLong("sequence")>after)data.put(a);return new JSONObject().put("frames",data);} }
+ /** A call the runtime ran itself is a receipt of the event turn too; the broker's own tools are recorded where they answer. */
+ private static void eventItem(String thread,JSONObject params){
+  JSONObject item=params.optJSONObject("item");
+  if(item==null)return;
+  String turn=params.optString("turnId"),status=item.optString("status");
+  if(item.optString("type").equals("commandExecution")&&status.equals("declined"))
+   EventTurn.item(thread,turn,"command",EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION);
+  else if(item.optString("type").equals("mcpToolCall")&&(status.equals("completed")||status.equals("failed")))
+   EventTurn.item(thread,turn,item.optString("server")+"\n"+item.optString("tool"),status.equals("failed")?EventOutcome.Obstacle.EVENT_TOOL_FAILED:null);
+ }
  static void event(JSONObject event)throws Exception { try (CleanupWork.Held held12 = lock()) {
   MemoryGen.event(event);
   String method=event.optString("method");JSONObject p=event.optJSONObject("params");if(p==null)return;
@@ -881,6 +891,7 @@ final class NativeBridge {
   }
   String thread=p.optString("threadId");if(thread.isEmpty()){if(method.startsWith("fs/")||method.startsWith("hook/")||method.startsWith("remoteControl/")||method.equals("warning")||method.equals("configWarning")||method.equals("model/rerouted")||method.startsWith("project/")){globalEvents.put(new JSONObject().put("method",method).put("detail",redact(p.toString())));while(globalEvents.length()>16)globalEvents.remove(0);}return;}JSONObject s=state.computeIfAbsent(thread,k->new JSONObject());
   TurnStep.observe(s,method,p);
+  if (method.equals("item/completed")) eventItem(thread,p);
   if (method.equals("turn/started")) {
    String turn = p.getJSONObject("turn").getString("id");
    if (!turn.equals(s.optString("activeTurnId"))) swipeGrants.remove(thread);
@@ -1016,9 +1027,12 @@ final class NativeBridge {
     if (!phoneTurnActive(params)) throw new IOException("TURN_NOT_ACTIVE");
     acpReplies.put(id,reply);
    }
+   EventTurn.called(id,params);
    routeTool((ignored,result) -> reply.complete(result),
        new JSONObject().put("method","item/tool/call").put("id",id).put("params",params));
-   return reply.get(15,TimeUnit.MINUTES);
+   JSONObject result=reply.get(15,TimeUnit.MINUTES);
+   EventTurn.answered(id,result);
+   return result;
   } finally {
    try (CleanupWork.Held held=lock()) {
     acpReplies.remove(id);
@@ -1054,6 +1068,7 @@ final class NativeBridge {
  }
 
  static void request(CodexAppServer server,JSONObject event)throws Exception {
+  if(event.optString("method").equals("item/tool/call"))EventTurn.called(event.get("id"),event.getJSONObject("params"));
   routeTool(server::nativeReply,event);
  }
  private static void routeTool(ToolReply server,JSONObject event)throws Exception {
@@ -1090,9 +1105,14 @@ final class NativeBridge {
    boolean outbound=outboundWebResource(params);
    String search=paidSearchName(tool);
    String mode=phonePermissions.getOrDefault(thread,search!=null?"":outbound?"readOnly":"full");
+   if("readOnly".equals(mode)&&EventTurn.permits(params)){
+    mode="full";
+    // Checked again where the call runs: the user can take the grant back at any moment.
+    params=new JSONObject(params.toString()).put(EVENT_GRANT,true);
+   }
    if(search!=null){
     String refusal=paidSearchRefusal(search,thread,mode);
-    if(refusal!=null){server.nativeReply(event.get("id"),PhoneNativeTools.rejected(params,refusal));return;}
+    if(refusal!=null){EventTurn.refused(event.get("id"));server.nativeReply(event.get("id"),PhoneNativeTools.rejected(params,refusal));return;}
    }
    PhoneSurf.Prepared surf=null;
    if(matchesTool(tool,"surf")){
@@ -1242,6 +1262,7 @@ final class NativeBridge {
    if(!OffDevicePolicy.contained(tool))observation=false;
    if(!observation&&mode.equals("readOnly")){
     if(preparedShortcut!=null){preparedShortcut.clearInputs();shortcutCalls.remove(params);}
+    EventTurn.refused(event.get("id"));
     server.nativeReply(event.get("id"),preparedShortcut!=null?ShortcutEngineOnDevice.modelToolFailure("APP_INPUT_CONFIRMATION_REQUIRED"):PhoneNativeTools.rejected(params,"This conversation is read-only; the phone operation was blocked"));return;
    }
    if(!observation&&hasPhoneQuestion(params.optString("threadId"))){
@@ -1383,8 +1404,18 @@ final class NativeBridge {
    }
   });
  }
- private static boolean outboundDispatchAllowed(String thread,boolean approved){
-  String mode=phonePermissions.get(thread);
+ /** The params key that marks a call the user's schedule grant let through: only the broker puts it there. */
+ private static final String EVENT_GRANT="_eventGrant";
+ /**
+  * The permission mode one exact call runs with: the conversation's, or full for the single call a
+  * schedule's grant covers in a read-only turn. Null when the conversation has none.
+  */
+ static String callPermission(JSONObject call){try(CleanupWork.Held held=lock()){
+  String mode=phonePermissions.get(call.optString("threadId"));
+  return "readOnly".equals(mode)&&call.optBoolean(EVENT_GRANT)&&EventTurn.permits(call)?"full":mode;
+ }}
+ private static boolean outboundDispatchAllowed(JSONObject call,boolean approved){
+  String mode=callPermission(call);
   return "full".equals(mode)||"ask".equals(mode)&&approved;
  }
  static boolean mailReadOnly(JSONObject args){
@@ -1436,9 +1467,9 @@ final class NativeBridge {
   if(Connectors.shared().usedIn(thread))return "This conversation has read from a connected app, so it cannot send "+search+" text";
   return null;
  }
- private static String paidSearchDispatchRefusal(String search,String thread,boolean approved){
-  String mode=phonePermissions.get(thread);
-  String refusal=paidSearchRefusal(search,thread,mode);
+ private static String paidSearchDispatchRefusal(String search,JSONObject call,boolean approved){
+  String mode=callPermission(call);
+  String refusal=paidSearchRefusal(search,call.optString("threadId"),mode);
   return refusal==null&&"ask".equals(mode)&&!approved?"This "+search+" requires explicit approval":refusal;
  }
  private static boolean outboundWebResource(JSONObject params){
@@ -1559,7 +1590,7 @@ final class NativeBridge {
     String tool=input.optString("tool"),risk=Connectors.shared().riskOf(app.id,tool);
     // The thread's permission mode holds for outside accounts as it does for the phone.
     String refusal=ConnectorTools.refusal(mode,risk,app);
-    if(refusal!=null)return PhoneNativeTools.failure(refusal);
+    if(refusal!=null){EventTurn.refused(id);return PhoneNativeTools.failure(refusal);}
     // The separate Reddit search policy blocks queries after any connected-app use.
     Connectors.shared().recordUse(params.optString("threadId"));
     // The user's permission for this kind of tool: ask shows the card, allow runs at once (a blocked kind failed above).
@@ -1681,9 +1712,11 @@ final class NativeBridge {
       java.nio.file.Path.of("/data/local/agentos/work"),input,cancelled).toString());
    }
    if("readOnly".equals(mode)&&!"list_receipts".equals(name)&&Connectors.shared().usedIn(threadId)){
+    EventTurn.refused(id);
     return PhoneNativeTools.failure("This read-only conversation has read from a connected app, so it cannot call an external service");
    }
    if("readOnly".equals(mode)&&"read_docs".equals(name)){
+    EventTurn.refused(id);
     return PhoneNativeTools.failure("This conversation is read-only; taku_service.read_docs sends a service name to an external server and was blocked");
    }
    boolean vinyl=name.equals("vinyl_batch");
@@ -1695,7 +1728,7 @@ final class NativeBridge {
       batch?TakuServiceTools.RodinBatch.intentControl():TakuServiceTools.toCallControl(input);
     TakuServices.CallIntent intent=TakuServices.inspectIntent(callControl);
     String preRefusal=TakuServiceTools.refusal(mode,intent);
-    if(preRefusal!=null)return PhoneNativeTools.failure(preRefusal);
+    if(preRefusal!=null){EventTurn.refused(id);return PhoneNativeTools.failure(preRefusal);}
     GeneratedFiles.DEVICE.hold(TakuServiceTools.uploadPaths(callControl),turnHolder(params));
     if(TakuServiceTools.requiresConfirmation(mode,intent)){
      try(CleanupWork.Held held=lock()){
@@ -1770,7 +1803,7 @@ final class NativeBridge {
   BooleanSupplier cancelled=()->Thread.currentThread().isInterrupted()||!isTurnActiveNow(params);
   brokerWorker(server,id,params,"lan-printer-tool",LanPrinterTools::failure,slot::release,()->{
    String refusal=LanPrinterTools.refusal(mode,name);
-   if(refusal!=null)return PhoneNativeTools.failure(refusal);
+   if(refusal!=null){EventTurn.refused(id);return PhoneNativeTools.failure(refusal);}
    if(!LanPrinterTools.changesPrinter(name)){
     try(CleanupWork.Held held=lock()){if(!phoneTurnActive(params))return null;}
     return PhoneNativeTools.text(LanPrinterTools.read(LanPrinter.shared(),name,input,threadId,cancelled).toString());
@@ -1917,13 +1950,14 @@ final class NativeBridge {
     ||matchesTool(tool,"backup")&&!BackupBridge.observation(args)
     ||matchesTool(tool,"apps")&&!AppsBridge.observation(args)
     ||matchesTool(tool,"camera")&&!CameraBridge.observation(args)
-    ||matchesTool(tool,"weather")&&!WeatherBridge.observation(args);
+    ||matchesTool(tool,"weather")&&!WeatherBridge.observation(args)
+    ||params.optBoolean(EVENT_GRANT);
   if(!mutation)return action;
   long epoch=phoneWriteEpochs.getOrDefault(thread,0L);
   return ()->{
    try(CleanupWork.Held held=lock()){
     if(!phoneTurnActive(params)||Thread.currentThread().isInterrupted())throw new IOException("TURN_NOT_ACTIVE");
-    String mode=phonePermissions.getOrDefault(thread,"full");
+    String granted=callPermission(params),mode=granted==null?"full":granted;
     if("readOnly".equals(mode)||"ask".equals(mode)&&!approved
       ||!approved&&providerVoucherError(params)!=null
       ||epoch!=phoneWriteEpochs.getOrDefault(thread,0L)
@@ -1955,7 +1989,7 @@ final class NativeBridge {
   List<CompletableFuture<String>> changes=phonePolicyChanges.containsKey(owner)?new ArrayList<>(phonePolicyChanges.get(owner)):List.of();
   String search=paidSearchName(tool);
   if(changes.isEmpty()&&search!=null){
-   String refusal=paidSearchDispatchRefusal(search,params.optString("threadId"),approved);
+   String refusal=paidSearchDispatchRefusal(search,params,approved);
    if(refusal!=null){
     try{server.nativeReply(id,PhoneNativeTools.rejected(params,refusal));}catch(Exception ignored){}
     return;
@@ -2029,7 +2063,7 @@ final class NativeBridge {
    }
   }
   if(changes.isEmpty()&&matchesTool(tool,"weather")&&!WeatherBridge.observation(params.optJSONObject("arguments"))
-      &&!outboundDispatchAllowed(params.optString("threadId"),approved)){
+      &&!outboundDispatchAllowed(params,approved)){
    try{server.nativeReply(id,PhoneNativeTools.rejected(params,"This weather operation requires a writable conversation and approval in ask mode"));}catch(Exception ignored){}
    return;
   }
@@ -2088,7 +2122,7 @@ final class NativeBridge {
     if(outbound&&changes.isEmpty()){
      try(CleanupWork.Held held=lock()){
       if(!phoneTurnActive(params)||Thread.currentThread().isInterrupted())return;
-      outboundAllowed=outboundDispatchAllowed(params.optString("threadId"),approved);
+      outboundAllowed=outboundDispatchAllowed(params,approved);
      }
     }
     if(changes.isEmpty()){
@@ -2120,7 +2154,7 @@ final class NativeBridge {
       String refusal;
       try(CleanupWork.Held held=lock()){
        if(!phoneTurnActive(params)||Thread.currentThread().isInterrupted())return;
-       refusal=paidSearchDispatchRefusal(search,params.optString("threadId"),approved);
+       refusal=paidSearchDispatchRefusal(search,params,approved);
       }
       result=refusal==null?dispatch.run():PhoneNativeTools.rejected(params,refusal);
      }else result=dispatch.run();
