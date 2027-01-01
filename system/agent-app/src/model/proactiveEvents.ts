@@ -50,6 +50,8 @@ export interface EventBinding {
   createdAt: number;
   updatedAt: number;
   revision: number;
+  /** How many answers its question got without changing the binding: an answer names the one that was open when it was given. */
+  decision: number;
   quietHours: QuietHours | null;
   cron: CronSchedule | null;
   /** What allowing this schedule would permit; the bus puts it into force only with the user's grant. */
@@ -78,6 +80,8 @@ export interface BlockedRun extends EventProposal {reason: BlockedReason}
 /** Everything of the bus that waits for the user. */
 export interface EventWaiting {
   proposals: EventProposal[];
+  /** Runs put off until later on the bus: nothing to show yet, but they are their bindings' newest runs. */
+  held: EventProposal[];
   /** Schedules an agent made or changed that the user has not answered yet. */
   grants: EventBinding[];
   blocked: BlockedRun[];
@@ -133,7 +137,7 @@ export interface EventParams {
   list: {threadId?: string};
   set: EventBindingSpec;
   delete: {id: string};
-  authorize: {id: string; authorization: 'preauthorized' | 'proposal'; permissionMode?: EventPermissionMode; expectedRevision?: number};
+  authorize: {id: string; authorization: 'preauthorized' | 'proposal'; permissionMode?: EventPermissionMode; expectedRevision?: number; expectedDecision?: number};
   proposals: Record<string, never>;
   confirm: {taskId: string; expectedRevision: number; always?: true};
   decline: {taskId: string};
@@ -153,6 +157,9 @@ export interface DeclineReceipt {taskId: string; state: 'declined'}
 export interface AcknowledgeReceipt {taskId: string; state: 'acknowledged'}
 export interface DeleteReceipt {deleted: string; droppedDeliveries: number}
 
+/** The binding an answer is about, with the revision and the question the user saw. */
+export type SeenBinding = Pick<EventBinding, 'id' | 'revision' | 'decision'>;
+
 export interface ProactiveEventsRepository {
   status(): Promise<EventResult<EventStatus>>;
   bindings(threadId?: string): Promise<EventResult<EventBinding[]>>;
@@ -161,7 +168,8 @@ export interface ProactiveEventsRepository {
   log(limit: number, payloads: boolean): Promise<EventResult<EventRecord[]>>;
   save(spec: EventBindingSpec): Promise<EventResult<EventBinding>>;
   remove(id: string): Promise<EventResult<DeleteReceipt>>;
-  authorize(id: string, authorization: 'preauthorized' | 'proposal', permissionMode?: EventPermissionMode, expectedRevision?: number): Promise<EventResult<EventBinding>>;
+  /** Allows [binding] or takes that back, as the user saw it. Without [permissionMode] it keeps its own. */
+  authorize(binding: SeenBinding, authorization: 'preauthorized' | 'proposal', permissionMode?: EventPermissionMode): Promise<EventResult<EventBinding>>;
   /** Runs a proposal made under [expectedRevision] of its binding: this once, or with [always] the binding from now on too. */
   confirm(taskId: string, expectedRevision: number, always: boolean): Promise<EventResult<ConfirmReceipt>>;
   decline(taskId: string): Promise<EventResult<DeclineReceipt>>;
@@ -243,7 +251,7 @@ export function parseBinding(value: unknown): EventBinding | null {
     debounceMs: count(row.debounceMs), batchWindowMs: count(row.batchWindowMs), quietWindowMs: count(row.quietWindowMs),
     authorization: row.authorization, permissionMode: row.permissionMode, label: text(row.label).trim(), instructions: text(row.instructions),
     enabled: row.enabled, once: row.once === true, expiresAt: row.once === true && count(row.expiresAt) > 0 ? count(row.expiresAt) : null,
-    createdBy: row.createdBy === 'agent' ? 'agent' : 'user', createdAt: count(row.createdAt), updatedAt: count(row.updatedAt), revision: count(row.revision),
+    createdBy: row.createdBy === 'agent' ? 'agent' : 'user', createdAt: count(row.createdAt), updatedAt: count(row.updatedAt), revision: count(row.revision), decision: count(row.decision),
     quietHours: window, cron, requestedScope, pending: count(row.pending), buffered: count(row.buffered),
   };
 }
@@ -286,11 +294,12 @@ function parseWake(row: Fields | null): EventProposal | null {
 export function parseWaiting(raw: unknown): EventResult<EventWaiting> {
   const root = fields(raw), rows = root?.proposals, asked = root?.grants ?? [], stopped = root?.blocked ?? [];
   if (!Array.isArray(rows) || !Array.isArray(asked) || !Array.isArray(stopped)) return invalid('proposals');
-  const waiting: EventWaiting = {proposals: [], grants: [], blocked: []};
+  const waiting: EventWaiting = {proposals: [], held: [], grants: [], blocked: []};
   for (const item of rows) {
     const row = fields(item), proposal = parseWake(row);
     if (!row || !proposal) return invalid('proposal');
     if (text(row.state) === 'proposed') waiting.proposals.push(proposal);
+    else if (text(row.state) === 'snoozed') waiting.held.push(proposal);
   }
   for (const item of asked) {
     const binding = parseBinding(item);

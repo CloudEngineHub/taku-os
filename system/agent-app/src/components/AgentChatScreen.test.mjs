@@ -436,7 +436,7 @@ test('a schedule made in the conversation asks for its grant there, and the answ
   assert.deepEqual(await shown('proposal-confirm-'), [], 'no run is due, so none can be allowed once');
   await press(`proposal-allow-${second}@1`);
   await settle();
-  assert.deepEqual(sent, [['authorize', {id: second, authorization: 'preauthorized', expectedRevision: 1}]]);
+  assert.deepEqual(sent, [['authorize', {id: second, authorization: 'preauthorized', expectedRevision: 1, expectedDecision: 0}]]);
   assert.deepEqual(await shown('proposal-allow-'), [`proposal-allow-${first}@1`]);
 });
 
@@ -457,7 +457,7 @@ test('a run that stopped for the user stays in the chat with its way to be allow
   await settle();
   assert.deepEqual(sent, [['acknowledge', {taskId: run}]]);
   assert.deepEqual(await shown(`proposal-allow-${run}`), []);
-  assert.deepEqual(await shown(`proposal-allow-${schedule}`), [`proposal-allow-${schedule}@1`], 'the schedule still asks for its grant');
+  assert.deepEqual(await shown(`proposal-allow-${schedule}`), [], 'the schedule got its answer when the run was let go');
 });
 
 test('an open call keeps what waits for the user, fullscreen and floating, one at a time', async t => {
@@ -477,12 +477,12 @@ test('an open call keeps what waits for the user, fullscreen and floating, one a
   assert.match(title(), /Dinner$/, 'the floating call shows the card the user was on');
   await press('live-event-allow');
   await settle();
-  assert.deepEqual(sent, [['authorize', {id: second, authorization: 'preauthorized', expectedRevision: 1}]], 'and allows that one');
+  assert.deepEqual(sent, [['authorize', {id: second, authorization: 'preauthorized', expectedRevision: 1, expectedDecision: 0}]], 'and allows that one');
   assert.deepEqual(await shown('live-event-next'), [], 'the last one needs no count');
   assert.match(title(), /Lunch$/);
   await press('live-event-decline');
   await settle();
-  assert.deepEqual(sent[1], ['authorize', {id: first, authorization: 'proposal', expectedRevision: 1}]);
+  assert.deepEqual(sent[1], ['authorize', {id: first, authorization: 'proposal', expectedRevision: 1, expectedDecision: 0}]);
   assert.deepEqual(await shown('live-event-'), []);
 });
 

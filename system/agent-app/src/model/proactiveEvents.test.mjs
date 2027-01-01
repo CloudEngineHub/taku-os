@@ -100,6 +100,11 @@ test('open proposals parse with their binding snapshot; a damaged one refuses th
   const settled = copy(busAnswers.proposals);
   settled.proposals[0].state = 'confirmed';
   assert.deepEqual(parseWaiting(settled).value.proposals.map(item => item.taskId), ['1796376601001', '1796376601003', '1796376660000']);
+  settled.proposals[0].state = 'snoozed';
+  settled.proposals[0].binding.decision = 2;
+  const held = parseWaiting(settled).value;
+  assert.deepEqual(held.held.map(item => [item.taskId, item.binding.decision]), [[settled.proposals[0].taskId, 2]], 'put off on the bus, still its binding’s question');
+  assert.deepEqual([held.proposals.length, held.proposals[0].binding.decision], [3, 0]);
   const damaged = copy(busAnswers.proposals);
   damaged.proposals[1].binding.cadence = 'sometimes';
   assert.equal(parseWaiting(damaged).ok, false);

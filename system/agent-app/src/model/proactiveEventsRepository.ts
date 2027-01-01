@@ -78,9 +78,9 @@ export function createNativeEventsRepository(call: CallEventGateway): ProactiveE
       if (!BINDING.test(id)) return eventFailure('INVALID_ARGUMENT', 'Invalid subscription');
       return run('delete', {id}, parseDelete);
     },
-    async authorize(id, authorization, permissionMode, expectedRevision) {
-      if (!BINDING.test(id)) return eventFailure('INVALID_ARGUMENT', 'Invalid subscription');
-      return run('authorize', {id, authorization, ...(permissionMode ? {permissionMode} : {}), ...(expectedRevision ? {expectedRevision} : {})}, parseSavedBinding);
+    async authorize({id, revision, decision}, authorization, permissionMode) {
+      if (!BINDING.test(id) || !(revision > 0)) return eventFailure('INVALID_ARGUMENT', 'Invalid subscription');
+      return run('authorize', {id, authorization, ...(permissionMode ? {permissionMode} : {}), expectedRevision: revision, expectedDecision: decision}, parseSavedBinding);
     },
     async confirm(taskId, expectedRevision, always) {
       if (!TASK.test(taskId) || !(expectedRevision > 0)) return eventFailure('INVALID_ARGUMENT', 'Invalid proposal');

@@ -30,8 +30,8 @@ test('each request is serialized exactly as the bus accepts it: no extra keys, o
   await repository.save({id: 'bnd_1', expectedRevision: 2, enabled: false, label: undefined});
   await repository.save({id: 'bnd_1', doNotDisturb: null});
   await repository.save({threadId: FIXTURE_MAIN_THREAD, cron: {expr: '0 8 * * 1-5'}, instructions: 'Plan my day.'});
-  await repository.authorize('bnd_3', 'proposal');
-  await repository.authorize('bnd_3', 'preauthorized', 'ask', 4);
+  await repository.authorize({id: 'bnd_3', revision: 4, decision: 0}, 'proposal');
+  await repository.authorize({id: 'bnd_3', revision: 4, decision: 2}, 'preauthorized', 'ask');
   await repository.remove('bnd_5');
   await repository.confirm('1796376601000', 2, false);
   await repository.confirm('1796376601000', 2, true);
@@ -44,8 +44,8 @@ test('each request is serialized exactly as the bus accepts it: no extra keys, o
     // Quiet hours off is an explicit null: the only thing the bus removes a window for.
     ['set', '{"id":"bnd_1","doNotDisturb":null}'],
     ['set', `{"threadId":"${FIXTURE_MAIN_THREAD}","cron":{"expr":"0 8 * * 1-5"},"instructions":"Plan my day."}`],
-    ['authorize', '{"id":"bnd_3","authorization":"proposal"}'],
-    ['authorize', '{"id":"bnd_3","authorization":"preauthorized","permissionMode":"ask","expectedRevision":4}'],
+    ['authorize', '{"id":"bnd_3","authorization":"proposal","expectedRevision":4,"expectedDecision":0}'],
+    ['authorize', '{"id":"bnd_3","authorization":"preauthorized","permissionMode":"ask","expectedRevision":4,"expectedDecision":2}'],
     ['delete', '{"id":"bnd_5"}'],
     ['confirm', '{"taskId":"1796376601000","expectedRevision":2}'], ['confirm', '{"taskId":"1796376601000","expectedRevision":2,"always":true}'],
     ['decline', '{"taskId":"1796376601001"}'], ['acknowledge', '{"taskId":"1796376601002"}'],
@@ -56,7 +56,7 @@ test('what can be checked on the device is refused before it crosses IPC', async
   const {calls, repository} = gateway();
   for (const result of [
     await repository.bindings('thread'), await repository.save({id: '../bnd_1', enabled: false}), await repository.save({threadId: FIXTURE_MAIN_THREAD}),
-    await repository.remove('1'), await repository.authorize('', 'proposal'), await repository.confirm('../task', 1, false), await repository.confirm('1', 0, true), await repository.decline(''), await repository.acknowledge(''),
+    await repository.remove('1'), await repository.authorize({id: '', revision: 1, decision: 0}, 'proposal'), await repository.confirm('../task', 1, false), await repository.confirm('1', 0, true), await repository.decline(''), await repository.acknowledge(''),
   ]) assert.deepEqual([result.ok, result.code], [false, 'INVALID_ARGUMENT']);
   // Switching a source on with no conversation to wake has its own explanation.
   assert.equal((await repository.save({source: 'calendar', matchKey: '*'})).code, 'NO_CONVERSATION');
@@ -77,7 +77,7 @@ test('answers are validated and gateway failures keep a code the screens explain
   assert.equal((await failing.repository.save({id: 'bnd_1', enabled: true})).code, 'STALE');
   assert.equal((await failing.repository.confirm('1', 1, false)).code, 'CLOSED');
   assert.equal((await failing.repository.status()).code, 'LOCKED');
-  assert.equal((await failing.repository.authorize('bnd_3', 'preauthorized', undefined, 1)).code, 'PERMISSION_DENIED');
+  assert.equal((await failing.repository.authorize({id: 'bnd_3', revision: 1, decision: 0}, 'preauthorized')).code, 'PERMISSION_DENIED');
   assert.equal((await failing.repository.log(10, false)).code, 'UNAVAILABLE');
   assert.equal((await failing.repository.remove('bnd_1')).code, 'NOT_FOUND');
   assert.equal((await unavailableEventsRepository.bindings()).code, 'UNAVAILABLE');

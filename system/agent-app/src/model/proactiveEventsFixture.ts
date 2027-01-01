@@ -67,6 +67,8 @@ export interface FixtureEventBus {
   task(taskId: string): Promise<{taskId: string; state: string; prompt: string; message: string}>;
   /** Makes a proposal due, as the bus's timer would. */
   propose(bindingId: string, eventIds: string[]): string;
+  /** Puts an open proposal off on the bus, as its notification does. */
+  hold(taskId: string): void;
   /** An agent's own `subscribe` of a schedule: it asks the user for a grant at once. */
   schedule(spec: {threadId: string; cron: {expr: string; timeZone?: string}; label: string; instructions: string; requestedScope?: unknown}): string;
   /** Ends a confirmed or preauthorized run of [bindingId] because it needs the user. */
@@ -103,7 +105,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
   /** `ProactiveEventBus.setBinding`, for the fields the page writes. */
   function set(spec: Row): Row {
     const allowed = ['id', 'threadId', 'source', 'matchKey', 'cadence', 'debounceMs', 'batchWindowMs', 'quietWindowMs', 'doNotDisturb', 'cron', 'label',
-      'instructions', 'enabled', 'authorization', 'permissionMode', 'expectedRevision', 'requestedScope'];
+      'instructions', 'enabled', 'authorization', 'permissionMode', 'expectedRevision', 'expectedDecision', 'requestedScope'];
     if (Object.keys(spec).some(key => !allowed.includes(key))) fail('UNSUPPORTED_PARAMETER');
     const before = typeof spec.id === 'string' && spec.id ? bindings.get(spec.id) ?? fail('EVENT_BINDING_NOT_FOUND') : null;
     if (before && 'expectedRevision' in spec && spec.expectedRevision !== before.revision) fail('EVENT_BINDING_STALE_REVISION');
@@ -203,13 +205,23 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
   const listed = (threadId?: unknown) => [...bindings.values()].filter(binding => !threadId || binding.threadId === threadId)
     .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || Number(String(a.id).slice(4)) - Number(String(b.id).slice(4)))
     .map(binding => ({...binding, pending: counts(binding.id, 'pending'), buffered: counts(binding.id, 'buffered')}));
-  const open = () => wakes.filter(wake => wake.state === 'proposed');
-  /** A schedule with a run that is due asks through that run's proposal. */
-  const grants = () => [...bindings.values()].filter(binding => binding.grantPending
-    && !open().some(wake => wake.bindingId === binding.id && (wake.binding as Row).revision === binding.revision));
-  /** A binding changed or allowed since its run stopped has answered what the run asked. */
+  const open = () => wakes.filter(wake => wake.state === 'proposed' || wake.state === 'snoozed');
+  /** A schedule with a run that asks, now or later, asks through that run. */
+  const grants = () => [...bindings.values()].filter(binding => binding.grantPending && !open().some(wake => wake.bindingId === binding.id));
+  /** The newest run of a binding, where nothing else of it waits. One changed or allowed since has answered what the run asked. */
   const blocked = () => wakes.filter(item => item.outcome === 'needs_user' && !item.acknowledgedAt
+    && wakes.filter(other => other.bindingId === item.bindingId).pop() === item && !bindings.get(String(item.bindingId))?.grantPending
     && bindings.get(String(item.bindingId))?.revision === (item.binding as Row).revision);
+  /** One answer to what a binding asks: its schedule, and every run that waits for the same yes or no. */
+  function answer(binding: Row, state: 'confirmed' | 'declined') {
+    for (const item of open()) if (item.bindingId === binding.id && (item.binding as Row).revision === binding.revision)
+      Object.assign(item, {state, permissionMode: binding.permissionMode, settledAt: now()});
+  }
+  /** The question was answered without changing the binding: an answer that saw it open comes too late. */
+  function answered(binding: Row) {
+    delete binding.grantPending;
+    binding.decision = Number(binding.decision ?? 0) + 1;
+  }
   const wake = (taskId: unknown): Row => wakes.find(item => item.taskId === taskId) ?? fail('EVENT_WAKE_NOT_FOUND');
 
   async function call(operation: EventOperation, args: Record<string, unknown>): Promise<unknown> {
@@ -242,28 +254,35 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
       }
       case 'authorize': {
         const binding = bindings.get(String(input.id)) ?? fail('EVENT_BINDING_NOT_FOUND');
+        const yes = input.authorization === 'preauthorized', decision = Number(binding.decision ?? 0);
         if (Number(input.expectedRevision) > 0 && input.expectedRevision !== binding.revision) fail('EVENT_BINDING_STALE_REVISION');
+        if ((yes || 'expectedDecision' in input) && Number(input.expectedDecision ?? 0) !== decision) fail('EVENT_BINDING_STALE_REVISION');
         if (!['preauthorized', 'proposal'].includes(String(input.authorization))) fail('EVENT_AUTHORIZATION_INVALID');
-        if (input.authorization === 'preauthorized' && !(Number(input.expectedRevision) > 0)) fail('EVENT_REVISION_REQUIRED');
-        const permissionMode = input.permissionMode ? String(input.permissionMode) : 'readOnly';
+        if (yes && !(Number(input.expectedRevision) > 0)) fail('EVENT_REVISION_REQUIRED');
+        const permissionMode = String(input.permissionMode ?? binding.permissionMode);
         if (!['readOnly', 'ask'].includes(permissionMode)) fail('EVENT_PERMISSION_MODE_INVALID');
-        delete binding.grantPending;
+        if (yes) answer(binding, 'confirmed');
+        else if (binding.grantPending) { answer(binding, 'declined'); answered(binding); }
         // Saying no to a schedule that never had a grant only answers its question.
-        if (input.authorization !== binding.authorization || input.authorization === 'preauthorized' || permissionMode !== binding.permissionMode)
+        if (input.authorization !== binding.authorization || yes || permissionMode !== binding.permissionMode) {
           Object.assign(binding, {authorization: input.authorization, permissionMode, revision: Number(binding.revision) + 1, updatedAt: now()});
+          delete binding.grantPending;
+          delete binding.decision;
+        }
         return {binding: {...binding}};
       }
       case 'proposals': return {proposals: open().map(item => ({...item})), grants: grants().map(item => ({...item})), blocked: blocked().map(item => ({...item}))};
       case 'confirm': {
         const item = wake(input.taskId);
-        if (item.state !== 'proposed') fail('EVENT_PROPOSAL_NOT_OPEN');
+        if (!open().includes(item)) fail('EVENT_PROPOSAL_NOT_OPEN');
         const binding = bindings.get(String(item.bindingId));
         if (!(Number(input.expectedRevision) > 0)) fail('EVENT_REVISION_REQUIRED');
         if (!binding || binding.revision !== input.expectedRevision || binding.revision !== (item.binding as Row).revision) return fail('EVENT_BINDING_STALE_REVISION');
         const permissionMode = String(binding.permissionMode);
-        delete binding.grantPending;
+        answered(binding);
         if (input.always === true) {
           Object.assign(binding, {authorization: 'preauthorized', revision: Number(binding.revision) + 1, updatedAt: now()});
+          delete binding.decision;
           item.binding = {...binding};
         }
         Object.assign(item, {state: 'confirmed', permissionMode, settledAt: now()});
@@ -271,9 +290,10 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
       }
       case 'decline': {
         const item = wake(input.taskId);
-        if (item.state !== 'proposed') fail('EVENT_PROPOSAL_NOT_OPEN');
+        if (!open().includes(item)) fail('EVENT_PROPOSAL_NOT_OPEN');
         Object.assign(item, {state: 'declined', settledAt: now()});
-        delete bindings.get(String(item.bindingId))?.grantPending;
+        const binding = bindings.get(String(item.bindingId));
+        if (binding) answered(binding);
         return {taskId: item.taskId, state: 'declined'};
       }
       case 'acknowledge': {
@@ -297,19 +317,23 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     call,
     async task(taskId) {
       const item = wakes.find(candidate => candidate.taskId === taskId);
-      if (!item || item.state === 'proposed') throw new FixtureBusError('TASK_NOT_FOUND');
+      if (!item || open().includes(item)) throw new FixtureBusError('TASK_NOT_FOUND');
       const read = (reads.get(taskId) ?? 0) + 1;
       reads.set(taskId, read);
       const state = item.state === 'declined' ? 'cancelled' : read === 1 ? 'queued' : read === 2 ? 'running' : 'completed';
       return {taskId, state, prompt: '', message: state === 'queued' ? 'Event wake queued; awaiting execution.' : ''};
     },
     propose: (bindingId, eventIds) => propose(bindingId, eventIds),
+    hold(taskId) { wake(taskId).state = 'snoozed'; },
     schedule(spec) {
       return String(Object.assign(set(spec), {createdBy: 'agent', grantPending: true}).id);
     },
     block(bindingId, reason) {
       const taskId = propose(bindingId, []);
       Object.assign(wake(taskId), {state: 'finished', outcome: 'needs_user', reason, settledAt: now()});
+      // It ran, so its schedule has its answer: allowed, or for this run only.
+      const binding = bindings.get(bindingId);
+      if (binding?.grantPending) answered(binding);
       return taskId;
     },
     repository: createNativeEventsRepository(call),

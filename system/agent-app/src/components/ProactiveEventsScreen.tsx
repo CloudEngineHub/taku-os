@@ -30,7 +30,7 @@ import {
   cadenceSpec, createSnapshotGate, defaultBindingSpec, elapsedTime, eventFailure, grantId, insideQuietHours, isPrivateSource, isSourceRow, otherSources,
   P0_SOURCES, proposalEvents, quietHoursSpecs, quietHoursState, scheduleExpr, shiftClock, SOURCE_ROWS, summarizeSource, wallClock,
   type EventBinding, type EventCadence, type EventErrorCode, type EventPermissionMode, type EventRecord, type EventResult,
-  type EventStatus, type EventWaiting, type GrantReach, type P0Source, type ProactiveEventsRepository, type SourceSummary,
+  type EventStatus, type EventWaiting, type GrantReach, type P0Source, type ProactiveEventsRepository, type SeenBinding, type SourceSummary,
 } from '../model/proactiveEvents';
 import {proposalReason} from '../chat/proposalChoices';
 import {useChatBackdrop} from '../chat/useChatBackdrop';
@@ -51,7 +51,7 @@ type Operation =
   | {kind: 'quiet'; window: Window | null}
   | {kind: 'schedule'; expr: string; label: string; instructions: string}
   | {kind: 'confirm'; taskId: string; revision: number; reach: GrantReach}
-  | {kind: 'answer'; id: string; revision: number; authorization: 'preauthorized' | 'proposal'}
+  | {kind: 'answer'; id: string; binding: SeenBinding; authorization: 'preauthorized' | 'proposal'}
   | {kind: 'decline' | 'acknowledge'; taskId: string};
 type Failure = {code: EventErrorCode; message: string};
 type Confirmation = {kind: 'grant'; source: P0Source} | {kind: 'delete'; id: string};
@@ -250,13 +250,12 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
       }
       case 'wake': {
         const binding = find(operation.id);
-        return binding ? repository.authorize(binding.id, operation.authorization,
-          operation.authorization === 'preauthorized' ? binding.permissionMode : undefined, binding.revision) : eventFailure('NOT_FOUND');
+        return binding ? repository.authorize(binding, operation.authorization) : eventFailure('NOT_FOUND');
       }
       case 'permission': {
         const binding = find(operation.id);
         if (!binding || binding.authorization === 'wait') return eventFailure('NOT_FOUND');
-        return repository.authorize(binding.id, binding.authorization, operation.permissionMode, binding.revision);
+        return repository.authorize(binding, binding.authorization, operation.permissionMode);
       }
       case 'delete': return repository.remove(operation.id);
       case 'quiet': {
@@ -274,7 +273,7 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
           authorization: 'preauthorized', ...inherited});
       }
       case 'confirm': return repository.confirm(operation.taskId, operation.revision, operation.reach === 'always');
-      case 'answer': return repository.authorize(operation.id, operation.authorization, undefined, operation.revision);
+      case 'answer': return repository.authorize(operation.binding, operation.authorization);
       case 'acknowledge': return repository.acknowledge(operation.taskId);
       default: return repository.decline(operation.taskId);
     }
@@ -464,13 +463,13 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
 
   // Everything that waits, as one list: what it is about, why it stopped, and the answers it takes.
   const {proposals, grants, blocked} = snapshot.waiting;
-  const allow = (binding: EventBinding): Operation => ({kind: 'answer', id: binding.id, revision: binding.revision, authorization: 'preauthorized'});
+  const allow = (binding: EventBinding): Operation => ({kind: 'answer', id: binding.id, binding, authorization: 'preauthorized'});
   const waitingItems: {id: string; binding: EventBinding; at: number; lines: string[]; title: string; actions: {label: string; operation: Operation}[]}[] = [
     ...grants.map(binding => {
       const content = t.content({binding, events: [], missing: 0}, clock);
       return {id: grantId(binding), binding, at: binding.updatedAt, title: content.title, lines: [...content.lines, t.terms(binding).join(' · ')],
         actions: [{label: t('allowAlways'), operation: allow(binding)},
-          {label: t('notNow'), operation: {kind: 'answer', id: binding.id, revision: binding.revision, authorization: 'proposal'} as Operation}]};
+          {label: t('notNow'), operation: {kind: 'answer', id: binding.id, binding, authorization: 'proposal'} as Operation}]};
     }),
     ...proposals.map(proposal => {
       const {binding, taskId} = proposal, revision = binding.revision;

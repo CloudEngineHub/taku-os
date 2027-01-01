@@ -450,7 +450,7 @@ test('a due run is the one question of its schedule, and “Not now” answers b
 test('a run that needs the user keeps its card, with the reason, until it is answered', async () => {
   const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {task: async () => ({state: 'needs_user', message: signIn.message, messageCode: signIn.code, messageDetail: signIn.detail})});
   const id = bus.schedule(schedule);
-  await bus.repository.authorize(id, 'proposal', undefined, 1);
+  await bus.repository.authorize({id, revision: 1, decision: 0}, 'proposal');
   const run = bus.propose(id, []);
   follower.follow();
   await settle();
@@ -461,7 +461,7 @@ test('a run that needs the user keeps its card, with the reason, until it is ans
   // A run nobody watched from here is reported the same way, from the bus.
   const other = setup({preset: 'empty'});
   const plan = other.bus.schedule(schedule);
-  await other.bus.repository.authorize(plan, 'proposal', undefined, 1);
+  await other.bus.repository.authorize({id: plan, revision: 1, decision: 0}, 'proposal');
   const stopped = other.bus.block(plan, signIn);
   other.follower.follow();
   await settle();
@@ -480,4 +480,79 @@ test('a run that needs the user keeps its card, with the reason, until it is ans
   assert.equal((await other.bus.repository.waiting()).value.blocked.length, 0);
   assert.equal(other.count('acknowledge'), 1);
   assert.equal(count('acknowledge'), 0);
+});
+
+const needsUser = {state: 'needs_user', message: signIn.message, messageCode: signIn.code, messageDetail: signIn.detail};
+
+test('a run that ended is forgotten once its schedule asks again, and does not come back with the answer', async () => {
+  for (const [end, put] of [['failed', false], ['needs_user', false], ['failed', true], ['needs_user', true]]) {
+    const {follower, bus, board, tick} = setup({preset: 'empty'}, {task: async () => end === 'failed' ? {state: 'failed', message: 'Lost.'} : needsUser});
+    const id = bus.schedule(schedule), first = bus.propose(id, []);
+    follower.follow();
+    await settle();
+    await follower.confirm(first, 'once');
+    await settle();
+    await tick();
+    assert.deepEqual(board().views.map(item => item.id), [first], `${end}: the run says why it ended`);
+    const next = bus.propose(id, []);
+    // Put off on the bus it shows nothing, and is still the newer run.
+    if (put) bus.hold(next);
+    await tick();
+    assert.deepEqual(board().views.map(item => item.id), put ? [] : [next], `${end}, put off ${put}: one card for one schedule`);
+    if (!put) assert.equal(await follower.decline(next), true);
+    await settle();
+    await tick();
+    assert.deepEqual(board().views, [], `${end}, put off ${put}: the old card stays gone`);
+  }
+});
+
+test('while a run works, the next question of its schedule is the one card; the run is still followed', async () => {
+  const states = ['running', 'running', 'failed'];
+  const {follower, bus, board, tick} = setup({preset: 'empty'}, {task: async () => ({state: states.shift() ?? 'failed', message: 'Lost.'})});
+  const id = bus.schedule(schedule), first = bus.propose(id, []);
+  follower.follow();
+  await settle();
+  await follower.confirm(first, 'once');
+  await settle();
+  assert.deepEqual(board().views.map(item => [item.id, item.phase]), [[first, 'running']]);
+  const next = bus.propose(id, []);
+  await tick();
+  assert.deepEqual(board().views.map(item => item.id), [next]);
+  await tick();
+  assert.equal(await follower.decline(next), true);
+  await settle();
+  assert.deepEqual(board().views, [], 'a run that failed behind a newer question is not news after it');
+});
+
+test('a choice on its way holds for the schedule, whichever of its cards is on screen', async () => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const {follower, bus, count, tick, view} = setup({preset: 'empty'}, {authorize: async () => { await held; return eventFailure('UNAVAILABLE'); }});
+  const id = bus.schedule(schedule);
+  follower.follow();
+  await settle();
+  const answer = follower.confirm(view('cron').id, 'always');
+  const run = bus.propose(id, []);
+  await tick();
+  assert.deepEqual([view('cron').id, view('cron').phase], [run, 'confirming']);
+  assert.equal(await follower.confirm(run, 'once'), false, 'not a second answer to the same question');
+  release();
+  assert.equal(await answer, false);
+  await settle();
+  assert.deepEqual([view('cron').id, view('cron').phase, view('cron').refused, count('confirm')], [run, 'open', 'confirm', 0]);
+});
+
+test('a card answered elsewhere cannot answer again', async () => {
+  for (const kind of ['confirm', 'decline']) {
+    const {follower, bus, view} = setup({preset: 'empty'});
+    const id = bus.schedule(schedule);
+    follower.follow();
+    await settle();
+    const card = view('cron').id;
+    await bus.repository.decline(bus.propose(id, []));
+    assert.equal(await (kind === 'confirm' ? follower.confirm(card, 'always') : follower.decline(card)), false);
+    await settle();
+    const binding = await bindingOf(bus, id);
+    assert.deepEqual([binding.authorization, binding.revision, binding.decision, view('cron')], ['proposal', 1, 1, undefined]);
+  }
 });

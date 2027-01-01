@@ -82,6 +82,9 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
   const cancel = host.cancel ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const open = new Map<string, EventProposal>(), jobs = new Map<string, Job>();
   const grants = new Map<string, EventBinding>(), blocked = new Map<string, BlockedRun>();
+  /** Runs put off on the bus. They show no card, and still are what their bindings ask next. */
+  const held = new Map<string, EventProposal>();
+  // By binding: whichever card of it is on screen, it has one question and takes one answer at a time.
   const sending = new Map<string, 'confirming' | 'declining'>(), refused = new Map<string, 'confirm' | 'decline'>();
   const known = new Map<string, EventRecord>(), lookedUp = new Set<string>();
   let snoozes: Record<string, number> = {}, snoozesLoaded = false;
@@ -92,18 +95,31 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
   const view = (proposal: EventProposal, phase: ProposalView['phase'], reason: BlockedReason | null = null): ProposalView => {
     const until = snoozes[proposal.taskId] ?? 0;
     return {id: proposal.taskId, kind: 'wake', threadId: proposal.threadId, binding: proposal.binding, createdAt: proposal.createdAt, expiresAt: proposal.createdAt + ttl,
-      ...proposalEvents(proposal, known), phase, snoozedUntil: phase === 'open' && until > now() ? until : 0, refused: refused.get(proposal.taskId) ?? '', reason};
+      ...proposalEvents(proposal, known), phase, snoozedUntil: phase === 'open' && until > now() ? until : 0, refused: refused.get(proposal.bindingId) ?? '', reason};
   };
   /** A schedule's question has no wake, no events and no expiry: it stands until it is answered or the schedule changes. */
   const grantView = (id: string, binding: EventBinding): ProposalView => ({id, kind: 'grant', threadId: binding.threadId, binding, createdAt: binding.updatedAt,
-    expiresAt: Infinity, events: [], missing: 0, phase: sending.get(id) ?? 'open', snoozedUntil: 0, refused: refused.get(id) ?? '', reason: null});
+    expiresAt: Infinity, events: [], missing: 0, phase: sending.get(binding.id) ?? 'open', snoozedUntil: 0, refused: refused.get(binding.id) ?? '', reason: null});
+
+  /** Whether the bus holds something newer of this job's binding for the user, or a later run of it was started from here. */
+  const superseded = ({proposal: {taskId, bindingId}}: Job, orHeld: boolean): boolean => {
+    const other = (item: EventProposal) => item.bindingId === bindingId && item.taskId !== taskId;
+    const started = [...jobs.values()].filter(job => job.proposal.bindingId === bindingId);
+    return [...open.values(), ...blocked.values(), ...(orHeld ? held.values() : [])].some(other)
+      || [...grants.values()].some(binding => binding.id === bindingId) || started[started.length - 1].proposal.taskId !== taskId;
+  };
+  /**
+   * A run that ended has nothing more to say once its schedule moved on. It is forgotten, not just
+   * hidden: otherwise it would be back as soon as the newer question is answered or put off.
+   */
+  const retire = () => { for (const [taskId, job] of [...jobs]) if (ended(job) && superseded(job, true)) jobs.delete(taskId); };
 
   const emit = () => {
-    const views = [...[...open.values()].map(proposal => view(proposal, sending.get(proposal.taskId) ?? 'open')),
+    const views = [...[...open.values()].map(proposal => view(proposal, sending.get(proposal.bindingId) ?? 'open')),
       ...[...grants].map(([id, binding]) => grantView(id, binding)),
-      ...[...blocked.values()].map(run => view(run, sending.get(run.taskId) ?? 'blocked', run.reason)),
-      ...[...jobs.values()].map(job => view(job.proposal, job.phase, job.reason))];
-    const signature = JSON.stringify([ready, views.map(item => [item.id, item.phase, item.snoozedUntil, item.refused, item.reason, item.events.map(event => event.id), item.missing, item.binding.revision])]);
+      ...[...blocked.values()].map(run => view(run, sending.get(run.bindingId) ?? 'blocked', run.reason)),
+      ...[...jobs.values()].filter(job => !superseded(job, false)).map(job => view(job.proposal, job.phase, job.reason))];
+    const signature = JSON.stringify([ready, views.map(item => [item.id, item.phase, item.snoozedUntil, item.refused, item.reason, item.events.map(event => event.id), item.missing, item.binding.revision, item.binding.decision])]);
     if (signature === published) return;
     published = signature;
     host.publish({views, ready});
@@ -132,7 +148,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
     for (const id of [...lookedUp]) if (!needed.has(id)) lookedUp.delete(id);
   };
 
-  const forget = () => { open.clear(); grants.clear(); blocked.clear(); };
+  const forget = () => { open.clear(); held.clear(); grants.clear(); blocked.clear(); };
   const waits = () => open.size > 0 || grants.size > 0 || blocked.size > 0;
 
   const readWaiting = async (run: number): Promise<void> => {
@@ -149,10 +165,13 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
     forget();
     // A proposal this device just confirmed can still be listed by a read that started before it.
     for (const proposal of result.value.proposals) if (!jobs.has(proposal.taskId)) open.set(proposal.taskId, proposal);
+    for (const proposal of result.value.held) held.set(proposal.taskId, proposal);
     for (const binding of result.value.grants) grants.set(grantId(binding), binding);
     // The bus now holds why this run stopped, and until when that still matters.
     for (const run of result.value.blocked) { jobs.delete(run.taskId); blocked.set(run.taskId, run); }
-    for (const id of [...sending.keys(), ...refused.keys()]) if (!open.has(id) && !grants.has(id) && !blocked.has(id)) { sending.delete(id); refused.delete(id); }
+    retire();
+    const asking = new Set([...[...open.values(), ...blocked.values()].map(proposal => proposal.bindingId), ...[...grants.values()].map(binding => binding.id)]);
+    for (const id of refused.keys()) if (!asking.has(id)) refused.delete(id);
     pruneSnoozes();
     await readEvents(run);
   };
@@ -196,6 +215,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
       // Its reply or its cancellation is in the conversation now.
       else if (read.state !== 'queued') jobs.delete(taskId);
     }
+    retire();
   };
 
   const delay = (): number => {
@@ -239,26 +259,27 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
     void cycle(generation);
   };
 
-  /** Sends one answer for the card [id]: the revision it showed goes with it, so the bus refuses a yes to a schedule that has changed since. */
+  /** Sends one answer for the card [id]: the revision and the question it showed go with it, so the bus refuses one to a schedule that has changed or was answered since. */
   const answer = async (id: string, kind: 'confirm' | 'decline', reach: GrantReach): Promise<boolean> => {
     const proposal = open.get(id), binding = proposal?.binding ?? grants.get(id) ?? blocked.get(id)?.binding;
-    if (!binding || sending.has(id)) return false;
-    sending.set(id, kind === 'confirm' ? 'confirming' : 'declining');
-    refused.delete(id);
+    if (!binding || sending.has(binding.id)) return false;
+    sending.set(binding.id, kind === 'confirm' ? 'confirming' : 'declining');
+    refused.delete(binding.id);
     emit();
     let result: EventResult<unknown>;
     try {
       result = proposal ? kind === 'confirm' ? await host.confirm(id, binding.revision, reach === 'always') : await host.decline(id)
-        : await host.authorize(binding.id, kind === 'confirm' ? 'preauthorized' : 'proposal', undefined, binding.revision);
+        : await host.authorize(binding, kind === 'confirm' ? 'preauthorized' : 'proposal');
     } catch { result = {ok: false, code: 'OPERATION_FAILED', message: 'OPERATION_FAILED'}; }
-    sending.delete(id);
+    sending.delete(binding.id);
     // Answered somewhere else, expired or changed since: it is no longer this card's to answer.
     if (result.ok || result.code === 'CLOSED' || result.code === 'NOT_FOUND' || result.code === 'STALE') {
       open.delete(id);
       grants.delete(id);
       blocked.delete(id);
       if (result.ok && proposal && kind === 'confirm') jobs.set(id, {proposal, phase: 'queued', reason: null, misses: 0});
-    } else refused.set(id, kind);
+    } else refused.set(binding.id, kind);
+    retire();
     pruneSnoozes();
     emit();
     kick();
@@ -287,7 +308,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
     decline: id => answer(id, 'decline', 'once'),
     snooze(taskId) {
       const proposal = open.get(taskId);
-      if (!proposal || sending.has(taskId)) return false;
+      if (!proposal || sending.has(proposal.bindingId)) return false;
       const until = snoozeUntil(now(), proposal.createdAt + ttl);
       if (!until) return false;
       snoozes = {...snoozes, [taskId]: until};
