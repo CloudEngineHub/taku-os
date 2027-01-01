@@ -34,7 +34,6 @@ enum class TakuIcon(@JvmField val resource: String) {
     EYE_OFF("taku_ic_eye_off"),
     EYE_ON("taku_ic_eye_on"),
     FILE_ATTACHMENT("taku_ic_file_attachment"),
-    FILTER("taku_ic_filter"),
     FOLDER("taku_ic_folder"),
     HOME("taku_ic_home"),
     INTERNET("taku_ic_internet"),

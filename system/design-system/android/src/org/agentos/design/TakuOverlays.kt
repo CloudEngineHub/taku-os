@@ -77,7 +77,7 @@ object TakuToast {
     fun view(context: Context, tone: TakuToastTone, message: CharSequence, colors: TakuColors): View =
         pill(context, tone, message, colors)
 
-    /** The toast with its action; [action] runs on each click, so a host that shows this view itself removes it. */
+    /** The toast with its action; [action] runs once, on the first click. A host that shows this view itself removes it. */
     @JvmStatic
     fun view(context: Context, tone: TakuToastTone, message: CharSequence, colors: TakuColors, action: TakuToastAction): View {
         val pill = pill(context, tone, message, colors)
@@ -91,12 +91,17 @@ object TakuToast {
         pill.setPaddingRelative(pill.paddingStart, edge, edge, edge)
         // The button colors itself from the views above it, and must match the pill it was given.
         TakuTheme.setAppearance(pill, if (colors === TakuColors.DARK) TakuTheme.Appearance.DARK else TakuTheme.Appearance.LIGHT)
+        var taken = false
         pill.addView(TakuButton(context).apply {
             hierarchy = TakuButtonHierarchy.SECONDARY
             size = TakuButtonSize.COMPACT
             this.text = action.label
             refresh()
-            setOnClickListener { action.onClick.run() }
+            setOnClickListener {
+                if (taken) return@setOnClickListener
+                taken = true
+                action.onClick.run()
+            }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { marginStart = TakuTheme.dpInt(context, TakuSpace.REGULAR) })
         return pill
@@ -133,10 +138,10 @@ object TakuToast {
     @JvmStatic
     @JvmOverloads
     fun show(anchor: View, tone: TakuToastTone, message: CharSequence, durationMs: Long = MESSAGE_MS): PopupWindow {
-        val window = PopupWindow(view(anchor.context, tone, message, TakuTheme.colors(anchor)),
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, false)
+        val window = ToastWindow(view(anchor.context, tone, message, TakuTheme.colors(anchor)), ViewGroup.LayoutParams.WRAP_CONTENT)
         window.isTouchable = false
-        return present(anchor, window, durationMs)
+        window.show(anchor, durationMs)
+        return window
     }
 
     /**
@@ -148,32 +153,48 @@ object TakuToast {
     @JvmOverloads
     fun show(anchor: View, tone: TakuToastTone, message: CharSequence, action: TakuToastAction, durationMs: Long = ACTION_MS): PopupWindow {
         val context = anchor.context
-        var window: PopupWindow? = null
+        lateinit var window: ToastWindow
         val pill = view(context, tone, message, TakuTheme.colors(anchor), TakuToastAction(action.label) {
-            val open = window
-            window = null
-            if (open != null) {
-                open.dismiss()
-                action.onClick.run()
-            }
+            window.dismiss()
+            action.onClick.run()
         })
         val room = context.resources.displayMetrics.widthPixels - 2 * TakuTheme.dpInt(context, TakuSpace.STANDARD)
         pill.measure(View.MeasureSpec.makeMeasureSpec(room, View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
-        val shown = PopupWindow(pill, pill.measuredWidth, ViewGroup.LayoutParams.WRAP_CONTENT, false)
-        window = shown
+        window = ToastWindow(pill, pill.measuredWidth)
         val time = context.getSystemService(AccessibilityManager::class.java)?.getRecommendedTimeoutMillis(durationMs.toInt(),
             AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)?.toLong() ?: durationMs
-        return present(anchor, shown, time)
-    }
-
-    private fun present(anchor: View, window: PopupWindow, durationMs: Long): PopupWindow {
-        val context = anchor.context
-        window.setBackgroundDrawable(ColorDrawable(0))
-        window.showAtLocation(anchor.rootView, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0,
-            TakuTheme.dpInt(context, TakuSize.TOUCH_TARGET + TakuSpace.STANDARD))
-        Handler(Looper.getMainLooper()).postDelayed({ if (window.isShowing) window.dismiss() }, durationMs)
+        window.show(anchor, time)
         return window
     }
+}
+
+/** A toast's window. It closes after a while, or with the window it is over, and then holds on to neither. */
+private class ToastWindow(pill: View, width: Int) :
+    PopupWindow(pill, width, ViewGroup.LayoutParams.WRAP_CONTENT, false), View.OnAttachStateChangeListener {
+    private val timer = Handler(Looper.getMainLooper())
+    private val timeout = Runnable { dismiss() }
+    private var host: View? = null
+
+    fun show(anchor: View, durationMs: Long) {
+        // Not the anchor itself: a toast about a removed row stays after the row is gone.
+        val root = anchor.rootView
+        setBackgroundDrawable(ColorDrawable(0))
+        showAtLocation(root, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0,
+            TakuTheme.dpInt(anchor.context, TakuSize.TOUCH_TARGET + TakuSpace.STANDARD))
+        host = root
+        root.addOnAttachStateChangeListener(this)
+        timer.postDelayed(timeout, durationMs)
+    }
+
+    override fun dismiss() {
+        timer.removeCallbacks(timeout)
+        host?.removeOnAttachStateChangeListener(this)
+        host = null
+        super.dismiss()
+    }
+
+    override fun onViewAttachedToWindow(view: View) = Unit
+    override fun onViewDetachedFromWindow(view: View) = dismiss()
 }
 
 /**
@@ -226,6 +247,7 @@ private fun title(context: Context, text: CharSequence, colors: TakuColors,
 class TakuDialog @JvmOverloads constructor(context: Context, private val flatSurface: Int? = null) : Dialog(context) {
     private val colors = TakuTheme.colors(context)
     private val card = overlayCard(context, colors, glass = null)
+    private val viewport = scrollingContent(context)
     @JvmField val cancelButton = TakuButton(context)
     @JvmField val confirmButton = TakuButton(context)
     private val actionGap = TakuTheme.dpInt(context, TakuSpace.SMALL)
@@ -300,6 +322,7 @@ class TakuDialog @JvmOverloads constructor(context: Context, private val flatSur
     fun setContent(title: CharSequence, message: CharSequence?, cancel: CharSequence, confirm: CharSequence,
                    onConfirm: Runnable, destructive: Boolean = false, body: View? = null, busy: CharSequence? = null) {
         card.removeAllViews()
+        viewport.removeAllViews()
         addText(title(context, title, colors, if (flatSurface != null) TakuText.TITLE_18 else TakuText.LABEL_16_TALL))
         if (message != null) addText(TextView(context).apply {
             text = message
@@ -325,9 +348,10 @@ class TakuDialog @JvmOverloads constructor(context: Context, private val flatSur
     @JvmOverloads
     fun setCustomContent(title: CharSequence, content: View, cancel: CharSequence, confirm: CharSequence,
                          onConfirm: Runnable, destructive: Boolean = false, busy: CharSequence? = null) {
-        val viewport = scrollingContent(context)
-        viewport.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // First, as it frees [content] from where an earlier call put it.
         setContent(title, null, cancel, confirm, onConfirm, destructive, viewport, busy)
+        viewport.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        viewport.scrollTo(0, 0)
         viewport.layoutParams = (viewport.layoutParams as LinearLayout.LayoutParams).apply { weight = 1f }
         refitsForKeyboard = true
     }

@@ -56,6 +56,8 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
     private val travel: Float
         get() = (if (root.layoutDirection == View.LAYOUT_DIRECTION_RTL) root.width - panel.left else -panel.right).toFloat()
     private var closing = false
+    /** Android took the window away, as it does with its activity's; there is nothing left to remove. */
+    private var windowGone = false
 
     init {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -82,11 +84,17 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
         closeButton.setOnClickListener { cancel() }
         val heading = LinearLayout(context)
         heading.gravity = Gravity.CENTER_VERTICAL
-        heading.minimumHeight = TakuTheme.dpInt(context, TakuSize.HEADER_CONTROL)
-        heading.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap })
-        heading.addView(closeButton)
-        panel.addView(heading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        panel.addView(TakuDivider(context), dividerLayout(gap))
+        // The button passes its parent the touches around it, so the parent is as large as a touch target. The
+        // heading is as tall, and reaches into the space around it to leave everything where the design has it.
+        val target = TakuTheme.dpInt(context, TakuSize.TOUCH_TARGET)
+        val closeArea = FrameLayout(context)
+        closeArea.addView(closeButton, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val aroundButton = TakuTheme.dpInt(context, (TakuSize.TOUCH_TARGET - closeButton.size.iconButton) / 2f)
+        heading.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = gap - aroundButton })
+        heading.addView(closeArea, LinearLayout.LayoutParams(target, target))
+        panel.addView(heading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { marginEnd = -aroundButton })
+        panel.addView(TakuDivider(context), dividerLayout(gap).apply { topMargin -= headingReach })
 
         items.orientation = LinearLayout.VERTICAL
         val scroll = ScrollView(context)
@@ -104,9 +112,12 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
     /** How far the panel reaches past the screen's edge, so only its inner corners are round. */
     private val bleed: Int get() = TakuTheme.dpInt(context, TakuRadius.CARDS_AND_MENUS * (1f + TakuShape.CORNER_SMOOTHING))
 
+    /** How far the heading, as tall as a touch target, reaches above and below the 40dp the design gives it. */
+    private val headingReach: Int get() = TakuTheme.dpInt(context, (TakuSize.TOUCH_TARGET - TakuSize.HEADER_CONTROL) / 2f)
+
     private fun pad(startInset: Int, topInset: Int, bottomInset: Int) {
         val side = TakuTheme.dpInt(context, TakuSpace.STANDARD)
-        panel.setPaddingRelative(bleed + startInset + side, topInset + TakuTheme.dpInt(context, TakuSpace.REGULAR), side, bottomInset + side)
+        panel.setPaddingRelative(bleed + startInset + side, topInset + TakuTheme.dpInt(context, TakuSpace.REGULAR) - headingReach, side, bottomInset + side)
     }
 
     private fun dividerLayout(gap: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -151,6 +162,7 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
 
     override fun onStart() {
         super.onStart()
+        windowGone = false
         val window = window ?: return
         window.setBackgroundDrawable(ColorDrawable(0))
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -195,15 +207,30 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
     }
 
     override fun dismiss() {
+        if (windowGone) return
+        // A window must be gone before its activity is, even one already on its way out.
+        if (!isShowing || activity?.isDestroyed == true || activity?.isFinishing == true) return remove()
         if (closing) return
-        // A window must be gone before its activity is.
-        if (!isShowing || activity?.isDestroyed == true || activity?.isFinishing == true) return super.dismiss()
         closing = true
         window?.addFlags(PASS_THROUGH)
-        openness.moveTo(0f) {
-            closing = false
-            super.dismiss()
-        }
+        openness.moveTo(0f) { remove() }
+    }
+
+    private fun remove() {
+        stopLeaving()
+        super.dismiss()
+    }
+
+    /** Ends the slide where it is, and with it the removal that waits for its end. */
+    private fun stopLeaving() {
+        closing = false
+        openness.follow(openness.value)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stopLeaving()
+        windowGone = true
     }
 
     /**

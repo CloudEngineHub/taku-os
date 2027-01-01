@@ -428,27 +428,6 @@
     }
    ]
   },
-  "filter": {
-   "source": "filter-dark.svg",
-   "translate": [
-    0,
-    0
-   ],
-   "paths": [
-    {
-     "d": "M4 5H20A1 1 0 0 1 21 6V6A1 1 0 0 1 20 7H4A1 1 0 0 1 3 6V6A1 1 0 0 1 4 5Z",
-     "evenOdd": false
-    },
-    {
-     "d": "M7 11H17A1 1 0 0 1 18 12V12A1 1 0 0 1 17 13H7A1 1 0 0 1 6 12V12A1 1 0 0 1 7 11Z",
-     "evenOdd": false
-    },
-    {
-     "d": "M10 17H14A1 1 0 0 1 15 18V18A1 1 0 0 1 14 19H10A1 1 0 0 1 9 18V18A1 1 0 0 1 10 17Z",
-     "evenOdd": false
-    }
-   ]
-  },
   "folder": {
    "source": "folder-dark.svg",
    "translate": [

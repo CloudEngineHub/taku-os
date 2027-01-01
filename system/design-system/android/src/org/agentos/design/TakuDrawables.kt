@@ -49,9 +49,9 @@ object TakuIcons {
 /** Small view helpers the components share. */
 object TakuViews {
     /**
-     * Extends [view]'s touch area to the 48dp target without changing its size. Call after it is
-     * attached; the parent delegates touches in the enlarged area to it. Several controls can share a
-     * parent: a touch goes to the nearest one.
+     * Extends [view]'s touch area to the 48dp target without changing its size, until it is detached: call
+     * from every onAttachedToWindow. The parent delegates touches in the enlarged area to it. Several
+     * controls can share a parent: a touch goes to the nearest one.
      */
     @JvmStatic
     fun expandTouchTarget(view: View) {
@@ -77,14 +77,23 @@ object TakuViews {
  * its controls share this one. Areas are read from the layout when a touch starts, so they follow
  * controls that move, hide or appear later.
  */
-private class TouchTargets(private val parent: View) : TouchDelegate(Rect(), parent) {
+private class TouchTargets(private val parent: View) : TouchDelegate(Rect(), parent), View.OnAttachStateChangeListener {
     private val controls = ArrayList<View>()
     private var touched: TouchDelegate? = null
     private var hovered: TouchDelegate? = null
 
     fun add(control: View) {
-        controls.removeAll { it === control || it.parent !== parent }
+        if (control in controls) return
         controls.add(control)
+        control.addOnAttachStateChangeListener(this)
+    }
+
+    override fun onViewAttachedToWindow(control: View) = Unit
+
+    /** The parent can outlive its controls by far; it must not keep them. */
+    override fun onViewDetachedFromWindow(control: View) {
+        control.removeOnAttachStateChangeListener(this)
+        controls.remove(control)
     }
 
     private fun areas(): Map<View, Rect> {

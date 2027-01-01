@@ -66,6 +66,7 @@ class TakuSegmentedControl @JvmOverloads constructor(context: Context, attrs: At
         labels.forEachIndexed { index, label ->
             addView(Segment(context, index, labels.size).apply {
                 text = label
+                isEnabled = this@TakuSegmentedControl.isEnabled
                 setOnClickListener {
                     if (index == selectedIndex) return@setOnClickListener
                     select(index)
@@ -118,6 +119,11 @@ class TakuSegmentedControl @JvmOverloads constructor(context: Context, attrs: At
         canvas.restoreToCount(save)
     }
 
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        for (i in 0 until childCount) getChildAt(i).isEnabled = enabled
+    }
+
     override fun onAttachedToWindow() { super.onAttachedToWindow(); refresh() }
     override fun onDetachedFromWindow() { position.finish(); super.onDetachedFromWindow() }
     override fun onConfigurationChanged(newConfig: Configuration?) { super.onConfigurationChanged(newConfig); refresh() }
@@ -140,7 +146,7 @@ class TakuSegmentedControl @JvmOverloads constructor(context: Context, attrs: At
         }
 
         override fun onAttachedToWindow() { super.onAttachedToWindow(); TakuViews.expandTouchTarget(this) }
-        override fun drawableStateChanged() { super.drawableStateChanged(); alpha = if (isPressed) TakuOpacity.PRESSED else 1f }
+        override fun drawableStateChanged() { super.drawableStateChanged(); TakuViews.stateAlpha(this) }
         override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -265,6 +271,7 @@ class TakuFilterBar @JvmOverloads constructor(context: Context, attrs: Attribute
             row.addView(TakuFilterChip(context).apply {
                 text = filter.label
                 icon = filter.icon
+                isEnabled = this@TakuFilterBar.isEnabled
                 setOnClickListener { tap(index) }
             }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                 if (index > 0) marginStart = TakuTheme.dpInt(context, TakuSpace.COMPACT)
@@ -281,6 +288,11 @@ class TakuFilterBar @JvmOverloads constructor(context: Context, attrs: Attribute
             exclusive = !multiple
             sync(i in selected, animate)
         }
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = enabled
     }
 
     private fun tap(index: Int) {
