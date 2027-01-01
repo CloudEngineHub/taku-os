@@ -346,6 +346,7 @@ test('sources that are on but quiet are checked with one status read at a slower
 const schedule = {threadId: FIXTURE_TASK_THREAD, cron: {expr: '30 11 * * 1-5', timeZone: 'Asia/Shanghai'}, label: 'Lunch', instructions: 'Find lunch nearby.',
   requestedScope: {capabilities: ['background_apps', 'web_lookup'], packages: ['com.example.food']}};
 const signIn = {code: 'EVENT_NEEDS_SIGN_IN', detail: 'Example Food', message: 'This scheduled task needs you to sign in first. Example Food'};
+const noPermission = {code: 'EVENT_NEEDS_PERMISSION', detail: 'Example Food', message: 'This scheduled task is not allowed to do what it needs. Example Food'};
 const bindingOf = async (bus, id) => (await bus.repository.bindings()).value.find(item => item.id === id);
 
 test('a schedule an agent just made asks at once, before any run is due, and allowing it starts nothing', async () => {
@@ -463,10 +464,10 @@ test('a run that needs the user keeps its card, with the reason, until it is ans
   const other = setup({preset: 'empty'});
   const plan = other.bus.schedule(schedule);
   await other.bus.repository.authorize({id: plan, revision: 1, decision: 0}, 'proposal');
-  const stopped = other.bus.block(plan, signIn);
+  const stopped = other.bus.block(plan, noPermission);
   other.follower.follow();
   await settle();
-  assert.deepEqual([other.view('cron').id, other.view('cron').phase, other.view('cron').reason], [stopped, 'blocked', signIn]);
+  assert.deepEqual([other.view('cron').id, other.view('cron').phase, other.view('cron').reason], [stopped, 'blocked', noPermission]);
   // It can be allowed again from the card, which answers it.
   assert.equal(await other.follower.confirm(other.card(stopped), 'always'), true);
   await settle();

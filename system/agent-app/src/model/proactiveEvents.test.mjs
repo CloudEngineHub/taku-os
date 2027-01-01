@@ -406,8 +406,10 @@ test('the answers a card offers follow what it is about', () => {
   assert.deepEqual(offered({binding: calendar}), [['once', 'confirm']]);
   const reason = {code: 'EVENT_NEEDS_PERMISSION', detail: 'Example Food', message: ''};
   assert.deepEqual(offered({phase: 'blocked', binding: schedule, reason}), [['always', 'allowAlways']]);
-  // Already allowed: what it needs is not the schedule's to grant.
+  // Already allowed, or stopped for something else: what it needs is not the schedule's to grant.
   assert.deepEqual(offered({phase: 'blocked', binding: {...schedule, authorization: 'preauthorized'}, reason}), []);
+  for (const code of ['EVENT_NEEDS_SIGN_IN', 'EVENT_NEEDS_CONFIRMATION'])
+    assert.deepEqual(offered({phase: 'blocked', binding: schedule, reason: {...reason, code}}), [], code);
   assert.deepEqual(offered({phase: 'running', binding: schedule}), []);
   assert.equal(proposalReason({reason}, 'zh'), '定时任务没有所需权限，未能完成。Example Food');
 });

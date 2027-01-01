@@ -32,7 +32,7 @@ import {
   type EventBinding, type EventCadence, type EventErrorCode, type EventPermissionMode, type EventRecord, type EventResult,
   type EventStatus, type EventWaiting, type GrantReach, type P0Source, type ProactiveEventsRepository, type SeenBinding, type SourceSummary,
 } from '../model/proactiveEvents';
-import {proposalReason} from '../chat/proposalChoices';
+import {allowingHelps, proposalReason} from '../chat/proposalChoices';
 import {useChatBackdrop} from '../chat/useChatBackdrop';
 import {NotedGroup, Note, PageFrame} from '../settings/kit';
 import {useTakuFonts} from '../theme/useTakuFonts';
@@ -482,7 +482,7 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
     ...blocked.map(({binding, taskId, createdAt, reason}) => {
       const content = t.content({binding, events: [], missing: 0}, clock);
       return {id: taskId, binding, at: createdAt, title: `${content.title} · ${t('blockedTitle')}`, lines: [proposalReason({reason}, language), t.terms(binding).join(' · ')],
-        actions: [...(binding.cron && binding.authorization === 'proposal' ? [{label: t('allowAlways'), operation: allow(binding)}] : []),
+        actions: [...(allowingHelps({binding, reason}) ? [{label: t('allowAlways'), operation: allow(binding)}] : []),
           {label: t('gotIt'), operation: {kind: 'acknowledge', taskId} as Operation}]};
     }),
   ];

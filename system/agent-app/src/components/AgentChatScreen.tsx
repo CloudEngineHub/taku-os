@@ -757,9 +757,11 @@ export function AgentChatScreen(props: AgentChatScreenProps) {
   // Proposals show on the page of the conversation they would wake; TAKU's own page gathers them all.
   const proposals = useMemo(() => proposalsFor(proactive.board.views, {threadId: sessionId, main: isMainChat}),
     [proactive.board.views, sessionId, isMainChat]);
-  // A call goes on over any page, so it carries every conversation's questions.
-  const livePrompts = useMemo(() => live.open ? proposalsFor(proactive.board.views, {threadId: '', main: true}).filter(needsAnswer) : [],
-    [live.open, proactive.board.views]);
+  // A call goes on over any page, so it carries every conversation's questions. The floating call leaves
+  // the page in view, so it leaves out those the page already shows.
+  const livePrompts = useMemo(() => live.open ? proposalsFor(proactive.board.views, {threadId: '', main: true})
+    .filter(view => needsAnswer(view) && !(live.floating && proposals.includes(view))) : [],
+  [live.open, live.floating, proactive.board.views, proposals]);
   const [livePromptHeight, setLivePromptHeight] = useState(0);
   const [livePromptId, setLivePromptId] = useState('');
   // Their times ("Starts in 12 min", a fold's end) follow the clock while any is shown.

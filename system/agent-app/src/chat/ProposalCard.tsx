@@ -85,6 +85,13 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
     void onConfirm(reach);
   };
   const later = () => { if (!onLater()) setTooLate(true); };
+  // A run that stopped for something no answer here can give is taken further in its conversation.
+  const resolvesInTask = view.phase === 'blocked' && choices.length === 0;
+  const viewTask = onView && (working || over) && <Pressable testID={`proposal-view-${view.id}`} accessibilityRole="button"
+    accessibilityLabel={`${ct('viewTask')}: ${conversation}`} onPress={onView}
+    style={({pressed}) => [styles.pill, resolvesInTask && styles.primary, pressed && styles.pressed]}>
+    <Text numberOfLines={1} style={[chatType.bodyMdMedium(zh), resolvesInTask ? styles.primaryText : styles.pillText]}>{ct('viewTask')}</Text>
+  </Pressable>;
 
   return <View testID={`proposal-card-${view.id}`} style={styles.card}>
     <View style={styles.head}>
@@ -105,6 +112,7 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
     {(view.refused !== '' || tooLate) && <Text accessibilityLiveRegion="polite" style={[chatType.bodyMd(zh), styles.refused]}>
       {view.refused !== '' ? t('cardRefused') : t('closesAt', {time: localClock(view.expiresAt)})}</Text>}
     <View style={styles.actions}>
+      {resolvesInTask && viewTask}
       {choices.map(({reach, label}, index) => <Pressable key={reach} testID={`proposal-${reach === 'always' ? 'allow' : 'confirm'}-${view.id}`}
         accessibilityRole="button" accessibilityLabel={`${t(label)}: ${content.title}`}
         accessibilityState={{disabled: sending, busy: view.phase === 'confirming'}} disabled={sending} onPress={() => confirm(reach)}
@@ -131,10 +139,7 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
         style={({pressed}) => [styles.pill, pressed && styles.pressed]}>
         <Text numberOfLines={1} style={[chatType.bodyMdMedium(zh), styles.pillText]}>{t('gotIt')}</Text>
       </Pressable>}
-      {onView && (working || over) && <Pressable testID={`proposal-view-${view.id}`} accessibilityRole="button"
-        accessibilityLabel={`${ct('viewTask')}: ${conversation}`} onPress={onView} style={({pressed}) => [styles.pill, pressed && styles.pressed]}>
-        <Text numberOfLines={1} style={[chatType.bodyMdMedium(zh), styles.pillText]}>{ct('viewTask')}</Text>
-      </Pressable>}
+      {!resolvesInTask && viewTask}
     </View>
   </View>;
 }
