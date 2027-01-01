@@ -1,48 +1,18 @@
-/** Photograph treatment for TakuCoverText. */
+/**
+ * The wash that lets text be read on a photograph, for `TakuCoverText`. Nothing here draws or knows a component,
+ * so it can be tested by itself.
+ */
+
 /** How far white text has to stand from what is behind it: WCAG AA for normal text, which the design asks of the large title too. */
 export const COVER_CONTRAST = 4.5;
-/** The tint is optional. Without it the blurred photograph supplies all the color. */
-export function coverTint(shade: unknown): number[] {
-  const rgb = shadeOf(shade);
-  return rgb ? [...rgb.map((channel) => channel / 255), 1] : [0, 0, 0, 0];
-}
-
-// Sample the blurred photograph before drawing text. Leave the sharp area alone. In the
-// caption, roll off just the highlights, keeping their hue and a little rounding headroom
-// below the white-text luminance ceiling (1.05 / 4.5 - 0.05). No photo readback.
-export const COVER_EFFECT = `
-struct Uniforms { tint: vec4f, start: f32, caption: f32, }
-fn shade(uv: vec2f) -> vec4f {
-  let photo = sample_content(uv);
-  if (uv.y < uniforms.start) { return photo; }
-  let ramp = smoothstep(uniforms.start, max(uniforms.start + 0.001, uniforms.caption), uv.y);
-  let depth = max(0.0, uv.y - uniforms.caption) / max(0.001, 1.0 - uniforms.caption);
-  let white = smoothstep(0.87, 0.99, min(photo.r, min(photo.g, photo.b)));
-  let amount = mix(0.40, 0.59, depth) * uniforms.tint.a * (1.0 - white);
-  let color = mix(photo.rgb, uniforms.tint.rgb, amount);
-  let offset = vec3f(0.055);
-  let linear = pow((color + offset) / 1.055, vec3f(2.4));
-  let light = dot(linear, vec3f(0.2126, 0.7152, 0.0722));
-  let excess = max(0.0, light - 0.14);
-  let ceiling = min(light, 0.14) + 0.04 * excess / (0.04 + excess);
-  let gain = pow(ceiling / max(light, 0.0001), 1.0 / 2.4);
-  let readable = max(vec3f(0.0), (color + offset) * gain - offset);
-  return vec4f(mix(photo.rgb, readable, ramp), photo.a);
-}
-`;
-
-// Only for renderers without shader support, where the photo cannot be sampled.
-/** How much more of the wash there is at the lower edge than where the text begins: the design's 40% and 62%. */
-export const COVER_RISE = 0.22;
+/** How much of the wash there is where the text begins and at the lower edge, unless the picture needs more. */
+export const COVER_WASH = { text: 0.4, end: 0.62 };
+/** Deeper than this a wash is a flat footer, and the picture below the text is gone. */
+const DEEPEST = { text: 0.86, end: 0.94 };
 /** Darker than this a color has no hue left to keep. */
 const DARKEST = 0.06;
-/**
- * What may lie behind the text. A picture's representative color says nothing of its brightest part, and a bright
- * patch stays bright when it is out of focus, so the wash is made for white: it then does for any picture.
- */
-const BRIGHTEST: Rgb = [255, 255, 255];
-/** A picture nothing is known of gets a wash without a hue. */
-const NEUTRAL: Rgb = [128, 128, 128];
+/** A picture nothing is known of is taken for a light one. */
+const UNKNOWN: Rgb = [191, 191, 191];
 
 export type Rgb = [number, number, number];
 
@@ -100,19 +70,52 @@ function rgb(hue: number, saturation: number, lightness: number): Rgb {
 
 /**
  * The wash for a picture whose representative color is [shade]. It keeps the picture's hue and is no lighter than
- * the picture. There is as little of it as white text needs where it begins, were the picture white there, and of
- * the colors that do at that share it is the lightest: so the text is read on any picture and the most is left of it.
+ * the picture. It is made darker before there is more of it, and of both only as much as white text needs where it
+ * begins, on the picture's own color. The photo itself may differ from this estimate.
  */
 export function coverWash(shade: unknown): CoverWash {
-  const [hue, saturation, lightness] = hsl(shadeOf(shade) ?? NEUTRAL);
+  const picture = shadeOf(shade) ?? UNKNOWN;
+  const [hue, saturation, lightness] = hsl(picture);
   // In hundredths, so that what is found is what is said: the wash is made of whole steps of both.
-  const tint = (light: number) => rgb(hue, saturation, light / 100).map(Math.round) as Rgb;
-  const reads = (light: number, share: number) => onWhite(blend(tint(light), BRIGHTEST, share / 100)) >= COVER_CONTRAST;
-  const lightest = Math.round(Math.min(lightness, 0.5) * 100);
+  const [lightest, deepest] = [Math.round(Math.min(lightness, 0.5) * 100), Math.round(DEEPEST.text * 100)];
   const darkest = Math.min(lightest, Math.round(DARKEST * 100));
-  let [text, light] = [0, lightest];
-  // All of the darkest color is far more than the text needs, so both of these end.
-  while (!reads(darkest, text)) text += 2;
-  while (!reads(light, text)) light--;
-  return { color: hex(tint(light)), text: text / 100, end: (text + Math.round(COVER_RISE * 100)) / 100 };
+  for (let text = Math.round(COVER_WASH.text * 100); ; text += 2) {
+    for (let light = lightest; light >= darkest; light--) {
+      const wash = rgb(hue, saturation, light / 100).map(Math.round) as Rgb;
+      if (onWhite(blend(wash, picture, text / 100)) >= COVER_CONTRAST || (light === darkest && text >= deepest)) {
+        return { color: hex(wash), text: text / 100, end: Math.min(Math.round(DEEPEST.end * 100), text + Math.round((COVER_WASH.end - COVER_WASH.text) * 100)) / 100 };
+      }
+    }
+  }
 }
+
+// Extra opacity under the original wash, only for an exceptionally bright caption.
+// A light shade can already give the picture enough contrast on its own.
+export function brightCoverDim(wash: CoverWash): number {
+  const tint = shadeOf(wash.color)!;
+  for (let percent = 0; percent < 100; percent++) {
+    const level = 255 * (1 - percent / 100);
+    if (onWhite(blend(tint, [level, level, level], wash.text)) >= COVER_CONTRAST) return percent / 100;
+  }
+  return 1;
+}
+
+// One decision for the entire caption. Sample the blurred photograph before tinting,
+// so an isolated highlight or an inaccurate shade cannot flatten an ordinary photo.
+export const COVER_EFFECT = `
+struct Uniforms { start: f32, caption: f32, dim: f32, }
+fn rowLight(y: f32) -> f32 {
+  let row = sample_content(vec2f(0.15, y)).rgb + sample_content(vec2f(0.5, y)).rgb + sample_content(vec2f(0.85, y)).rgb;
+  return dot(row / 3.0, vec3f(0.2126, 0.7152, 0.0722));
+}
+fn shade(uv: vec2f) -> vec4f {
+  let photo = sample_content(uv);
+  if (uv.y <= uniforms.start || uniforms.dim == 0.0) { return photo; }
+  let top = rowLight(mix(uniforms.caption, 1.0, 0.25));
+  let bottom = rowLight(mix(uniforms.caption, 1.0, 0.75));
+  let bright = smoothstep(0.88, 0.96, (top + bottom) / 2.0);
+  if (bright == 0.0) { return photo; }
+  let ramp = smoothstep(uniforms.start, max(uniforms.start + 0.001, uniforms.caption), uv.y);
+  return vec4f(photo.rgb * (1.0 - uniforms.dim * bright * ramp), photo.a);
+}
+`;

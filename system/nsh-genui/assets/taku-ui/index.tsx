@@ -13,7 +13,7 @@ import { Button, Checkbox, Dialog, Input, Progress, Slider, Switch, Tab, Tabs } 
 import type { ProgressProps, SliderProps, SwitchProps } from "nsh/base";
 import { amount, percent, sized } from "./amounts";
 import brands from "./brands.json";
-import { COVER_EFFECT, coverTint, coverWash } from "./cover";
+import { brightCoverDim, COVER_EFFECT, coverWash } from "./cover";
 import { dotKey, dotKeySign } from "./dots";
 import type { Dot, DotSign } from "./dots";
 import glyphs from "./icons.json";
@@ -3238,7 +3238,7 @@ export interface TakuCoverTextProps {
   image: ImageAsset;
   /** What the picture shows, for a screen reader. */
   accessibilityLabel?: string;
-  /** Optional six-digit hex tint. By default the blurred photo supplies the color. */
+  /** Optional six-digit representative photo color. Omit for a neutral wash. */
   shade?: string;
   /** A small line above the title: where it is from, when. */
   meta?: string;
@@ -3255,7 +3255,7 @@ const COVER_COPY = 0.4;
 
 /**
  * Words on a photograph: a headline, a place, a story. The picture is sharp above; toward the text it goes out of
- * focus and takes a wash of its own hue, so the text is read on any picture, in light and dark alike.
+ * focus and takes a wash of its own hue. Only very bright photos receive any extra dimming.
  */
 export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
   const inside = InsideCard();
@@ -3265,11 +3265,9 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
   const wash = () => coverWash(props.shade);
   // In percent of the height: where the picture begins to change, where it is halfway, and where the text begins.
   const stops = () => {
-    // The caption box includes top padding. Keep the photo sharp up to the short
-    // transition just above the first line, even on a half-width tile.
-    const measured = height() > 0 && copy() > 0;
-    const text = measured ? Math.min(1, Math.max(0, copy() - token("space-standard")) / height()) : COVER_COPY;
-    const ramp = Math.min(1 - text, measured ? token("space-large") / height() : text / 2);
+    const text = height() > 0 && copy() > 0 ? Math.min(1, copy() / height()) : COVER_COPY;
+    // The change takes as much room as the text, and at most half of what is above it, which stays clear.
+    const ramp = Math.min(text, (1 - text) / 2);
     const at = (share: number) => Math.round(share * 1000) / 10;
     return { from: at(1 - text - ramp), half: at(1 - text - ramp / 2), text: at(1 - text) };
   };
@@ -3282,20 +3280,19 @@ export function TakuCoverText(props: TakuCoverTextProps): JSX.Element {
       <ShaderEffect
         class="absolute inset-(--space-none) size-full"
         source={adaptive ? COVER_EFFECT : undefined}
-        uniforms={{ tint: coverTint(props.shade), start: stops().from / 100, caption: stops().text / 100 }}
+        uniforms={{ start: stops().from / 100, caption: stops().text / 100, dim: brightCoverDim(wash()) }}
       >
         <Image src={props.image} fadeDuration={0} class={layer} accessible role="image" accessibilityLabel={given(props.accessibilityLabel)} />
         {/* The picture again, out of focus by 4 and then by 12, each let in by a mask: the text stands on the last. */}
         <Image src={props.image} fadeDuration={0} blurRadius={token("blur-sm")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().from}%, black ${stops().half}%)` }} />
         <Image src={props.image} fadeDuration={0} blurRadius={token("blur-md")} class={layer} style={{ maskImage: `linear-gradient(transparent ${stops().half}%, black ${stops().text}%)` }} />
       </ShaderEffect>
-      <If when={!adaptive}>
-        <View
-          testID="cover-wash"
-          class="absolute inset-(--space-none)"
-          style={{ backgroundImage: `linear-gradient(${faded(wash().color, 0)} ${stops().from}%, ${faded(wash().color, wash().text)} ${stops().text}%, ${faded(wash().color, wash().end)} 100%)` }}
-        />
-      </If>
+      {/* Once, over all of it: a wash on each blurred picture would show where they meet. */}
+      <View
+        testID="cover-wash"
+        class="absolute inset-(--space-none)"
+        style={{ backgroundImage: `linear-gradient(${faded(wash().color, 0)} ${stops().from}%, ${faded(wash().color, wash().text)} ${stops().text}%, ${faded(wash().color, wash().end)} 100%)` }}
+      />
       <View class="absolute inset-x-(--space-none) bottom-(--space-none) gap-(--space-tight) p-(--space-standard)" onLayout={({ bounds }) => copy.set(bounds.size.height)}>
         <If when={given(props.meta)}>{(meta) => <Text class="truncate text-sm font-medium text-labels-on-ink">{meta()}</Text>}</If>
         <Text role="header" class="line-clamp-2 text-2xl font-medium text-labels-on-ink">{wording(props.title)}</Text>

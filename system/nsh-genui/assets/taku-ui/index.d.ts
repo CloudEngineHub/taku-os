@@ -677,7 +677,7 @@ export interface TakuCoverTextProps {
     image: ImageAsset;
     /** What the picture shows, for a screen reader. */
     accessibilityLabel?: string;
-    /** Optional six-digit hex tint. By default the blurred photo supplies the color. */
+    /** Optional six-digit representative photo color. Omit for a neutral wash. */
     shade?: string;
     /** A small line above the title: where it is from, when. */
     meta?: string;
@@ -690,6 +690,6 @@ export interface TakuCoverTextProps {
 }
 /**
  * Words on a photograph: a headline, a place, a story. The picture is sharp above; toward the text it goes out of
- * focus and takes a wash of its own hue, so the text is read on any picture, in light and dark alike.
+ * focus and takes a wash of its own hue. Only very bright photos receive any extra dimming.
  */
 export declare function TakuCoverText(props: TakuCoverTextProps): JSX.Element;

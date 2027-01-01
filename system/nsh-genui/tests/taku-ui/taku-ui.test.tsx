@@ -1,7 +1,7 @@
 import { pixelRatio } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
 import { percent } from "./.taku-deps/taku-ui/amounts";
-import { blend, COVER_CONTRAST, COVER_RISE, coverTint, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
+import { blend, COVER_CONTRAST, brightCoverDim, COVER_WASH, coverWash, hsl, onWhite, shadeOf, type Rgb } from "./.taku-deps/taku-ui/cover";
 import { dotKey, dotKeySign, dotLines, dotRows, dotSign, DOT_SIGN_NAMES, type DotSignName } from "./.taku-deps/taku-ui/dots";
 import glyphs from "./.taku-deps/taku-ui/icons.json";
 import lines from "./.taku-deps/taku-ui/lines.json";
@@ -88,7 +88,9 @@ describe("taku-ui", () => {
     const app = await show("chat");
     const { "font-sans": body, "font-display": display } = theme.cssVars.theme;
     expect(app.spanStyle("text:plain").fontFamily).toBe(body);
-    for (const number of ["¥8,000", "18:20", "7.2", "$580"]) expect(app.spanStyle(`text:${number}`).fontFamily).toBe(display);
+    for (const selector of ["text:¥8,000", "text:18:20", "label:Sleep, 7.2 h >> text:7.2", "text:$580"]) {
+      expect(app.spanStyle(selector).fontFamily).toBe(display);
+    }
   });
 
   test("text without a color can be read on every ground", async () => {
@@ -1365,34 +1367,26 @@ describe("words on a photograph", () => {
   const SHADES = ["#000000", "#1B2A41", "#4A7FB5", "#7A5C3E", "#C0392B", "#2ECC71", "#F1C40F", "#E8E4DA", "#FFFFFF", "#808080", "#FF5A1F", "#00FFFF"];
   const turns = (a: number, b: number) => Math.min(Math.abs(a - b), 1 - Math.abs(a - b));
 
-  const WHITE: Rgb = [255, 255, 255];
-  /** How far white text stands from [behind] under the wash for [shade], where the text begins. */
-  const read = (shade: unknown, behind: Rgb, share = coverWash(shade).text) => onWhite(blend(shadeOf(coverWash(shade).color)!, behind, share));
-
-  test("the shader keeps the supplied tint and leaves an untinted photo in its own colors", () => {
-    expect(coverTint("#99A16F")).toEqual([153 / 255, 161 / 255, 111 / 255, 1]);
-    expect(coverTint("#000000")).toEqual([0, 0, 0, 1]);
-    for (const shade of [undefined, "blue", 7]) expect(coverTint(shade)).toEqual([0, 0, 0, 0]);
-  });
-
-  test("without shaders the fallback keeps white text readable on any picture", () => {
-    for (const shade of [...SHADES, undefined, "blue", 7]) {
+  test("extra dimming on white accounts for the existing gradient", () => {
+    for (const shade of [...SHADES, undefined, "#826442"]) {
       const wash = coverWash(shade);
-      // Behind the text is the picture's own color, or a patch as bright as white that its color says nothing of.
-      for (const behind of [shadeOf(shade) ?? WHITE, WHITE]) {
-        expect(`${shade} ${read(shade, behind) >= COVER_CONTRAST}`).toBe(`${shade} true`);
-        // Below it there is only more of the wash.
-        expect(read(shade, behind, wash.end)).toBeGreaterThan(COVER_CONTRAST);
-      }
-      expect(wash.end).toBeGreaterThan(wash.text);
+      const dim = brightCoverDim(wash);
+      const level = 255 * (1 - dim);
+      expect(onWhite(blend(shadeOf(wash.color)!, [level, level, level], wash.text))).toBeGreaterThanOrEqual(COVER_CONTRAST);
     }
+    expect(brightCoverDim(coverWash("#FFFFFF"))).toBe(0);
+    expect(brightCoverDim(coverWash("#826442"))).toBeGreaterThan(0);
   });
 
-  test("a white picture without a shade is read, and a dark one that is bright below the text", () => {
-    expect(read(undefined, WHITE)).toBeGreaterThanOrEqual(COVER_CONTRAST);
-    for (const dark of ["#000000", "#1B2A41", "#3B3A6B"]) expect(`${dark} ${read(dark, WHITE) >= COVER_CONTRAST}`).toBe(`${dark} true`);
-    // No color does at the design's 40% on white, black neither: so there is always more of it.
-    expect(onWhite(blend([0, 0, 0], WHITE, 0.4))).toBeLessThan(3);
+  test("the original wash provides contrast on the representative shade", () => {
+    for (const shade of [...SHADES, undefined, "blue", 7]) {
+      const picture = shadeOf(shade) ?? ([191, 191, 191] as Rgb);
+      const wash = coverWash(shade);
+      expect(`${shade} ${onWhite(blend(shadeOf(wash.color)!, picture, wash.text)) >= COVER_CONTRAST}`).toBe(`${shade} true`);
+      // Below it there is only more of the wash.
+      expect(wash.end).toBeGreaterThan(wash.text);
+      expect(onWhite(blend(shadeOf(wash.color)!, picture, wash.end))).toBeGreaterThan(COVER_CONTRAST);
+    }
   });
 
   test("the wash keeps the picture's hue and is never lighter than the picture", () => {
@@ -1404,16 +1398,18 @@ describe("words on a photograph", () => {
     }
   });
 
-  test("there is as little of it as white needs, and the picture shows through", () => {
-    for (const shade of [...SHADES, undefined]) {
-      const wash = coverWash(shade);
-      // One step less of it would not do.
-      expect(`${shade} ${read(shade, WHITE, wash.text - 0.02) < COVER_CONTRAST}`).toBe(`${shade} true`);
-      expect(`${shade} ${wash.text <= 0.6}`).toBe(`${shade} true`);
-      expect(Math.round((wash.end - wash.text) * 100)).toBe(Math.round(COVER_RISE * 100));
-      expect(hsl(shadeOf(wash.color)!)[2]).toBeLessThan(0.2);
-    }
-    expect(coverWash("#000000")).toEqual({ color: "#000000", text: 0.54, end: 0.76 });
+  test("it is only as deep as the picture needs", () => {
+    // A dark picture has the design's 40% at the text and 62% at the lower edge, in its own color.
+    expect(coverWash("#1B2A41")).toEqual({ color: "#1b2a41", ...COVER_WASH });
+    expect(coverWash("#000000")).toEqual({ color: "#000000", ...COVER_WASH });
+    // A picture of medium depth gets a darker wash before it gets more of it.
+    const medium = coverWash("#4A7FB5");
+    expect([medium.text, medium.end]).toEqual([COVER_WASH.text, COVER_WASH.end]);
+    expect(hsl(shadeOf(medium.color)!)[2]).toBeLessThan(hsl(shadeOf("#4A7FB5")!)[2]);
+    // A white one needs more of it, and still shows through.
+    const white = coverWash("#FFFFFF");
+    expect(white.text).toBeGreaterThan(COVER_WASH.text);
+    expect(white.end).toBeLessThan(1);
     // Nothing known of the picture: a neutral dark.
     const [, saturation, lightness] = hsl(shadeOf(coverWash(undefined).color)!);
     expect([saturation, lightness < 0.2]).toEqual([0, true]);
