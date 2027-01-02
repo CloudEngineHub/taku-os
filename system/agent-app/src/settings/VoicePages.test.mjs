@@ -136,6 +136,20 @@ test('a provider is chosen on its page, which stays open, and Voice shows it on 
   assert.deepEqual([settings.row(zh('liveProvider')).value, settings.row(zh('liveProvider')).note], ['MOSS-Live', zh('liveProviderNote')]);
 });
 
+test('a provider changed elsewhere shows on its open page, and the earlier one can be chosen again', async t => {
+  t.mock.timers.enable({apis: ['setInterval']});
+  const settings = await open(t, 'voice');
+  await settings.press(zh('liveProvider'));
+  assert.deepEqual(settings.selected(), ['Grok Voice']);
+  settings.phone.profileId = 'moss-live';
+  await act(async () => t.mock.timers.tick(3000));
+  assert.deepEqual(settings.selected(), ['MOSS-Live']);
+
+  await settings.press('Grok Voice');
+  assert.deepEqual(settings.phone.requests.filter(request => request.action !== 'read'), [{action: 'selectLiveProvider', profileId: 'fal-grok'}]);
+  assert.deepEqual([settings.phone.profileId, settings.selected()], ['fal-grok', ['Grok Voice']]);
+});
+
 test('Back before a choice is saved never shows the previous provider', async t => {
   const settings = await open(t, 'voice');
   await settings.press(zh('liveProvider'));

@@ -40,8 +40,8 @@ export function label(t: SettingsText, key: string, fallback: string): string {
 /** Each gateway's change still being saved, so a page opened meanwhile (Back right after a choice) reads what it saved. */
 const saving = new WeakMap<DeviceGateway, Promise<unknown>>();
 
-/** Taku Audio's settings for one page: read on open and on return, changed one request at a time. */
-export function useAudio(followWake = false) {
+/** Taku Audio's settings for one page: read on open and on return, and while open with [followChanges]; changed one request at a time. */
+export function useAudio(followChanges = false) {
   const {device, t, toast} = useSettings();
   const [snapshot, setSnapshot] = useState<AudioSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
@@ -62,8 +62,8 @@ export function useAudio(followWake = false) {
     queue.current = reads;
     read();
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') read(); });
-    // The wake notification and Agent can change this page's controls without a foreground transition.
-    const timer = followWake ? setInterval(() => {
+    // The wake notification and Agent can change these settings without a foreground transition.
+    const timer = followChanges ? setInterval(() => {
       if (AppState.currentState === 'active') void reads.poll();
     }, 3000) : undefined;
     return () => {
@@ -73,7 +73,7 @@ export function useAudio(followWake = false) {
       subscription.remove();
       if (timer !== undefined) clearInterval(timer);
     };
-  }, [device, followWake, read]);
+  }, [device, followChanges, read]);
   const apply = (request: Record<string, unknown>, done?: string) => void run(async () => {
     const change = device.audio<AudioSnapshot>(request);
     saving.set(device, change.catch(() => undefined));
@@ -177,7 +177,7 @@ export function VoicePage() {
 /** Settings › Voice › Provider: the service Live Talk runs on. One without its key can still be chosen; the key is added in Account. */
 export function LiveProviderPage() {
   const {t} = useSettings();
-  const {snapshot, failed, busy, apply} = useAudio();
+  const {snapshot, failed, busy, apply} = useAudio(true);
   if (!snapshot) return <Page title={t('liveProvider')}><ListGroup>{failed ? <ListRow type="info" label={t('featureUnavailable')} /> : liveProviders.map(id => <SkeletonRow key={id} note />)}</ListGroup></Page>;
   return <Page title={t('liveProvider')}>
     <ListGroup>
