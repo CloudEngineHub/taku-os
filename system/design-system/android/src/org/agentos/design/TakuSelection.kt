@@ -337,6 +337,7 @@ abstract class TakuCheckMark internal constructor(context: Context, attrs: Attri
         if (checked == value) return
         checked = value
         progress.moveTo(if (value) 1f else 0f, animate)
+        updateAlpha()
         onCheckedChangeListener?.onCheckedChanged(this, value)
     }
 

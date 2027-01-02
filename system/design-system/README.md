@@ -115,6 +115,8 @@ with `prefers-color-scheme`, and `data-taku-theme="light|dark"` on `<html>` pins
    `android.jar` and links its resources (it needs a JDK, the Android SDK and kotlinc).
    With Android SDK 36 and Gradle 9.4.1, `gradle -p tests/design-system-host --project-cache-dir
    "$PWD/out/design-system-gradle" testDebugUnitTest` runs the component tests in Robolectric.
+   Set `JAVA_HOME` to JDK 21 or newer for it: on JDK 17 the tests compile, but Robolectric cannot
+   run them against SDK 36.
 
 ## Liquid glass
 

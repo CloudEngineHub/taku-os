@@ -27,7 +27,8 @@ class TakuDrawerCloseTest {
     private lateinit var activity: Activity
     private lateinit var drawer: TakuDrawer
     private var onChoice = {}
-    private var dismissed = 0
+    private val heard = mutableListOf<String>()
+    private val dismissed get() = heard.count { it == "dismiss" }
 
     @Before
     fun openDrawer() {
@@ -37,7 +38,8 @@ class TakuDrawerCloseTest {
         drawer = TakuDrawer(activity).apply {
             setTitle("Memory")
             setItems(listOf(TakuDrawerItem("Timeline", TakuIcon.CLOCK) {}, TakuDrawerItem("Settings", TakuIcon.SETTINGS) { onChoice() }), 0)
-            setOnDismissListener { dismissed++ }
+            setOnCancelListener { heard += "cancel" }
+            setOnDismissListener { heard += "dismiss" }
             show()
         }
         frames(SETTLED)
@@ -107,6 +109,42 @@ class TakuDrawerCloseTest {
         frames(SETTLED)
         assertFalse(drawer.isShowing)
         assertEquals(2, dismissed)
+    }
+
+    @Test
+    fun aCancelThatTurnsAroundIsNotHeardAndTheNextOneIs() {
+        drawer.cancel()
+        assertSlidingOut()
+        drawer.show()
+        frames(SETTLED)
+        assertEquals(1f, openness, 0f)
+        assertEquals("it stayed", emptyList<String>(), heard)
+        drawer.cancel()
+        assertSlidingOut()
+        assertEquals("still leaving", emptyList<String>(), heard)
+        frames(SETTLED)
+        assertFalse(drawer.isShowing)
+        assertEquals(listOf("cancel", "dismiss"), heard)
+    }
+
+    @Test
+    fun aDismissAfterACancelThatTurnedAroundIsNoCancel() {
+        drawer.cancel()
+        assertSlidingOut()
+        drawer.show()
+        drawer.dismiss()
+        frames(SETTLED)
+        assertFalse(drawer.isShowing)
+        assertEquals(listOf("dismiss"), heard)
+    }
+
+    @Test
+    fun aCancelIsHeardWhenItsActivityTakesTheWindowAway() {
+        drawer.cancel()
+        assertSlidingOut()
+        activity.windowManager.removeViewImmediate(decor)
+        frames(SETTLED)
+        assertEquals(listOf("cancel"), heard)
     }
 
     private fun tapBesideCloseButton(dxDp: Float, dyDp: Float) {

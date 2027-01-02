@@ -50,6 +50,26 @@ class TakuControlsTest {
         assertEquals(listOf(true, true, true), chips())
     }
 
+    @Test
+    fun aDisabledMarkKeepsItsOpacityInStepWithItsCheck() {
+        val box = TakuCheckBox(activity)
+        val radio = TakuRadioButton(activity)
+        for (mark in listOf(box, radio)) {
+            page.addView(mark)
+            mark.isEnabled = false
+        }
+        // Only a checked box dims; the dash of an unchecked one already says it cannot be changed.
+        for ((checked, boxAlpha) in listOf(true to TakuOpacity.DISABLED, false to 1f)) {
+            var heard = Float.NaN
+            box.onCheckedChangeListener = TakuCheckMark.OnCheckedChangeListener { mark, _ -> heard = mark.alpha }
+            box.setChecked(checked, animate = false)
+            radio.setChecked(checked, animate = false)
+            assertEquals("box, checked: $checked", boxAlpha, box.alpha, 0f)
+            assertEquals("the listener sees it too", boxAlpha, heard, 0f)
+            assertEquals("radio, checked: $checked", TakuOpacity.DISABLED, radio.alpha, 0f)
+        }
+    }
+
     /** The controls whose touch area the page enlarges, read from what it holds on to. */
     private fun enlarged(): List<*> {
         val targets = page.touchDelegate

@@ -113,10 +113,11 @@ class TakuDrawerDragTest {
         up()
         assertEquals("sets off from under the finger", held, openness, 0f)
         frames(4)
-        assertEquals(1, cancelled)
+        assertEquals(0, cancelled)
         assertTrue("still on its way out", drawer.isShowing && openness in 0.001f..held)
         frames(SETTLED)
         assertFalse(drawer.isShowing)
+        assertEquals(1, cancelled)
         assertTrue("a drag is not a tap", chosen.isEmpty())
     }
 

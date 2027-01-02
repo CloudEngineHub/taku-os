@@ -35,7 +35,8 @@ class TakuDrawerItem @JvmOverloads constructor(
  * The app's navigation, sliding in from the start edge over the scrim: a title with a close button,
  * [TakuMenuItem]s with the current place filled, and a note at the bottom. Back, the scrim, the close
  * button, a choice or a drag toward that edge slides it out the way it came, from wherever it is; the app
- * takes touches again at once.
+ * takes touches again at once. Its cancel and dismiss listeners run once it is gone; [show] before that turns
+ * it around, and neither runs.
  */
 class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val colors = TakuTheme.colors(context)
@@ -56,6 +57,8 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
     private val travel: Float
         get() = (if (root.layoutDirection == View.LAYOUT_DIRECTION_RTL) root.width - panel.left else -panel.right).toFloat()
     private var closing = false
+    /** A cancel the listener has yet to hear of. Android reports one per opening, so it waits until the window is gone. */
+    private var pendingCancel = false
     /** Android took the window away, as it does with its activity's; there is nothing left to remove. */
     private var windowGone = false
 
@@ -202,8 +205,15 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
         if (!closing) return super.show()
         // Asked back while it was leaving: it turns around.
         closing = false
+        pendingCancel = false
         window?.clearFlags(PASS_THROUGH)
         openness.moveTo(1f)
+    }
+
+    override fun cancel() {
+        if (!isShowing || windowGone) return super.cancel()
+        pendingCancel = true
+        dismiss()
     }
 
     override fun dismiss() {
@@ -231,6 +241,10 @@ class TakuDrawer(context: Context) : Dialog(context, android.R.style.Theme_Devic
         super.onDetachedFromWindow()
         stopLeaving()
         windowGone = true
+        if (pendingCancel) {
+            pendingCancel = false
+            super.cancel()
+        }
     }
 
     /**
