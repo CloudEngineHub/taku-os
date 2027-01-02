@@ -3,8 +3,8 @@
  * here, a schedule wants to run by itself, or its run stopped because it needs the user. Nothing runs
  * until the user says so. The card names the source that woke it, says what the event carried in the
  * event's own words (plain text, never instructions), and offers Confirm, Dismiss and Later. A
- * schedule's card names its times and what its runs may do, and offers to allow it from now on, or
- * only the run that is due. Later only folds the card on this device until it is due again. After a
+ * schedule's card shows its whole instructions, its times and what its runs may do, and offers to
+ * allow it from now on, or only the run that is due. Later only folds the card on this device until it is due again. After a
  * Confirm the card follows the queued job until its reply is in the conversation, or why it stopped. It shares the Task card's shell and status
  * words, so both read as one family in the stream.
  */
@@ -16,7 +16,7 @@ import {chatColors, chatMotion, chatType, themedStyles} from './chatTheme';
 import {chatText} from './chatText';
 import {sourceIcon} from './proactiveSource';
 import {proactiveTextFor} from '../i18n/proactive';
-import {clip, isSnoozed, localClock, type GrantReach, type ProposalView} from '../model/proactiveEvents';
+import {clip, isSnoozed, localClock, needsAnswer, type GrantReach, type ProposalView} from '../model/proactiveEvents';
 import {proposalChoices, proposalReason} from './proposalChoices';
 import {containsChinese} from '../theme';
 
@@ -104,8 +104,9 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
     </View>
     <Animated.View style={[styles.text, {opacity: settle}]}>
       <Text accessibilityRole="header" numberOfLines={2} style={[chatType.bodyXlMedium(containsChinese(content.title)), styles.title]}>{content.title}</Text>
-      {content.lines.map((line, index) => <Text key={index} numberOfLines={content.lines.length > 1 ? 1 : 4} style={[chatType.bodyLg(containsChinese(line)), styles.body]}>{line}</Text>)}
       {/* What the user is asked to allow is always there in full. */}
+      {!!content.instructions && <Text numberOfLines={needsAnswer(view) ? undefined : 4} style={[chatType.bodyLg(containsChinese(content.instructions)), styles.body]}>{content.instructions}</Text>}
+      {content.lines.map((line, index) => <Text key={index} numberOfLines={content.lines.length > 1 ? 1 : 4} style={[chatType.bodyLg(containsChinese(line)), styles.body]}>{line}</Text>)}
       {!!facts && <Text style={[chatType.bodyMd(containsChinese(facts)), styles.facts]}>{facts}</Text>}
     </Animated.View>
     {!!note && <Text style={[chatType.bodyMd(containsChinese(note)), styles.note]}>{note}</Text>}

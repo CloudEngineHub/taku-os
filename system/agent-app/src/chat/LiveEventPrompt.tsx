@@ -31,7 +31,7 @@ export function LiveEventPrompt({views, shownId, now, language, onShow, onConfir
   const index = Math.max(0, waiting.findIndex(view => view.id === shownId)), view = waiting[index];
   if (!view) return null;
   const content = t.content(view, now), blocked = view.reason !== null, sending = view.phase === 'confirming' || view.phase === 'declining';
-  const lines = [blocked ? proposalReason(view, language) : content.lines.join('\n'), [...t.terms(view.binding), ...content.facts].join(' · '),
+  const lines = [blocked ? proposalReason(view, language) : '', content.instructions, blocked ? '' : content.lines.join('\n'), [...t.terms(view.binding), ...content.facts].join(' · '),
     view.refused ? t('cardRefused') : ''].filter(Boolean);
   const button = (testID: string, label: string, primary: boolean, onPress: () => void) => (
     <Pressable key={testID} testID={testID} accessibilityRole="button" accessibilityLabel={`${label}: ${content.title}`} accessibilityState={{disabled: sending}}
@@ -51,8 +51,8 @@ export function LiveEventPrompt({views, shownId, now, language, onShow, onConfir
           <Text style={[chatType.bodyMd(chinese), styles.ink]}>{t('pendingItems', {n: index + 1, total: waiting.length})}</Text>
         </Pressable>}
       </View>
-      {/* All of what is allowed can be read, however long it is. */}
-      <ScrollView style={styles.text} nestedScrollEnabled>
+      {/* All of what is allowed can be read, however long it is; each card starts at its top. */}
+      <ScrollView key={view.id} style={styles.text} nestedScrollEnabled persistentScrollbar>
         {lines.map((line, at) => <Text key={at} style={[chatType.bodyMd(containsChinese(line)), at === 0 ? styles.ink : styles.quiet]}>{line}</Text>)}
       </ScrollView>
       <View style={styles.actions}>

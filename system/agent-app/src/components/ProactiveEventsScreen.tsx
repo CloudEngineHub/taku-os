@@ -467,7 +467,7 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
   const waitingItems: {id: string; binding: EventBinding; at: number; lines: string[]; title: string; actions: {label: string; operation: Operation}[]}[] = [
     ...grants.map(binding => {
       const content = t.content({binding, events: [], missing: 0}, clock);
-      return {id: grantId(binding), binding, at: binding.updatedAt, title: content.title, lines: [...content.lines, t.terms(binding).join(' · ')],
+      return {id: grantId(binding), binding, at: binding.updatedAt, title: content.title, lines: [content.instructions, t.terms(binding).join(' · ')],
         actions: [{label: t('allowAlways'), operation: allow(binding)},
           {label: t('notNow'), operation: {kind: 'answer', id: binding.id, binding, authorization: 'proposal'} as Operation}]};
     }),
@@ -475,13 +475,13 @@ export function ProactiveEventsScreen({repository, mainThread, threads, pollMs =
       const {binding, taskId} = proposal, revision = binding.revision;
       const content = t.content({binding, ...proposalEvents(proposal, known)}, clock);
       const yes = (reach: GrantReach): Operation => ({kind: 'confirm', taskId, revision, reach});
-      return {id: taskId, binding, at: proposal.createdAt, title: content.title, lines: [...content.lines.slice(0, 2), [...t.terms(binding), ...content.facts].join(' · ')],
+      return {id: taskId, binding, at: proposal.createdAt, title: content.title, lines: [content.instructions, ...content.lines.slice(0, 2), [...t.terms(binding), ...content.facts].join(' · ')],
         actions: [...(binding.cron ? [{label: t('allowAlways'), operation: yes('always')}] : []), {label: t(binding.cron ? 'allowOnce' : 'confirm'), operation: yes('once')},
           {label: t(binding.cron ? 'notNow' : 'dismiss'), operation: {kind: 'decline', taskId} as Operation}]};
     }),
     ...blocked.map(({binding, taskId, createdAt, reason}) => {
       const content = t.content({binding, events: [], missing: 0}, clock);
-      return {id: taskId, binding, at: createdAt, title: `${content.title} · ${t('blockedTitle')}`, lines: [proposalReason({reason}, language), t.terms(binding).join(' · ')],
+      return {id: taskId, binding, at: createdAt, title: `${content.title} · ${t('blockedTitle')}`, lines: [proposalReason({reason}, language), content.instructions, t.terms(binding).join(' · ')],
         actions: [...(allowingHelps({binding, reason}) ? [{label: t('allowAlways'), operation: allow(binding)}] : []),
           {label: t('gotIt'), operation: {kind: 'acknowledge', taskId} as Operation}]};
     }),

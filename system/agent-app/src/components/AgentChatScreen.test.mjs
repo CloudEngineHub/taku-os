@@ -543,3 +543,21 @@ test('the card shows all of what a schedule may do, however many apps it names',
   for (const part of ['11:30', 'Asia/Shanghai', ...packages, 'weather']) assert.ok(terms.includes(part), part);
   assert.equal(runtime.cuts.get(terms), undefined, 'never cut to a number of lines');
 });
+
+const lastStep = 'Never place an order without asking me.';
+const longLunch = {...lunch, instructions: `${'Open the delivery app, look at the order and note its status. '.repeat(15)}${lastStep}`};
+for (const [name, seed, allow] of [
+  ['a new schedule', bus => [bus.schedule(longLunch)], ([id]) => `proposal-allow-${id}@1`],
+  ['a batch of due times', bus => { const id = bus.schedule(longLunch); return [id, bus.propose(id, ['evt_gone_1', 'evt_gone_2'])]; }, ([, run]) => `proposal-allow-${run}`],
+]) test(`${name} is answered with its whole instructions on screen, in the chat and over a call`, async t => {
+  const whole = () => [...runtime.cuts].filter(([text]) => text.endsWith(lastStep));
+  const {press, ids, settle, shown} = await mountOverBus(t, seed, true);
+  runtime.cuts.clear();
+  assert.deepEqual(await shown('live-event-allow'), ['live-event-allow']);
+  assert.deepEqual(whole(), [[longLunch.instructions, undefined]], 'over the call');
+  await press('live-call-minimize');
+  await settle();
+  runtime.cuts.clear();
+  assert.deepEqual(await shown('proposal-allow-'), [allow(ids)]);
+  assert.deepEqual(whole(), [[longLunch.instructions, undefined]], 'in the chat');
+});
