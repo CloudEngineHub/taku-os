@@ -92,9 +92,10 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
   // What the chat starts from (emptyProposalBoard): a bus with nothing to show publishes nothing.
   let following = false, attending = false, generation = 0, timer: unknown, published = JSON.stringify([false, []]);
 
+  const expiresAt = (proposal: EventProposal): number => proposal.proposedAt + ttl;
   const view = (proposal: EventProposal, phase: ProposalView['phase'], reason: BlockedReason | null = null): ProposalView => {
     const until = snoozes[proposal.taskId] ?? 0;
-    return {id: proposal.taskId, kind: 'wake', threadId: proposal.threadId, binding: proposal.binding, createdAt: proposal.createdAt, expiresAt: proposal.createdAt + ttl,
+    return {id: proposal.taskId, kind: 'wake', threadId: proposal.threadId, binding: proposal.binding, createdAt: proposal.createdAt, expiresAt: expiresAt(proposal),
       ...proposalEvents(proposal, known), phase, snoozedUntil: phase === 'open' && until > now() ? until : 0, refused: refused.get(proposal.bindingId) ?? '', reason};
   };
   /** A schedule's question has no wake, no events and no expiry: it stands until it is answered or the schedule changes. */
@@ -119,7 +120,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
       ...[...grants].map(([id, binding]) => grantView(id, binding)),
       ...[...blocked.values()].map(run => view(run, sending.get(run.bindingId) ?? 'blocked', run.reason)),
       ...[...jobs.values()].filter(job => !superseded(job, false)).map(job => view(job.proposal, job.phase, job.reason))];
-    const signature = JSON.stringify([ready, views.map(item => [item.id, item.phase, item.snoozedUntil, item.refused, item.reason, item.events.map(event => event.id), item.missing, item.binding.revision, item.binding.decision])]);
+    const signature = JSON.stringify([ready, views.map(item => [item.id, item.phase, item.expiresAt, item.snoozedUntil, item.refused, item.reason, item.events.map(event => event.id), item.missing, item.binding.revision, item.binding.decision])]);
     if (signature === published) return;
     published = signature;
     host.publish({views, ready});
@@ -315,7 +316,7 @@ export function createProposalFollower(host: ProposalFollowerHost): ProposalFoll
     snooze(taskId) {
       const proposal = open.get(taskId);
       if (!proposal || sending.has(proposal.bindingId)) return false;
-      const until = snoozeUntil(now(), proposal.createdAt + ttl);
+      const until = snoozeUntil(now(), expiresAt(proposal));
       if (!until) return false;
       snoozes = {...snoozes, [taskId]: until};
       saveSnoozes();

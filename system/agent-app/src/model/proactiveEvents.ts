@@ -68,6 +68,8 @@ export interface EventProposal {
   threadId: string;
   eventIds: string[];
   createdAt: number;
+  /** When it last asked: a snoozed proposal that returns has a whole answer window again. */
+  proposedAt: number;
   /** The binding as it was when the wake became due. */
   binding: EventBinding;
 }
@@ -283,8 +285,11 @@ export function parseSavedBinding(raw: unknown): EventResult<EventBinding> {
 function parseWake(row: Fields | null): EventProposal | null {
   const binding = parseBinding(row?.binding);
   if (!row || !binding || !/^\d{1,19}$/.test(text(row.taskId)) || !isThreadId(row.threadId) || !Array.isArray(row.eventIds)) return null;
+  const createdAt = count(row.createdAt);
   return {taskId: text(row.taskId), bindingId: text(row.bindingId) || binding.id, threadId: row.threadId,
-    eventIds: row.eventIds.filter((id): id is string => typeof id === 'string' && id.length > 0), createdAt: count(row.createdAt), binding};
+    eventIds: row.eventIds.filter((id): id is string => typeof id === 'string' && id.length > 0), createdAt,
+    // A bus from before proposals could be put off names only when it was made.
+    proposedAt: count(row.proposedAt) || createdAt, binding};
 }
 
 /**

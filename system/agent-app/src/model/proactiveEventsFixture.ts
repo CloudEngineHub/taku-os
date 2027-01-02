@@ -69,6 +69,8 @@ export interface FixtureEventBus {
   propose(bindingId: string, eventIds: string[]): string;
   /** Puts an open proposal off on the bus, as its notification does. */
   hold(taskId: string): void;
+  /** Its time came: the same proposal asks again, with a new answer window. */
+  resurface(taskId: string): void;
   /** An agent's own `subscribe` of a schedule: it asks the user for a grant at once. */
   schedule(spec: {threadId: string; cron: {expr: string; timeZone?: string}; label: string; instructions: string; requestedScope?: unknown}): string;
   /** Ends a confirmed or preauthorized run of [bindingId] because it needs the user. */
@@ -166,7 +168,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
   function propose(bindingId: string, eventIds: string[], agoMs = 0): string {
     const binding = bindings.get(bindingId) ?? fail('EVENT_BINDING_NOT_FOUND');
     const taskId = String(now() - agoMs + wakes.length);
-    wakes.push({taskId, kind: 'proposal', state: 'proposed', bindingId, threadId: binding.threadId, eventIds, createdAt: now() - agoMs, binding: {...binding}});
+    wakes.push({taskId, kind: 'proposal', state: 'proposed', bindingId, threadId: binding.threadId, eventIds, createdAt: now() - agoMs, proposedAt: now() - agoMs, binding: {...binding}});
     return taskId;
   }
 
@@ -325,6 +327,7 @@ export function createFixtureEventBus(seed: Seed = {}): FixtureEventBus {
     },
     propose: (bindingId, eventIds) => propose(bindingId, eventIds),
     hold(taskId) { wake(taskId).state = 'snoozed'; },
+    resurface(taskId) { Object.assign(wake(taskId), {state: 'proposed', proposedAt: now()}); },
     schedule(spec) {
       return String(Object.assign(set(spec), {createdBy: 'agent', grantPending: true}).id);
     },

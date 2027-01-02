@@ -217,6 +217,33 @@ test('a proposal about to close cannot be put off, and a confirmed one drops its
   assert.deepEqual(state.saved[state.saved.length - 1], {});
 });
 
+test('a snoozed proposal that returns has a new deadline, on its card and for “Later”', async () => {
+  const {follower, state, bus, tick, view, board} = setup();
+  follower.follow();
+  await settle();
+  const {id, createdAt} = view('notification');
+  // Put off and back between two reads: only its deadline tells the card apart.
+  state.now += 2 * 3600000;
+  bus.hold(id);
+  bus.resurface(id);
+  const boards = state.boards.length;
+  await tick();
+  assert.equal(state.boards.length, boards + 1);
+  assert.equal(view('notification').expiresAt, FIXTURE_NOW + 26 * 3600000);
+  // More than a day after it was made it returns from a longer one.
+  bus.hold(id);
+  await tick();
+  assert.equal(view('notification'), undefined);
+  state.now = createdAt + 25 * 3600000;
+  bus.resurface(id);
+  const returned = state.now;
+  await tick();
+  assert.deepEqual([view('notification').createdAt, view('notification').expiresAt], [createdAt, returned + 24 * 3600000]);
+  assert.deepEqual(board().views.map(item => item.createdAt), board().views.map(item => item.createdAt).toSorted((a, b) => a - b), 'its place is still by when it was made');
+  assert.equal(follower.snooze(id), true);
+  assert.equal(view('notification').snoozedUntil, state.now + SNOOZE_MS);
+});
+
 test('a run that failed keeps its card and the task’s own message until it is dismissed', async () => {
   const states = ['queued', 'failed'];
   const {follower, count, pending, tick, view, card} = setup({}, {task: async () => ({state: states.shift() ?? 'failed', message: 'The model connection was lost.'})});

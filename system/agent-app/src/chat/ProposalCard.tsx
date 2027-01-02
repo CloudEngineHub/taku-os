@@ -55,8 +55,9 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
     settle.setValue(0.35);
     Animated.timing(settle, {toValue: 1, duration: chatMotion.colorMs, useNativeDriver: true}).start();
   }, [settle, view.phase]);
-  // "Later" had no room left before the proposal closes: said once, on the card it was asked for.
-  const [tooLate, setTooLate] = useState(false);
+  // "Later" had no room left before the proposal closes: said once, for the deadline it was asked about.
+  const [refusedDeadline, setRefusedDeadline] = useState(0);
+  const tooLate = refusedDeadline === view.expiresAt;
 
   if (isSnoozed(view, now)) {
     const until = t('laterAt', {time: localClock(view.snoozedUntil)});
@@ -84,7 +85,7 @@ export function ProposalCard({language, view, conversation, now, onConfirm, onDi
     if (Platform.OS === 'android') void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm).catch(() => {});
     void onConfirm(reach);
   };
-  const later = () => { if (!onLater()) setTooLate(true); };
+  const later = () => { if (!onLater()) setRefusedDeadline(view.expiresAt); };
   // A run that stopped for something no answer here can give is taken further in its conversation.
   const resolvesInTask = view.phase === 'blocked' && choices.length === 0;
   const viewTask = onView && (working || over) && <Pressable testID={`proposal-view-${view.id}`} accessibilityRole="button"

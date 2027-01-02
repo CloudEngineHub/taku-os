@@ -389,6 +389,14 @@ test('LIVE invitations have explicit grant, fixed delivery and bilingual consent
 const scheduled = () => copy(busAnswers.list.bindings.find(binding => binding.cron));
 const scope = {capabilities: ['background_apps', 'web_lookup'], packages: ['com.example.food']};
 
+test('a proposal says when it last asked; a bus that does not say so asked when it was made', () => {
+  const [row] = copy(busAnswers.proposals).proposals;
+  const read = changes => parseWaiting({proposals: [{...row, ...changes}]}).value.proposals[0];
+  assert.deepEqual([read({}).createdAt, read({}).proposedAt], [1796376601000, 1796376601000]);
+  const returned = read({proposedAt: 1796466601000});
+  assert.deepEqual([returned.createdAt, returned.proposedAt], [1796376601000, 1796466601000]);
+});
+
 test('what waits for the user carries new schedules and stopped runs; a bus without them has none', () => {
   const plain = parseWaiting(copy(busAnswers.proposals)).value;
   assert.deepEqual([plain.grants, plain.blocked], [[], []]);
