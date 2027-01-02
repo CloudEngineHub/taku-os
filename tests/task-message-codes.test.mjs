@@ -11,10 +11,17 @@ const runtime = read('system/assistant/broker/org/agentos/lab/CodexAppServer.jav
 const execution = read('system/assistant/broker/org/agentos/lab/TaskExecution.java');
 const causes = read('system/assistant/broker/org/agentos/lab/TurnFailure.java');
 const startFailures = read('system/assistant/broker/org/agentos/lab/RuntimeStartFailure.java');
+const eventOutcome = read('system/assistant/broker/org/agentos/lab/EventOutcome.java');
 const gui = read('system/agent-app/src/model/taskMessage.ts');
 
-const entries = [...broker.matchAll(/Map\.entry\("((?:[^"\\]|\\.)*)", "([A-Z_]+)"\)/g)].map(([, message, code]) => ({message, code}));
+const brokerConstants = new Map(
+  [...broker.matchAll(/private static final String ([A-Z_]+) = "((?:[^"\\]|\\.)*)";/g)].map(([, name, value]) => [name, value]),
+);
+const messageCodesBlock = /MESSAGE_CODES = Map\.ofEntries\(([\s\S]*?)\);/.exec(broker)?.[1] ?? '';
+const entries = [...messageCodesBlock.matchAll(/Map\.entry\((?:"((?:[^"\\]|\\.)*)"|([A-Z_]+)), "([A-Z_]+)"\)/g)]
+  .map(([, literal, constant, code]) => ({message: literal ?? brokerConstants.get(constant) ?? '', code}));
 const startFailureCodes = [...startFailures.matchAll(/^\s+([A-Z][A-Z0-9_]*)\(/gm)].map(([, code]) => code);
+const eventObstacleCodes = [...eventOutcome.matchAll(/^\s+(EVENT_[A-Z0-9_]+)\(/gm)].map(([, code]) => code);
 const block = name => gui.slice(gui.indexOf(`const ${name}`), gui.indexOf('};', gui.indexOf(`const ${name}`)));
 const codesIn = text => new Set([...text.matchAll(/^\s+([A-Z_]+): \[/gm)].map(([, code]) => code));
 const brokerNotes = new Set([...(/NOTE_CODES = Map\.of\(([^;]*)\);/.exec(broker)?.[1] ?? '').matchAll(/"([A-Z_]+)"/g)].map(([, code]) => code));
@@ -22,7 +29,11 @@ const brokerNotes = new Set([...(/NOTE_CODES = Map\.of\(([^;]*)\);/.exec(broker)
 test('every broker message code has a GUI translation and vice versa', () => {
   assert.ok(entries.length >= 10, 'MESSAGE_CODES was found');
   assert.ok(startFailureCodes.includes('RUNTIME_NOT_INSTALLED'), 'RuntimeStartFailure was found');
-  assert.deepEqual(new Set([...entries.map(entry => entry.code), ...startFailureCodes]), codesIn(block('MESSAGES')));
+  assert.ok(eventObstacleCodes.includes('EVENT_NEEDS_PERMISSION'), 'EventOutcome.Obstacle was found');
+  assert.deepEqual(
+    new Set([...entries.map(entry => entry.code), ...startFailureCodes, ...eventObstacleCodes]),
+    codesIn(block('MESSAGES')),
+  );
 });
 
 test('the GUI treats exactly the broker\'s runtime start failures as never delivered', () => {
