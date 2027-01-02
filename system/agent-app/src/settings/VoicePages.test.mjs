@@ -145,6 +145,12 @@ test('a provider changed elsewhere shows on its open page, and the earlier one c
   await act(async () => t.mock.timers.tick(3000));
   assert.deepEqual(settings.selected(), ['MOSS-Live']);
 
+  settings.phone.profileId = 'gemini-live';
+  await act(async () => t.mock.timers.tick(3000));
+  assert.deepEqual(settings.selected(), ['Gemini Live']);
+  const {note, noteTone} = settings.row('Gemini Live');
+  assert.deepEqual([note, noteTone], [zh('liveKeyMissing'), 'destructive']);
+
   await settings.press('Grok Voice');
   assert.deepEqual(settings.phone.requests.filter(request => request.action !== 'read'), [{action: 'selectLiveProvider', profileId: 'fal-grok'}]);
   assert.deepEqual([settings.phone.profileId, settings.selected()], ['fal-grok', ['Grok Voice']]);
