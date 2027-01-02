@@ -902,9 +902,13 @@ final class NativeBridge {
   JSONObject item=params.optJSONObject("item");
   if(item==null)return;
   String turn=params.optString("turnId"),status=item.optString("status");
-  if(item.optString("type").equals("commandExecution")&&(status.equals("completed")||status.equals("declined")))
-   EventTurn.item(thread,turn,"command",item.opt("command"),status.equals("declined")?EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION:null);
-  else if(item.optString("type").equals("mcpToolCall")&&(status.equals("completed")||status.equals("failed")))
+  if(item.optString("type").equals("commandExecution")){
+   Object exit=item.opt("exitCode");
+   if(status.equals("declined"))EventTurn.item(thread,turn,"command",item.opt("command"),EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION);
+   else if(status.equals("failed")||status.equals("completed")&&exit instanceof Number code&&code.intValue()!=0)EventTurn.item(thread,turn,"command",item.opt("command"),EventOutcome.Obstacle.EVENT_TOOL_FAILED);
+   // Without an exit code nothing says the command worked, so what it failed on before stays open.
+   else if(status.equals("completed")&&exit instanceof Number)EventTurn.item(thread,turn,"command",item.opt("command"),null);
+  }else if(item.optString("type").equals("mcpToolCall")&&(status.equals("completed")||status.equals("failed")))
    EventTurn.item(thread,turn,item.optString("server")+"/"+item.optString("tool"),item.opt("arguments"),
      EventOutcome.judge(item.optString("tool"),status.equals("completed"),item.isNull("error")?item.opt("result"):new JSONObject().put("ok",false).put("error",item.get("error"))));
  }

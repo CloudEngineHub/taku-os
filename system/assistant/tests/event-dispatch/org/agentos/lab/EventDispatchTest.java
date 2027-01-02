@@ -27,6 +27,7 @@ public final class EventDispatchTest {
         takenBackWhileTheRuntimeAsks();
         anEndedTurnIsNeverFull();
         nativeCardsCanBeRevised();
+        commandsEndByTheirReceipt();
         System.out.println("EventDispatchTest: " + checks + " production dispatch checks passed");
     }
 
@@ -353,6 +354,44 @@ public final class EventDispatchTest {
                 NativeBridge.setPhonePermission(task.thread, "full");
             }
             check(!ok(reply.get(10, TimeUnit.SECONDS)) && MemoryBridge.fetched == before, "A late call of an event turn never becomes one of the conversation");
+        }
+    }
+
+    private static void command(Scheduled task, String command, String status, Integer exitCode) throws Exception {
+        NativeBridge.event(new JSONObject().put("method", "item/completed").put("params", new JSONObject().put("threadId", task.thread).put("turnId", TURN)
+                .put("item", new JSONObject().put("id", "cmd").put("type", "commandExecution").put("command", command).put("status", status)
+                        .put("exitCode", exitCode == null ? JSONObject.NULL : exitCode))));
+    }
+
+    /** What the runtime ran itself counts by its status and exit code together, until the same command works. */
+    private static void commandsEndByTheirReceipt() throws Exception {
+        String sync = "sync-orders --today", list = "ls /sdcard";
+        for (Object[] broken : new Object[][]{{"failed", 1}, {"failed", null}, {"completed", 2}}) try (Scheduled task = new Scheduled("readOnly", lookup())) {
+            String status = (String) broken[0];
+            Integer exitCode = (Integer) broken[1];
+            String receipt = status + " " + exitCode;
+            command(task, list, "completed", 0);
+            check(task.outcome().equals("completed"), "A command that worked is a result");
+            command(task, sync, status, exitCode);
+            EventOutcome.Verdict end = EventTurn.settle(task.request, "completed", "");
+            check(end.state().equals("failed") && EventOutcome.Obstacle.fromMessage(end.message()) == EventOutcome.Obstacle.EVENT_TOOL_FAILED, "A failed command is not a finished task: " + receipt);
+            command(task, list, "completed", 0);
+            check(task.outcome().equals("failed"), "Another command does not answer for it: " + receipt);
+            command(task, sync, "completed", 2);
+            command(task, sync, "completed", null);
+            check(task.outcome().equals("failed"), "Nor does a retry that failed or does not say: " + receipt);
+            command(task, sync, "completed", 0);
+            check(task.outcome().equals("completed"), "The same command working does: " + receipt);
+        }
+        try (Scheduled task = new Scheduled("ask", lookup())) {
+            command(task, sync, "declined", null);
+            command(task, list, "failed", 1);
+            EventOutcome.Verdict end = EventTurn.settle(task.request, "completed", "");
+            check(end.state().equals("needs_user") && EventOutcome.Obstacle.fromMessage(end.message()) == EventOutcome.Obstacle.EVENT_NEEDS_PERMISSION, "A declined command still needs the user");
+            command(task, list, "completed", 0);
+            check(task.outcome().equals("needs_user"), "whatever else worked");
+            command(task, sync, "completed", 0);
+            check(task.outcome().equals("completed"), "until it was let through");
         }
     }
 
