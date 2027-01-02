@@ -115,8 +115,11 @@ with `prefers-color-scheme`, and `data-taku-theme="light|dark"` on `<html>` pins
    `android.jar` and links its resources (it needs a JDK, the Android SDK and kotlinc).
    With Android SDK 36 and Gradle 9.4.1, `gradle -p tests/design-system-host --project-cache-dir
    "$PWD/out/design-system-gradle" testDebugUnitTest` runs the component tests in Robolectric.
-   Set `JAVA_HOME` to JDK 21 or newer for it: on JDK 17 the tests compile, but Robolectric cannot
-   run them against SDK 36.
+   Use JDK 21 or newer for the Gradle test JVM. JDK 17 can compile the tests but cannot run
+   Robolectric against SDK 36. On macOS, select an installed JDK before running Gradle with
+   `export JAVA_HOME="$(/usr/libexec/java_home -v '21+')"`. If you use Android Studio's bundled
+   JDK, set `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
+   Check the selected version with `"$JAVA_HOME/bin/java" -version`.
 
 ## Liquid glass
 
