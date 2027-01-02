@@ -50,16 +50,22 @@ final class WakeState {
         switch (to) {
             case "proposed" -> wake.put("proposedAt", now).put("noticePending", true);
             case "running" -> wake.put("startedAt", now);
-            case "confirmed", "expired", "finished" -> wake.put("settledAt", now);
+            case "confirmed", "finished" -> wake.put("settledAt", now);
             case "declined" -> wake.put("settledAt", now).put("closePending", true);
+            // Nobody acted, so nothing else takes its notice down.
+            case "expired" -> wake.put("settledAt", now).put("closePending", true).put("noticePending", true);
             case "revoked", "stopping" -> wake.put("settledAt", now).put("revokedAt", now).put("closePending", true);
             default -> { }
         }
         return wake;
     }
 
-    /** A wake stored before runs had states of their own: what it already did is kept, so it is never admitted again. */
+    /**
+     * A wake stored before runs had states of their own: what it already did is kept, so it is never admitted
+     * again. One that expired when only the bus recorded it still has its task record to close.
+     */
     static void restore(JSONObject wake) throws Exception {
+        if (wake.getString("state").equals("expired") && !wake.has("closedAt")) wake.put("closePending", true);
         if (wake.remove("revocationPending") != null) wake.put("closePending", true);
         Object concluded = wake.remove("concluded");
         if (WAITING.contains(wake.getString("state")) && wake.has("startedAt"))

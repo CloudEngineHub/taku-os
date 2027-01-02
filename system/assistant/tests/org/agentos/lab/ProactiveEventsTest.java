@@ -60,6 +60,7 @@ public final class ProactiveEventsTest {
             agentProposalAwaitsUser(new File(root, "proposal"));
             serializedBroadcasts(new File(root, "broadcasts"));
             pendingProposalDelivery(new File(root, "outbox"));
+            anUnansweredProposalClosesItsTask(new File(root, "expired"));
             silentBufferRidesTheNextTurn(new File(root, "buffer"));
             restartAndCrashRecovery(new File(root, "restart"));
             toolSurface(new File(root, "tool"));
@@ -236,6 +237,47 @@ public final class ProactiveEventsTest {
         check(read(new File(task(root, second), "state.json")).getString("state").equals("cancelled"), "Declined job is cancelled");
         rejects("UNSUPPORTED_PARAMETER", () -> events.control(new JSONObject().put("action", "confirm").put("taskId", second).put("force", true)));
         rejects("EVENT_ACTION_INVALID", () -> events.control(new JSONObject().put("action", "drop_all")));
+    }
+
+    /** A proposal nobody answered for a day ends in its task record and its notice too, whichever step a restart falls between. */
+    static void anUnansweredProposalClosesItsTask(File root) throws Exception {
+        for (String step : new String[]{"running", "restarted", "closed", "old-store"}) {
+            notified.clear();
+            File home = new File(root, step);
+            ProactiveEvents events = open(home);
+            events.tool(A, new JSONObject().put("action", "subscribe").put("source", "agenda").put("matchKey", "*"));
+            events.control(new JSONObject().put("action", "publish").put("source", "agenda").put("matchKey", "work").put("payload", new JSONObject()));
+            tick(events);
+            String id = onlyTask(home);
+            File record = new File(task(home, id), "state.json"), done = new File(task(home, id), "done");
+            clock.addAndGet(ProactiveEventBus.PROPOSAL_TTL_MS);
+            tick(events);
+            check(events.bus.wake(id).getString("state").equals("expired") && notified.equals(List.of(id)), "Nothing is announced before the record says it: " + step);
+            if (step.equals("closed")) { // Stop exactly between the record and the bus hearing of it.
+                events.jobs.close(events.bus.unclosed().get(0), clock.get());
+            }
+            if (step.equals("old-store")) {
+                // An older broker ended the proposal on the bus alone.
+                JSONObject store = events.bus.snapshot();
+                store.getJSONArray("wakes").getJSONObject(0).remove("closePending");
+                store.getJSONArray("wakes").getJSONObject(0).remove("noticePending");
+                new ProactiveEventStore(new File(home, "events")).save(store);
+            }
+            ProactiveEvents next = step.equals("running") ? events : open(home);
+            tick(next);
+            JSONObject state = read(record);
+            check(state.getString("state").equals("cancelled") && state.getString("messageCode").equals("EVENT_PROPOSAL_EXPIRED")
+                    && state.getString("message").equals(ProactiveEventJobs.EXPIRED), "The record says why it ended: " + step + " " + state);
+            check(Files.readString(done.toPath()).equals("expired") && !new File(task(home, id), "ready").exists(), "It is over and never ran: " + step);
+            List<String> announced = step.equals("old-store") ? List.of(id) : List.of(id, id);
+            check(notified.equals(announced), "Its notice is refreshed once the record is closed: " + step + " " + notified);
+            rejects("EVENT_PROPOSAL_NOT_OPEN", () -> next.control(new JSONObject().put("action", "decline").put("taskId", id)));
+            long written = record.lastModified();
+            ProactiveEvents later = open(home);
+            tick(later);
+            check(later.bus.wake(id).getString("state").equals("expired") && later.bus.unclosed().isEmpty() && later.bus.pendingNotices().isEmpty()
+                    && notified.equals(announced) && record.lastModified() == written, "Another restart has nothing left to do: " + step);
+        }
     }
 
     static void silentBufferRidesTheNextTurn(File root) throws Exception {

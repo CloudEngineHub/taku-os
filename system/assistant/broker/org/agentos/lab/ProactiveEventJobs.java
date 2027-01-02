@@ -5,6 +5,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Map;
 import org.json.JSONObject;
 
 /**
@@ -21,6 +22,7 @@ final class ProactiveEventJobs {
     static final String QUEUED = "Event wake queued; awaiting execution.";
     static final String PROPOSED = "An event wants to start a turn in this conversation. Confirm or decline it before anything runs.";
     static final String DECLINED = "Event proposal declined. Nothing was run.";
+    static final String EXPIRED = "Event proposal expired without an answer. Nothing was run.";
     static final String REVOKED = "This scheduled task was changed or switched off. Nothing was run.";
     static final String STOPPED = "Stopped. Completed actions will not be automatically undone.";
     static final String SNOOZED = "Event proposal snoozed until %s. It will ask again then; nothing runs before you confirm.";
@@ -137,7 +139,7 @@ final class ProactiveEventJobs {
         File request = new File(directory, "request.json");
         JSONObject saved = request.isFile() ? new JSONObject(read(request)) : request(wake, now);
         long until = wake.getLong("snoozeUntil");
-        state(directory, saved, "needs_user", String.format(SNOOZED, java.time.Instant.ofEpochMilli(until)), until);
+        state(directory, saved, "needs_user", String.format(SNOOZED, java.time.Instant.ofEpochMilli(until)), Map.of("snoozeUntil", until));
     }
 
     /** A snoozed proposal's time came: it asks the user again exactly like a new proposal. */
@@ -164,9 +166,17 @@ final class ProactiveEventJobs {
         }
         File request = new File(directory, "request.json");
         if (!request.isFile()) write(request, request(wake, now).toString());
-        boolean declined = wake.getString("state").equals("declined");
-        state(directory, new JSONObject(read(request)), "cancelled", declined ? DECLINED : REVOKED);
-        write(new File(directory, "done"), declined ? "declined" : "cancelled");
+        JSONObject saved = new JSONObject(read(request));
+        String done = wake.getString("state");
+        switch (done) {
+            case "declined" -> state(directory, saved, "cancelled", DECLINED);
+            case "expired" -> state(directory, saved, "cancelled", EXPIRED, Map.of("messageCode", "EVENT_PROPOSAL_EXPIRED"));
+            default -> {
+                state(directory, saved, "cancelled", REVOKED);
+                done = "cancelled";
+            }
+        }
+        write(new File(directory, "done"), done);
     }
 
     /** The code and detail a finished job recorded for its terminal message. */
@@ -190,13 +200,13 @@ final class ProactiveEventJobs {
     }
 
     private static void state(File directory, JSONObject request, String state, String message) throws Exception {
-        state(directory, request, state, message, 0);
+        state(directory, request, state, message, Map.of());
     }
 
-    private static void state(File directory, JSONObject request, String state, String message, long snoozeUntil) throws Exception {
+    private static void state(File directory, JSONObject request, String state, String message, Map<String, Object> details) throws Exception {
         JSONObject record = new JSONObject().put("id", request.getString("id")).put("state", state)
                 .put("prompt", request.getString("prompt")).put("message", message).put("updatedAt", System.currentTimeMillis());
-        if (snoozeUntil > 0) record.put("snoozeUntil", snoozeUntil);
+        for (Map.Entry<String, Object> detail : details.entrySet()) record.put(detail.getKey(), detail.getValue());
         write(new File(directory, "state.json"), record.toString());
     }
 

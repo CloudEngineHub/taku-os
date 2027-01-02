@@ -93,7 +93,7 @@ final class ProactiveEvents {
                         JSONObject proposal = bus.pendingProposal(notice);
                         if (proposal == null) continue;
                         // Also recover a crash between the snooze transition and its task file write.
-                        if (notice.snoozeCount() > 0 && !jobs.resurfaced(proposal, clock.getAsLong())) continue;
+                        if (!notice.expired() && notice.snoozeCount() > 0 && !jobs.resurfaced(proposal, clock.getAsLong())) continue;
                     }
                     // Android can queue this broadcast behind an alarm reading proposals via control().
                     jobs.notifyUser(notice.taskId());

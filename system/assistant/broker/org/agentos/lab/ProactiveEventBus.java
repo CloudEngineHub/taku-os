@@ -586,7 +586,7 @@ final class ProactiveEventBus {
     }
 
     synchronized void closed(String taskId) throws Exception {
-        change(next -> wakeIn(next, taskId).remove("closePending"));
+        change(next -> wakeIn(next, taskId).put("closedAt", clock.getAsLong()).remove("closePending"));
     }
 
     /**
@@ -1326,13 +1326,20 @@ final class ProactiveEventBus {
         });
     }
 
-    // The marker is written with the proposal, so a process exit cannot lose the handoff.
+    // The marker is written with the proposal, or with its expiry, so a process exit cannot lose the handoff.
     // Old, already visible proposals have no marker. Snoozing starts a new delivery generation.
-    record Notice(String taskId, int snoozeCount) {
-        boolean matches(JSONObject wake) {
-            return wake.optBoolean("noticePending") && "proposed".equals(wake.optString("state"))
-                    && snoozeCount == wake.optInt("snoozeCount") && taskId.equals(wake.optString("taskId"));
+    record Notice(String taskId, int snoozeCount, boolean expired) {
+        static Notice of(JSONObject wake) {
+            return new Notice(wake.optString("taskId"), wake.optInt("snoozeCount"), "expired".equals(wake.optString("state")));
         }
+
+        /** An expired proposal's notice follows its task record, which has to say so first. */
+        static boolean due(JSONObject wake) {
+            return wake.optBoolean("noticePending") && ("proposed".equals(wake.optString("state"))
+                    || "expired".equals(wake.optString("state")) && !wake.optBoolean("closePending"));
+        }
+
+        boolean matches(JSONObject wake) { return due(wake) && equals(of(wake)); }
     }
 
     synchronized List<Notice> pendingNotices() throws Exception {
@@ -1340,8 +1347,7 @@ final class ProactiveEventBus {
         JSONArray wakes = state.getJSONArray("wakes");
         for (int i = 0; i < wakes.length(); i++) {
             JSONObject wake = wakes.getJSONObject(i);
-            if (wake.optBoolean("noticePending") && "proposed".equals(wake.optString("state")))
-                result.add(new Notice(wake.getString("taskId"), wake.optInt("snoozeCount")));
+            if (Notice.due(wake)) result.add(Notice.of(wake));
         }
         return result;
     }

@@ -212,7 +212,7 @@ public final class EventGuardsTest {
             boolean moved;
             try { WakeState.move(wake, to, 5); moved = true; } catch (IllegalStateException refused) { moved = false; }
             check(moved == next.get(from).contains(to) && wake.getString("state").equals(moved ? to : from), from + " to " + to);
-            check(!moved || !wake.has("snoozeUntil") && wake.optBoolean("noticePending") == to.equals("proposed"), "Waiting leaves with the wait: " + from + " to " + to);
+            check(!moved || !wake.has("snoozeUntil") && wake.optBoolean("noticePending") == (to.equals("proposed") || to.equals("expired")), "Waiting leaves with the wait: " + from + " to " + to);
         }
         JSONObject auto = new JSONObject().put("kind", "wake").put("state", "materializing");
         for (String to : new String[]{"proposed", "confirmed", "declined"})

@@ -254,6 +254,10 @@ compile_jvm "$task_out/dining" "$task_json:$ANDROID_JAR:$TASK_BROKER_LIBRARIES" 
  "${TASK_BROKER_SOURCES[@]}" \
  system/assistant/src/org/agentos/assistant/DiningPollBookingFlow.java \
  system/assistant/src/org/agentos/assistant/DiningRestaurantIdentity.java \
+ system/assistant/src/org/agentos/assistant/{TaskDetails,LegacyMenuFrame}.kt \
+ system/assistant/src/org/agentos/assistant/{AgentGatewayProtocol,GatewayAdmission,PanelProtocol,ConnectorsRequest}.kt \
+ system/assistant/src/org/agentos/assistant/{ComposerPlugins,ComposerPreferences,ComposerQuote}.kt \
+ system/assistant/src/org/agentos/assistant/FigurinePackage.java \
  system/assistant/tests/native-routing/org/agentos/assistant/DiningWatchFixture.java \
  system/assistant/tests/native-routing/org/agentos/lab/DiningBrokerTest.java \
  system/assistant/tests/native-routing/org/agentos/lab/EventRecoveryTest.java \

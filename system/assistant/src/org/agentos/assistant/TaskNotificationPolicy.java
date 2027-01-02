@@ -37,6 +37,7 @@ public final class TaskNotificationPolicy {
     public record Cancel(String tag, int id) implements Decision {}
 
     private static final Set<String> CLOSED_PROPOSALS = Set.of("Event proposal declined. Nothing was run.",
+            "Event proposal expired without an answer. Nothing was run.",
             "This scheduled task was changed or switched off. Nothing was run.");
 
     /** Why a scheduled task stopped, in the user's language; any other message as it was recorded. */
@@ -94,7 +95,7 @@ public final class TaskNotificationPolicy {
         if (state.optBoolean("threadRemoved")) return new Cancel(tag, 1);
         String status = state.optString("state");
         boolean eventProposal = state.optBoolean("eventProposal");
-        // The installed broker writes declined and withdrawn proposals as cancelled, with these exact messages.
+        // The installed broker writes declined, expired and withdrawn proposals as cancelled, with these exact messages.
         if (eventProposal && status.equals("cancelled") && CLOSED_PROPOSALS.contains(state.optString("message"))) return new Cancel(tag, 1);
         if (status.equals("needs_user") && state.optLong("snoozeUntil") > nowMs) return new Cancel(tag, 1);
         Kind kind = switch (status) {

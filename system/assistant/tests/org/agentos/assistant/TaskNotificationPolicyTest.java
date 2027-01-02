@@ -82,6 +82,7 @@ public final class TaskNotificationPolicyTest {
         cancel(state("needs_user").put("snoozeUntil", 1001));
         for (long until : new long[]{0, 999, 1000}) check(decide(state("needs_user").put("snoozeUntil", until)) instanceof TaskNotificationPolicy.Post);
         cancel(state("cancelled").put("eventProposal", true).put("message", "Event proposal declined. Nothing was run."));
+        cancel(state("cancelled").put("eventProposal", true).put("messageCode", "EVENT_PROPOSAL_EXPIRED").put("message", "Event proposal expired without an answer. Nothing was run."));
         // A schedule the user switched off takes its waiting proposal's notification with it.
         cancel(state("cancelled").put("eventProposal", true).put("message", "This scheduled task was changed or switched off. Nothing was run."));
         check(decide(state("cancelled").put("eventProposal", true)) instanceof TaskNotificationPolicy.Post);
